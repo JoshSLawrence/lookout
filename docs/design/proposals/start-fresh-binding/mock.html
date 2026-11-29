@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start-fresh binding mockup</title>
+<!--
+  A mockup for ../start-fresh-binding.md (#298). Self-contained: no network, and one
+  small script for the theme control. The tokens are copied from web/src/index.css
+  (Tidewater). It follows the system theme until Light or Dark is pressed.
+  Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+svg{flex:none}
+
+/* The mockup's own chrome: its title, the theme control and each frame's caption. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:80ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.frame.flush{padding:0}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.stack>*+*{margin-top:12px}
+.muted{color:var(--fg-2)} .faint{color:var(--fg-3)} .small{font-size:12px;line-height:16px} .sm13{font-size:13px;line-height:19px}
+.nowrap{white-space:nowrap}
+
+/* Page header */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph>div:first-child{min-width:0;flex:1 1 280px}
+.ph h1,.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.divider{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+h3.sec{margin:24px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn.icon{padding:0;width:34px}.btn.icon.sm{width:28px}.btn.icon.xs{width:24px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+/* Proposed: the success tone as an outline, for "Partially managed". No new token. */
+.pill.success-outline{background:transparent;color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)}
+.pills{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* Tabs */
+.ptabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto}
+.ptabs span{padding:8px 0;font-size:13.5px;font-weight:500;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.ptabs span[aria-current]{color:var(--fg);border-bottom-color:var(--accent)}
+.ptabs em{font-style:normal;margin-left:6px;font-size:11.5px;color:var(--neutral-soft-fg);background:var(--neutral-soft);border-radius:999px;padding:1px 7px}
+
+/* Tables */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.act,th.act{text-align:right;white-space:nowrap}
+td .name{font-weight:500}
+td small,.cell-sub{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+tr.marked td{background:var(--surface-2)}
+tr.marked td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+tfoot td{background:var(--surface-2);font-size:12px;color:var(--fg-2)}
+
+/* Cards */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+.card-h{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.card-h h3,.card h3{margin:0;font-size:14px;line-height:20px;font-weight:600}
+.card-h .pills{margin-left:8px}
+.card-foot{margin:14px -18px -16px;padding:10px 18px;border-top:1px solid var(--border);background:var(--surface-2);border-radius:0 0 14px 14px;font-size:12px;color:var(--fg-2);display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.card p{margin:0 0 10px}
+.card p:last-child{margin-bottom:0}
+
+/* Definition lists */
+dl.dl{margin:0;display:grid;grid-template-columns:minmax(120px,200px) 1fr;gap:8px 16px;font-size:13.5px}
+dl.dl dt{color:var(--fg-2)} dl.dl dd{margin:0;min-width:0}
+dl.rail{margin:0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+dl.rail>div{display:flex;justify-content:space-between;gap:12px;align-items:center}
+dl.rail dt{color:var(--fg-2)} dl.rail dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+dl.rail .ruled{border-top:1px solid var(--border);padding-top:11px;margin-top:3px}
+@media (max-width:520px){dl.dl{grid-template-columns:1fr;gap:2px 0}dl.dl dd{margin-bottom:8px}}
+
+/* Callouts */
+.callout{display:flex;gap:10px;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.callout svg{margin-top:2px}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.callout b{font-weight:600}
+.callout p{margin:0}
+.callout a{color:inherit}
+
+/* Fields */
+.field{display:block;margin:0 0 14px}
+.field>label,.field>.label,.legend{display:block;font-size:12px;font-weight:500;color:var(--fg);margin:0 0 5px}
+.input,.select,.textarea{display:block;width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:400 13.5px/20px inherit;font-family:inherit}
+.textarea{height:auto;padding:7px 10px;min-height:64px;resize:vertical}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--fg-3) 50%),linear-gradient(135deg,var(--fg-3) 50%,transparent 50%);background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+.input[disabled],.select[disabled],.textarea[disabled]{background:var(--surface-2);color:var(--fg-2);opacity:1;cursor:not-allowed}
+.help{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--fg-3)}
+.err{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--danger)}
+.check{display:flex;gap:9px;align-items:flex-start;font-size:13.5px}
+.check input{margin:3px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.check small{display:block;font-size:12px;line-height:16px;color:var(--fg-3);margin-top:1px}
+.radio-row{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border-strong);border-radius:6px;padding:9px 11px;background:var(--surface)}
+.radio-row+.radio-row{margin-top:6px}
+.radio-row.on{background:var(--accent-soft);border-color:var(--accent)}
+.radio-row input{margin:3px 0 0;accent-color:var(--accent)}
+.radio-row b{font-weight:500}
+.radio-row small{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+.radio-row.on small{color:var(--accent-soft-fg)}
+
+/* Switch */
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--fg-3)}
+.switch i{display:inline-block;width:36px;height:20px;border-radius:999px;background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--border-strong);position:relative}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--fg-3)}
+.switch.on{color:var(--fg-2)}
+.switch.on i{background:var(--accent);box-shadow:none}
+.switch.on i::after{left:18px;background:var(--accent-fg)}
+.switch.locked i{opacity:.5}
+
+/* Dialog, drawn in place over a scrim */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center}
+.dialog{width:100%;max-width:480px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px}
+.dialog.wide{max-width:600px}
+.dialog h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+.dialog>p{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+/* Menu, drawn open */
+.menu{display:inline-block;min-width:210px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-md);padding:5px;font-size:13.5px}
+.menu .mi{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;color:var(--fg)}
+.menu .mi:hover,.menu .mi.hi{background:var(--surface-2)}
+.menu .mi.danger{color:var(--danger)}
+.menu .mi svg{color:var(--fg-3)}
+.menu .mi .end{margin-left:auto;color:var(--fg-3);font-size:12px}
+.menu .label{padding:7px 9px 3px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.menu hr{border:0;border-top:1px solid var(--border);margin:5px -5px}
+.menu .mi .radio{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--border-strong);flex:none}
+.menu .mi .radio.on{box-shadow:inset 0 0 0 4.5px var(--accent)}
+
+/* Stat cards */
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm)}
+.stat .l{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.stat .n{font-size:28px;line-height:32px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 6px}
+.stat .d{font-size:12px;line-height:16px;color:var(--fg-2)}
+
+/* Avatar */
+.avatar{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent-soft-fg);font-size:12px;font-weight:600;flex:none;overflow:hidden}
+.avatar.lg{width:64px;height:64px;font-size:22px}
+.avatar.sm{width:24px;height:24px;font-size:10.5px}
+.lock{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.i.s13{width:13px;height:13px}.i.s16{width:16px;height:16px}
+td.act .actions{flex-wrap:nowrap}
+.help .lock,dd .lock{display:inline;white-space:nowrap}
+dd .lock{margin-left:4px}
+/* This mockup's own: what a chosen radio row holds, a disabled row, and the progress line. */
+.radio-row>span{min-width:0;flex:1}
+.radio-row .inner{margin-top:9px;display:grid;gap:9px}
+.radio-row .inner .check small{color:var(--fg-3)}
+.radio-row.on .inner .check small{color:var(--accent-soft-fg)}
+.radio-row.off{background:var(--surface-2);border-color:var(--border);color:var(--fg-2);cursor:not-allowed}
+.progress{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.said{display:block;margin-top:6px;padding:7px 9px;border-radius:6px;background:color-mix(in srgb,currentColor 9%,transparent);font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.cap{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--fg-3);letter-spacing:.02em}
+/* A scrim's one column never grows past the frame, so two dialogs stack on a phone. */
+.scrim{grid-template-columns:minmax(0,1fr)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+@media (max-width:520px){.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 6v3M12 15v3M6 12h3M15 12h3"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2a10 10 0 1 0 0 20c.9 0 1.6-.7 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.600-1.600H16a6 6 0 0 0 6-6c0-4.700-4.500-8.500-10-8.500"/></symbol>
+  </defs>
+</svg>
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>A Rotation binding that starts with a new client secret</h1>
+      <p>Mockup for <code>docs/design/proposals/start-fresh-binding.md</code> (#298). Static screens with placeholder names, drawn on the Create form that Team defaults (#336) leaves. What's new is marked <span class="tag">new</span>.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button><button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <h2 class="frame-h">1. The Create form's choice</h2>
+  <p class="frame-p">"Client secret" becomes two rows, the Key Vault picker's. On the left, an existing client secret, as today: the select and the adopt checkbox are inside its row. On the right, a new one. Everything under the choice is the Team defaults form, unchanged.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="two" style="width:100%;max-width:1000px">
+        <div class="dialog" style="max-width:none" role="dialog" aria-label="Create a Rotation binding, an existing client secret">
+          <h3>Create a Rotation binding</h3>
+          <p>It binds one of this app registration’s client secrets to a Key Vault secret, which Lookout writes each new client secret’s value to.</p>
+          <div class="field">
+            <span class="legend" id="cs1">Client secret</span>
+            <div role="radiogroup" aria-labelledby="cs1">
+              <label class="radio-row on"><input type="radio" name="cs1" checked><span><b>An existing client secret</b>
+                <small>Lookout rotates at once: it creates a new client secret and writes it to the vault. The selected one is superseded: it stays valid until it expires, and Lookout then deletes it.</small>
+                <span class="inner">
+                  <select class="select" aria-label="The client secret to start from"><option>api-prod · expires in 41 days</option><option>api-batch · expires in 212 days</option></select>
+                  <span class="check"><input type="checkbox" aria-label="This vault already holds its value"><span>This vault already holds its value<small>Adopt the selected client secret as current, and write nothing.</small></span></span>
+                </span></span></label>
+              <label class="radio-row"><input type="radio" name="cs1"><span><b>A new client secret</b> <span class="tag">new</span>
+                <small>Lookout creates a client secret and writes its value to the vault. The client secrets on the app registration now aren’t changed, and stay unmanaged.</small></span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="legend" id="kv1">Key Vault</span>
+            <div role="radiogroup" aria-labelledby="kv1">
+              <label class="radio-row on"><input type="radio" name="kv1" checked><span><b>Payments production</b> <span class="pill">Team default</span><small class="mono">kv-payments-prod.vault.azure.net</small></span></label>
+              <label class="radio-row"><input type="radio" name="kv1"><span><b>Payments staging</b><small class="mono">kv-payments-stg.vault.azure.net</small></span></label>
+            </div>
+            <span class="help">The vaults shared with Payments. Lookout checks it can reach the vault before saving.</span>
+          </div>
+          <div class="field"><label for="n1">Key Vault secret name</label><input class="input" id="n1" value="billing-api-client-secret"><span class="help">The Key Vault secret Lookout writes each new client secret's value to.</span></div>
+          <div class="grid2">
+            <div class="field"><label for="l1">Lifetime</label><select class="select" id="l1"><option>365 days</option></select><span class="help">Payments Team default.</span></div>
+            <div class="field"><label for="t1">Rotation threshold (days)</label><input class="input" id="t1" value="45" disabled><span class="help"><span class="lock"><svg class="i s13" aria-hidden="true"><use href="#i-lock"/></svg> Locked by the Payments Team’s defaults.</span></span></div>
+          </div>
+          <p class="small faint" style="margin:0">Heads-up and Deletion-warning offsets, Extra addresses and Note: as today.</p>
+          <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create and rotate</button></div>
+        </div>
+
+        <div class="dialog" style="max-width:none" role="dialog" aria-label="Create a Rotation binding, a new client secret">
+          <h3>Create a Rotation binding</h3>
+          <p>It binds one of this app registration’s client secrets to a Key Vault secret, which Lookout writes each new client secret’s value to.</p>
+          <div class="field">
+            <span class="legend" id="cs2">Client secret</span>
+            <div role="radiogroup" aria-labelledby="cs2">
+              <label class="radio-row"><input type="radio" name="cs2"><span><b>An existing client secret</b>
+                <small>One of its 2 unmanaged client secrets.</small></span></label>
+              <label class="radio-row on"><input type="radio" name="cs2" checked><span><b>A new client secret</b> <span class="tag">new</span>
+                <small>Lookout creates a client secret and writes its value to the vault. The client secrets on the app registration now aren’t changed, and stay unmanaged.</small></span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="legend" id="kv2">Key Vault</span>
+            <div role="radiogroup" aria-labelledby="kv2">
+              <label class="radio-row on"><input type="radio" name="kv2" checked><span><b>Payments production</b> <span class="pill">Team default</span><small class="mono">kv-payments-prod.vault.azure.net</small></span></label>
+              <label class="radio-row"><input type="radio" name="kv2"><span><b>Payments staging</b><small class="mono">kv-payments-stg.vault.azure.net</small></span></label>
+            </div>
+            <span class="help">The vaults shared with Payments. Lookout checks it can reach the vault before saving.</span>
+          </div>
+          <div class="field"><label for="n2">Key Vault secret name</label><input class="input" id="n2" value="billing-api-reports-client-secret"><span class="help">The Key Vault secret Lookout writes each new client secret's value to.</span></div>
+          <div class="grid2">
+            <div class="field"><label for="l2">Lifetime</label><select class="select" id="l2"><option>365 days</option></select><span class="help">Payments Team default.</span></div>
+            <div class="field"><label for="t2">Rotation threshold (days)</label><input class="input" id="t2" value="45" disabled><span class="help"><span class="lock"><svg class="i s13" aria-hidden="true"><use href="#i-lock"/></svg> Locked by the Payments Team’s defaults.</span></span></div>
+          </div>
+          <p class="small faint" style="margin:0">Heads-up and Deletion-warning offsets, Extra addresses and Note: as today. No adopt checkbox: there’s no value yet for the vault to hold.</p>
+          <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">2. An app registration with no client secret to bind</h2>
+  <p class="frame-p">A brand-new app registration, or one whose client secrets all belong to bindings. Today the form stops here with a warning. Now "A new client secret" is chosen, and the other row says why it can't be.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Create a Rotation binding on an app registration with no client secret">
+        <h3>Create a Rotation binding</h3>
+        <div class="field">
+          <span class="legend" id="cs3">Client secret</span>
+          <div role="radiogroup" aria-labelledby="cs3">
+            <label class="radio-row off"><input type="radio" name="cs3" disabled><span><b>An existing client secret</b>
+              <small>This app registration has no unmanaged client secret.</small></span></label>
+            <label class="radio-row on"><input type="radio" name="cs3" checked><span><b>A new client secret</b> <span class="tag">new</span>
+              <small>Lookout creates a client secret and writes its value to the vault.</small></span></label>
+          </div>
+        </div>
+        <div class="field">
+          <span class="legend" id="kv3">Key Vault</span>
+          <div role="radiogroup" aria-labelledby="kv3">
+            <label class="radio-row on"><input type="radio" name="kv3" checked disabled><span><b>Payments production</b><small class="mono">kv-payments-prod.vault.azure.net</small></span></label>
+          </div>
+          <span class="help"><span class="lock"><svg class="i s13" aria-hidden="true"><use href="#i-lock"/></svg> Locked by the Payments Team’s defaults.</span> Every new Rotation binding of Payments writes here.</span>
+        </div>
+        <div class="field"><label for="n3">Key Vault secret name</label><input class="input" id="n3" value="ledger-export-client-secret"></div>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. The Key Vault secret already exists</h2>
+  <p class="frame-p">Today's rules, unchanged. One Lookout didn't write needs the person's word before it's overwritten. With a new client secret, the Callout also says when: the write waits, because something may be reading the Key Vault secret now.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Create a Rotation binding on a Key Vault secret that exists">
+        <h3>Create a Rotation binding</h3>
+        <div class="field">
+          <span class="legend" id="cs4">Client secret</span>
+          <div role="radiogroup" aria-labelledby="cs4">
+            <label class="radio-row"><input type="radio" name="cs4"><span><b>An existing client secret</b><small>One of its 2 unmanaged client secrets.</small></span></label>
+            <label class="radio-row on"><input type="radio" name="cs4" checked><span><b>A new client secret</b><small>Lookout creates a client secret and writes its value to the vault. The client secrets on the app registration now aren’t changed, and stay unmanaged.</small></span></label>
+          </div>
+        </div>
+        <div class="field"><label for="n4">Key Vault secret name</label><input class="input" id="n4" value="billing-api-client-secret"></div>
+        <div class="callout warning"><svg class="i s16" aria-hidden="true"><use href="#i-alert"/></svg><div>
+          <p>The Key Vault secret billing-api-client-secret already exists in this vault, and Lookout didn’t write it. Lookout overwrites it once the new client secret is ready, about 12 minutes after creating it, and again at every rotation, so whatever reads it now will get that instead. <span class="tag">new words</span></p>
+          <label class="check" style="margin-top:8px"><input type="checkbox" checked><span>Overwrite the existing Key Vault secret</span></label>
+        </div></div>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">4. While its first client secret is on its way</h2>
+  <p class="frame-p">The binding exists as soon as the dialog closes. Its row and its page say what Lookout is doing, with the words and the Rotating Pill every rotation has. Into a new Key Vault secret this takes seconds. Into one that has a version, the write waits, and Write now skips the wait.</p>
+  <div class="frame">
+    <p class="cap">The Rotation bindings tab of billing-api</p>
+    <div class="tw">
+      <table aria-label="Rotation bindings of billing-api">
+        <thead><tr><th>Key Vault secret</th><th>State</th><th>Current client secret</th><th class="act"><span style="position:absolute;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
+        <tbody>
+          <tr><td><a class="d name mono" href="#">billing-api-client-secret</a><small>Payments production</small></td><td><span class="pill success dot">Active</span><small>Rotates 3 Apr 2027</small></td><td><span class="pill">Expires in 171 days</span></td><td class="act"><span class="actions"><button class="btn sm" type="button">Rotate now</button><button class="btn sm ghost icon" type="button" aria-label="More"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></span></td></tr>
+          <tr><td><a class="d name mono" href="#">billing-api-reports-client-secret</a><small>Payments production</small></td><td><span class="pill accent dot">Rotating</span><small>Creating the new client secret</small></td><td><span class="pill outline">None yet</span> <span class="tag">new</span><small>Its first client secret is on its way</small></td><td class="act"><span class="actions"><button class="btn sm ghost icon" type="button" aria-label="More"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cap" style="margin-top:22px">The binding's page, in three moments</p>
+    <div class="progress"><span><span class="pill accent dot">Rotating</span>&nbsp; Started at 10:14. Creating the new client secret.</span></div>
+    <div class="progress"><span><span class="pill accent dot">Rotating</span>&nbsp; Created the new client secret at 10:14. Writes it to Key Vault at about 10:26, once Entra has had time to accept it everywhere.</span><button class="btn sm" type="button">Write now…</button></div>
+    <div class="progress"><span><span class="pill success dot">Active</span>&nbsp; Current client secret <span class="mono">Lookout: billing-api-reports-client-secret 2026-11-28</span>, expires 28 Nov 2027.</span></div>
+  </div>
+
+  <h2 class="frame-h">5. A first rotation that Microsoft Graph refused</h2>
+  <p class="frame-p">The binding stays, with no client secret, and says so. The last error ends with what Graph said, word for word: its status, code and message. This is where the owner reads the Azure AD B2C error. The code and message below are stand-ins, not Graph's.</p>
+  <div class="frame">
+    <p class="crumb">App registrations / b2c-signin / <b>b2c-signin-client-secret</b></p>
+    <div class="ph">
+      <div>
+        <div class="h1"><span class="mono">b2c-signin-client-secret</span> <span class="pill outline">None yet</span></div>
+        <p>A Rotation binding of b2c-signin, in Payments production.</p>
+      </div>
+      <div class="actions"><button class="btn primary" type="button">Rotate now</button><button class="btn" type="button">Edit</button><span class="divider"></span><button class="btn danger" type="button">Delete binding…</button></div>
+    </div>
+    <div class="callout info"><svg class="i s16" aria-hidden="true"><use href="#i-info"/></svg><div><p><span class="tag">new</span> This Rotation binding has no client secret yet. Nothing is in the vault from it. Rotate now once the cause below is fixed, or delete the binding: nothing was created in Entra.</p></div></div>
+    <div class="callout warning"><svg class="i s16" aria-hidden="true"><use href="#i-alert"/></svg><div>
+      <p>Last rotation failed: Microsoft Graph didn’t create the client secret. Lookout tries again.</p>
+      <span class="said"><span class="tag">new</span> Graph said: 400 ExampleErrorCode: The message Microsoft Graph answered with goes here, exactly as it sent it.</span>
+    </div></div>
+    <div class="card">
+      <div class="card-h"><h3>Details</h3></div>
+      <dl class="dl" style="grid-template-columns:minmax(120px,170px) 1fr">
+        <dt>Current client secret</dt><dd><span class="faint">None yet</span></dd>
+        <dt>Last attempt</dt><dd>28 Nov 2026, 10:14 · 1 failure</dd>
+        <dt>Lifetime</dt><dd>365 days <span class="faint">· Team default</span></dd>
+        <dt>Rotation threshold</dt><dd>45 days <span class="lock"><svg class="i s13" aria-hidden="true"><use href="#i-lock"/></svg> Locked by Payments</span></dd>
+      </dl>
+    </div>
+  </div>
+
+  <h2 class="frame-h">6. Activity</h2>
+  <p class="frame-p">Three entries change their words. A failed rotation's entry also holds Graph's status, code, message and request ID as fields, which the audit log's export has.</p>
+  <div class="frame">
+    <div class="tw">
+      <table aria-label="Activity of billing-api">
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap">28 Nov 2026, 10:14</td><td class="nowrap">Lookout</td><td>Created billing-api’s first client secret for <code>billing-api-reports-client-secret</code> and wrote it to Key Vault. <span class="tag">new</span></td></tr>
+          <tr><td class="nowrap">28 Nov 2026, 10:14</td><td class="nowrap">Alex Kim</td><td>Bound billing-api to the Key Vault secret <code>billing-api-reports-client-secret</code>, starting with a new client secret. <span class="tag">new</span></td></tr>
+          <tr><td class="nowrap">28 Nov 2026, 09:52</td><td class="nowrap">Lookout</td><td>Rotation of b2c-signin into <code>b2c-signin-client-secret</code> failed. Graph said: 400 ExampleErrorCode. <span class="tag">new</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+</script>
+</body>
+</html>
