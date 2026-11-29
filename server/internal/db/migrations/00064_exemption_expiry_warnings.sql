@@ -14,6 +14,11 @@
 -- The lifecycle scheduler still records each offset as it passes while
 -- warnings are off, with no event, so turning them on again fires only
 -- what comes next.
+-- An Organization's exemptions that turn expiry warnings off, for the
+-- master list's filter of the client secrets they cover, which starts
+-- from them.
+CREATE INDEX exemptions_without_warnings_idx ON exemptions (organization_id) WHERE NOT expiry_warnings;
+
 CREATE OR REPLACE VIEW client_secret_view AS
 SELECT
     s.id,
@@ -119,6 +124,7 @@ WHERE s.end_at IS NOT NULL AND NOT s.superseded
       WHERE y.app_registration_id = s.app_registration_id AND y.key_id = s.key_id AND y.expiry_warnings));
 
 -- +goose Down
+DROP INDEX exemptions_without_warnings_idx;
 DROP VIEW attention_client_secret_view;
 CREATE VIEW attention_client_secret_view AS
 SELECT

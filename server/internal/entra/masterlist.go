@@ -554,17 +554,22 @@ const (
 	// secret: neither managed, superseded nor orphaned, and with no
 	// exemption of its own, y, that keeps the warnings x turns off.
 	// TestManagementAgrees holds it to the view.
+	//
+	// The inner OFFSET 0 keeps the client secrets a subquery for each
+	// exemption, read through their index, rather than a join with all of
+	// them; the outer one keeps the exemptions a list read once, rather
+	// than a join run for every app registration.
 	silencedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
 		" AND NOT a.is_key_vault_connection AND a.id IN (SELECT x.app_registration_id FROM exemptions x" +
-		" JOIN client_secrets u ON u.app_registration_id = x.app_registration_id AND (x.key_id IS NULL OR u.key_id = x.key_id)" +
+		" WHERE x.organization_id = @organization_id AND NOT x.expiry_warnings AND EXISTS (SELECT 1 FROM client_secrets u" +
 		" LEFT JOIN binding_client_secrets m ON m.app_registration_id = u.app_registration_id AND m.key_id = u.key_id" +
 		" LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = u.app_registration_id AND o.key_id = u.key_id" +
 		" LEFT JOIN exemptions y ON y.app_registration_id = u.app_registration_id AND y.key_id = u.key_id" +
-		" WHERE x.organization_id = @organization_id AND NOT x.expiry_warnings" +
+		" WHERE u.app_registration_id = x.app_registration_id AND (x.key_id IS NULL OR u.key_id = x.key_id)" +
 		" AND u.end_at IS NOT NULL AND NOT u.superseded AND m.key_id IS NULL AND o.key_id IS NULL" +
 		" AND (y.id IS NULL OR NOT y.expiry_warnings)" +
 		" AND NOT EXISTS (SELECT 1 FROM rotation_pending_client_secrets p" +
-		" WHERE p.app_registration_id = u.app_registration_id AND p.key_id = u.key_id)))"
+		" WHERE p.app_registration_id = u.app_registration_id AND p.key_id = u.key_id) OFFSET 0) OFFSET 0))"
 	// exemptionHoldsSQL is whether an exemption makes the app registration
 	// Exempt, but for its unmanaged client secrets: it has no Rotation
 	// binding, and has an exemption of its own or a client secret that
