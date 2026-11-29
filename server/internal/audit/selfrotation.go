@@ -14,7 +14,8 @@ const (
 	// secret.
 	ConnectionRotated Action = "connection.rotated"
 	// ConnectionRotationFailed is a self-rotation failing. details.failing
-	// says whether it has now failed repeatedly.
+	// says whether it has now failed repeatedly. If Microsoft Graph refused
+	// it, details has what Graph said (GraphDetails).
 	ConnectionRotationFailed Action = "connection.rotation_failed"
 	// ConnectionCleanedUp is the system removing a connection client
 	// secret that a self-rotation superseded, once it expired.

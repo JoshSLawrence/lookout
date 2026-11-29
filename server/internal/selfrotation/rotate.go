@@ -862,7 +862,7 @@ func (r *Rotator) dropPending(ctx context.Context, log *slog.Logger, t target) {
 		log.WarnContext(ctx, "couldn't open the Entra connection to remove a pending client secret", "error", err)
 		return
 	}
-	if r.remove(ctx, log, r.graph.Tenant(creds), t, *t.row.PendingKeyID) {
+	if r.remove(ctx, log, r.graph.Tenant(creds), t, *t.row.PendingKeyID) == nil {
 		log.InfoContext(ctx, "removed the client secret a rotation had left pending, unused", "key_id", *t.row.PendingKeyID)
 	}
 }
@@ -1123,7 +1123,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 			}
 			if err == nil && stored == 0 {
 				// Gone again from Entra, it's no one's orphan.
-				if r.remove(ctx, log, tg, t, created.KeyID) {
+				if r.remove(ctx, log, tg, t, created.KeyID) == nil {
 					if _, err := r.q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: try.ID, KeyID: &created.KeyID}); err != nil {
 						log.WarnContext(ctx, "couldn't resolve a self-rotation's attempt", "error", err)
 					}
@@ -1135,10 +1135,11 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 		}
 		if err != nil {
 			message := "Lookout couldn't store the new client secret, so it removed it again. It tries again later."
-			if !r.remove(ctx, log, tg, t, created.KeyID) {
+			removal := r.remove(ctx, log, tg, t, created.KeyID)
+			if removal != nil {
 				message = fmt.Sprintf("Lookout couldn't store the new client secret, nor remove it again (key ID %s): it stays valid until it expires. Lookout tries again later.", created.KeyID)
 			}
-			return r.fail(ctx, log, t, lease, message, err)
+			return r.failSaying(ctx, log, t, lease, message, err, saidOf(err, removal))
 		}
 	}
 
@@ -1152,7 +1153,8 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	if err != nil {
 		why := r.unverified(ended)
 		message := why + " Lookout removed it and keeps the current one, and will try again."
-		if !r.remove(ctx, log, tg, t, created.KeyID) {
+		removal := r.remove(ctx, log, tg, t, created.KeyID)
+		if removal != nil {
 			message = why + " Lookout keeps the current one, and will try again. " +
 				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
@@ -1165,7 +1167,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" && !cut {
 			message += " " + advice
 		}
-		return r.fail(ctx, log, t, lease, message, err)
+		return r.failSaying(ctx, log, t, lease, message, err, saidOf(err, removal))
 	}
 	return r.succeed(ctx, log, t, lease, tg, created)
 }
@@ -1371,7 +1373,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	}
 	log.WarnContext(ctx, "found a client secret a self-rotation created without hearing of it; removing it", "key_id", s.KeyID)
 	// Within the look's own time, not a minute more.
-	if !r.removeIn(ctx, log, tg, t, s.KeyID) {
+	if r.removeIn(ctx, log, tg, t, s.KeyID) != nil {
 		// The next cleanup run's sweep tries again.
 		if _, err := r.q.ReopenAttempt(recordCtx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
 			log.WarnContext(ctx, "couldn't reopen a self-rotation's attempt", "error", err)
@@ -1410,15 +1412,15 @@ func (r *Rotator) orphan(t target, s azure.ClientSecret) orphans.Orphan {
 }
 
 // remove deletes a client secret a failed rotation created, and forgets it
-// was pending. It reports whether Entra removed it.
-func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
+// was pending. It fails with why, if Entra didn't remove it.
+func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
 	return r.removeIn(ctx, log, tg, t, keyID)
 }
 
 // removeIn is remove, within ctx: for a step that already has time of its own.
-func (r *Rotator) removeIn(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
+func (r *Rotator) removeIn(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) error {
 	var err error
 	for try := 1; ; try++ {
 		if err = tg.RemovePassword(ctx, t.app.ObjectID, keyID); err == nil || try == removeAttempts {
@@ -1431,12 +1433,22 @@ func (r *Rotator) removeIn(ctx context.Context, log *slog.Logger, tg azure.Tenan
 	}
 	if err != nil {
 		log.WarnContext(ctx, "couldn't remove the client secret a failed self-rotation created; it stays valid until it expires", "key_id", keyID, "error", err)
-		return false
+		return err
 	}
 	if err := r.q.ClearPendingClientSecret(ctx, dbq.ClearPendingClientSecretParams{ID: t.row.ID, KeyID: &keyID}); err != nil {
 		log.WarnContext(ctx, "couldn't forget a removed client secret", "key_id", keyID, "error", err)
 	}
-	return true
+	return nil
+}
+
+// saidOf is what Graph said of cause, a rotation's failure, or else of
+// removal, why removing the client secret it created then failed, or nil if
+// Graph said nothing of either.
+func saidOf(cause, removal error) *azure.GraphError {
+	if said := azure.GraphErrorOf(cause); said != nil {
+		return said
+	}
+	return azure.GraphErrorOf(removal)
 }
 
 func (r *Rotator) endLease(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID) {
@@ -1595,7 +1607,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	})
 	if errors.Is(err, errChanged) {
 		log.InfoContext(ctx, "the connection changed while it rotated; removing the client secret it had just created", "key_id", secret.KeyID, "error", err)
-		r.remove(ctx, log, tg, t, secret.KeyID)
+		_ = r.remove(ctx, log, tg, t, secret.KeyID)
 		r.endLease(ctx, log, t, lease)
 		return OutcomeSkipped, nil
 	}
@@ -1641,15 +1653,20 @@ func (r *Rotator) keepPrevious(ctx context.Context, log *slog.Logger, q *dbq.Que
 // fail records a failed rotation, ending its lease, and returns the
 // *RotationError the job retries on. message must never hold a value.
 func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, message string, cause error) (Outcome, error) {
+	return r.failSaying(ctx, log, t, lease, message, cause, azure.GraphErrorOf(cause))
+}
+
+// failSaying is fail, with said, what Microsoft Graph said of a call the
+// rotation made, if it refused one: the last error ends with it, wherever
+// it's shown, and the audit entry has it too.
+func (r *Rotator) failSaying(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, message string, cause error, said *azure.GraphError) (Outcome, error) {
 	if cutOff(ctx) {
 		// The worker's stop cut it off, whatever it then failed at: that's no
 		// failure. What it created is removed by now, or pending, for the next
 		// rotation to finish.
 		return r.stopped(ctx, log, t, lease, nil, nil, cause)
 	}
-	if utf8.RuneCountInString(message) > maxErrorLength {
-		message = string([]rune(message)[:maxErrorLength])
-	}
+	message = azure.EndWithSaid(message, said, maxErrorLength)
 	failure := &RotationError{Message: message, Err: cause}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
@@ -1672,10 +1689,12 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 			return fmt.Errorf("record the failed rotation: %w", err)
 		}
 		targetType, targetID := r.auditTarget(t)
+		details := map[string]any{"error": message, "failures": updated.ConsecutiveFailures, "failing": failure.Failing}
+		audit.GraphDetails(details, said)
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotationFailed,
 			TargetType: targetType, TargetID: targetID, Related: auditRelated(t),
-			Details: auditDetails(t, map[string]any{"error": message, "failures": updated.ConsecutiveFailures, "failing": failure.Failing}),
+			Details: auditDetails(t, details),
 		}); err != nil {
 			return err
 		}
@@ -1721,7 +1740,7 @@ func (r *Rotator) stopped(ctx context.Context, log *slog.Logger, t target, lease
 	if keyID != nil {
 		// Leave time to end the lease, whatever Entra says.
 		removing, done := context.WithTimeout(ctx, interruptTimeout-3*time.Second)
-		removed = r.removeIn(removing, log, tg, t, *keyID)
+		removed = r.removeIn(removing, log, tg, t, *keyID) == nil
 		done()
 	}
 	r.endLease(ctx, log, t, lease)
@@ -1819,6 +1838,10 @@ func describeGraph(err error, t target) string {
 				"then test the Entra connection and refresh the app registration in Lookout. Lookout tries again.", t.advice().app(), t.clientID, sp)
 		}
 		return "The Entra connection Lookout rotates through couldn't reach Microsoft Graph. " + ce.Problem.Advice()
+	}
+	if azure.GraphErrorOf(err) != nil {
+		// What Graph said follows (fail).
+		return "Microsoft Graph didn't create the client secret. Lookout tries again."
 	}
 	return "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs."
 }

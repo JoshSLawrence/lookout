@@ -4430,7 +4430,12 @@ export interface components {
             failingSince: string | null;
             /** @description What stops Lookout rotating it, and what to do, if anything does. */
             problem: string | null;
-            /** @description Why the last rotation failed, and what to do. Null once one succeeds. */
+            /**
+             * @description Why the last rotation failed, and what to do. Null once one
+             *     succeeds. If Microsoft Graph refused a call the rotation made,
+             *     it ends with what Graph said, as plain text, never markup:
+             *     `Graph said: 400 Request_BadRequest: <Graph's message>`.
+             */
             lastError: string | null;
             /**
              * @description The client secrets self-rotation replaced. Each stays valid until
@@ -5792,8 +5797,11 @@ export interface components {
             consecutiveFailures: number;
             /**
              * @description Why the last rotation failed, and what to do. Null once one
-             *     succeeds. To those who may not see `registeredVault`, it says
-             *     only who can see why, whatever the vault.
+             *     succeeds. If Microsoft Graph refused a call the rotation made,
+             *     it ends with what Graph said, as plain text, never markup:
+             *     `Graph said: 400 Request_BadRequest: <Graph's message>`. To
+             *     those who may not see `registeredVault`, it says only who can
+             *     see why, whatever the vault.
              */
             lastError: string | null;
             /** Format: date-time */

@@ -1,0 +1,227 @@
+package azure
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
+)
+
+// Said quotes Graph's status, code and message, and says what it lacks.
+func TestGraphErrorSaid(t *testing.T) {
+	for _, tc := range []struct {
+		err  GraphError
+		want string
+	}{
+		{GraphError{Status: 400, Code: "Request_BadRequest", Message: "The number of password credentials exceeds the limit."},
+			"Graph said: 400 Request_BadRequest: The number of password credentials exceeds the limit."},
+		{GraphError{Status: 400, Message: "Bad request."}, "Graph said: 400: Bad request."},
+		{GraphError{Status: 403, Code: "Authorization_RequestDenied"}, "Graph said: 403 Authorization_RequestDenied, with no message."},
+		{GraphError{Status: 502}, "Graph said: 502, with no error code or message."},
+		{GraphError{Status: 400, Code: "Request_BadRequest", Withheld: true},
+			"Graph said: 400 Request_BadRequest, with a message that Lookout withheld as it may hold a token or a client secret."},
+		{GraphError{Status: 400, Withheld: true},
+			"Graph said: 400, with no error code, and a message that Lookout withheld as it may hold a token or a client secret."},
+	} {
+		if got := tc.err.Said(); got != tc.want {
+			t.Errorf("%+v said %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+// addPasswordAnswer has Graph answer addPassword with status, headers and
+// body, and returns its error.
+func addPasswordAnswer(t *testing.T, status int, header http.Header, body string) *GraphError {
+	t.Helper()
+	s := graphtest.New(t, graphtest.ReadWriteAll)
+	s.OnGraph(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/addPassword") {
+			return false
+		}
+		for k, v := range header {
+			w.Header()[k] = v
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprint(w, body)
+		return true
+	})
+	g := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0"})
+	_, err := g.Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"}).
+		AddPassword(t.Context(), graphtest.Other, "Lookout: example 2026-11-29", time.Now().Add(time.Hour))
+	ge := GraphErrorOf(err)
+	if ge == nil {
+		t.Fatalf("%v isn't a *GraphError", err)
+	}
+	return ge
+}
+
+// A refused addPassword keeps what Graph said, word for word, and the request
+// IDs and date of its innerError, for a support case.
+func TestAddPasswordRefusalKeepsWhatGraphSaid(t *testing.T) {
+	const requestID, clientRequestID = "0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f", "1a2b3c4d-5e6f-4a1b-8c9d-0e1f2a3b4c5d"
+	ge := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest",`+
+		`"message":"The number of password credentials on application 'b6f3c2a1-0d9e-4f8a-b7c6-d5e4f3a2b1c0' exceeds the limit of 2.",`+
+		`"innerError":{"date":"2026-11-29T10:14:03","request-id":"`+requestID+`","client-request-id":"`+clientRequestID+`"}}}`)
+	if want := "Graph said: 400 Request_BadRequest: The number of password credentials on application 'b6f3c2a1-0d9e-4f8a-b7c6-d5e4f3a2b1c0' exceeds the limit of 2."; ge.Said() != want {
+		t.Errorf("said %q, want %q", ge.Said(), want)
+	}
+	if ge.RequestID != requestID || ge.ClientRequestID != clientRequestID {
+		t.Errorf("request IDs %q, %q, want %q, %q", ge.RequestID, ge.ClientRequestID, requestID, clientRequestID)
+	}
+	if want := time.Date(2026, 11, 29, 10, 14, 3, 0, time.UTC); ge.Date == nil || !ge.Date.Equal(want) {
+		t.Errorf("date %v, want %v", ge.Date, want)
+	}
+}
+
+// Without an innerError, the request IDs are the answer's headers'; whatever
+// isn't shaped like a request ID or a date is dropped.
+func TestAddPasswordRequestIDs(t *testing.T) {
+	const requestID = "0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f"
+	ge := addPasswordAnswer(t, http.StatusBadRequest, http.Header{"Request-Id": {requestID}, "Client-Request-Id": {"<b>not an ID</b>"}},
+		`{"error":{"code":"Request_BadRequest","message":"Bad request."}}`)
+	if ge.RequestID != requestID || ge.ClientRequestID != "" || ge.Date != nil {
+		t.Errorf("request IDs %q, %q and date %v, want %q, none and none", ge.RequestID, ge.ClientRequestID, ge.Date, requestID)
+	}
+	ge = addPasswordAnswer(t, http.StatusBadRequest, http.Header{"Request-Id": {requestID}},
+		`{"error":{"code":"Request_BadRequest","message":"Bad request.","innerError":{"date":"yesterday","request-id":"urn:uuid:`+requestID+`","client-request-id":"x"}}}`)
+	if ge.RequestID != requestID || ge.ClientRequestID != "" || ge.Date != nil {
+		t.Errorf("request IDs %q, %q and date %v, want %q, none and none", ge.RequestID, ge.ClientRequestID, ge.Date, requestID)
+	}
+}
+
+// An answer that isn't JSON, or has no code, says so.
+func TestAddPasswordRefusalWithoutCode(t *testing.T) {
+	if got, want := addPasswordAnswer(t, http.StatusBadRequest, nil, `<html><body>Bad Request</body></html>`).Said(),
+		"Graph said: 400, with no error code or message."; got != want {
+		t.Errorf("said %q, want %q", got, want)
+	}
+	if got, want := addPasswordAnswer(t, http.StatusConflict, nil, `{"error":{"message":"Another object with the same value already exists."}}`).Said(),
+		"Graph said: 409: Another object with the same value already exists."; got != want {
+		t.Errorf("said %q, want %q", got, want)
+	}
+	// A code that isn't shaped like one is no code.
+	if got, want := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"<script>x</script>","message":"Bad request."}}`).Said(),
+		"Graph said: 400: Bad request."; got != want {
+		t.Errorf("said %q, want %q", got, want)
+	}
+}
+
+// What Graph said is one line of plain text, of at most tokenerr.MaxCause
+// bytes.
+func TestAddPasswordRefusalIsBoundedPlainText(t *testing.T) {
+	ge := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"`+strings.Repeat("long ", 200)+`"}}`)
+	if len(ge.Message) > tokenerr.MaxCause || !strings.HasPrefix(ge.Message, "long long") || !strings.HasSuffix(ge.Message, "…") {
+		t.Errorf("message of %d bytes, %.40q…, want at most %d, cut", len(ge.Message), ge.Message, tokenerr.MaxCause)
+	}
+	if n := len(ge.Said()); n > tokenerr.MaxCause+64+40 {
+		t.Errorf("said %d bytes", n)
+	}
+	ge = addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"Line one.\r\nBcc: x@example.com\u0000\u202eevil\tend."}}`)
+	if want := "Line one. Bcc: x@example.com evil end."; ge.Message != want {
+		t.Errorf("message %q, want %q", ge.Message, want)
+	}
+}
+
+// A message that may echo the request's bearer token is withheld, and says
+// so: removePassword's, whose answer holds no value, as well as addPassword's.
+func TestRefusalsWithholdATokenEcho(t *testing.T) {
+	token := graphtest.BearerToken(t)
+	srv := bearerEchoServer(t, token, graphtest.EchoAnswer{Name: "echo", Answer: func(w http.ResponseWriter, form string) {
+		form, _ = url.QueryUnescape(form)
+		_, bearer, _ := strings.Cut(form, "client_secret=")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":"Request_BadRequest","message":"Access denied for %s here."}}`, bearer[200:220])
+	}})
+	tg := NewGraphClient(GraphOptions{AuthorityURL: srv.URL, GraphURL: srv.URL + "/v1.0"}).
+		Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"})
+	_, addErr := tg.AddPassword(t.Context(), graphtest.Other, "Lookout", time.Now().Add(time.Hour))
+	removeErr := tg.RemovePassword(t.Context(), graphtest.Other, uuid.New())
+	for what, err := range map[string]error{"addPassword": addErr, "removePassword": removeErr} {
+		ge := GraphErrorOf(err)
+		if ge == nil || ge.Message != "" || !ge.Withheld {
+			t.Fatalf("%s: %v, want its message withheld", what, err)
+		}
+		if want := "Graph said: 400 Request_BadRequest, with a message that Lookout withheld as it may hold a token or a client secret."; ge.Said() != want {
+			t.Errorf("%s said %q, want %q", what, ge.Said(), want)
+		}
+		wantNoEcho(t, what+"'s error", err, token[200:220])
+	}
+}
+
+// An addPassword refusal's message is withheld if it may hold a client
+// secret's value, which Lookout can't look for: it never had it. Prose, with
+// IDs, names and dates, is kept.
+func TestAddPasswordRefusalWithholdsValues(t *testing.T) {
+	entraShaped := "Q7x8Q~" + strings.Repeat("aB3_-.", 6)
+	for _, tc := range []struct {
+		name, message string
+		withheld      bool
+	}{
+		{"an Entra value", "Could not save " + entraShaped + ".", true},
+		{"a value in quotes", "Could not save '" + entraShaped + "'.", true},
+		{"base64", "Could not save dGhpcyBpcyBhIHNlY3JldCB2YWx1ZQ==.", true},
+		{"base64 with no padding or symbols", "Could not save aGVsbG8gd29ybGQ3aGVsbG8gd29ybGQ.", true},
+		{"a query string", "See https://example.com/x?a=b&c=d for more.", true},
+		{"the property", `The answer was {"secretText":"x"}.`, true},
+		{"prose", "Credential lifetime exceeds the max value allowed as per assigned policy 'b6f3c2a1-0d9e-4f8a-b7c6-d5e4f3a2b1c0'.", false},
+		{"a property path", "Property passwordCredentials.endDateTime is invalid for 2026-11-29T10:14:03Z.", false},
+		{"a link", "See https://aka.ms/b2c-app-registrations for more.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ge := addPasswordAnswer(t, http.StatusBadRequest, nil, fmt.Sprintf(`{"error":{"code":"Request_BadRequest","message":%q}}`, tc.message))
+			if tc.withheld != ge.Withheld || tc.withheld != (ge.Message == "") {
+				t.Errorf("message %q, withheld %v, want withheld %v", ge.Message, ge.Withheld, tc.withheld)
+			}
+		})
+	}
+	// Anywhere in the answer, secretText withholds the message.
+	ge := addPasswordAnswer(t, http.StatusBadGateway, nil, `{"error":{"code":"BadGateway","message":"Upstream failed."},"secretText":"x"}`)
+	if ge.Message != "" || !ge.Withheld {
+		t.Errorf("message %q, want it withheld", ge.Message)
+	}
+}
+
+// A read's error message isn't looked in for values: its answer holds none.
+func TestReadRefusalKeepsValueShapedMessages(t *testing.T) {
+	s := graphtest.New(t, graphtest.ReadWriteAll)
+	s.OnGraph(func(w http.ResponseWriter, _ *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprint(w, `{"error":{"code":"Request_BadRequest","message":"Invalid filter clause: a=b.","innerError":{"request-id":"0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f"}}}`)
+		return true
+	})
+	_, err := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0"}).
+		Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"}).Application(t.Context(), graphtest.Other)
+	ge := GraphErrorOf(err)
+	if ge == nil || ge.Message != "Invalid filter clause: a=b." || ge.RequestID != uuid.MustParse("0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f").String() {
+		t.Errorf("%+v, want its message and request ID", ge)
+	}
+}
+
+// A last error ends with what Graph said, in at most its limit: Lookout's own
+// words are cut to fit, never Graph's.
+func TestEndWithSaid(t *testing.T) {
+	ge := &GraphError{Status: 400, Code: "Request_BadRequest", Message: "Too many."}
+	if got, want := EndWithSaid("Lookout couldn't.", ge, 2000), "Lookout couldn't. Graph said: 400 Request_BadRequest: Too many."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := EndWithSaid("Lookout couldn't.", nil, 2000); got != "Lookout couldn't." {
+		t.Errorf("without Graph, got %q", got)
+	}
+	got := EndWithSaid(strings.Repeat("é", 3000), ge, 2000)
+	if n := len([]rune(got)); n != 2000 || !strings.HasSuffix(got, " "+ge.Said()) {
+		t.Errorf("got %d characters, ending %q", n, got[len(got)-60:])
+	}
+	if got := EndWithSaid(strings.Repeat("x", 3000), nil, 2000); len(got) != 2000 {
+		t.Errorf("without Graph, got %d characters", len(got))
+	}
+}

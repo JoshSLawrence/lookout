@@ -15,10 +15,9 @@ Dec 2026, 09:30 UTC. Fix this before then.
   Current client secret expires  2 Dec 2026, 09:30 UTC
 
 What to do:
-Key Vault answered HTTP 403 (Forbidden): the Entra connection of Contoso
-can't set secrets in contoso-payments.
-Grant it the Key Vault Secrets Officer role on the vault, or add it to
-an access policy with Set on secrets, then force a rotation.
+Microsoft Graph didn't create the client secret. Lookout tries again.
+Graph said: 400 Request_BadRequest: Invalid value specified for property
+'endDateTime' of resource 'PasswordCredential'.
 
 Lookout keeps trying. Once it’s fixed, force a rotation from the
 Rotation binding.

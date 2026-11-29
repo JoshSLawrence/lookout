@@ -101,6 +101,9 @@ func describeGraphRead(err error) string {
 		return "Microsoft Graph says it's gone from Entra."
 	case errors.As(err, &ce):
 		return ce.Problem.Advice()
+	case azure.GraphErrorOf(err) != nil:
+		// What Graph said follows (record).
+		return "Lookout tries again."
 	}
 	return "Lookout tries again; if it keeps failing, check Lookout's logs."
 }

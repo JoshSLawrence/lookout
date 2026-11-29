@@ -34,7 +34,8 @@ const (
 	// it was interrupted before it was recorded, and a later one recorded it.
 	BindingRotated Action = "rotation_binding.rotated"
 	// RotationFailed is a rotation failing. details.failing says whether
-	// the binding is now failing.
+	// the binding is now failing. If Microsoft Graph refused a call the
+	// rotation made, details has what Graph said (GraphDetails).
 	RotationFailed Action = "rotation_binding.rotation_failed"
 	// RotationRefused is the system refusing to rotate a binding because
 	// something else wrote its Key Vault secret's latest version, which
