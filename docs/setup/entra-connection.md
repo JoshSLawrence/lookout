@@ -252,7 +252,7 @@ deletion. This re-read adds no client secrets, which the next sync picks up,
 and never takes from the refresh budgets that people's refreshes use.
 
 The same run sweeps for orphaned client secrets: ones Lookout created but
-never received the value of. Just before each `addPassword`, a rotation or a
+no longer has the value of. Just before each `addPassword`, a rotation or a
 connection's self-rotation records the attempt in Lookout's database, with
 the display name it asks for, which ends with 8 hex digits naming that one
 attempt, and resolves it once it tracks the client secret it created. A

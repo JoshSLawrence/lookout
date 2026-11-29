@@ -1,5 +1,5 @@
 // Package orphans handles orphaned client secrets: those Lookout created
-// on an app registration, through Graph's addPassword, but never received
+// on an app registration, through Graph's addPassword, but no longer has
 // the value of, so no Key Vault secret or Lookout store holds one. That
 // happens when Graph's answer to addPassword is lost, or a rotation is
 // interrupted before it records what it created. Nobody holds such a

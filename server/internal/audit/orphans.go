@@ -1,7 +1,7 @@
 package audit
 
 // Actions on orphaned client secrets, those Lookout created on an app
-// registration but never received the value of, and on the Organization's
+// registration but no longer has the value of, and on the Organization's
 // Orphan handling. An orphaned client secret's entries target its app
 // registration, and name the client secret in details.keyId and
 // details.clientSecret. details.foundBy says what found it: a rotation of

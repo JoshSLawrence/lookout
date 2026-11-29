@@ -569,7 +569,7 @@ function DefaultsForm({
 
         <Card
           title="Orphaned client secrets"
-          description="Client secrets Lookout created but never received the value of, such as when Microsoft Graph’s answer was lost, so no Key Vault secret or Lookout connection holds them."
+          description="Client secrets Lookout created but no longer has the value of, such as when Microsoft Graph’s answer was lost, so no Key Vault secret or Lookout connection holds them."
         >
           <OrphanHandlingSetting
             query={orphanHandling}

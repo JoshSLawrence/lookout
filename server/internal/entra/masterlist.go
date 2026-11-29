@@ -81,8 +81,10 @@ type Filter struct {
 	// Management keeps those with any of these statuses (ManagementOf).
 	Management []Management
 	// HasUnmanagedClientSecrets keeps those with (true) or without (false)
-	// an active client secret, one that hasn't expired, that no Rotation
-	// binding manages.
+	// a client secret that countsAsUnmanaged: one that still works, on an
+	// app registration still in Entra that isn't a connection's, that's
+	// neither managed nor superseded. The summary's WithUnmanagedActive
+	// counts the same app registrations.
 	HasUnmanagedClientSecrets *bool
 	// MinClientSecrets and MaxClientSecrets bound the client secret count,
 	// inclusive.
@@ -401,11 +403,9 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		f.buildManagement(q)
 	}
 	if f.HasUnmanagedClientSecrets != nil {
-		// An active client secret, one that hasn't expired, that no Rotation
-		// binding manages.
-		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") +
-			"EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id AND NOT u.managed" +
-			" AND (u.end_at IS NULL OR u.end_at > @now))")
+		// A client secret that counts as unmanaged, as the summary's
+		// UnmanagedActive counts them.
+		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") + unmanagedClientSecretSQL)
 	}
 	if f.MinClientSecrets != nil {
 		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)

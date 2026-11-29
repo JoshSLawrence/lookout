@@ -150,7 +150,7 @@ A client secret that a Rotation binding has replaced. It stays valid until it ex
 _Avoid_: Old secret, previous secret
 
 **Orphaned client secret**:
-A client secret that Lookout created on an app registration but never received the value of, so no Key Vault secret or Lookout store holds it.
+A client secret that Lookout created on an app registration but no longer has the value of, so no Key Vault secret or Lookout store holds it.
 _Avoid_: Leaked secret, stray secret, untracked secret
 
 **Orphan handling**:

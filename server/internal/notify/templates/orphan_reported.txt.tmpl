@@ -1,7 +1,7 @@
 {{define "title"}}An orphaned client secret was left on {{.AppRegistrationName}}{{end}}
 
 {{- define "body" -}}
-Lookout created it but never received its value, so no Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again.
+Lookout created it but no longer has its value, so no Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again.
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))

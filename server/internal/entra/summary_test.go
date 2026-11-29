@@ -93,6 +93,8 @@ SELECT
         SELECT 1 FROM secrets s
         WHERE s.app_registration_id = a.id AND NOT s.managed AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
     ))::integer AS partially_managed_app_registrations,
+    (SELECT count(DISTINCT app_registration_id) FROM secrets
+        WHERE NOT managed AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS with_unmanaged_active,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,

@@ -1594,6 +1594,9 @@ type AppRegistrationCounts struct {
 
 	// WithSuperseded Those with a client secret counted in `clientSecrets.superseded`.
 	WithSuperseded int `json:"withSuperseded"`
+
+	// WithUnmanagedActive Those with a client secret counted in `clientSecrets.unmanagedActive`.
+	WithUnmanagedActive int `json:"withUnmanagedActive"`
 }
 
 // AppRegistrationDetail defines model for AppRegistrationDetail.
@@ -1896,7 +1899,7 @@ type ClientSecret struct {
 	Managed bool `json:"managed"`
 
 	// Orphaned Whether it's an orphaned client secret that Lookout found and
-	// left in Entra: one Lookout created but never received the value
+	// left in Entra: one Lookout created but no longer has the value
 	// of, so nothing holds it. Lookout leaves one under Orphan
 	// handling `report_only`, or while Entra won't delete it.
 	Orphaned bool       `json:"orphaned"`
@@ -5179,7 +5182,13 @@ type ListAppRegistrationsParams struct {
 	// `management` field. Repeat it for more than one.
 	Management *[]Management `form:"management,omitempty" json:"management,omitempty"`
 
-	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
+	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an
+	// unmanaged client secret that still works, as
+	// `unmanagedClientSecrets` counts them: one that hasn't expired
+	// and isn't superseded, that no Rotation binding has, on an app
+	// registration still in Entra that isn't a connection's. With
+	// `true`, it keeps exactly the app registrations the summary's
+	// `appRegistrations.withUnmanagedActive` counts.
 	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
 
 	// MinClientSecrets Only app registrations with at least this many client secrets.

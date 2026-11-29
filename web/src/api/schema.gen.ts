@@ -1316,7 +1316,7 @@ export interface paths {
         /**
          * Get the Organization's Orphan handling
          * @description Any member. What Lookout does with an orphaned client secret it
-         *     finds, one it created on an app registration but never received
+         *     finds, one it created on an app registration but no longer has
          *     the value of: `delete` it from Entra, the default, or
          *     `report_only`, which leaves it in Entra, shows it as orphaned and
          *     emails the app registration's Recipients about it once. It applies
@@ -4877,7 +4877,7 @@ export interface components {
             superseded: boolean;
             /**
              * @description Whether it's an orphaned client secret that Lookout found and
-             *     left in Entra: one Lookout created but never received the value
+             *     left in Entra: one Lookout created but no longer has the value
              *     of, so nothing holds it. Lookout leaves one under Orphan
              *     handling `report_only`, or while Entra won't delete it.
              */
@@ -5170,6 +5170,8 @@ export interface components {
             unmanaged: number;
             /** @description Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them. */
             partiallyManaged: number;
+            /** @description Those with a client secret counted in `clientSecrets.unmanagedActive`. */
+            withUnmanagedActive: number;
             /** @description Those with a client secret counted in `clientSecrets.expiredUnmanaged`. */
             withExpiredUnmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.expiringUnmanaged`. */
@@ -8960,7 +8962,15 @@ export interface operations {
                  *     `management` field. Repeat it for more than one.
                  */
                 management?: components["schemas"]["Management"][];
-                /** @description Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages. */
+                /**
+                 * @description Only app registrations with (true), or without (false), an
+                 *     unmanaged client secret that still works, as
+                 *     `unmanagedClientSecrets` counts them: one that hasn't expired
+                 *     and isn't superseded, that no Rotation binding has, on an app
+                 *     registration still in Entra that isn't a connection's. With
+                 *     `true`, it keeps exactly the app registrations the summary's
+                 *     `appRegistrations.withUnmanagedActive` counts.
+                 */
                 hasUnmanagedClientSecrets?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
                 minClientSecrets?: number;

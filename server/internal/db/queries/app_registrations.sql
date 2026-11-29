@@ -403,6 +403,8 @@ SELECT
         SELECT app_registration_id FROM secrets
         WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz)
     ))::integer AS partially_managed_app_registrations,
+    (SELECT count(DISTINCT app_registration_id) FROM secrets
+        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS with_unmanaged_active,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,

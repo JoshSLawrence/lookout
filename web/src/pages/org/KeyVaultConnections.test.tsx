@@ -159,6 +159,23 @@ describe("The Connections tab", () => {
     expect(unchecked).toHaveTextContent("Self-rotation off");
   });
 
+  it("lists those failing or retrying first, then the rest, each by name", async () => {
+    open({
+      connections: [
+        writer({ id: id(1), displayName: "Archive reader" }),
+        writer({ id: id(2), displayName: "Vault writer", health: "retrying" }),
+        writer({ id: id(3), displayName: "Billing writer", health: "failing" }),
+        writer({ id: id(4), displayName: "Unchecked", health: "not_tested" }),
+      ],
+    });
+    await row("Unchecked");
+    const names = within(await table())
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("link")[0]?.textContent);
+    expect(names).toEqual(["Billing writer", "Vault writer", "Archive reader", "Unchecked"]);
+  });
+
   it("lists the Entra connections, which are managed elsewhere", async () => {
     open({
       connections: [],

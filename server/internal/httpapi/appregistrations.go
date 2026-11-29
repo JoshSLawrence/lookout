@@ -150,7 +150,8 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned, Superseded: c.Superseded,
 		},
 		AppRegistrations: api.AppRegistrationCounts{
-			Total: a.Total, Unmanaged: a.Unmanaged, PartiallyManaged: a.PartiallyManaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
+			Total: a.Total, Unmanaged: a.Unmanaged, PartiallyManaged: a.PartiallyManaged, WithUnmanagedActive: a.WithUnmanagedActive,
+			WithExpiredUnmanaged:  a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
 			WithBindingAttention: a.WithBindingAttention, WithSuperseded: a.WithSuperseded, WithRotating: a.WithRotating,
 		},

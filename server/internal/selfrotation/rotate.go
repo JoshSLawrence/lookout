@@ -1278,7 +1278,7 @@ func (r *Rotator) unverified(ended verifyEnd) string {
 // exact display name and about its expiry (orphans.Match) that Lookout
 // doesn't track, as the sweep counts them, nor another attempt created. If
 // several are, it acts on none (orphans.Ambiguous). It's an orphaned
-// client secret, whose value Lookout never had, and the Organization's
+// client secret, whose value Lookout no longer has, and the Organization's
 // Orphan handling, which it returns, decides: under Delete it claims it,
 // with a's row locked (orphans.Still), removes it and records the deletion
 // (orphans.Deleted), returning 1 if it removed it; under Report only it

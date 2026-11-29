@@ -4,6 +4,7 @@ import { ApiError, type EntraTenant, type SignInApproval } from "./api/client";
 import { testEntraConnection } from "./api/queries";
 import { useToast, type PillTone } from "./components/ui";
 import { formatLag } from "./labels";
+import { rankedByName } from "./rankedByName";
 
 /** An Entra tenant page's tabs. Connection, its Entra connection, is the one it opens on. */
 export const entraTenantTabs = ["connection", "app-registrations", "details", "activity"] as const;
@@ -91,11 +92,10 @@ export function neverSynced(t: EntraTenant): boolean {
  * never synced, then the rest, each by name.
  */
 export function sortTenants(tenants: readonly EntraTenant[]): EntraTenant[] {
-  const rank = (t: EntraTenant) => (cantSync(t) ? 0 : neverSynced(t) ? 1 : 2);
-  return [...tenants].sort(
-    (a, b) =>
-      rank(a) - rank(b) ||
-      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }),
+  return rankedByName(
+    tenants,
+    (t) => (cantSync(t) ? 0 : neverSynced(t) ? 1 : 2),
+    (t) => t.displayName,
   );
 }
 
