@@ -24,6 +24,10 @@ type KeptClientSecret struct {
 	// mirror doesn't have it, such as one gone from Entra.
 	Name      string     `json:"clientSecret"`
 	ExpiresAt *time.Time `json:"expiresAt"`
+	// InEntra is whether Lookout's mirror has it: it was in Entra at the
+	// last sync. A Broken binding's current client secret isn't, and so
+	// isn't one it leaves there.
+	InEntra bool `json:"inEntra"`
 }
 
 // Kept are the client secrets a deleted binding tracked, by how it tracked
@@ -36,8 +40,18 @@ type Kept struct {
 	Pending    []KeptClientSecret `json:"pending"`
 }
 
-// Count is how many there are in all.
-func (k Kept) Count() int { return len(k.Current) + len(k.Superseded) + len(k.Pending) }
+// InEntra is how many of them stay in Entra: those Lookout's mirror has.
+func (k Kept) InEntra() int {
+	n := 0
+	for _, list := range [][]KeptClientSecret{k.Current, k.Superseded, k.Pending} {
+		for _, cs := range list {
+			if cs.InEntra {
+				n++
+			}
+		}
+	}
+	return n
+}
 
 // queuedStates are the states of a job that hasn't started.
 var queuedStates = []rivertype.JobState{
@@ -135,7 +149,7 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		return Kept{}, err
 	}
 	s.log.InfoContext(ctx, "deleted a Rotation binding", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
-		"binding_id", bindingID, "client_secrets_kept", kept.Count())
+		"binding_id", bindingID, "client_secrets_left_in_entra", kept.InEntra())
 	return kept, nil
 }
 
@@ -147,7 +161,7 @@ func keptOf(ctx context.Context, q *dbq.Queries, bindingID uuid.UUID) (Kept, err
 	}
 	k := Kept{Current: []KeptClientSecret{}, Superseded: []KeptClientSecret{}, Pending: []KeptClientSecret{}}
 	for _, r := range rows {
-		cs := KeptClientSecret{KeyID: r.KeyID, ExpiresAt: r.EndAt}
+		cs := KeptClientSecret{KeyID: r.KeyID, ExpiresAt: r.EndAt, InEntra: r.InEntra}
 		if r.DisplayName != nil {
 			cs.Name = *r.DisplayName
 		}

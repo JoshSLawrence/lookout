@@ -1018,7 +1018,11 @@ export function DeleteBindingDialog({
     {
       term: "Current client secret",
       detail: first ? (
-        "None. Lookout hasn’t created one for this binding."
+        b.interruptedClientSecrets > 0 ? (
+          "None. Its first rotation was interrupted before Lookout recorded one."
+        ) : (
+          "None. Lookout hasn’t created one for this binding."
+        )
       ) : gone || !current ? (
         "Already gone from Entra."
       ) : (
@@ -1073,8 +1077,13 @@ export function DeleteBindingDialog({
       : []),
     {
       term: "Key Vault secret",
+      // Never written, unless an interrupted first rotation got that far.
       detail: first ? (
-        "Lookout never wrote it. If it was there before, it’s as it was."
+        b.interruptedClientSecrets > 0 ? (
+          "Keeps whatever it holds: the interrupted rotation may have written to it."
+        ) : (
+          "Lookout never wrote it. If it was there before, it’s as it was."
+        )
       ) : gone ? (
         "Keeps its value, which no longer works."
       ) : current?.endAt ? (

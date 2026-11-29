@@ -965,6 +965,26 @@ describe("deleting a binding", () => {
     expect(await screen.findByText("It left nothing in Entra.")).toBeInTheDocument();
   });
 
+  it("doesn't say Lookout never wrote the vault when its first rotation was interrupted", async () => {
+    await open({
+      ...healthy,
+      currentClientSecret: null,
+      supersededClientSecrets: [],
+      awaitingFirstClientSecret: true,
+      interruptedClientSecrets: 1,
+      lastRotatedAt: null,
+    });
+    expect(term("Current client secret")).toHaveTextContent(
+      "None. Its first rotation was interrupted before Lookout recorded one.",
+    );
+    expect(term("Key Vault secret")).toHaveTextContent(
+      "Keeps whatever it holds: the interrupted rotation may have written to it.",
+    );
+    expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
+      "Its value may be the one in the Key Vault secret.",
+    );
+  });
+
   it("says a Broken binding's current client secret is gone already", async () => {
     await open({
       ...healthy,

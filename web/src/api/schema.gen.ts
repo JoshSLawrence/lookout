@@ -5436,8 +5436,8 @@ export interface components {
             /** @description Its Rotation bindings, oldest first. */
             bindings: components["schemas"]["RotationBinding"][];
             /**
-             * @description Whether the signed-in Account may create and edit its Rotation
-             *     bindings, and force rotations: a
+             * @description Whether the signed-in Account may create, edit and delete its
+             *     Rotation bindings, and force rotations: a
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;

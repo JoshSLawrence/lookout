@@ -10357,8 +10357,8 @@ components:
         canManageBindings:
           type: boolean
           description: |
-            Whether the signed-in Account may create and edit its Rotation
-            bindings, and force rotations: a
+            Whether the signed-in Account may create, edit and delete its
+            Rotation bindings, and force rotations: a
             Team owner of the claiming Team, or an Organization admin.
         canExempt:
           type: boolean

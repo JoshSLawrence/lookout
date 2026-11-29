@@ -55,6 +55,24 @@ func keptKeys(t *testing.T, d map[string]any, role string) []string {
 	return out
 }
 
+// keptInEntra is how many of a deleted entry's details.kept stay in Entra.
+func keptInEntra(t *testing.T, d map[string]any) int {
+	t.Helper()
+	n := 0
+	kept, _ := d["kept"].(map[string]any)
+	for _, role := range []string{"current", "superseded", "pending"} {
+		list, _ := kept[role].([]any)
+		for _, cs := range list {
+			if in, ok := cs.(map[string]any)["inEntra"].(bool); !ok {
+				t.Fatalf("details.kept.%s has no inEntra: %v", role, cs)
+			} else if in {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // TestDeleteBinding covers a Team owner deleting an Active binding with a
 // current and a superseded client secret, a Note and an extra address: it's
 // gone, with its Note, and nothing changes in Entra or Key Vault. Both
@@ -126,6 +144,9 @@ func TestDeleteBinding(t *testing.T) {
 	if got := keptKeys(t, details, "pending"); len(got) != 0 {
 		t.Errorf("kept.pending = %v", got)
 	}
+	if n := keptInEntra(t, details); n != 2 {
+		t.Errorf("%d kept in Entra, want 2", n)
+	}
 	settings, _ := details["settings"].(map[string]any)
 	overrides, _ := settings["overrides"].(map[string]any)
 	if recipients, _ := json.Marshal(settings["extraRecipients"]); string(recipients) != `["oncall@contoso.example"]` || overrides["lifetimeDays"] != 90.0 {
@@ -160,21 +181,27 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 		// fresh starts the binding with a new client secret, never rotated.
 		fresh bool
 		admin bool
-		// kept is how many client secrets it leaves.
-		kept int
+		// kept is how many client secrets it tracked, and inEntra how many
+		// of those stay in Entra.
+		kept, inEntra int
 	}{
-		{name: "failing", state: api.Failing, kept: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
+		{name: "failing", state: api.Failing, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.h.exec(`UPDATE rotation_bindings SET failing_since = now(), consecutive_failures = 5 WHERE id = $1`, b.Id)
+			// A Note written and then cleared isn't one that's deleted.
+			path := bindingPath(o.hr.Id, b.Id) + "/note"
+			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, path, api.SetNoteRequest{Body: "Read by payroll", Version: 0}), http.StatusOK)
+			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, path, api.SetNoteRequest{Body: "", Version: 1}), http.StatusOK)
 		}},
-		{name: "Broken", state: api.Broken, kept: 2, admin: true, set: func(o *bindingsOrg, b api.RotationBinding) {
+		// Its current client secret is gone from Entra already.
+		{name: "Broken", state: api.Broken, kept: 2, inEntra: 1, admin: true, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.breakBinding(o.hr, b)
 		}},
-		{name: "paused", state: api.Paused, kept: 2, set: func(o *bindingsOrg, _ api.RotationBinding) {
+		{name: "paused", state: api.Paused, kept: 2, inEntra: 2, set: func(o *bindingsOrg, _ api.RotationBinding) {
 			o.h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
 			o.h.sync(o.contoso)
 		}},
 		{name: "no client secret yet", state: api.Active, fresh: true, kept: 0},
-		{name: "Read-only", state: api.Active, kept: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
+		{name: "Read-only", state: api.Active, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
 			wantError(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
 				api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"}),
@@ -211,8 +238,9 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 				t.Errorf("the entry: %s", e)
 			}
 			n := len(keptKeys(t, d, "current")) + len(keptKeys(t, d, "superseded")) + len(keptKeys(t, d, "pending"))
-			if n != tc.kept || d["keyVaultSecretWritten"] != !tc.fresh {
-				t.Errorf("kept %d client secrets, want %d; written %v: %v", n, tc.kept, d["keyVaultSecretWritten"], d["kept"])
+			if n != tc.kept || keptInEntra(t, d) != tc.inEntra || d["keyVaultSecretWritten"] != !tc.fresh || d["noteDeleted"] != false {
+				t.Errorf("kept %d client secrets, %d in Entra, want %d and %d; written %v, Note deleted %v: %v",
+					n, keptInEntra(t, d), tc.kept, tc.inEntra, d["keyVaultSecretWritten"], d["noteDeleted"], d["kept"])
 			}
 			if len(o.detail(o.hr.Id).Bindings) != 0 {
 				t.Error("the binding is still there")
@@ -277,8 +305,8 @@ func TestDeleteBindingWaitsForARotation(t *testing.T) {
 	last := h.lastAuditID()
 	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
 	_, d := o.deletedEntry(last)
-	if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{left.KeyID.String()}) {
-		t.Errorf("kept.pending = %v, want %s", got, left.KeyID)
+	if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{left.KeyID.String()}) || keptInEntra(t, d) != 3 {
+		t.Errorf("kept.pending = %v, want %s; %d in Entra, want 3", got, left.KeyID, keptInEntra(t, d))
 	}
 	if !slices.Contains(o.inEntra(o.hr.ObjectId), left.KeyID) || h.graph.PasswordsRemoved(o.contoso) != 0 {
 		t.Error("the interrupted rotation's client secret was removed")

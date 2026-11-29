@@ -743,20 +743,23 @@ FOR UPDATE;
 -- Every client secret a binding tracks, with Lookout's mirror of each if it
 -- has it: its current one, its superseded ones, oldest first, and those a
 -- rotation created and didn't record, oldest first. role is current,
--- superseded or pending.
-SELECT m.role, m.key_id, m.end_at, s.display_name
+-- superseded or pending. in_entra is whether the mirror has it: it was in
+-- Entra at the last sync. A Broken binding's current one isn't.
+SELECT m.role, m.key_id, m.end_at, s.display_name, (s.key_id IS NOT NULL)::boolean AS in_entra
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
 WHERE m.binding_id = @binding_id
 UNION ALL
-SELECT 'pending'::text, p.key_id, p.end_at, s.display_name
+SELECT 'pending'::text, p.key_id, p.end_at, s.display_name, (s.key_id IS NOT NULL)::boolean
 FROM rotation_pending_client_secrets p
 LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = @binding_id
 ORDER BY 1, 2;
 
 -- name: BindingHasNote :one
-SELECT EXISTS (SELECT 1 FROM notes WHERE binding_id = @binding_id)::boolean;
+-- Whether the binding has a Note with something in it: clearing one keeps
+-- its row, with an empty body.
+SELECT EXISTS (SELECT 1 FROM notes WHERE binding_id = @binding_id AND body <> '')::boolean;
 
 -- name: DeleteBinding :execrows
 -- Deletes a binding, with the client secrets it tracks, those a rotation
@@ -767,9 +770,12 @@ DELETE FROM rotation_bindings WHERE id = @id;
 -- How many client secrets an interrupted rotation of each binding left
 -- pending: created in Entra and not recorded as current, while no rotation
 -- or cleanup holds the binding's lease. One that's rotating has its own.
+-- Only those in Lookout's mirror, as ListClientSecretsOfBinding's in_entra
+-- says it, so what deleting the binding says it leaves agrees.
 SELECT p.binding_id, count(*)::integer AS pending
 FROM rotation_pending_client_secrets p
 JOIN rotation_bindings b ON b.id = p.binding_id
+JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = ANY (@binding_ids::uuid[])
   AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
 GROUP BY p.binding_id;

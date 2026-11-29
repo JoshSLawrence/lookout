@@ -1362,7 +1362,6 @@ export async function forceCleanup(
   );
 }
 
-/** Repairs a Broken binding by adopting another client secret as current. */
 /**
  * Deletes one Rotation binding. Nothing changes in Entra or Key Vault: the
  * client secrets it tracked stay, unmanaged.
@@ -1381,6 +1380,7 @@ export async function deleteRotationBinding(
   );
 }
 
+/** Repairs a Broken binding by adopting another client secret as current. */
 export async function repairRotationBinding(
   orgSlug: string,
   appRegistrationId: string,

@@ -896,6 +896,29 @@ describe("the vaults and connections an audit sentence names", () => {
       1,
     ],
     [
+      "a Broken Rotation binding deleted: its current client secret was gone from Entra already",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [
+              {
+                keyId: "k2",
+                clientSecret: "Lookout: payroll 2025-10-17",
+                expiresAt: null,
+                inEntra: true,
+              },
+            ],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving 1 client secret in Entra`,
+      1,
+    ],
+    [
       "a Rotation binding deleted before it had a client secret",
       entry({
         action: "rotation_binding.deleted",
