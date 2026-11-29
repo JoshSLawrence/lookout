@@ -1,4 +1,5 @@
 import { Lock } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { RotationValue, RotationValues } from "../api/client";
 import { lockedByText, rotationValueNames, sourceText } from "../rotationValues";
@@ -29,17 +30,23 @@ export function ValueSource({ value, teamName }: { value: RotationValue; teamNam
 export function RotationValueList({
   values,
   teamName,
+  first = [],
 }: {
   values: RotationValues;
   /** The Team a Team Lock names. Without it, "this Team". */
   teamName?: string;
+  /** Items before the four values, such as a Team's default Key Vault. */
+  first?: { term: string; detail: ReactNode }[];
 }) {
   return (
     <DefinitionList
-      items={rotationValueNames.map(([key, name]) => ({
-        term: name,
-        detail: <ValueSource value={values[key]} teamName={teamName} />,
-      }))}
+      items={[
+        ...first,
+        ...rotationValueNames.map(([key, name]) => ({
+          term: name,
+          detail: <ValueSource value={values[key]} teamName={teamName} />,
+        })),
+      ]}
     />
   );
 }

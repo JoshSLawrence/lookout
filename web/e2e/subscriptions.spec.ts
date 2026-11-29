@@ -128,7 +128,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
-  await expect(page.getByRole("link", { name: team })).toBeVisible();
+  await expect(page.getByRole("link", { name: team, exact: true })).toBeVisible();
   await allowUnregisteredVaults(page, org.slug);
   await page.getByRole("button", { name: "Create a Rotation binding" }).click();
   const binding = page.getByRole("form", { name: "Create a Rotation binding" });

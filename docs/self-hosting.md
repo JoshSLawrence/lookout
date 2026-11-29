@@ -1335,6 +1335,45 @@ There's nothing to do. Until the new `api` and `worker` run, a self-rotation
 keeps none, and calls from an old one don't fall back. A client secret entered
 through an old `api` ends the fallback, as through a new one.
 
+### Upgrading to Team default Key Vaults
+
+Migration 00062 retires app registration defaults: a new Rotation binding
+starts from its Team's defaults instead. For each Team whose app
+registration defaults all name the same vault, that vault becomes the Team's
+default Key Vault, unlocked, unless the Team has one already; the rest is
+dropped, and the audit log records each one removed, with all it held, as
+the system. No Rotation binding changes, and none rotates at another time.
+
+The migration drops the table an old `api` reads, so upgrade with `api`
+stopped:
+
+1. [Back up](#backups) Postgres.
+2. Stop `api`.
+3. Run the new release's `migrate` to completion.
+4. Start the new `api`, `worker` and `web`.
+
+An old `api` that's still running fails to show an app registration's page,
+to list what locking an Organization default would clear or Lock one, and to
+release an app registration, from `migrate` finishing to its own restart.
+`worker` doesn't read the table, so it may keep running.
+
+With the Helm chart, `migrate` is a `pre-upgrade` hook, which runs while the
+old `api` pods still serve. Scale `api` to none first, then run `helm upgrade`
+with the same arguments as ever: it sets the chart's own replicas again, which
+brings the new `api` up once `migrate` is done.
+
+```sh
+kubectl scale deployment <release>-api --replicas=0 -n <namespace>
+```
+
+If the `migrate` hook fails, the upgrade stops there and `api` stays at none:
+scale it back up to the replicas you run, with
+`kubectl scale deployment <release>-api --replicas=<n> -n <namespace>`, or
+roll back with `helm rollback`, once you've seen why.
+
+Or upgrade as usual, and expect those errors from the old `api` pods until
+they're rolled.
+
 ### Upgrading to separate database roles
 
 A deployment set up before Lookout split its

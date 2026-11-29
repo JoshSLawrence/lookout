@@ -15,6 +15,7 @@ import { builtinDefaults } from "../../rotationPolicy";
 import {
   contoso,
   handlers,
+  noLocks,
   organizationSources,
   selfRotation,
   testMeWithOrgs,
@@ -166,7 +167,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canEditNotes: true,
     claimRequests: [],
     bindings: [],
-    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: true,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
@@ -234,20 +234,17 @@ async function done(text: RegExp | string) {
 }
 
 describe("creating a Rotation binding", () => {
-  it("pre-fills the form, checks it as people type, and sends only the overrides", async () => {
+  it("starts from the Team's defaults, checks it as people type, and sends only the overrides", async () => {
     const sent: unknown[] = [];
     useOrg();
     server.use(
-      handlers.appRegistration(
-        detail({
-          appRegistrationDefault: {
-            vaultUri: "https://contoso-payments.vault.azure.net/",
-            overrides: { headsUpOffsetDays: 45 },
-            extraRecipients: ["oncall@contoso.example"],
-            updatedAt: "2026-11-15T00:00:00Z",
-          },
-        }),
-      ),
+      handlers.teamKeyVaults([], true, {
+        defaultVault: {
+          registeredVault: null,
+          vaultUri: "https://contoso-payments.vault.azure.net/",
+        },
+      }),
+      handlers.appRegistration(detail()),
       handlers.createRotationBinding({ ...binding, rotationQueued: true }, (r) => {
         void r
           .clone()
@@ -260,13 +257,16 @@ describe("creating a Rotation binding", () => {
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
     const field = (name: string) => within(form).getByLabelText(name);
 
-    // The app registration default pre-fills it; the name comes from the
-    // app registration's.
+    // The Team's default Key Vault is where it starts; the name comes from
+    // the app registration's, and nothing pre-fills the extra addresses.
     expect(field("Vault URI")).toHaveValue("https://contoso-payments.vault.azure.net/");
     expect(field("Key Vault secret name")).toHaveValue("contoso-payroll-api-client-secret");
-    expect(field("Heads-up offset (days)")).toHaveValue("45");
+    expect(field("Heads-up offset (days)")).toHaveValue("40");
     expect(field("Rotation threshold (days)")).toHaveValue("30");
-    expect(field("Extra addresses")).toHaveValue("oncall@contoso.example");
+    expect(field("Extra addresses")).toHaveValue("");
+    await userEvent.clear(field("Heads-up offset (days)"));
+    await userEvent.type(field("Heads-up offset (days)"), "45");
+    await userEvent.type(field("Extra addresses"), "oncall@contoso.example");
 
     // Inline validation, with the same rules as the API.
     await userEvent.clear(field("Rotation threshold (days)"));
@@ -350,6 +350,67 @@ describe("creating a Rotation binding", () => {
     expect(sent.map((b) => b.overrides)).toEqual([
       { rotationThresholdDays: 25, deletionWarningOffsetDays: 10 },
     ]);
+  });
+
+  it("holds a value the Team Locks, linking a Team owner to the Team's defaults", async () => {
+    const sent: { overrides?: unknown }[] = [];
+    useOrg();
+    server.use(
+      handlers.teamRotationDefaults({
+        own: { rotationThresholdDays: 21 },
+        locked: { ...noLocks(), rotationThresholdDays: true },
+        effective: {
+          ...organizationSources(),
+          rotationThresholdDays: { days: 21, source: "team", lockedBy: "team" },
+        },
+        canManage: true,
+      }),
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding({ ...binding, rotationQueued: true }, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: { overrides?: unknown }) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    expect(threshold).toBeDisabled();
+    expect(threshold).toHaveValue("21");
+    const link = within(form).getByRole("link", { name: `${app.teamName ?? ""} Team’s defaults` });
+    expect(link).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}?tab=defaults`);
+    expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await screen.findByRole("status");
+    // A Locked value is never sent.
+    expect(sent.map((b) => b.overrides)).toEqual([{}]);
+  });
+
+  it("says who Locks a value, without a link, to a Team member", async () => {
+    useOrg();
+    server.use(
+      handlers.teamRotationDefaults({
+        own: { rotationThresholdDays: 21 },
+        locked: { ...noLocks(), rotationThresholdDays: true },
+        effective: {
+          ...organizationSources(),
+          rotationThresholdDays: { days: 21, source: "team", lockedBy: "team" },
+        },
+        canManage: false,
+      }),
+      handlers.appRegistration(detail()),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
+    expect(within(form).queryByRole("link", { name: /defaults/ })).toBeNull();
   });
 
   it("disables Locked defaults, and shows the API's Key Vault pre-check failure", async () => {
@@ -1161,109 +1222,13 @@ describe("a paused binding", () => {
   });
 });
 
-describe("the app registration default", () => {
-  it("saves only what's set, checking it as people type", async () => {
-    const sent: unknown[] = [];
+describe("where new bindings start", () => {
+  it("names the Team's defaults, linked, for those who create bindings", async () => {
     useOrg();
-    server.use(
-      handlers.appRegistration(detail()),
-      handlers.setAppRegistrationDefault(
-        { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
-        (r) => {
-          void r
-            .clone()
-            .json()
-            .then((b: unknown) => sent.push(b));
-        },
-      ),
-    );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Edit the app registration default" }),
-    );
-    const form = screen.getByRole("form", { name: "App registration default" });
-    await userEvent.type(
-      within(form).getByLabelText("Default vault URI"),
-      "https://contoso-payments.vault.azure.net/",
-    );
-    await userEvent.type(within(form).getByLabelText("Default rotation threshold (days)"), "200");
-    expect(form).toHaveTextContent("must be less than the Lifetime");
-    await userEvent.clear(within(form).getByLabelText("Default rotation threshold (days)"));
-    await userEvent.type(within(form).getByLabelText("Default rotation threshold (days)"), "21");
-    await userEvent.click(
-      within(form).getByRole("button", { name: "Save the app registration default" }),
-    );
-    await waitFor(() => {
-      expect(sent).toEqual([
-        {
-          vaultUri: "https://contoso-payments.vault.azure.net/",
-          overrides: { rotationThresholdDays: 21 },
-          extraRecipients: [],
-        },
-      ]);
-    });
-  });
-
-  it("shows a Locked value over one saved before the Lock, and saves the rest without it", async () => {
-    const sent: unknown[] = [];
-    const defaults = builtinDefaults();
-    defaults.lifetime = { ...defaults.lifetime, days: 365, locked: true };
-    defaults.rotationThreshold = { days: 30, locked: true };
-    useOrg(defaults);
-    server.use(
-      handlers.appRegistration(
-        detail({
-          // Saved before the Organization Locked them.
-          appRegistrationDefault: {
-            vaultUri: null,
-            overrides: {
-              lifetimeDays: 90,
-              rotationThresholdDays: 21,
-              deletionWarningOffsetDays: 10,
-            },
-            extraRecipients: [],
-            updatedAt: "2026-11-15T00:00:00Z",
-          },
-        }),
-      ),
-      handlers.setAppRegistrationDefault(
-        { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
-        (r) => {
-          void r
-            .clone()
-            .json()
-            .then((b: unknown) => sent.push(b));
-        },
-      ),
-    );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Edit the app registration default" }),
-    );
-    const form = screen.getByRole("form", { name: "App registration default" });
-    const field = (name: string) => within(form).getByLabelText(name);
-
-    expect(field("Default rotation threshold (days)")).toBeDisabled();
-    expect(field("Default rotation threshold (days)")).toHaveValue("30");
-    expect(field("Default Lifetime")).toBeDisabled();
-    expect(field("Default Lifetime")).toHaveValue("365");
-    expect(field("Default deletion-warning offset (days)")).toHaveValue("10");
-    expect(form).toHaveTextContent("Locked by the Organization defaults.");
-    expect(form).not.toHaveTextContent("Leave it at");
-
-    await userEvent.type(field("Default vault URI"), "https://contoso-payments.vault.azure.net/");
-    await userEvent.type(field("Default extra addresses"), "oncall@contoso.example");
-    const save = within(form).getByRole("button", { name: "Save the app registration default" });
-    expect(save).toBeEnabled();
-    await userEvent.click(save);
-    await waitFor(() => {
-      expect(sent).toEqual([
-        {
-          vaultUri: "https://contoso-payments.vault.azure.net/",
-          overrides: { deletionWarningOffsetDays: 10 },
-          extraRecipients: ["oncall@contoso.example"],
-        },
-      ]);
-    });
+    await showRow([binding]);
+    const line = screen.getByText(/New Rotation bindings start from the/);
+    const link = within(line).getByRole("link", { name: `${app.teamName ?? ""} Team’s defaults` });
+    expect(link).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}?tab=defaults`);
+    expect(screen.queryByText(/App registration default/)).toBeNull();
   });
 });

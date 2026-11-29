@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import type { RegisteredVault } from "../../api/client";
 import {
   keyVaultConnectionsQuery,
+  keyVaultSettingsQuery,
   registerKeyVault,
   registeredVaultsQuery,
 } from "../../api/queries";
@@ -19,6 +20,7 @@ import { PageAction } from "../../components/TabbedPage";
 import { HealthSummary } from "../../components/VaultHealth";
 import {
   Button,
+  Callout,
   Cell,
   Dialog,
   DialogClose,
@@ -45,7 +47,7 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { counted, plural } from "../../labels";
+import { counted, plural, registersTeamDefaultVault } from "../../labels";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -248,6 +250,20 @@ function RegisterDialog({
   const [draft, setDraft] = useState({ ...noRegistration, vaultUri: startUri });
   const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: open });
   const options = connections.data && connectionOptions(connections.data);
+  // The Teams whose default Key Vault is the vault URI typed: registering it
+  // makes it their Registered vault where it's shared with them, and
+  // clears it where it isn't.
+  const settings = useQuery({ ...keyVaultSettingsQuery(orgSlug), enabled: open });
+  const typed = vaultHost(draft.vaultUri.trim().toLowerCase());
+  const atUri = (settings.data?.teamDefaultVaultUris ?? []).filter(
+    (t) => typed !== "" && vaultHost(t.vaultUri) === typed,
+  );
+  const shared = (teamId: string) =>
+    draft.sharing.allTeams || draft.sharing.teams.some((t) => t.id === teamId);
+  const changes = registersTeamDefaultVault(
+    atUri.filter((t) => shared(t.teamId)),
+    atUri.filter((t) => !shared(t.teamId)),
+  );
   const set = (change: Partial<Registration>) => {
     setDraft((d) => ({ ...d, ...change }));
   };
@@ -342,6 +358,13 @@ function RegisterDialog({
             set({ sharing });
           }}
         />
+        {changes.length > 0 && (
+          <Callout tone={atUri.some((t) => !shared(t.teamId)) ? "warning" : "info"}>
+            {changes.map((c) => (
+              <p key={c}>{c}</p>
+            ))}
+          </Callout>
+        )}
         <ErrorAlert error={register.error ?? connections.error} />
       </div>
     </Dialog>

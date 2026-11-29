@@ -53,6 +53,7 @@ describe("The Connections tab", () => {
       handlers.keyVaultSettings({
         unregisteredVaults: "allowed",
         unregisteredVaultConnection: null,
+        teamDefaultVaultUris: [],
         version: 1,
         unregisteredBindingCount: 0,
       }),

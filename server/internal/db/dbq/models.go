@@ -41,19 +41,6 @@ type AppRegistration struct {
 	ClientSecretsRereadAt *time.Time
 }
 
-type AppRegistrationRotationDefault struct {
-	AppRegistrationID         uuid.UUID
-	OrganizationID            uuid.UUID
-	VaultUri                  *string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	ExtraRecipients           []string
-	UpdatedBy                 *uuid.UUID
-	UpdatedAt                 time.Time
-}
-
 type AppRegistrationView struct {
 	ID                   uuid.UUID
 	OrganizationID       uuid.UUID

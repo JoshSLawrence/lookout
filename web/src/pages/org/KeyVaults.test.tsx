@@ -182,6 +182,7 @@ const binding = (
 
 const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVaultDetail => ({
   vault: vault(),
+  teamDefaults: [],
   teamBindings: [
     { teamId: payments.id, teamName: payments.name, bindings: 38 },
     { teamId: platform.id, teamName: platform.name, bindings: 3 },
@@ -195,6 +196,7 @@ const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVault
 const allowed: KeyVaultSettings = {
   unregisteredVaults: "allowed",
   unregisteredVaultConnection: null,
+  teamDefaultVaultUris: [],
   version: 4,
   unregisteredBindingCount: 19,
 };
@@ -432,6 +434,64 @@ describe("Key Vaults", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
+  });
+
+  it("says which Teams' default Key Vault registering it changes or clears", async () => {
+    asAdmin();
+    server.use(
+      handlers.registeredVaults([]),
+      handlers.keyVaultSettings({
+        ...allowed,
+        teamDefaultVaultUris: [
+          {
+            teamId: payments.id,
+            team: "Payments",
+            vaultUri: "https://kv-contoso-pay.vault.azure.net/",
+            locked: false,
+          },
+          {
+            teamId: identity.id,
+            team: "Identity",
+            vaultUri: "https://kv-contoso-pay.vault.azure.net/",
+            locked: true,
+          },
+          {
+            teamId: platform.id,
+            team: "Platform",
+            vaultUri: "https://kv-contoso-other.vault.azure.net/",
+            locked: false,
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/key-vaults");
+    await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
+    const form = screen.getByRole("form", { name: "Register a vault" });
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://KV-contoso-pay.vault.azure.net",
+    );
+    // Shared with no Team yet, it clears both.
+    expect(
+      await within(form).findByText(
+        "It’s the default Key Vault of Payments and Identity (Locked), by its URI. Registering it clears those defaults, and the Lock, as it isn’t shared with those Teams.",
+      ),
+    ).toBeInTheDocument();
+    const search = within(form).getByRole("combobox", { name: "Add a Team" });
+    await userEvent.type(search, "Payments");
+    await userEvent.click(await screen.findByRole("option", { name: "Payments" }));
+    expect(form).toHaveTextContent(
+      "It’s the default Key Vault of Payments and Identity (Locked), by its URI. Registering it makes the Payments Team’s default this Registered vault, and clears the Identity Team’s, which it isn’t shared with, and the Lock.",
+    );
+    // Named once.
+    expect(form.textContent.match(/It’s the default Key Vault of/g)).toHaveLength(1);
+    expect(form).not.toHaveTextContent("Platform");
+    // Shared with Identity too, both become it.
+    await userEvent.type(search, "Identity");
+    await userEvent.click(await screen.findByRole("option", { name: "Identity" }));
+    expect(form).toHaveTextContent(
+      "It’s the default Key Vault of Payments and Identity, by its URI. Registering it makes their defaults this Registered vault.",
+    );
   });
 
   it("shows why a vault failed its check, and shares it with All Teams", async () => {

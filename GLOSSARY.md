@@ -192,7 +192,7 @@ _Avoid_: Duration, TTL
 A value that applies when neither a Team nor a Rotation binding sets its own. It can be **Locked**, so that no Team and no binding can.
 
 **Team default**:
-A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset or a deletion-warning offset. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it.
+A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset or a deletion-warning offset. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
 _Avoid_: Team policy, Team template, app registration default
 
 ## Notifications

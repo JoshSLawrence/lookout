@@ -87,6 +87,18 @@ type SettingsView struct {
 	// Bindings counts the Rotation bindings on unregistered vaults, which
 	// changing the setting doesn't change.
 	Bindings int64
+	// TeamDefaults are the Teams whose default Key Vault is an unregistered
+	// vault, by name, which allowing only Registered vaults clears.
+	TeamDefaults []TeamDefaultVaultURI
+}
+
+// TeamDefaultVaultURI is a Team whose default Key Vault is an unregistered
+// vault, and whether it Locks it.
+type TeamDefaultVaultURI struct {
+	TeamID   uuid.UUID
+	Team     string
+	VaultURI string
+	Locked   bool
 }
 
 // Settings returns the Organization's setting for unregistered vaults. Only
@@ -113,7 +125,15 @@ func settingsView(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (Se
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("count the Rotation bindings on unregistered vaults: %w", err)
 	}
-	return SettingsView{Settings: set, Bindings: n}, nil
+	rows, err := q.ListTeamDefaultVaultURIs(ctx, m.OrgID)
+	if err != nil {
+		return SettingsView{}, fmt.Errorf("list the Teams whose default Key Vault is unregistered: %w", err)
+	}
+	out := SettingsView{Settings: set, Bindings: n, TeamDefaults: make([]TeamDefaultVaultURI, len(rows))}
+	for i, r := range rows {
+		out.TeamDefaults[i] = TeamDefaultVaultURI{TeamID: r.TeamID, Team: r.TeamName, VaultURI: r.VaultUri, Locked: r.VaultLocked}
+	}
+	return out, nil
 }
 
 // SettingsUpdate replaces the Organization's setting for unregistered vaults.
@@ -165,6 +185,11 @@ func (s *Service) UpdateSettings(ctx context.Context, m tenancy.Membership, u Se
 			params.UnregisteredVaultEntraTenantID, params.UnregisteredVaultKeyVaultConnectionID = after.Ref().Columns()
 			if err := q.SetKeyVaultSettings(ctx, params); err != nil {
 				return fmt.Errorf("save the setting for unregistered vaults: %w", err)
+			}
+			// A Team default that's an unregistered vault goes, if they're
+			// no longer allowed.
+			if err := tenancy.KeepTeamDefaultVaults(ctx, q, m, nil); err != nil {
+				return err
 			}
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &m.OrgID, Actor: m.Actor(), Action: audit.KeyVaultSettingsUpdated,

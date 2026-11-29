@@ -1,8 +1,8 @@
 package audit
 
-// Actions on Rotation bindings and app registration defaults. A binding's
-// entries target the binding; an app registration default's target its
-// app registration. None records a client secret's value: Lookout never
+// Actions on Rotation bindings, and on the app registration defaults there
+// were until migration 00062. A binding's entries target the binding; an
+// app registration default's target its app registration. None records a client secret's value: Lookout never
 // has one to record but in memory, during a rotation.
 const (
 	// BindingCreated is a Team owner or Organization admin creating a
@@ -72,22 +72,35 @@ const (
 	// app registration was restored in Entra.
 	BindingResumed Action = "rotation_binding.resumed"
 	// AppRegistrationDefaultChanged is someone changing an app
-	// registration default.
+	// registration default. App registration defaults are gone (migration
+	// 00062), so nothing writes it now, but the audit log keeps the
+	// entries.
 	AppRegistrationDefaultChanged Action = "app_registration.rotation_default_changed"
-	// AppRegistrationOverridesCleared is locking an Organization default
-	// clearing the overrides of it that an app registration's Rotation
-	// bindings and app registration default kept. details.cleared lists
-	// each, with its old value.
+	// AppRegistrationDefaultRemoved is migration 00062 removing an app
+	// registration default, as the system: details holds everything it
+	// held, and vaultBecameTeamDefault whether its vault became its Team's
+	// default Key Vault.
+	AppRegistrationDefaultRemoved Action = "app_registration.rotation_default_removed"
+	// AppRegistrationOverridesCleared is a Lock clearing the overrides of
+	// a value that an app registration's Rotation bindings kept: locking an
+	// Organization default, or, with details.lockedBy team, a Team default.
+	// details.cleared lists each, with its old value.
 	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
 	// TeamRotationDefaultsChanged is a Team owner, or an Organization admin,
 	// changing a Team's defaults for its Rotation bindings: details.from and
-	// details.to are the Team's own values before and after.
+	// details.to are the Team's own values before and after. With
+	// details.reason vault_registered, it's an Organization admin
+	// registering the vault at the Team's default vault URI, which made the
+	// default that Registered vault.
 	TeamRotationDefaultsChanged Action = "team.rotation_defaults_changed"
 	// TeamRotationDefaultsCleared is a change elsewhere clearing part of a
-	// Team's defaults: details.reason says which (organization_lock, an
-	// Organization admin locking an Organization default), and
+	// Team's defaults: details.reason says which. organization_lock is an
+	// Organization admin locking an Organization default, and
 	// details.cleared lists each value cleared, with its old value and
-	// whether the Team Locked it.
+	// whether the Team Locked it. vault_unshared, vault_removed,
+	// vault_registered and unregistered_vaults_not_allowed are a change to
+	// the vaults clearing the Team's default Key Vault, details.clearedVault,
+	// and details.vaultLocked whether the Team Locked it.
 	TeamRotationDefaultsCleared Action = "team.rotation_defaults_cleared"
 )
 

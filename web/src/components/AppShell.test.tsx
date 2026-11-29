@@ -101,7 +101,6 @@ const payrollApi: AppRegistrationDetail = {
   canEditNotes: false,
   claimRequests: [],
   bindings: [],
-  appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
   canManageBindings: false,
   rotationPropagationWaitSeconds: 600,
   canSeeActivity: false,

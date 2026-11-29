@@ -232,6 +232,8 @@ type Detail struct {
 	Vault
 	// TeamBindings counts the bindings on it per Team, most first.
 	TeamBindings []TeamBindings
+	// TeamDefaults are the Teams whose default Key Vault it is, by name.
+	TeamDefaults []tenancy.TeamDefaultVaultOf
 	// BindingsAtURI are up to MaxBindings of those that write to its vault
 	// URI, the ones not on it first, then failing and broken ones; Total
 	// counts them all.
@@ -269,6 +271,9 @@ func (s *Service) Get(ctx context.Context, m tenancy.Membership, id uuid.UUID) (
 		if out.TeamBindings, err = teamBindings(ctx, q, m, id); err != nil {
 			return err
 		}
+		if out.TeamDefaults, err = tenancy.TeamDefaultsOfVault(ctx, q, m.OrgID, id); err != nil {
+			return err
+		}
 		out.BindingsAtURI, err = q.ListBindingsAtVaultURI(ctx, dbq.ListBindingsAtVaultURIParams{
 			OrganizationID: m.OrgID, VaultUri: v.VaultUri, PageSize: MaxBindings,
 		})
@@ -301,6 +306,10 @@ type TeamVaults struct {
 	// UnregisteredAllowed is whether an unregistered vault may be used too.
 	// What reaches those, only Organization admins may see.
 	UnregisteredAllowed bool
+	// Default is the Team's default Key Vault, where a new binding starts,
+	// or nil; DefaultLocked, whether every new or moved binding must use it.
+	Default       *tenancy.TeamVault
+	DefaultLocked bool
 }
 
 // SharedWith returns the Registered vaults shared with one of the
@@ -328,6 +337,9 @@ func (s *Service) SharedWith(ctx context.Context, m tenancy.Membership, teamID u
 		out.Shared = make([]SharedVault, len(rows))
 		for i, r := range rows {
 			out.Shared[i] = SharedVault{ID: r.ID, Name: r.Name, VaultURI: r.VaultUri, AllTeams: r.SharedWithAllTeams}
+		}
+		if out.Default, out.DefaultLocked, err = tenancy.LoadTeamVault(ctx, q, m.OrgID, teamID); err != nil {
+			return err
 		}
 		set, err := ReadSettings(ctx, q, m)
 		out.UnregisteredAllowed = set.UnregisteredAllowed
@@ -514,6 +526,11 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		if err := share(ctx, q, m, row, false, shares); err != nil {
 			return err
 		}
+		// A Team default that's this vault's URI becomes it, or, where it
+		// isn't shared with the Team, goes.
+		if err := tenancy.KeepTeamDefaultVaults(ctx, q, m, nil); err != nil {
+			return err
+		}
 		out, err = vault(ctx, q, m, row.ID)
 		return err
 	})
@@ -648,6 +665,10 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			}
 		}
 		if err := share(ctx, q, m, after, before.SharedWithAllTeams, shares); err != nil {
+			return err
+		}
+		// A Team it's no longer shared with loses it as its default.
+		if err := tenancy.KeepTeamDefaultVaults(ctx, q, m, nil); err != nil {
 			return err
 		}
 		out, err = vault(ctx, q, m, id)
@@ -800,6 +821,11 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		shares, err := q.ListRegisteredVaultTeams(ctx, dbq.ListRegisteredVaultTeamsParams{OrganizationID: m.OrgID, Ids: []uuid.UUID{id}})
 		if err != nil {
 			return fmt.Errorf("list the Registered vault's Teams: %w", err)
+		}
+		// A Team whose default it is loses it, first: the foreign key
+		// refuses removing it while a Team's default names it.
+		if err := tenancy.KeepTeamDefaultVaults(ctx, q, m, &id); err != nil {
+			return err
 		}
 		err = q.DeleteRegisteredVault(ctx, dbq.DeleteRegisteredVaultParams{OrganizationID: m.OrgID, ID: id})
 		if isViolation(err, "23503", "rotation_bindings_registered_vault_fkey") {

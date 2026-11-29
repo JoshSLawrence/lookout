@@ -8,6 +8,7 @@ import type {
   MyOrganization,
   RotationBinding,
   TeamKeyVault,
+  TeamKeyVaultList,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
@@ -118,7 +119,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canEditNotes: false,
     claimRequests: [],
     bindings: [],
-    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: true,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
@@ -134,6 +134,7 @@ function open(
   vaults: TeamKeyVault[],
   org: MyOrganization = member,
   unregisteredAllowed = true,
+  teamDefault: Partial<Pick<TeamKeyVaultList, "defaultVault" | "vaultLocked">> = {},
 ) {
   const sent: unknown[] = [];
   const record = (r: Request) => {
@@ -150,7 +151,7 @@ function open(
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
-    handlers.teamKeyVaults(vaults, unregisteredAllowed),
+    handlers.teamKeyVaults(vaults, unregisteredAllowed, teamDefault),
     handlers.appRegistration(d),
     handlers.createRotationBinding(registered, record),
     handlers.saveRotationBinding(registered, record),
@@ -244,17 +245,12 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("leaves focus on the radios when they're chosen with the keyboard, and Enter there saves nothing", async () => {
-    const { sent } = open(
-      detail({
-        appRegistrationDefault: {
-          vaultUri: production.vaultUri,
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: "2026-11-15T00:00:00Z",
-        },
-      }),
-      [production],
-    );
+    const { sent } = open(detail(), [production], member, true, {
+      defaultVault: {
+        registeredVault: { id: production.id, name: production.name },
+        vaultUri: production.vaultUri,
+      },
+    });
     const form = await openCreate();
     const radio = option(form, /Payments production/);
     expect(radio).toBeChecked();
@@ -273,17 +269,13 @@ describe("choosing a new Rotation binding's vault", () => {
     expect(form).toBeInTheDocument();
   });
 
-  it("starts with the shared vault at the app registration default's URI, however it's written", async () => {
-    const d = (vaultUri: string) =>
-      detail({
-        appRegistrationDefault: {
-          vaultUri,
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: "2026-11-15T00:00:00Z",
-        },
-      });
-    open(d("https://KV-contoso-platform.vault.azure.net"), [production, platform]);
+  it("starts with the shared vault at the Team default's URI, however it's written", async () => {
+    open(detail(), [production, platform], member, true, {
+      defaultVault: {
+        registeredVault: null,
+        vaultUri: "https://KV-contoso-platform.vault.azure.net",
+      },
+    });
     const form = await openCreate();
     expect(option(form, /Shared platform/)).toBeChecked();
     await userEvent.click(option(form, another));
@@ -291,18 +283,20 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("starts with another vault at a default URI that isn't a shared vault's", async () => {
-    const d = detail({
-      appRegistrationDefault: {
+    open(detail(), [production], member, true, {
+      defaultVault: {
+        registeredVault: null,
         vaultUri: "https://kv-contoso-legacy.vault.azure.net/",
-        overrides: {},
-        extraRecipients: [],
-        updatedAt: "2026-11-15T00:00:00Z",
       },
     });
-    open(d, [production]);
     const form = await openCreate();
     expect(option(form, another)).toBeChecked();
+    expect(option(form, another)).toHaveAccessibleName("Another vault… Team default");
     expect(uriField(form)).toHaveValue("https://kv-contoso-legacy.vault.azure.net/");
+    // Another URI isn't the Team's.
+    await userEvent.clear(uriField(form));
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    expect(option(form, another)).toHaveAccessibleName("Another vault…");
   });
 
   it("is only a vault URI with nothing shared", async () => {
@@ -373,17 +367,9 @@ describe("choosing a new Rotation binding's vault", () => {
       name: `Vault ${String(i)}`,
       vaultUri: `https://kv-contoso-${String(i)}.vault.azure.net/`,
     }));
-    open(
-      detail({
-        appRegistrationDefault: {
-          vaultUri: "https://kv-contoso-9.vault.azure.net/",
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: "2026-11-15T00:00:00Z",
-        },
-      }),
-      many,
-    );
+    open(detail(), many, member, true, {
+      defaultVault: { registeredVault: null, vaultUri: "https://kv-contoso-9.vault.azure.net/" },
+    });
     const form = await openCreate();
     expect(option(form, /Vault 9/)).toBeChecked();
     // Only as far as it takes: row 9 ends at 600.
@@ -687,20 +673,13 @@ describe("where the Organization allows only Registered vaults", () => {
     d: AppRegistrationDetail,
     vaults: TeamKeyVault[],
     org: MyOrganization = member,
-  ) => open(d, vaults, org, false);
+    teamDefault: Partial<Pick<TeamKeyVaultList, "defaultVault" | "vaultLocked">> = {},
+  ) => open(d, vaults, org, false, teamDefault);
 
   it("offers no vault by its URI, whatever the default is", async () => {
-    const { sent } = openOnly(
-      detail({
-        appRegistrationDefault: {
-          vaultUri: "https://kv-contoso-x.vault.azure.net/",
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: "2026-11-15T00:00:00Z",
-        },
-      }),
-      [production, platform],
-    );
+    const { sent } = openOnly(detail(), [production, platform], member, {
+      defaultVault: { registeredVault: null, vaultUri: "https://kv-contoso-x.vault.azure.net/" },
+    });
     const form = await openCreate();
     expect(within(group(form)).getAllByRole("radio")).toHaveLength(2);
     expect(within(form).queryByRole("radio", { name: another })).toBeNull();
@@ -970,5 +949,78 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     const vault = await openPage(d, vaults);
     expect(vault).toHaveTextContent(unregistered.vaultUri);
     expect(vault).not.toHaveTextContent("Unregistered vault");
+  });
+});
+
+describe("the Team's default Key Vault", () => {
+  const asDefault = {
+    registeredVault: { id: production.id, name: production.name },
+    vaultUri: production.vaultUri,
+  };
+
+  it("is where a new binding starts, marked Team default", async () => {
+    const { sent } = open(detail(), [platform, production], member, true, {
+      defaultVault: asDefault,
+    });
+    const form = await openCreate();
+    expect(option(form, /Payments production/)).toBeChecked();
+    expect(option(form, /Payments production/)).toHaveAccessibleName(
+      "Payments production Team default",
+    );
+    // Not Locked: the person may choose another.
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(3);
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
+  });
+
+  it("is a vault URI a new binding starts with, where those are allowed", async () => {
+    open(detail(), [platform], member, true, {
+      defaultVault: {
+        registeredVault: null,
+        vaultUri: "https://kv-contoso-legacy.vault.azure.net/",
+      },
+    });
+    const form = await openCreate();
+    expect(option(form, another)).toBeChecked();
+    expect(uriField(form)).toHaveValue("https://kv-contoso-legacy.vault.azure.net/");
+  });
+
+  it("is the only vault a new binding may choose while Locked", async () => {
+    open(detail(), [platform, production], member, true, {
+      defaultVault: asDefault,
+      vaultLocked: true,
+    });
+    const form = await openCreate();
+    const options = within(group(form)).getAllByRole("radio");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toBeChecked();
+    expect(form).toHaveTextContent(
+      "Locked by the Payments Team’s defaults. Every new Rotation binding of Payments writes here.",
+    );
+  });
+
+  it("lets a binding already elsewhere stay, or move to it, while Locked", async () => {
+    const onPlatform: RotationBinding = {
+      ...registered,
+      registeredVault: { id: platform.id, name: platform.name },
+      vaultUri: platform.vaultUri,
+    };
+    open(detail({ bindings: [onPlatform] }), [platform, production], member, true, {
+      defaultVault: asDefault,
+      vaultLocked: true,
+    });
+    const form = await openEdit();
+    const options = within(group(form)).getAllByRole("radio");
+    expect(
+      options.map((o) => o.getAttribute("aria-checked") ?? (o as HTMLInputElement).checked),
+    ).toEqual([true, false]);
+    expect(options[0]).toHaveAccessibleName("Shared platform Where it is now All Teams");
+    expect(options[1]).toHaveAccessibleName("Payments production Team default");
+    expect(form).toHaveTextContent(
+      "Locked by the Payments Team’s defaults. It can stay, or move to Payments production.",
+    );
   });
 });

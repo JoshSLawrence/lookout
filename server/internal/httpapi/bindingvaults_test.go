@@ -781,7 +781,7 @@ func TestTeamKeyVaults(t *testing.T) {
 			t.Errorf("%s: %v, want %v", what, got, want)
 		}
 	}
-	if body := string(list(o.blake, o.payments.Id).Body); strings.TrimSpace(body) != `{"unregisteredVaultsAllowed":true,"vaults":[]}` {
+	if body := string(list(o.blake, o.payments.Id).Body); strings.TrimSpace(body) != `{"defaultVault":null,"unregisteredVaultsAllowed":true,"vaultLocked":false,"vaults":[]}` {
 		t.Errorf("with none shared: %s", body)
 	}
 	v := o.paymentsVault(selectedTeams(o.payments.Id))

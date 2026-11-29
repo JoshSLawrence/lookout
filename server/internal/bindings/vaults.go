@@ -37,8 +37,31 @@ func (e *VaultNotAvailableError) Error() string {
 	return fmt.Sprintf("the vault isn't available to the Team %q", e.Team)
 }
 
-func notAvailable(app dbq.AppRegistrationView) error {
-	return &VaultNotAvailableError{Team: deref(app.TeamName)}
+func notAvailable(t vaultTeam) error {
+	return &VaultNotAvailableError{Team: t.name}
+}
+
+// vaultTeam is the Team a vault is chosen for: the one that claims a
+// binding's app registration, or whose default Key Vault it is. entraTenant
+// is the app registration's Entra tenant, whose Entra connection reaches an
+// unregistered vault unless the setting names another; uuid.Nil for a
+// Team's default, which records no connection.
+type vaultTeam struct {
+	id          uuid.UUID
+	name        string
+	entraTenant uuid.UUID
+}
+
+// VaultLockedByTeamError means the Team Locks its default Key Vault, and a
+// new or moved Rotation binding of the Team named another.
+type VaultLockedByTeamError struct {
+	// Team is the Team's name, and Vault its default's: a Registered
+	// vault's name, or a vault URI.
+	Team, Vault string
+}
+
+func (e *VaultLockedByTeamError) Error() string {
+	return fmt.Sprintf("the %s Team's defaults Lock the Key Vault to %s", e.Team, e.Vault)
 }
 
 // UnregisteredNotAllowedError means the Organization allows only Registered
@@ -122,7 +145,12 @@ func (s *Service) resolveVault(ctx context.Context, q *dbq.Queries, m tenancy.Me
 	if app.TeamID == nil {
 		return resolvedVault{}, ErrNotClaimed
 	}
-	params := dbq.GetVaultForTeamParams{OrganizationID: m.OrgID, TeamID: *app.TeamID, ID: choice.registered}
+	return s.resolveVaultFor(ctx, q, m, vaultTeam{id: *app.TeamID, name: deref(app.TeamName), entraTenant: app.EntraTenantID}, choice)
+}
+
+// resolveVaultFor is resolveVault for a Team, t.
+func (s *Service) resolveVaultFor(ctx context.Context, q *dbq.Queries, m tenancy.Membership, t vaultTeam, choice vaultChoice) (resolvedVault, error) {
+	params := dbq.GetVaultForTeamParams{OrganizationID: m.OrgID, TeamID: t.id, ID: choice.registered}
 	if choice.registered == nil {
 		uri := choice.uri.String()
 		params.VaultUri = &uri
@@ -132,9 +160,9 @@ func (s *Service) resolveVault(ctx context.Context, q *dbq.Queries, m tenancy.Me
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return resolvedVault{}, fmt.Errorf("read the Registered vault: %w", err)
 	case choice.registered != nil && (err != nil || !row.Shared):
-		return resolvedVault{}, notAvailable(app)
+		return resolvedVault{}, notAvailable(t)
 	case err != nil || !row.Shared:
-		return unregisteredVault(ctx, q, m, app, choice.uri, err == nil)
+		return unregisteredVault(ctx, q, m, t, choice.uri, err == nil)
 	}
 	// Parsed again on every use, as the deployment's suffixes may change.
 	uri, err := azure.ParseVaultURI(row.VaultUri, s.suffixes)
@@ -144,26 +172,84 @@ func (s *Service) resolveVault(ctx context.Context, q *dbq.Queries, m tenancy.Me
 	return resolvedVault{uri: uri, registered: &RegisteredVault{ID: row.ID, Name: row.Name}}, nil
 }
 
-// unregisteredVault is the unregistered vault at uri, or why a binding of app
-// can't be created on it or moved to it. registered is whether it's a
-// Registered vault not shared with the Team that claims app, which is never
-// used as an unregistered one.
-func unregisteredVault(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, uri azure.VaultURI, registered bool) (resolvedVault, error) {
+// unregisteredVault is the unregistered vault at uri, or why a binding of
+// t's can't be created on it or moved to it. registered is whether it's a
+// Registered vault not shared with t, which is never used as an
+// unregistered one.
+func unregisteredVault(ctx context.Context, q *dbq.Queries, m tenancy.Membership, t vaultTeam, uri azure.VaultURI, registered bool) (resolvedVault, error) {
 	set, err := keyvaults.ReadSettings(ctx, q, m)
 	switch {
 	case err != nil:
 		return resolvedVault{}, err
 	case !set.UnregisteredAllowed:
-		return resolvedVault{}, &UnregisteredNotAllowedError{Organization: m.Name, Team: deref(app.TeamName)}
+		return resolvedVault{}, &UnregisteredNotAllowedError{Organization: m.Name, Team: t.name}
 	case registered:
-		return resolvedVault{}, notAvailable(app)
+		return resolvedVault{}, notAvailable(t)
 	}
 	v := resolvedVault{uri: uri}
 	// The Entra connection of the app registration's own Entra tenant is never
 	// recorded: nil means it. A Key Vault connection always is, in that Entra
 	// tenant too.
-	if ref := set.Ref(); ref != nil && *ref != vaultcreds.EntraRef(app.EntraTenantID) {
+	if ref := set.Ref(); ref != nil && *ref != vaultcreds.EntraRef(t.entraTenant) {
 		v.connection = ref
 	}
 	return v, nil
+}
+
+// TeamVaultCheck checks a vault a Team owner names as a Team's default Key
+// Vault, registered or, if that's nil, uri, as a Rotation binding's: it
+// returns ErrInvalidVault unless one is named, ErrInvalidVaultURI for a URI
+// Lookout doesn't call, and otherwise the check that, inside the save's
+// transaction, resolves it for the Team, or refuses one the Team may not
+// create bindings on, as Create would.
+func (s *Service) TeamVaultCheck(m tenancy.Membership, registered *uuid.UUID, uri *string) (tenancy.VaultCheck, error) {
+	if (registered == nil) == (uri == nil) {
+		return nil, ErrInvalidVault
+	}
+	choice := vaultChoice{registered: registered}
+	if uri != nil {
+		var err error
+		if choice.uri, err = azure.ParseVaultURI(*uri, s.suffixes); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidVaultURI, err)
+		}
+	}
+	return func(ctx context.Context, q *dbq.Queries, teamID uuid.UUID, team string) (tenancy.TeamVault, error) {
+		v, err := s.resolveVaultFor(ctx, q, m, vaultTeam{id: teamID, name: team}, choice)
+		if err != nil {
+			return tenancy.TeamVault{}, err
+		}
+		out := tenancy.TeamVault{VaultURI: v.uri.String()}
+		if v.registered != nil {
+			out.RegisteredVault = &tenancy.VaultName{ID: v.registered.ID, Name: v.registered.Name}
+		}
+		return out, nil
+	}, nil
+}
+
+// checkTeamVault refuses a new binding of app on vault, or a move of from to
+// it, if the Team that claims app Locks its default Key Vault to another,
+// with a *VaultLockedByTeamError. A binding that stays on the vault it's on
+// may, even one the Lock wouldn't let it move to: a Lock holds only new and
+// moved bindings.
+func checkTeamVault(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, vault resolvedVault, from *dbq.RotationBinding) error {
+	if app.TeamID == nil {
+		return ErrNotClaimed
+	}
+	def, locked, err := tenancy.LoadTeamVault(ctx, q, m.OrgID, *app.TeamID)
+	if err != nil || !locked || def == nil {
+		return err
+	}
+	if from != nil && from.VaultUri == vault.uri.String() {
+		return nil
+	}
+	if r := def.RegisteredVault; r != nil {
+		if vault.registered != nil && vault.registered.ID == r.ID {
+			return nil
+		}
+		return &VaultLockedByTeamError{Team: deref(app.TeamName), Vault: r.Name}
+	}
+	if vault.uri.String() == def.VaultURI {
+		return nil
+	}
+	return &VaultLockedByTeamError{Team: deref(app.TeamName), Vault: def.VaultURI}
 }

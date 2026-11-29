@@ -326,7 +326,6 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		CanEditNotes:                   canEdit,
 		ClaimRequests:                  make([]api.ClaimRequest, len(requests)),
 		Bindings:                       make([]api.RotationBinding, len(rotation.Bindings)),
-		AppRegistrationDefault:         appDefaultJSON(rotation.Default),
 		CanManageBindings:              rotation.CanManage,
 		CanSeeActivity:                 canSeeActivity,
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),

@@ -63,6 +63,24 @@ type RotationValues = ResponseBody<
   200
 >["effective"];
 
+type TeamDefaultLocks = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults",
+  "get",
+  200
+>["locked"];
+
+type RotationOverride = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides",
+  "get",
+  200
+>["overrides"][number];
+
+type TeamBindingVault = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides",
+  "get",
+  200
+>["bindingVaults"][number];
+
 type SelfRotation = ResponseBody<
   "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
   "put",
@@ -105,6 +123,16 @@ export function organizationSources(): RotationValues {
     rotationThresholdDays: org(30),
     headsUpOffsetDays: org(40),
     deletionWarningOffsetDays: org(15),
+  };
+}
+
+/** A Team's Locks when it Locks none of its values. */
+export function noLocks(): TeamDefaultLocks {
+  return {
+    lifetimeDays: false,
+    rotationThresholdDays: false,
+    headsUpOffsetDays: false,
+    deletionWarningOffsetDays: false,
   };
 }
 
@@ -558,10 +586,19 @@ export const handlers = {
   teamKeyVaults: (
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>["vaults"],
     unregisteredVaultsAllowed = true,
+    defaults: Partial<
+      Pick<
+        ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>,
+        "defaultVault" | "vaultLocked"
+      >
+    > = {},
   ) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 200, {
       vaults,
       unregisteredVaultsAllowed,
+      defaultVault: null,
+      vaultLocked: false,
+      ...defaults,
     }),
 
   keyVaultSettings: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-settings", "get", 200>) =>
@@ -602,6 +639,9 @@ export const handlers = {
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", 200, {
       teamId: "d1d1d1d1-0000-4000-8000-000000000001",
       own: {},
+      locked: noLocks(),
+      vault: null,
+      vaultLocked: false,
       effective: organizationSources(),
       version: 0,
       updatedAt: null,
@@ -610,10 +650,21 @@ export const handlers = {
       ...body,
     }),
 
+  /** What locking a Team's defaults would clear: by default, nothing. */
+  teamRotationOverrides: (
+    overrides: RotationOverride[] = [],
+    bindingVaults: TeamBindingVault[] = [],
+  ) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", 200, {
+      overrides,
+      bindingVaults,
+    }),
+
   /** Answers each PUT with what it was sent, as the Team's own values. */
   setTeamRotationDefaults: (
     respond: (body: {
       own: Record<string, number | null | undefined>;
+      locked?: TeamDefaultLocks;
       version: number;
     }) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "put", 200>,
     onRequest: (body: unknown) => void = () => undefined,
@@ -623,6 +674,7 @@ export const handlers = {
       async ({ request }) => {
         const body = (await request.clone().json()) as {
           own: Record<string, number | null | undefined>;
+          locked?: TeamDefaultLocks;
           version: number;
         };
         onRequest(body);
@@ -631,7 +683,7 @@ export const handlers = {
     ),
 
   /** Refuses each PUT of a Team's defaults with body, such as a 422's violations. */
-  setTeamRotationDefaultsFails: (status: 409 | 422, body: Record<string, unknown>) =>
+  setTeamRotationDefaultsFails: (status: 403 | 409 | 422, body: Record<string, unknown>) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults"), () =>
       HttpResponse.json(body, { status }),
     ),
@@ -1448,22 +1500,6 @@ export const handlers = {
     json(
       "post",
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair",
-      200,
-      body,
-      onRequest,
-    ),
-
-  setAppRegistrationDefault: (
-    body: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
-      "put",
-      200
-    >,
-    onRequest?: (r: Request) => void,
-  ) =>
-    json(
-      "put",
-      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
       200,
       body,
       onRequest,

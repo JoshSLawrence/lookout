@@ -19,6 +19,7 @@ import type {
   TeamRole,
   WriteMode,
 } from "./api/client";
+import { vaultHost } from "./keyVaults";
 
 /** How the UI names each role, in the glossary's words. */
 export const roleLabel: Record<Role, string> = {
@@ -278,6 +279,7 @@ const auditActionLabels: Record<string, string> = {
   "connection.cleaned_up": "Connection’s superseded client secret removed",
   "organization_defaults.changed": "Organization defaults changed",
   "organization_defaults.overrides_cleared": "Overrides of Locked defaults cleared",
+  "organization_defaults.app_registration_defaults_removed": "App registration defaults removed",
   "organization.time_zone_changed": "Time zone changed",
   "organization.orphan_handling_changed": "Orphan handling changed",
   "subscription.created": "Subscription created",
@@ -319,9 +321,10 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.paused": "Rotation binding paused",
   "rotation_binding.resumed": "Rotation binding resumed",
   "app_registration.rotation_default_changed": "App registration default changed",
+  "app_registration.rotation_default_removed": "App registration default removed",
   "app_registration.overrides_cleared": "Overrides cleared by a Lock",
   "team.rotation_defaults_changed": "Team defaults changed",
-  "team.rotation_defaults_cleared": "Team defaults cleared by a Lock",
+  "team.rotation_defaults_cleared": "Team defaults cleared",
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
@@ -560,6 +563,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
+    case "organization_defaults.app_registration_defaults_removed": {
+      const n = Array.isArray(d.removedAppRegistrationDefaults)
+        ? d.removedAppRegistrationDefaults.length
+        : 0;
+      return `Removed ${plural(n, "app registration default")} on upgrade: new Rotation bindings start from their Team’s defaults`;
+    }
     case "organization_defaults.overrides_cleared":
       return `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${describeClearedOverrides(d.clearedOverrides)}`;
     case "organization.time_zone_changed":
@@ -688,11 +697,15 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "subscription.deleted":
       return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.overrides_cleared":
-      return `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
+      return d.lockedBy === "team"
+        ? `Locking the ${text(d, "team")} Team’s defaults cleared overrides on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`
+        : `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
     case "team.rotation_defaults_changed":
       return describeTeamDefaultsChange(d);
     case "team.rotation_defaults_cleared":
-      return `Locking the Organization defaults cleared the ${text(d, "team")} Team’s defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+      return describeTeamDefaultsCleared(d);
+    case "app_registration.rotation_default_removed":
+      return describeAppDefaultRemoved(d);
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -1043,19 +1056,121 @@ function describeDefaultsChange(d: Record<string, unknown>): string {
 
 /**
  * A change to a Team's defaults, naming each value that changed, from
- * what to what: "Changed the Payments Team’s defaults: rotation threshold
- * Organization default → 21 days".
+ * what to what, and each Lock: "Changed the Payments Team’s defaults:
+ * rotation threshold Organization default → 21 days, Locked". Then the
+ * overrides a Lock cleared.
  */
 function describeTeamDefaultsChange(d: Record<string, unknown>): string {
-  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
-  const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
+  const record = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+  const from = record(d.from);
+  const to = record(d.to);
+  const fromLocked = record(from.locked);
+  const toLocked = record(to.locked);
   const days = (v: unknown) =>
     typeof v === "number" ? `${String(v)} days` : "Organization default";
-  const changed = Object.keys(overrideFieldNames)
-    .filter((k) => JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null))
-    .map((k) => `${overrideFieldNames[k] ?? k} ${days(from[k])} → ${days(to[k])}`);
-  const said = `Changed the ${text(d, "team")} Team’s defaults`;
-  return changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+  const changed = Object.keys(overrideFieldNames).flatMap((k) => {
+    const name = overrideFieldNames[k] ?? k;
+    const valueChanged = JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null);
+    const wasLocked = fromLocked[k] === true;
+    const isLocked = toLocked[k] === true;
+    if (valueChanged) {
+      const lock = isLocked && !wasLocked ? ", Locked" : wasLocked && !isLocked ? ", unlocked" : "";
+      return [`${name} ${days(from[k])} → ${days(to[k])}${lock}`];
+    }
+    if (isLocked && !wasLocked) return [`${name} Locked at ${days(to[k])}`];
+    if (wasLocked && !isLocked) return [`${name} unlocked`];
+    return [];
+  });
+  const fromVault = vaultName(from.vault);
+  const toVault = vaultName(to.vault);
+  const vaultWasLocked = from.vaultLocked === true;
+  const vaultIsLocked = to.vaultLocked === true;
+  if (fromVault !== toVault) {
+    const lock =
+      vaultIsLocked && !vaultWasLocked
+        ? ", Locked"
+        : vaultWasLocked && !vaultIsLocked
+          ? ", unlocked"
+          : "";
+    changed.push(`Key Vault ${fromVault} → ${toVault}${lock}`);
+  } else if (vaultIsLocked && !vaultWasLocked) {
+    changed.push(`Key Vault Locked to ${toVault}`);
+  } else if (vaultWasLocked && !vaultIsLocked) {
+    changed.push("Key Vault unlocked");
+  }
+  const said =
+    d.reason === "vault_registered"
+      ? `Registering ${vaultName(to.vault)} changed the ${text(d, "team")} Team’s defaults`
+      : `Changed the ${text(d, "team")} Team’s defaults`;
+  const withChanges = changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+  const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
+  return cleared > 0
+    ? `${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+    : withChanges;
+}
+
+/**
+ * An app registration default the upgrade removed, with what it held and
+ * what became of its vault: "Removed the app registration default of
+ * ledger-export on upgrade: Lifetime 365 days, extra address
+ * finance-ops@contoso.example. Its vault became the Payments Team’s default
+ * Key Vault."
+ */
+function describeAppDefaultRemoved(d: Record<string, unknown>): string {
+  const held = Object.keys(overrideFieldNames).flatMap((k) =>
+    typeof d[k] === "number" ? [`${overrideFieldNames[k] ?? k} ${String(d[k])} days`] : [],
+  );
+  const vault = typeof d.vaultUri === "string" ? vaultHost(d.vaultUri) : "";
+  if (vault) held.unshift(`vault ${vault}`);
+  const addresses = Array.isArray(d.extraRecipients)
+    ? d.extraRecipients.filter((a): a is string => typeof a === "string")
+    : [];
+  if (addresses.length > 0) {
+    held.push(
+      `${addresses.length === 1 ? "extra address" : "extra addresses"} ${addresses.join(", ")}`,
+    );
+  }
+  const said = `Removed the app registration default of ${text(d, "appRegistration")} on upgrade${
+    held.length > 0 ? `: ${held.join(", ")}` : ""
+  }.`;
+  if (d.vaultBecameTeamDefault === true) {
+    return `${said} Its vault became the ${text(d, "team")} Team’s default Key Vault.`;
+  }
+  return said;
+}
+
+/**
+ * A Team's default Key Vault as the audit log records it, by its name, or
+ * its host: "none" if it has none.
+ */
+function vaultName(v: unknown): string {
+  if (!v || typeof v !== "object") return "none";
+  const r = v as Record<string, unknown>;
+  const name = text(r, "name");
+  return name || vaultHost(text(r, "vaultUri"));
+}
+
+/**
+ * What cleared part of a Team's defaults, and what it cleared: an
+ * Organization Lock its own value of it, or a change to the vaults its
+ * default Key Vault.
+ */
+function describeTeamDefaultsCleared(d: Record<string, unknown>): string {
+  const team = `the ${text(d, "team")} Team’s`;
+  const vault = vaultName(d.clearedVault);
+  const andLock = d.vaultLocked === true ? ", and its Lock" : "";
+  switch (d.reason) {
+    case "vault_unshared":
+      return `Unsharing ${vault} cleared ${team} default Key Vault${andLock}`;
+    case "vault_removed":
+      return `Removing ${vault} cleared ${team} default Key Vault${andLock}`;
+    case "vault_registered":
+      return `Registering ${vault} without sharing it with the Team cleared ${team} default Key Vault${andLock}`;
+    case "unregistered_vaults_not_allowed":
+      return `Allowing only Registered vaults cleared ${team} default Key Vault, ${vault}${andLock}`;
+    default:
+      return `Locking the Organization defaults cleared ${team} defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+  }
 }
 
 /**
@@ -1085,7 +1200,12 @@ const overrideFieldNames: Record<string, string> = {
 };
 
 /** What keeps an override, and which value it is. */
-type OverrideOf = Pick<RotationOverride, "kind" | "appRegistration" | "field"> & {
+type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
+  /**
+   * A Rotation binding's, or in older audit entries, an app registration
+   * default's, which were retired.
+   */
+  kind: RotationOverride["kind"] | "app_registration_default";
   keyVaultSecretName?: string | null;
 };
 
@@ -1125,6 +1245,67 @@ export function teamsThatSetTheirOwn(
       ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
       : (each[0] ?? "");
   return `${teams.length === 1 ? "1 Team sets its own" : `${String(teams.length)} Teams set their own`}: ${list}.`;
+}
+
+/**
+ * What registering a vault at a URI does to the Teams whose default Key
+ * Vault is that URI, naming each once: those it's shared with have it as
+ * the Registered vault, and those it isn't lose it, with its Lock. "It’s the
+ * default Key Vault of Payments and Identity (Locked), by its URI.
+ * Registering it makes the Payments Team’s default this Registered vault,
+ * and clears the Identity Team’s, which it isn’t shared with, and the
+ * Lock." None if there are no such Teams.
+ */
+export function registersTeamDefaultVault(
+  becomes: { team: string }[],
+  clears: { team: string; locked: boolean }[],
+): string[] {
+  if (becomes.length === 0 && clears.length === 0) return [];
+  const list = (names: string[]) =>
+    names.length > 1
+      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`
+      : (names[0] ?? "");
+  const whose = (teams: { team: string }[]) =>
+    teams.length === 1
+      ? `the ${teams[0]?.team ?? ""} Team’s`
+      : `the ${list(teams.map((t) => t.team))} Teams’`;
+  const locks = clears.filter((t) => t.locked).length;
+  const lock = locks === 0 ? "" : locks === 1 ? ", and the Lock" : ", and the Locks";
+  const intro = `It’s the default Key Vault of ${list([
+    ...becomes.map((t) => t.team),
+    ...clears.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`),
+  ])}, by its URI.`;
+  let what: string;
+  if (clears.length === 0) {
+    what =
+      becomes.length === 1
+        ? "Registering it makes its default this Registered vault."
+        : "Registering it makes their defaults this Registered vault.";
+  } else if (becomes.length === 0) {
+    what = `Registering it clears ${clears.length === 1 ? "that default" : "those defaults"}${lock}, as it isn’t shared with ${clears.length === 1 ? "that Team" : "those Teams"}.`;
+  } else {
+    what = `Registering it makes ${whose(becomes)} ${becomes.length === 1 ? "default" : "defaults"} this Registered vault, and clears ${whose(clears)}, which it isn’t shared with${lock}.`;
+  }
+  return [`${intro} ${what}`];
+}
+
+/**
+ * What unsharing or removing a Registered vault does to the Teams whose
+ * default Key Vault it is, as a sentence: "It’s the default Key Vault of
+ * Payments (Locked) and Identity. Removing it clears that, and the Lock."
+ */
+export function clearsTeamDefaultVault(
+  teams: { team: string; locked: boolean }[],
+  doing: "Removing" | "Unsharing",
+): string {
+  const each = teams.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`);
+  const list =
+    each.length > 1
+      ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
+      : (each[0] ?? "");
+  const locks = teams.filter((t) => t.locked).length;
+  const lockText = locks === 0 ? "" : locks === 1 ? ", and the Lock" : ", and the Locks";
+  return `It’s the default Key Vault of ${list}. ${doing} it clears ${teams.length === 1 ? "that" : "those"}${lockText}.`;
 }
 
 /**

@@ -185,6 +185,8 @@ var roleMatrix = []matrixRow{
 	// and Organization admins change them (#336, D7).
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: teamOwners},
+	// What a Team Lock would clear, for those who may Lock (#336, slice 3).
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),
@@ -318,7 +320,6 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", expect: teamOwners},
-	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", expect: teamOwners},
 
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},

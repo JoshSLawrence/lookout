@@ -24,6 +24,7 @@ import {
   Cell,
   Checkbox,
   DaysSetting,
+  Setting,
   Chip,
   ConfirmDialog,
   DefinitionList,
@@ -990,6 +991,8 @@ function VaultPickerDemo({
   startUri = "",
   error,
   uriError,
+  badges,
+  anotherBadge,
 }: {
   label: string;
   vaults: TeamKeyVault[];
@@ -1000,6 +1003,8 @@ function VaultPickerDemo({
   startUri?: string;
   error?: string;
   uriError?: string;
+  badges?: Record<string, string>;
+  anotherBadge?: string;
 }) {
   const [choice, setChoice] = useState(start);
   const [uri, setUri] = useState(startUri);
@@ -1018,6 +1023,8 @@ function VaultPickerDemo({
         onUriChange={setUri}
         error={error}
         uriError={uriError}
+        badges={badges}
+        anotherBadge={anotherBadge}
         help="The vaults shared with Payments. Lookout checks it can reach the vault before saving."
       />
     </div>
@@ -1027,6 +1034,8 @@ function VaultPickerDemo({
 function Settings() {
   const [threshold, setThreshold] = useState("21");
   const [locked, setLocked] = useState(true);
+  const [vault, setVault] = useState<VaultChoice>({ kind: "registered", id: productionVault.id });
+  const [vaultLocked, setVaultLocked] = useState(false);
   const values: RotationValues = {
     lifetimeDays: { days: 365, source: "team", lockedBy: null },
     rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
@@ -1040,6 +1049,28 @@ function Settings() {
     >
       <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
         <Card title="Rotation bindings">
+          <Setting
+            label="Key Vault for new Rotation bindings"
+            group
+            help="A group of controls, such as a radiogroup, which the label names."
+            lock={{ locked: vaultLocked, label: "Lock the Key Vault", onChange: setVaultLocked }}
+            input={(props) => (
+              <VaultPicker
+                teamName="Payments"
+                vaults={[productionVault, platformVault]}
+                kept={undefined}
+                anotherAllowed={false}
+                none={{ label: "No default", help: "Whoever creates a binding chooses." }}
+                choice={vault}
+                onChoose={setVault}
+                uri=""
+                onUriChange={() => undefined}
+                help=""
+                labelledBy={props["aria-labelledby"]}
+                describedBy={props["aria-describedby"]}
+              />
+            )}
+          />
           <DaysSetting
             label="Rotation threshold (days)"
             help="How many days before the current client secret expires Lookout rotates it."
@@ -1126,6 +1157,26 @@ function VaultPickers() {
           start={{ kind: "registered", id: "vault-9" }}
         />
         <VaultPickerDemo label="Nothing shared" vaults={[]} start={{ kind: "uri" }} />
+        <VaultPickerDemo
+          label="Starting on the Team default"
+          vaults={[productionVault, platformVault]}
+          start={{ kind: "registered", id: productionVault.id }}
+          badges={{ [productionVault.id]: "Team default" }}
+        />
+        <VaultPickerDemo
+          label="Starting on the Team default, a vault URI"
+          vaults={[productionVault]}
+          start={{ kind: "uri" }}
+          startUri="https://kv-contoso-legacy.vault.azure.net/"
+          anotherBadge="Team default"
+        />
+        <VaultPickerDemo
+          label="Locked to the Team default, on another vault"
+          vaults={[platformVault, productionVault]}
+          anotherAllowed={false}
+          start={{ kind: "registered", id: platformVault.id }}
+          badges={{ [platformVault.id]: "Where it is now", [productionVault.id]: "Team default" }}
+        />
         <VaultPickerDemo
           label="Registered vaults only, keeping an unregistered one"
           vaults={[productionVault]}

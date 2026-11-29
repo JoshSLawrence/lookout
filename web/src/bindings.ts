@@ -82,10 +82,7 @@ export function parseRecipients(text: string): string[] {
     .filter((s) => s !== "");
 }
 
-/**
- * The error codes about a binding's, or an app registration default's,
- * extra addresses, which their field shows.
- */
+/** The error codes about a binding's extra addresses, which their field shows. */
 export const extraAddressCodes = [
   "invalid_extra_recipients",
   "domain_not_allowed",

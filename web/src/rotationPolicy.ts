@@ -455,6 +455,41 @@ export function validateTeamDefaults(
       message: `The Organization defaults don't allow a Lifetime of ${String(e.lifetimeDays)} days. Choose ${daysList(allowed, "or")}.`,
     });
   }
+  // A Lock holds a value the Team sets. One of what the Organization Locks
+  // isn't kept, so it holds nothing to check.
+  const locks = [
+    [f.lifetime, "Lifetime", t.locked?.lifetimeDays, d.lifetime.locked, t.lifetimeDays],
+    [
+      f.threshold,
+      "rotation threshold",
+      t.locked?.rotationThresholdDays,
+      d.rotationThreshold.locked,
+      t.rotationThresholdDays,
+    ],
+    [
+      f.headsUp,
+      "heads-up offset",
+      t.locked?.headsUpOffsetDays,
+      d.headsUpOffset.locked,
+      t.headsUpOffsetDays,
+    ],
+    [
+      f.deletionWarning,
+      "deletion-warning offset",
+      t.locked?.deletionWarningOffsetDays,
+      d.deletionWarningOffset.locked,
+      t.deletionWarningOffsetDays,
+    ],
+  ] as const;
+  for (const [field, name, locked, orgLocked, own] of locks) {
+    if (locked === true && !orgLocked && own === undefined) {
+      v.push({
+        field,
+        rule: "lock_needs_value",
+        message: `A Lock holds the value every Rotation binding of the Team uses, so set the ${name} to Lock it, or leave it unlocked to follow the Organization default.`,
+      });
+    }
+  }
   return { lockedByOrganization: [], violations: v };
 }
 

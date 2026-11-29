@@ -798,15 +798,12 @@ func (e RotationOverrideField) Valid() bool {
 
 // Defines values for RotationOverrideKind.
 const (
-	OverrideOfAppRegistrationDefault RotationOverrideKind = "app_registration_default"
-	OverrideOfRotationBinding        RotationOverrideKind = "rotation_binding"
+	OverrideOfRotationBinding RotationOverrideKind = "rotation_binding"
 )
 
 // Valid indicates whether the value is a known member of the RotationOverrideKind enum.
 func (e RotationOverrideKind) Valid() bool {
 	switch e {
-	case OverrideOfAppRegistrationDefault:
-		return true
 	case OverrideOfRotationBinding:
 		return true
 	default:
@@ -1163,6 +1160,7 @@ const (
 	LifetimeNotAllowed             ViolationRule = "lifetime_not_allowed"
 	LifetimeNotOffered             ViolationRule = "lifetime_not_offered"
 	LifetimePolicyCap              ViolationRule = "lifetime_policy_cap"
+	LockNeedsValue                 ViolationRule = "lock_needs_value"
 	Locked                         ViolationRule = "locked"
 	ThresholdBelowLifetime         ViolationRule = "threshold_below_lifetime"
 	UnmanagedOffsetDuplicate       ViolationRule = "unmanaged_offset_duplicate"
@@ -1193,6 +1191,8 @@ func (e ViolationRule) Valid() bool {
 	case LifetimeNotOffered:
 		return true
 	case LifetimePolicyCap:
+		return true
+	case LockNeedsValue:
 		return true
 	case Locked:
 		return true
@@ -1596,34 +1596,9 @@ type AppRegistrationCounts struct {
 	WithSuperseded int `json:"withSuperseded"`
 }
 
-// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
-// bindings. It never names a Key Vault secret; new bindings are named
-// `<app registration name>-client-secret` until someone changes it.
-type AppRegistrationDefault struct {
-	ExtraRecipients []string `json:"extraRecipients"`
-
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides BindingOverrides `json:"overrides"`
-
-	// UpdatedAt Null if nobody has set it.
-	UpdatedAt *time.Time `json:"updatedAt"`
-	VaultUri  *string    `json:"vaultUri"`
-}
-
 // AppRegistrationDetail defines model for AppRegistrationDetail.
 type AppRegistrationDetail struct {
 	AppRegistration AppRegistration `json:"appRegistration"`
-
-	// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
-	// bindings. It never names a Key Vault secret; new bindings are named
-	// `<app registration name>-client-secret` until someone changes it.
-	AppRegistrationDefault AppRegistrationDefault `json:"appRegistrationDefault"`
 
 	// Bindings Its Rotation bindings, oldest first.
 	Bindings []RotationBinding `json:"bindings"`
@@ -1632,7 +1607,7 @@ type AppRegistrationDetail struct {
 	CanEditNotes bool `json:"canEditNotes"`
 
 	// CanManageBindings Whether the signed-in Account may create and edit its Rotation
-	// bindings and app registration default, and force rotations: a
+	// bindings, and force rotations: a
 	// Team owner of the claiming Team, or an Organization admin.
 	CanManageBindings bool `json:"canManageBindings"`
 
@@ -1774,8 +1749,7 @@ type AuditTarget struct {
 	Type string `json:"type"`
 }
 
-// BindingOverrides The values a Rotation binding, or an app registration default, sets
-// for itself, in days. Null or missing takes the default of the Team
+// BindingOverrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 // that claims the app registration, or where it sets none, the
 // Organization default. A Locked value, the Organization's or the
 // Team's, can't be overridden: a value that differs from it answers
@@ -2213,8 +2187,7 @@ type CreateRotationBindingRequest struct {
 	// Note Markdown. Lookout shows it with raw HTML removed.
 	Note *NoteBody `json:"note,omitempty"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -2680,6 +2653,12 @@ type KeyVaultSecretName = string
 
 // KeyVaultSettings The Organization's setting for unregistered vaults, for Organization admins.
 type KeyVaultSettings struct {
+	// TeamDefaultVaultUris The Teams whose default Key Vault is an unregistered vault, by
+	// name. Allowing only Registered vaults clears each, with its
+	// Lock; registering a vault at one makes it that Registered vault
+	// for a Team it's shared with, and clears it for one it isn't.
+	TeamDefaultVaultUris []TeamDefaultVaultUri `json:"teamDefaultVaultUris"`
+
 	// UnregisteredBindingCount How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them.
 	UnregisteredBindingCount int `json:"unregisteredBindingCount"`
 
@@ -3591,6 +3570,9 @@ type RegisteredVaultDetail struct {
 	// TeamBindings The Rotation bindings on it, counted per Team, most first.
 	TeamBindings []RegisteredVaultTeamBindings `json:"teamBindings"`
 
+	// TeamDefaults The Teams whose default Key Vault it is, by name. Unsharing it from one, or removing it, clears that default and its Lock.
+	TeamDefaults []RegisteredVaultTeamDefault `json:"teamDefaults"`
+
 	// Vault A Key Vault registered to the Organization.
 	Vault RegisteredVault `json:"vault"`
 }
@@ -3632,6 +3614,16 @@ type RegisteredVaultTeamBindings struct {
 	Bindings int                `json:"bindings"`
 	TeamId   openapi_types.UUID `json:"teamId"`
 	TeamName string             `json:"teamName"`
+}
+
+// RegisteredVaultTeamDefault defines model for RegisteredVaultTeamDefault.
+type RegisteredVaultTeamDefault struct {
+	// Locked Whether the Team Locks its default Key Vault.
+	Locked bool `json:"locked"`
+
+	// Team The Team's name.
+	Team   string             `json:"team"`
+	TeamId openapi_types.UUID `json:"teamId"`
 }
 
 // RegisteredVaultTest defines model for RegisteredVaultTest.
@@ -3719,8 +3711,7 @@ type RotationBinding struct {
 	// body.
 	Note Note `json:"note"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -3810,7 +3801,7 @@ type RotationInProgress struct {
 	WritesAt *time.Time `json:"writesAt"`
 }
 
-// RotationOverride One value a Rotation binding or an app registration default sets for itself.
+// RotationOverride One value a Rotation binding sets for itself.
 type RotationOverride struct {
 	// AppRegistration The app registration's display name.
 	AppRegistration   string             `json:"appRegistration"`
@@ -3820,18 +3811,24 @@ type RotationOverride struct {
 	// Field The value's field in `BindingOverrides`.
 	Field RotationOverrideField `json:"field"`
 
-	// Id The Rotation binding's ID, or for an app registration default, its app registration's.
+	// Id The Rotation binding's ID.
 	Id openapi_types.UUID `json:"id"`
 
-	// KeyVaultSecretName A Rotation binding's Key Vault secret name. Null for an app registration default.
-	KeyVaultSecretName *string              `json:"keyVaultSecretName"`
-	Kind               RotationOverrideKind `json:"kind"`
+	// KeyVaultSecretName The Rotation binding's Key Vault secret name.
+	KeyVaultSecretName *string `json:"keyVaultSecretName"`
+
+	// Kind What keeps it: a Rotation binding. App registration defaults,
+	// which kept them too, were retired; the audit log's older entries
+	// still name some, as `app_registration_default`.
+	Kind RotationOverrideKind `json:"kind"`
 }
 
 // RotationOverrideField The value's field in `BindingOverrides`.
 type RotationOverrideField string
 
-// RotationOverrideKind defines model for RotationOverride.Kind.
+// RotationOverrideKind What keeps it: a Rotation binding. App registration defaults,
+// which kept them too, were retired; the audit log's older entries
+// still name some, as `app_registration_default`.
 type RotationOverrideKind string
 
 // RotationOverrides defines model for RotationOverrides.
@@ -3995,24 +3992,6 @@ type SendTestEmailRequest struct {
 	To string `json:"to"`
 }
 
-// SetAppRegistrationDefaultRequest defines model for SetAppRegistrationDefaultRequest.
-type SetAppRegistrationDefaultRequest struct {
-	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
-	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
-
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides *BindingOverrides `json:"overrides,omitempty"`
-
-	// VaultUri Empty or null for none.
-	VaultUri *string `json:"vaultUri,omitempty"`
-}
-
 // SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
 type SetDefaultOrganizationRequest struct {
 	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
@@ -4110,6 +4089,19 @@ type SetSelfRotationRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+// SetTeamDefaultVault A Team's default Key Vault, as a change names it. Send one of the two.
+type SetTeamDefaultVault struct {
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId,omitempty"`
+
+	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+	// a DNS suffix the deployment allows for sovereign clouds. Lookout
+	// stores it lowercase, with a trailing slash.
+	//
+	//
+	// Example: https://contoso-prod.vault.azure.net/
+	VaultUri *VaultUri `json:"vaultUri,omitempty"`
+}
+
 // SetTeamDigestRequest defines model for SetTeamDigestRequest.
 type SetTeamDigestRequest struct {
 	// Cadence How often a digest goes out, if at all.
@@ -4137,9 +4129,19 @@ type SetTeamMemberRoleRequest struct {
 
 // SetTeamRotationDefaultsRequest defines model for SetTeamRotationDefaultsRequest.
 type SetTeamRotationDefaultsRequest struct {
+	// Locked Which of its own values a Team Locks. A Locked value is what every
+	// Rotation binding of the Team uses, unless the Organization Locks it.
+	Locked *TeamDefaultLocks `json:"locked,omitempty"`
+
 	// Own A Team's own values for its Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own TeamDefaultValues `json:"own"`
+
+	// Vault The Team's default Key Vault. Null or missing for none.
+	Vault *SetTeamDefaultVault `json:"vault,omitempty"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault.
+	VaultLocked *bool `json:"vaultLocked,omitempty"`
 
 	// Version The version the change started from, as `GET` gave it. 0 for a Team that has never saved any.
 	Version int `json:"version"`
@@ -4316,6 +4318,24 @@ type Team struct {
 // TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
 type TeamMyRole string
 
+// TeamBindingVault defines model for TeamBindingVault.
+type TeamBindingVault struct {
+	Bindings int `json:"bindings"`
+
+	// RegisteredVaultId The Registered vault, or null for an unregistered one.
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId"`
+	VaultUri          string              `json:"vaultUri"`
+}
+
+// TeamDefaultLocks Which of its own values a Team Locks. A Locked value is what every
+// Rotation binding of the Team uses, unless the Organization Locks it.
+type TeamDefaultLocks struct {
+	DeletionWarningOffsetDays bool `json:"deletionWarningOffsetDays"`
+	HeadsUpOffsetDays         bool `json:"headsUpOffsetDays"`
+	LifetimeDays              bool `json:"lifetimeDays"`
+	RotationThresholdDays     bool `json:"rotationThresholdDays"`
+}
+
 // TeamDefaultOverride One value a Team sets for its Rotation bindings instead of taking the Organization default.
 type TeamDefaultOverride struct {
 	Days int `json:"days"`
@@ -4334,6 +4354,16 @@ type TeamDefaultOverride struct {
 // TeamDefaultOverrideField The value's field in `TeamDefaultValues`.
 type TeamDefaultOverrideField string
 
+// TeamDefaultRegisteredVault defines model for TeamDefaultRegisteredVault.
+type TeamDefaultRegisteredVault struct {
+	Id openapi_types.UUID `json:"id"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name RegisteredVaultName `json:"name"`
+}
+
 // TeamDefaultValues A Team's own values for its Rotation bindings, in days. Null or
 // missing follows the Organization default.
 type TeamDefaultValues struct {
@@ -4343,6 +4373,25 @@ type TeamDefaultValues struct {
 	// LifetimeDays The Lifetime, one of the Organization's allowed Lifetimes.
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
 	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
+}
+
+// TeamDefaultVault A Team's default Key Vault: a Registered vault shared with it, or an
+// unregistered vault by its URI.
+type TeamDefaultVault struct {
+	// RegisteredVault The Registered vault, or null for an unregistered one.
+	RegisteredVault *TeamDefaultRegisteredVault `json:"registeredVault"`
+	VaultUri        string                      `json:"vaultUri"`
+}
+
+// TeamDefaultVaultUri defines model for TeamDefaultVaultUri.
+type TeamDefaultVaultUri struct {
+	// Locked Whether the Team Locks its default Key Vault.
+	Locked bool `json:"locked"`
+
+	// Team The Team's name.
+	Team     string             `json:"team"`
+	TeamId   openapi_types.UUID `json:"teamId"`
+	VaultUri string             `json:"vaultUri"`
 }
 
 // TeamDigest When a Team's Team digest goes out to its members.
@@ -4525,9 +4574,15 @@ type TeamKeyVault struct {
 
 // TeamKeyVaultList defines model for TeamKeyVaultList.
 type TeamKeyVaultList struct {
+	// DefaultVault The Team's default Key Vault, where a new Rotation binding starts, or null.
+	DefaultVault *TeamDefaultVault `json:"defaultVault"`
+
 	// UnregisteredVaultsAllowed Whether a Rotation binding may be created on an unregistered vault, or moved to one. Those that are on one keep rotating either way.
-	UnregisteredVaultsAllowed bool           `json:"unregisteredVaultsAllowed"`
-	Vaults                    []TeamKeyVault `json:"vaults"`
+	UnregisteredVaultsAllowed bool `json:"unregisteredVaultsAllowed"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault.
+	VaultLocked bool           `json:"vaultLocked"`
+	Vaults      []TeamKeyVault `json:"vaults"`
 }
 
 // TeamList defines model for TeamList.
@@ -4577,6 +4632,10 @@ type TeamRotationDefaults struct {
 	// use unless they set their own, with where it comes from.
 	Effective RotationValues `json:"effective"`
 
+	// Locked Which of its own values a Team Locks. A Locked value is what every
+	// Rotation binding of the Team uses, unless the Organization Locks it.
+	Locked TeamDefaultLocks `json:"locked"`
+
 	// Own A Team's own values for its Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own    TeamDefaultValues  `json:"own"`
@@ -4588,8 +4647,23 @@ type TeamRotationDefaults struct {
 	// UpdatedBy Who last changed them, or null if nobody has or their Account is gone.
 	UpdatedBy *AccountName `json:"updatedBy"`
 
+	// Vault The Team's default Key Vault, where a new Rotation binding of the Team starts, or null.
+	Vault *TeamDefaultVault `json:"vault"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault. Bindings already elsewhere stay.
+	VaultLocked bool `json:"vaultLocked"`
+
 	// Version How many times the Team has saved them. 0 if it never has.
 	Version int `json:"version"`
+}
+
+// TeamRotationOverrides defines model for TeamRotationOverrides.
+type TeamRotationOverrides struct {
+	// BindingVaults The vaults the Team's Rotation bindings are on, each with how many, most first.
+	BindingVaults []TeamBindingVault `json:"bindingVaults"`
+
+	// Overrides Every value the Team's Rotation bindings set for themselves, one item per value.
+	Overrides []RotationOverride `json:"overrides"`
 }
 
 // TimeOfDay A time of day, as 24-hour HH:MM.
@@ -4720,8 +4794,7 @@ type UpdateRotationBindingRequest struct {
 	// Example: contoso-payroll-api-client-secret
 	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -4848,6 +4921,8 @@ type Violation struct {
 	// the Organization doesn't allow) applies to Rotation bindings and
 	// Team defaults, and `locked` (an override of a Locked Organization
 	// default, or of a Locked Team default) to Rotation bindings.
+	// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
+	// Team defaults only.
 	Rule ViolationRule `json:"rule"`
 }
 
@@ -4859,6 +4934,8 @@ type Violation struct {
 // the Organization doesn't allow) applies to Rotation bindings and
 // Team defaults, and `locked` (an override of a Locked Organization
 // default, or of a Locked Team default) to Rotation bindings.
+// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
+// Team defaults only.
 type ViolationRule string
 
 // WriteMode What the Entra connection may change, detected from the Microsoft
@@ -5477,9 +5554,6 @@ type SetClientSecretNoteJSONRequestBody = SetNoteRequest
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
 
-// SetAppRegistrationDefaultJSONRequestBody defines body for SetAppRegistrationDefault for application/json ContentType.
-type SetAppRegistrationDefaultJSONRequestBody = SetAppRegistrationDefaultRequest
-
 // ApproveClaimRequestJSONRequestBody defines body for ApproveClaimRequest for application/json ContentType.
 type ApproveClaimRequestJSONRequestBody = DecideClaimRequestRequest
 
@@ -5704,9 +5778,6 @@ type ServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
-	// SetAppRegistrationDefault Set the app registration default
-	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
-	SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -5980,6 +6051,9 @@ type ServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// ListTeamRotationOverrides List the overrides of a Team's defaults
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
+	ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7533,41 +7607,6 @@ func (siw *ServerInterfaceWrapper) ReleaseAppRegistration(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseAppRegistration(w, r, orgSlug, appRegistrationId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// SetAppRegistrationDefault operation middleware
-func (siw *ServerInterfaceWrapper) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "appRegistrationId" -------------
-	var appRegistrationId AppRegistrationId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetAppRegistrationDefault(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11092,6 +11131,41 @@ func (siw *ServerInterfaceWrapper) SetTeamRotationDefaults(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListTeamRotationOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTeamRotationOverrides(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOrganizationTimeZone operation middleware
 func (siw *ServerInterfaceWrapper) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
 
@@ -11457,6 +11531,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", wrapper.SetTeamExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.GetTeamRotationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.SetTeamRotationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", wrapper.ListTeamRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/team-email", wrapper.ListMyTeamEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
@@ -11522,7 +11597,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", wrapper.SetAppRegistrationDefault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
@@ -14127,128 +14201,6 @@ func (response ReleaseAppRegistration409JSONResponse) VisitReleaseAppRegistratio
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefaultRequestObject struct {
-	OrgSlug           OrgSlug           `json:"orgSlug"`
-	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
-	Body              *SetAppRegistrationDefaultJSONRequestBody
-}
-
-type SetAppRegistrationDefaultResponseObject interface {
-	VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error
-}
-
-type SetAppRegistrationDefault200JSONResponse AppRegistrationDefault
-
-func (response SetAppRegistrationDefault200JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SetAppRegistrationDefault400JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response SetAppRegistrationDefault401JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response SetAppRegistrationDefault403JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SetAppRegistrationDefault404JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault409JSONResponse struct{ ConflictJSONResponse }
-
-func (response SetAppRegistrationDefault409JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault413JSONResponse struct{ PayloadTooLargeJSONResponse }
-
-func (response SetAppRegistrationDefault413JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault422JSONResponse struct{ ValidationFailedJSONResponse }
-
-func (response SetAppRegistrationDefault422JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -22618,6 +22570,85 @@ func (response SetTeamRotationDefaults422JSONResponse) VisitSetTeamRotationDefau
 	return err
 }
 
+type ListTeamRotationOverridesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type ListTeamRotationOverridesResponseObject interface {
+	VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListTeamRotationOverrides200JSONResponse TeamRotationOverrides
+
+func (response ListTeamRotationOverrides200JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListTeamRotationOverrides400JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTeamRotationOverrides401JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListTeamRotationOverrides403JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTeamRotationOverrides404JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrganizationTimeZoneRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -23419,9 +23450,6 @@ type StrictServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(ctx context.Context, request ReleaseAppRegistrationRequestObject) (ReleaseAppRegistrationResponseObject, error)
-	// SetAppRegistrationDefault Set the app registration default
-	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
-	SetAppRegistrationDefault(ctx context.Context, request SetAppRegistrationDefaultRequestObject) (SetAppRegistrationDefaultResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -23695,6 +23723,9 @@ type StrictServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(ctx context.Context, request SetTeamRotationDefaultsRequestObject) (SetTeamRotationDefaultsResponseObject, error)
+	// ListTeamRotationOverrides List the overrides of a Team's defaults
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
+	ListTeamRotationOverrides(ctx context.Context, request ListTeamRotationOverridesRequestObject) (ListTeamRotationOverridesResponseObject, error)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(ctx context.Context, request GetOrganizationTimeZoneRequestObject) (GetOrganizationTimeZoneResponseObject, error)
@@ -24632,40 +24663,6 @@ func (sh *strictHandler) ReleaseAppRegistration(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReleaseAppRegistrationResponseObject); ok {
 		if err := validResponse.VisitReleaseAppRegistrationResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SetAppRegistrationDefault operation middleware
-func (sh *strictHandler) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
-	var request SetAppRegistrationDefaultRequestObject
-
-	request.OrgSlug = orgSlug
-	request.AppRegistrationId = appRegistrationId
-
-	var body SetAppRegistrationDefaultJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SetAppRegistrationDefault(ctx, request.(SetAppRegistrationDefaultRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SetAppRegistrationDefault")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SetAppRegistrationDefaultResponseObject); ok {
-		if err := validResponse.VisitSetAppRegistrationDefaultResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -27386,6 +27383,33 @@ func (sh *strictHandler) SetTeamRotationDefaults(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetTeamRotationDefaultsResponseObject); ok {
 		if err := validResponse.VisitSetTeamRotationDefaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTeamRotationOverrides operation middleware
+func (sh *strictHandler) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request ListTeamRotationOverridesRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTeamRotationOverrides(ctx, request.(ListTeamRotationOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTeamRotationOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTeamRotationOverridesResponseObject); ok {
+		if err := validResponse.VisitListTeamRotationOverridesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

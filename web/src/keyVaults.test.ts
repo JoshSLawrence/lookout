@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { TeamKeyVault } from "./api/client";
+import type { TeamKeyVault, TeamKeyVaultList } from "./api/client";
 import {
   connectionInWords,
   connectionKey,
@@ -22,9 +22,15 @@ const binding = {
   vaultUri: production.vaultUri,
 };
 
-const team = (vaults: TeamKeyVault[], unregisteredVaultsAllowed = true) => ({
+const team = (
+  vaults: TeamKeyVault[],
+  unregisteredVaultsAllowed = true,
+  defaultVault: TeamKeyVaultList["defaultVault"] = null,
+): TeamKeyVaultList => ({
   vaults,
   unregisteredVaultsAllowed,
+  defaultVault,
+  vaultLocked: false,
 });
 
 describe("a connection", () => {
@@ -65,26 +71,67 @@ describe("the vault a binding keeps", () => {
   });
 });
 
+/** A Team's default Key Vault by its vault URI. */
+const atUri = (vaultUri: string) => ({ registeredVault: null, vaultUri });
+
 describe("the vault a binding's dialog starts with", () => {
   it("is nothing for a new one, without a default", () => {
-    expect(startingVault(team([production]), undefined, null)).toBeNull();
-    expect(startingVault(team([]), undefined, null)).toEqual({ kind: "uri" });
+    expect(startingVault(team([production]), undefined)).toBeNull();
+    expect(startingVault(team([]), undefined)).toEqual({ kind: "uri" });
   });
 
   it("is never a URI for a new one, where only Registered vaults are allowed", () => {
-    expect(startingVault(team([], false), undefined, null)).toBeNull();
-    expect(startingVault(team([], false), undefined, production.vaultUri)).toBeNull();
-    expect(startingVault(team([production], false), undefined, null)).toBeNull();
+    expect(startingVault(team([], false), undefined)).toBeNull();
+    expect(startingVault(team([], false, atUri(production.vaultUri)), undefined)).toBeNull();
+    expect(startingVault(team([production], false), undefined)).toBeNull();
     expect(
-      startingVault(team([production], false), undefined, "https://kv-contoso-x.vault.azure.net/"),
+      startingVault(
+        team([production], false, atUri("https://kv-contoso-x.vault.azure.net/")),
+        undefined,
+      ),
     ).toBeNull();
-    expect(startingVault(team([production], false), undefined, production.vaultUri)).toEqual({
+    expect(startingVault(team([production], false, atUri(production.vaultUri)), undefined)).toEqual(
+      {
+        kind: "registered",
+        id: production.id,
+      },
+    );
+    // One that's on a URI starts where it is.
+    const unregistered = { ...binding, registeredVault: null };
+    expect(startingVault(team([production], false), unregistered)).toEqual({ kind: "uri" });
+  });
+});
+
+describe("the vault a new binding's dialog starts with, by the Team's default", () => {
+  const other: TeamKeyVault = {
+    ...production,
+    id: "aaaa0000-0000-4000-8000-000000000002",
+    name: "Other",
+    vaultUri: "https://kv-contoso-other.vault.azure.net/",
+  };
+  const asDefault = {
+    registeredVault: { id: production.id, name: production.name },
+    vaultUri: production.vaultUri,
+  };
+
+  it("is the Team's default Key Vault", () => {
+    expect(startingVault(team([other, production], true, asDefault), undefined)).toEqual({
       kind: "registered",
       id: production.id,
     });
-    // One that's on a URI starts where it is.
-    const unregistered = { ...binding, registeredVault: null };
-    expect(startingVault(team([production], false), unregistered, null)).toEqual({ kind: "uri" });
+    // Or its vault URI, where unregistered vaults are allowed.
+    const byUri = atUri("https://kv-contoso-x.vault.azure.net/");
+    expect(startingVault(team([other], true, byUri), undefined)).toEqual({ kind: "uri" });
+    expect(startingVault(team([other], false, byUri), undefined)).toBeNull();
+  });
+
+  it("never moves a binding that's elsewhere", () => {
+    expect(
+      startingVault(team([other, production], true, asDefault), {
+        registeredVault: { id: other.id, name: other.name },
+        vaultUri: other.vaultUri,
+      }),
+    ).toEqual({ kind: "registered", id: other.id });
   });
 });
 

@@ -205,7 +205,7 @@ function serve(
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
     handlers.registeredVault(
-      { vault: ofVault, teamBindings: [], bindings: [], bindingsTotal: 0 },
+      { vault: ofVault, teamBindings: [], teamDefaults: [], bindings: [], bindingsTotal: 0 },
       () => {
         vaultLoads++;
       },
@@ -218,12 +218,6 @@ function serve(
         canEditNotes: true,
         claimRequests: [],
         bindings: [b],
-        appRegistrationDefault: {
-          vaultUri: null,
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: null,
-        },
         canManageBindings: true,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,

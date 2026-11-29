@@ -80,6 +80,11 @@ const (
 	// locking cleared them, listed in details.clearedOverrides as
 	// OrganizationDefaultsChanged lists those a Lock clears.
 	OrganizationOverridesCleared Action = "organization_defaults.overrides_cleared"
+	// OrganizationAppRegistrationDefaultsRemoved is migration 00062
+	// removing, as the system, the Organization's app registration
+	// defaults, listed in details.removedAppRegistrationDefaults as each
+	// app registration's own AppRegistrationDefaultRemoved entry has it.
+	OrganizationAppRegistrationDefaultsRemoved Action = "organization_defaults.app_registration_defaults_removed"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform

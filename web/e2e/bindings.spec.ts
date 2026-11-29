@@ -130,61 +130,6 @@ async function bindHrPortal(page: Page, prefix: string) {
   return { org, row };
 }
 
-test("a Locked default never leaves the app registration default unsaveable", async ({ page }) => {
-  test.setTimeout(90_000);
-  await claimHrPortal(page, "E2E Locked default");
-  const row = page.getByText("App registration default:").locator("..");
-  const editDefault = async () => {
-    await page.getByRole("button", { name: "Edit the app registration default" }).click();
-    return page.getByRole("form", { name: "App registration default" });
-  };
-
-  // Avery saves a rotation threshold of 21 days as the app registration
-  // default...
-  let form = await editDefault();
-  await form.getByLabel("Default rotation threshold (days)").fill("21");
-  await form.getByRole("button", { name: "Save the app registration default" }).click();
-  await expect(row).toContainText("rotation threshold 21 days");
-
-  // ...then Locks the Organization's at 30. The page says what that clears
-  // before she saves.
-  await orgTab(page, "Defaults").click();
-  const defaults = page.getByRole("form", { name: "Organization defaults" });
-  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
-  await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
-  await expect(
-    defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
-  ).toHaveText(["rotation threshold 21 days on the app registration default of Contoso HR Portal"]);
-  await defaults.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
-  await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
-  await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
-  await expect(row).toContainText(
-    "none. New Rotation bindings start from the Organization defaults.",
-  );
-
-  // The audit log keeps what it cleared, with its old value.
-  await orgTab(page, "Audit log").click();
-  await expect(
-    page.getByRole("row", {
-      name: /Locking cleared 1 override: rotation threshold 21 days on the app registration default of Contoso HR Portal/,
-    }),
-  ).toBeVisible();
-  await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
-
-  // The dialog shows the Locked value, and the vault URI still saves.
-  form = await editDefault();
-  const threshold = form.getByLabel("Default rotation threshold (days)");
-  await expect(threshold).toBeDisabled();
-  await expect(threshold).toHaveValue("30");
-  await form.getByLabel("Default vault URI").fill("https://contoso-payroll.vault.azure.net/");
-  await form.getByRole("button", { name: "Save the app registration default" }).click();
-  await expect(row).toContainText("vault https://contoso-payroll.vault.azure.net/.");
-  await expect(row).not.toContainText("rotation threshold");
-});
-
 test("bind a client secret to Key Vault, see it rotated, and force a rotation that's written now", async ({
   page,
 }) => {
@@ -1433,4 +1378,216 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
       ),
     ).toBeVisible();
   });
+});
+
+test("a Team Lock holds every binding of the Team, clearing a binding's own value after listing it", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { org, row } = await bindHrPortal(page, "E2E Team Lock");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  const bindingPath = await openBindingPage(page, row);
+  const details = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
+
+  await test.step("the binding sets its own rotation threshold", async () => {
+    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await form.getByLabel("Rotation threshold (days)").fill("25");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+    await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
+  });
+
+  await test.step("a Team owner Locks the Team's, seeing what that clears first", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+    await form.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+    // A Lock holds the value in force until another is typed.
+    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("30");
+    await form.getByLabel("Rotation threshold (days)").fill("21");
+    const clears = form.getByRole("list", { name: "Overrides the Lock clears" });
+    await expect(clears).toHaveText(
+      `rotation threshold 25 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+    );
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await form.getByRole("button", { name: "Save Team defaults" }).click();
+    await expect(form.getByRole("status")).toContainText("Saved.");
+    await expect(clears).toBeHidden();
+    await expect(form.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
+  });
+
+  await test.step("the binding uses it, and its dialog can't set another", async () => {
+    await page.goto(bindingPath);
+    await expect(details).toContainText("Rotation threshold21 daysLocked by");
+    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await expect(form.getByLabel("Rotation threshold (days)")).toBeDisabled();
+    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
+    await expect(form.getByRole("link", { name: `${team} Team’s defaults` })).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("the Team's Activity records the Lock and what it cleared", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await expect(
+      page.getByText(
+        `Changed the ${team} Team’s defaults: rotation threshold Organization default → 21 days, Locked. Locking cleared 1 override`,
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(`Locking the ${team} Team’s defaults cleared overrides on Contoso HR Portal`),
+    ).toBeVisible();
+  });
+});
+
+test("a Team's Locked default Key Vault is where new bindings go, until the vault is removed", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const org = await claimHrPortal(page, "E2E Team vault");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  const vaultUri = `https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`;
+
+  await test.step("an Organization admin registers a vault for the Team", async () => {
+    await orgTab(page, "Key Vaults").click();
+    await page.getByRole("button", { name: "Register a vault" }).click();
+    const form = page.getByRole("form", { name: "Register a vault" });
+    await form.getByLabel("Name").fill("Payments production");
+    await form.getByLabel("Vault URI").fill(vaultUri);
+    await form.getByLabel("Connection").selectOption({ label: `Contoso ${org.slug}` });
+    await form.getByRole("combobox", { name: "Add a Team" }).fill(team);
+    await page.getByRole("option", { name: team }).click();
+    await form.getByRole("button", { name: "Test and register" }).click();
+    await expect(form).toBeHidden();
+  });
+
+  await test.step("a Team owner makes it the Team's default, and Locks it", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+    const picker = form.getByRole("radiogroup", { name: "Key Vault for new Rotation bindings" });
+    await expect(picker.getByRole("radio", { name: /No default/ })).toBeChecked();
+    await picker.getByRole("radio", { name: /Payments production/ }).check();
+    await form.getByRole("checkbox", { name: "Lock the Key Vault" }).check();
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await form.getByRole("button", { name: "Save Team defaults" }).click();
+    await expect(form.getByRole("status")).toContainText("Saved.");
+  });
+
+  await test.step("a new binding's dialog offers only that vault", async () => {
+    await orgTab(page, "App registrations").click();
+    await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
+    await page.getByRole("button", { name: "Create a Rotation binding" }).click();
+    const form = page.getByRole("form", { name: "Create a Rotation binding" });
+    const options = form.getByRole("radiogroup", { name: "Key Vault" }).getByRole("radio");
+    await expect(options).toHaveCount(1);
+    await expect(options.first()).toBeChecked();
+    await expect(options.first()).toHaveAccessibleName("Payments production Team default");
+    await expect(form).toContainText(
+      `Locked by the ${team} Team’s defaults. Every new Rotation binding of ${team} writes here.`,
+    );
+    expect(await axeViolations(page, { include: '[role="dialog"]' })).toEqual([]);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("removing the vault says it clears the default, and does", async () => {
+    await orgTab(page, "Key Vaults").click();
+    await page.getByRole("link", { name: "Payments production" }).click();
+    await page.getByRole("button", { name: "Remove" }).click();
+    const form = page.getByRole("form", { name: "Remove Payments production" });
+    await expect(form).toContainText(
+      `It’s the default Key Vault of ${team} (Locked). Removing it clears that, and the Lock.`,
+    );
+    await form.getByLabel("Type Payments production to confirm").fill("Payments production");
+    await form.getByRole("button", { name: "Remove vault" }).click();
+    await expect(page.getByText("Removed Payments production.")).toBeVisible();
+
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await expect(
+      page.getByText(
+        `Removing Payments production cleared the ${team} Team’s default Key Vault, and its Lock`,
+      ),
+    ).toBeVisible();
+  });
+});
+
+test("an Organization Lock clears a binding's own value after listing it, and the binding still saves", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { row } = await bindHrPortal(page, "E2E Locked default");
+  const bindingPath = await openBindingPage(page, row);
+  const details = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
+  const edit = async () => {
+    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
+    return page.getByRole("form", { name: `Edit ${kvName}` });
+  };
+
+  // Avery gives the binding its own rotation threshold, 21 days...
+  let form = await edit();
+  await form.getByLabel("Rotation threshold (days)").fill("21");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(details).toContainText("Rotation threshold21 days· this binding’s own");
+
+  // ...then Locks the Organization's at 30. The page says what that clears
+  // before she saves.
+  await orgTab(page, "Defaults").click();
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
+  await expect(
+    defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
+  ).toHaveText([
+    `rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+  ]);
+  await defaults.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
+
+  // The binding uses the Locked value now.
+  await page.goto(bindingPath);
+  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
+
+  // The audit log keeps what it cleared, with its old value.
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", {
+      name: new RegExp(
+        `Locking cleared 1 override: rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+      ),
+    }),
+  ).toBeVisible();
+
+  // The dialog shows the Locked value, and the rest still saves.
+  await page.goto(bindingPath);
+  form = await edit();
+  const threshold = form.getByLabel("Rotation threshold (days)");
+  await expect(threshold).toBeDisabled();
+  await expect(threshold).toHaveValue("30");
+  await expect(form).toContainText("Locked by the Organization defaults.");
+  await form.getByLabel("Heads-up offset (days)").fill("45");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(details).toContainText("Heads-up offset45 days· this binding’s own");
+  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
 });

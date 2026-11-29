@@ -61,7 +61,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   const appURL = page.url();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
-  await expect(page.getByRole("link", { name: team })).toBeVisible();
+  await expect(page.getByRole("link", { name: team, exact: true })).toBeVisible();
 
   const danaContext = await browser.newContext();
   const dana = await danaContext.newPage();

@@ -837,6 +837,9 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults", nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults/overrides", nil)
+	},
 	// Each request sets another rotation threshold, over the version there
 	// is, so each one allowed is a change.
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
@@ -1060,9 +1063,6 @@ var requestBuilders = map[string]requestBuilder{
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note": func(tg target) opRequest {
 		app, b := tg.o.freshBinding()
 		return tg.at(http.MethodPut, bindingPathOf(app, b)+"/note", api.SetNoteRequest{Body: "Read by the payroll job", Version: 0})
-	},
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default": func(tg target) opRequest {
-		return tg.at(http.MethodPut, appPathOf(tg.o.app)+"/rotation-default", api.SetAppRegistrationDefaultRequest{VaultUri: &tg.o.vaultURI})
 	},
 
 	"GET /api/v1/orgs/{orgSlug}/claim-requests": orgStatic(http.MethodGet, "/claim-requests", nil),

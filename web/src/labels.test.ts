@@ -257,9 +257,7 @@ describe("Team defaults", () => {
 
   it("names the actions", () => {
     expect(auditActionLabel("team.rotation_defaults_changed")).toBe("Team defaults changed");
-    expect(auditActionLabel("team.rotation_defaults_cleared")).toBe(
-      "Team defaults cleared by a Lock",
-    );
+    expect(auditActionLabel("team.rotation_defaults_cleared")).toBe("Team defaults cleared");
   });
 
   it("says what changed, from what to what", () => {
@@ -284,6 +282,136 @@ describe("Team defaults", () => {
       ),
     ).toBe(
       "Changed the Payments Team’s defaults: rotation threshold 21 days → Organization default",
+    );
+  });
+
+  it("says what a Team Lock changed, and the overrides it cleared", () => {
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, rotationThresholdDays: 30, headsUpOffsetDays: 60 },
+          to: {
+            ...none,
+            rotationThresholdDays: 45,
+            headsUpOffsetDays: 60,
+            locked: { rotationThresholdDays: true, headsUpOffsetDays: true },
+          },
+          clearedOverrides: [
+            {
+              kind: "rotation_binding",
+              id: "b1",
+              appRegistrationId: "a1",
+              appRegistration: "billing-api",
+              keyVaultSecretName: "billing-api-client-secret",
+              field: "rotationThresholdDays",
+              old: 20,
+            },
+          ],
+        }),
+      ),
+    ).toBe(
+      "Changed the Payments Team’s defaults: rotation threshold 30 days → 45 days, Locked, heads-up offset Locked at 60 days. Locking cleared 1 override: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, rotationThresholdDays: 45, locked: { rotationThresholdDays: true } },
+          to: { ...none, rotationThresholdDays: 45 },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: rotation threshold unlocked");
+    expect(
+      describeAuditEntry(
+        entry("app_registration.overrides_cleared", {
+          appRegistration: "billing-api",
+          lockedBy: "team",
+          team: "Payments",
+          cleared: [
+            {
+              kind: "rotation_binding",
+              id: "b1",
+              appRegistrationId: "a1",
+              appRegistration: "billing-api",
+              keyVaultSecretName: "billing-api-client-secret",
+              field: "rotationThresholdDays",
+              old: 20,
+            },
+          ],
+        }),
+      ),
+    ).toBe(
+      "Locking the Payments Team’s defaults cleared overrides on billing-api: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    );
+  });
+
+  it("says what a change of the Team's default Key Vault was, and what cleared one", () => {
+    const vault = {
+      registeredVaultId: "v1",
+      name: "Payments production",
+      vaultUri: "https://kv-payments-prod.vault.azure.net/",
+    };
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: none,
+          to: { ...none, vault, vaultLocked: true },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: Key Vault none → Payments production, Locked");
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, vault: { vaultUri: "https://kv-legacy.vault.azure.net/" } },
+          to: {
+            ...none,
+            vault: { vaultUri: "https://kv-legacy.vault.azure.net/" },
+            vaultLocked: true,
+          },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: Key Vault Locked to kv-legacy.vault.azure.net");
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          reason: "vault_registered",
+          from: { ...none, vault: { vaultUri: "https://kv-payments-prod.vault.azure.net/" } },
+          to: { ...none, vault },
+        }),
+      ),
+    ).toBe(
+      "Registering Payments production changed the Payments Team’s defaults: Key Vault kv-payments-prod.vault.azure.net → Payments production",
+    );
+    const cleared = (reason: string) =>
+      describeAuditEntry(
+        entry("team.rotation_defaults_cleared", {
+          team: "Payments",
+          reason,
+          clearedVault: vault,
+          vaultLocked: true,
+        }),
+      );
+    expect(cleared("vault_unshared")).toBe(
+      "Unsharing Payments production cleared the Payments Team’s default Key Vault, and its Lock",
+    );
+    expect(cleared("vault_removed")).toBe(
+      "Removing Payments production cleared the Payments Team’s default Key Vault, and its Lock",
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_cleared", {
+          team: "Payments",
+          reason: "unregistered_vaults_not_allowed",
+          clearedVault: { vaultUri: "https://kv-legacy.vault.azure.net/" },
+          vaultLocked: false,
+        }),
+      ),
+    ).toBe(
+      "Allowing only Registered vaults cleared the Payments Team’s default Key Vault, kv-legacy.vault.azure.net",
     );
   });
 
@@ -312,6 +440,51 @@ describe("Team defaults", () => {
       ),
     ).toBe(
       "Changed the Organization defaults: rotation threshold. Locking cleared 1 Team default: the Payments Team’s rotation threshold, 45 days, Locked",
+    );
+  });
+});
+
+describe("retired app registration defaults", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+
+  it("says what the upgrade removed, and what became of the vault", () => {
+    expect(auditActionLabel("app_registration.rotation_default_removed")).toBe(
+      "App registration default removed",
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.rotation_default_removed", {
+          appRegistration: "ledger-export",
+          vaultUri: "https://kv-payments-prod.vault.azure.net/",
+          lifetimeDays: 365,
+          rotationThresholdDays: null,
+          extraRecipients: ["finance-ops@contoso.example"],
+          team: "Payments",
+          vaultBecameTeamDefault: true,
+        }),
+      ),
+    ).toBe(
+      "Removed the app registration default of ledger-export on upgrade: vault kv-payments-prod.vault.azure.net, Lifetime 365 days, extra address finance-ops@contoso.example. Its vault became the Payments Team’s default Key Vault.",
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.rotation_default_removed", {
+          appRegistration: "billing-api",
+          vaultUri: null,
+          extraRecipients: [],
+          vaultBecameTeamDefault: false,
+        }),
+      ),
+    ).toBe("Removed the app registration default of billing-api on upgrade.");
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.app_registration_defaults_removed", {
+          removedAppRegistrationDefaults: [{}, {}],
+        }),
+      ),
+    ).toBe(
+      "Removed 2 app registration defaults on upgrade: new Rotation bindings start from their Team’s defaults",
     );
   });
 });

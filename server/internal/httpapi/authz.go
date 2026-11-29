@@ -70,6 +70,9 @@ var OrgMemberRoutes = map[string]bool{
 	// And a Team's defaults for its Rotation bindings (package tenancy,
 	// TeamRotationDefaults).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults": true,
+	// What a Team's Locks would clear is for its Team owners and
+	// Organization admins (package tenancy, TeamOverrides).
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults/overrides": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant, and its counts, for any Team as its Team filter is.
 	// Changing Entra tenants is for admins.
@@ -139,8 +142,7 @@ var NoteRoutes = map[string]bool{
 }
 
 // BindingRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that create and edit Rotation bindings and app registration defaults,
-// force rotations and cleanups, hurry a rotation that's waiting, and repair
+// that create and edit Rotation bindings, force rotations and cleanups, hurry a rotation that's waiting, and repair
 // Broken bindings. Any Organization member may reach them, because Team
 // owners needn't be Organization admins: package bindings authorizes each
 // one, reading the Account's Organization role and Team role inside the
@@ -152,7 +154,6 @@ var BindingRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": true,
-	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     true,
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,

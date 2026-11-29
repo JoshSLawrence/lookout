@@ -3,9 +3,10 @@
 // rotated into, when, and who hears about it, and the rotations
 // themselves.
 //
-//   - Service is what the API uses: create and edit bindings, force a
-//     rotation, and set an app registration default, the template that
-//     pre-fills new bindings. Team owners of the claiming Team and
+//   - Service is what the API uses: create and edit bindings, and force a
+//     rotation. A new binding starts from its Team's defaults (package
+//     tenancy); a Team that Locks its default Key Vault holds new and
+//     moved bindings to it. Team owners of the claiming Team and
 //     Organization admins can; each change locks the Organization
 //     (tenancy.LockTeam) and checks the Account's role and the app
 //     registration's state again inside its transaction.
@@ -158,8 +159,7 @@ func (e *ConnectionUnreadableError) Error() string {
 
 func (e *ConnectionUnreadableError) Unwrap() error { return e.err }
 
-// Service manages Rotation bindings and app registration defaults for the
-// API.
+// Service manages Rotation bindings for the API.
 type Service struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
@@ -303,26 +303,15 @@ func (b Binding) Overrides() rotationpolicy.Overrides {
 	return overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays)
 }
 
-// AppDefault is an app registration default: what pre-fills new bindings
-// on one app registration. Every field is optional, and it never names a
-// Key Vault secret.
-type AppDefault struct {
-	VaultURI        *string
-	Overrides       rotationpolicy.Overrides
-	ExtraRecipients []string
-	UpdatedAt       *time.Time
-}
-
-// AppBindings are an app registration's bindings and default.
+// AppBindings are an app registration's bindings.
 type AppBindings struct {
 	Bindings []Binding
-	Default  AppDefault
 	// CanManage is whether the Account may create and edit them.
 	CanManage bool
 }
 
 // ForAppWith returns one of the Organization's app registrations' Rotation
-// bindings and app registration default. Any member may read them. It
+// bindings. Any member may read them. It
 // reads them in one snapshot with what with reads through db, which it
 // runs first: the app registration's client secrets, say, so that a
 // rotation that commits meanwhile is in both or in neither (#273). There's
@@ -423,7 +412,7 @@ func (s *Service) forApp(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 	if err != nil {
 		return AppBindings{}, err
 	}
-	out := AppBindings{Bindings: []Binding{}, Default: AppDefault{ExtraRecipients: []string{}}}
+	out := AppBindings{Bindings: []Binding{}}
 	if app.TeamID != nil {
 		if m.IsAdmin() {
 			out.CanManage = true
@@ -442,26 +431,7 @@ func (s *Service) forApp(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 	if out.Bindings, err = s.withClientSecrets(ctx, q, m, app, rows); err != nil {
 		return AppBindings{}, err
 	}
-	d, err := q.GetAppRegistrationRotationDefault(ctx, dbq.GetAppRegistrationRotationDefaultParams{
-		OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID,
-	})
-	switch {
-	case err == nil:
-		out.Default = appDefaultOf(d)
-	case !errors.Is(err, pgx.ErrNoRows):
-		return AppBindings{}, fmt.Errorf("read the app registration default: %w", err)
-	}
 	return out, nil
-}
-
-func appDefaultOf(d dbq.AppRegistrationRotationDefault) AppDefault {
-	updated := d.UpdatedAt
-	return AppDefault{
-		VaultURI:        d.VaultUri,
-		Overrides:       overridesOf(d.LifetimeDays, d.RotationThresholdDays, d.HeadsUpOffsetDays, d.DeletionWarningOffsetDays),
-		ExtraRecipients: d.ExtraRecipients,
-		UpdatedAt:       &updated,
-	}
 }
 
 // withClientSecrets adds each binding's client secrets and effective
@@ -767,8 +737,9 @@ type NewBinding struct {
 // the vault first, with a real data-plane call, and refuses if it fails
 // (*PrecheckError), but never one that isn't available to the Team
 // (*VaultNotAvailableError), or unregistered where the Organization allows
-// only Registered vaults (*UnregisteredNotAllowedError): it refuses those
-// before calling any vault, and again under the lock. Unless the vault
+// only Registered vaults (*UnregisteredNotAllowedError), or another than
+// the Team's Locked default Key Vault (*VaultLockedByTeamError): it refuses
+// those before calling any vault, and again under the lock. Unless the vault
 // already holds the current value, a rotation is queued in the same
 // transaction (ADR-0006).
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, n NewBinding) (Binding, error) {
@@ -793,6 +764,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err != nil {
 		return Binding{}, err
 	}
+	if err := checkTeamVault(ctx, s.q, m, app, checked, nil); err != nil {
+		return Binding{}, err
+	}
 	if err := s.precheck(ctx, m, app, checked, c); err != nil {
 		return Binding{}, err
 	}
@@ -809,6 +783,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		if !vault.same(checked) {
 			return ErrVaultChanged
+		}
+		if err := checkTeamVault(ctx, q, m, app, vault, nil); err != nil {
+			return err
 		}
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
@@ -923,6 +900,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return Binding{}, err
 		}
+		if err := checkTeamVault(ctx, s.q, m, app, v, &before); err != nil {
+			return Binding{}, err
+		}
 		if err := s.precheck(ctx, m, app, v, c); err != nil {
 			return Binding{}, err
 		}
@@ -956,6 +936,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			}
 			if !to.same(*checked) {
 				return ErrVaultChanged
+			}
+			if err := checkTeamVault(ctx, q, m, app, to, &old); err != nil {
+				return err
 			}
 			uri, registered, connection = to.uri.String(), to.id(), to.connection
 		}
@@ -1158,100 +1141,6 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 	})
 }
 
-// DefaultSettings are what an app registration default takes. Every field
-// is optional: an empty vault URI and nil overrides take nothing.
-type DefaultSettings struct {
-	VaultURI        string
-	Overrides       rotationpolicy.Overrides
-	ExtraRecipients []string
-}
-
-// SetDefault replaces an app registration's default, which pre-fills its
-// new Rotation bindings. As for bindings, the Account must manage the
-// claiming Team; the vault URI, if any, must be one Lookout may call; and
-// the overrides must resolve. An empty one is deleted.
-func (s *Service) SetDefault(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, set DefaultSettings) (AppDefault, error) {
-	var vault *string
-	if strings.TrimSpace(set.VaultURI) != "" {
-		v, err := azure.ParseVaultURI(set.VaultURI, s.suffixes)
-		if err != nil {
-			return AppDefault{}, fmt.Errorf("%w: %w", ErrInvalidVaultURI, err)
-		}
-		uri := v.String()
-		vault = &uri
-	}
-	recipients, err := cleanRecipients(set.ExtraRecipients)
-	if err != nil {
-		return AppDefault{}, err
-	}
-	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
-	if err != nil {
-		return AppDefault{}, err
-	}
-	if app.TeamID == nil {
-		return AppDefault{}, ErrNotClaimed
-	}
-	var out AppDefault
-	err = s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
-		access, app, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID)
-		if err != nil && !isRotatableError(err) {
-			return err
-		}
-		o, err := s.resolve(ctx, q, m, app, set.Overrides)
-		if err != nil {
-			return err
-		}
-		var before []string
-		d, err := q.GetAppRegistrationRotationDefault(ctx, dbq.GetAppRegistrationRotationDefaultParams{
-			OrganizationID: m.OrgID, AppRegistrationID: app.ID,
-		})
-		switch {
-		case err == nil:
-			before = d.ExtraRecipients
-		case !errors.Is(err, pgx.ErrNoRows):
-			return fmt.Errorf("read the app registration default: %w", err)
-		}
-		// The new bindings it pre-fills would refuse the addresses an
-		// Organization member's, or outside the Allowed domains, so it does
-		// too; one it had already stays.
-		if err := extraaddress.CheckAddresses(ctx, q, m.OrgID, extraaddress.NewOnes(before, recipients)); err != nil {
-			return err
-		}
-		empty := vault == nil && len(recipients) == 0 && o == (rotationpolicy.Overrides{})
-		if empty {
-			if _, err := q.DeleteAppRegistrationRotationDefault(ctx, dbq.DeleteAppRegistrationRotationDefaultParams{
-				OrganizationID: m.OrgID, AppRegistrationID: app.ID,
-			}); err != nil {
-				return fmt.Errorf("clear the app registration default: %w", err)
-			}
-			out = AppDefault{ExtraRecipients: []string{}}
-		} else {
-			row, err := q.UpsertAppRegistrationRotationDefault(ctx, dbq.UpsertAppRegistrationRotationDefaultParams{
-				AppRegistrationID: app.ID, OrganizationID: m.OrgID, VaultUri: vault,
-				LifetimeDays: int32Ptr(o.LifetimeDays), RotationThresholdDays: int32Ptr(o.RotationThresholdDays),
-				HeadsUpOffsetDays: int32Ptr(o.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(o.DeletionWarningOffsetDays),
-				ExtraRecipients: recipients, UpdatedBy: &m.AccountID,
-			})
-			if err != nil {
-				return fmt.Errorf("save the app registration default: %w", err)
-			}
-			out = appDefaultOf(row)
-		}
-		return audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.AppRegistrationDefaultChanged,
-			TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
-			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID), Details: map[string]any{
-				"appRegistrationId": app.ID.String(), "appRegistration": app.DisplayName,
-				"vaultUri": vault, "overrides": o, "extraRecipients": recipients, "cleared": empty,
-			},
-		})
-	})
-	if err != nil {
-		return AppDefault{}, err
-	}
-	return out, nil
-}
-
 // extraBinding is a Rotation binding as its extra addresses' first notices
 // and audit entries name it.
 func extraBinding(app dbq.AppRegistrationView, b dbq.RotationBinding) extraaddress.Binding {
@@ -1259,13 +1148,6 @@ func extraBinding(app dbq.AppRegistrationView, b dbq.RotationBinding) extraaddre
 		ID: b.ID, AppRegistrationID: app.ID, EntraTenantID: app.EntraTenantID,
 		AppRegistrationName: app.DisplayName, KeyVaultSecretName: b.KeyVaultSecretName,
 	}
-}
-
-// isRotatableError reports whether err only says Lookout can't rotate the
-// app registration now, which doesn't stop setting its default.
-func isRotatableError(err error) bool {
-	var wm *WriteModeError
-	return errors.As(err, &wm) || errors.Is(err, ErrDeletedInEntra)
 }
 
 // Get returns one of an app registration's Rotation bindings, as
@@ -1411,7 +1293,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 			// after the setting named another.
 			return ErrVaultChanged
 		default:
-			return notAvailable(app)
+			return &VaultNotAvailableError{Team: deref(app.TeamName)}
 		}
 	}
 	if errors.Is(err, entra.ErrConnectionUnavailable) {

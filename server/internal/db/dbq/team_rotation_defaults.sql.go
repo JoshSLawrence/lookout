@@ -60,12 +60,80 @@ func (q *Queries) ClearLockedTeamDefaults(ctx context.Context, arg ClearLockedTe
 	return result.RowsAffected(), nil
 }
 
+const clearTeamDefaultVault = `-- name: ClearTeamDefaultVault :execrows
+UPDATE team_rotation_defaults SET
+    registered_vault_id = NULL, vault_uri = NULL, vault_locked = false,
+    version = version + 1, updated_by = $1, updated_at = now()
+WHERE organization_id = $2 AND team_id = $3
+`
+
+type ClearTeamDefaultVaultParams struct {
+	UpdatedBy      *uuid.UUID
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+// Clears a Team's default Key Vault, and its Lock. A new version, so a
+// save from before fails.
+func (q *Queries) ClearTeamDefaultVault(ctx context.Context, arg ClearTeamDefaultVaultParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearTeamDefaultVault, arg.UpdatedBy, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearTeamLockedBindingOverrides = `-- name: ClearTeamLockedBindingOverrides :execrows
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+FROM claims c
+WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
+  AND b.organization_id = $5 AND c.team_id = $6
+  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
+    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearTeamLockedBindingOverridesParams struct {
+	LifetimeLocked              bool
+	RotationThresholdLocked     bool
+	HeadsUpOffsetLocked         bool
+	DeletionWarningOffsetLocked bool
+	OrganizationID              uuid.UUID
+	TeamID                      uuid.UUID
+}
+
+// Clears the overrides of the values a Team Locks from the Rotation
+// bindings of its claimed app registrations, as ClearLockedBindingOverrides
+// does for the Organization's Locks: a Locked value is what every binding
+// of the Team uses, so Lookout keeps no override of one.
+func (q *Queries) ClearTeamLockedBindingOverrides(ctx context.Context, arg ClearTeamLockedBindingOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearTeamLockedBindingOverrides,
+		arg.LifetimeLocked,
+		arg.RotationThresholdLocked,
+		arg.HeadsUpOffsetLocked,
+		arg.DeletionWarningOffsetLocked,
+		arg.OrganizationID,
+		arg.TeamID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTeamRotationDefaults = `-- name: GetTeamRotationDefaults :one
 
-SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, tm.name AS team_name, a.display_name AS updated_by_name
+SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, tm.name AS team_name, a.display_name AS updated_by_name,
+    v.name AS registered_vault_name, v.vault_uri AS registered_vault_uri
 FROM team_rotation_defaults r
 JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
 LEFT JOIN accounts a ON a.id = r.updated_by
+LEFT JOIN registered_vaults v ON v.id = r.registered_vault_id AND v.organization_id = r.organization_id
 WHERE r.organization_id = $1 AND r.team_id = $2
 `
 
@@ -93,13 +161,16 @@ type GetTeamRotationDefaultsRow struct {
 	UpdatedAt                   time.Time
 	TeamName                    string
 	UpdatedByName               *string
+	RegisteredVaultName         *string
+	RegisteredVaultUri          *string
 }
 
 // Team defaults for Rotation bindings (migration 00061). Every query takes
 // the Organization's ID.
-// One of the Organization's Teams' defaults, with its name and who last
-// changed them. No row means the Team has never saved any, or there's no
-// such Team.
+// One of the Organization's Teams' defaults, with its name, who last
+// changed them, and the name and vault URI of its default Registered
+// vault, if it has one. No row means the Team has never saved any, or
+// there's no such Team.
 func (q *Queries) GetTeamRotationDefaults(ctx context.Context, arg GetTeamRotationDefaultsParams) (GetTeamRotationDefaultsRow, error) {
 	row := q.db.QueryRow(ctx, getTeamRotationDefaults, arg.OrganizationID, arg.TeamID)
 	var i GetTeamRotationDefaultsRow
@@ -122,6 +193,8 @@ func (q *Queries) GetTeamRotationDefaults(ctx context.Context, arg GetTeamRotati
 		&i.UpdatedAt,
 		&i.TeamName,
 		&i.UpdatedByName,
+		&i.RegisteredVaultName,
+		&i.RegisteredVaultUri,
 	)
 	return i, err
 }
@@ -133,6 +206,7 @@ INSERT INTO team_rotation_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    registered_vault_id, vault_uri, vault_locked,
     version, updated_by
 ) VALUES (
     $1, $2,
@@ -140,7 +214,8 @@ INSERT INTO team_rotation_defaults (
     $5::integer, $6,
     $7::integer, $8,
     $9::integer, $10,
-    1, $11
+    $11::uuid, $12::text, $13,
+    1, $14
 )
 ON CONFLICT (team_id) DO NOTHING
 RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at
@@ -157,12 +232,14 @@ type InsertTeamRotationDefaultsParams struct {
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetDays   *int32
 	DeletionWarningOffsetLocked bool
+	RegisteredVaultID           *uuid.UUID
+	VaultUri                    *string
+	VaultLocked                 bool
 	UpdatedBy                   *uuid.UUID
 }
 
-// Saves the first version of a Team's own values and Locks. No row means
-// someone saved one meanwhile. The default Key Vault stays unset: nothing
-// sets it yet.
+// Saves the first version of a Team's own values and Locks, and its
+// default Key Vault. No row means someone saved one meanwhile.
 func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeamRotationDefaultsParams) (TeamRotationDefault, error) {
 	row := q.db.QueryRow(ctx, insertTeamRotationDefaults,
 		arg.TeamID,
@@ -175,6 +252,9 @@ func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeam
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
+		arg.RegisteredVaultID,
+		arg.VaultUri,
+		arg.VaultLocked,
 		arg.UpdatedBy,
 	)
 	var i TeamRotationDefault
@@ -197,6 +277,151 @@ func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeam
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listRegisteredVaultTeamDefaults = `-- name: ListRegisteredVaultTeamDefaults :many
+SELECT r.team_id, tm.name AS team_name, r.vault_locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+WHERE r.organization_id = $1 AND r.registered_vault_id = $2
+ORDER BY lower(tm.name), tm.id
+`
+
+type ListRegisteredVaultTeamDefaultsParams struct {
+	OrganizationID    uuid.UUID
+	RegisteredVaultID *uuid.UUID
+}
+
+type ListRegisteredVaultTeamDefaultsRow struct {
+	TeamID      uuid.UUID
+	TeamName    string
+	VaultLocked bool
+}
+
+// The Teams whose default Key Vault a Registered vault is, by name.
+func (q *Queries) ListRegisteredVaultTeamDefaults(ctx context.Context, arg ListRegisteredVaultTeamDefaultsParams) ([]ListRegisteredVaultTeamDefaultsRow, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaultTeamDefaults, arg.OrganizationID, arg.RegisteredVaultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegisteredVaultTeamDefaultsRow
+	for rows.Next() {
+		var i ListRegisteredVaultTeamDefaultsRow
+		if err := rows.Scan(&i.TeamID, &i.TeamName, &i.VaultLocked); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamBindingOverrides = `-- name: ListTeamBindingOverrides :many
+SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
+    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+FROM rotation_bindings b
+JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+CROSS JOIN LATERAL (VALUES
+    ('lifetimeDays', b.lifetime_days),
+    ('rotationThresholdDays', b.rotation_threshold_days),
+    ('headsUpOffsetDays', b.heads_up_offset_days),
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+) f (field, days)
+WHERE b.organization_id = $1 AND a.team_id = $2 AND f.days IS NOT NULL
+ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
+    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+`
+
+type ListTeamBindingOverridesParams struct {
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+}
+
+type ListTeamBindingOverridesRow struct {
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	AppRegistrationName string
+	EntraTenantID       uuid.UUID
+	KeyVaultSecretName  string
+	Field               string
+	Days                int32
+}
+
+// Every value the Rotation bindings of a Team's claimed app registrations
+// set for themselves, one row per value: what a Team Lock would clear. In
+// the order of ListRotationOverrides.
+func (q *Queries) ListTeamBindingOverrides(ctx context.Context, arg ListTeamBindingOverridesParams) ([]ListTeamBindingOverridesRow, error) {
+	rows, err := q.db.Query(ctx, listTeamBindingOverrides, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamBindingOverridesRow
+	for rows.Next() {
+		var i ListTeamBindingOverridesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.EntraTenantID,
+			&i.KeyVaultSecretName,
+			&i.Field,
+			&i.Days,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamBindingVaults = `-- name: ListTeamBindingVaults :many
+SELECT b.registered_vault_id, b.vault_uri, count(*)::integer AS bindings
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
+WHERE b.organization_id = $1 AND c.team_id = $2
+GROUP BY b.registered_vault_id, b.vault_uri
+ORDER BY count(*) DESC, b.vault_uri
+`
+
+type ListTeamBindingVaultsParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+type ListTeamBindingVaultsRow struct {
+	RegisteredVaultID *uuid.UUID
+	VaultUri          string
+	Bindings          int32
+}
+
+// The vaults the Rotation bindings of a Team's claimed app registrations
+// are on, each with how many: what a Lock of its default Key Vault leaves
+// where they are.
+func (q *Queries) ListTeamBindingVaults(ctx context.Context, arg ListTeamBindingVaultsParams) ([]ListTeamBindingVaultsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamBindingVaults, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamBindingVaultsRow
+	for rows.Next() {
+		var i ListTeamBindingVaultsRow
+		if err := rows.Scan(&i.RegisteredVaultID, &i.VaultUri, &i.Bindings); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTeamDefaultValues = `-- name: ListTeamDefaultValues :many
@@ -240,6 +465,120 @@ func (q *Queries) ListTeamDefaultValues(ctx context.Context, organizationID uuid
 			&i.Field,
 			&i.Days,
 			&i.Locked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamDefaultVaultURIs = `-- name: ListTeamDefaultVaultURIs :many
+SELECT r.team_id, tm.name AS team_name, r.vault_uri::text AS vault_uri, r.vault_locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+WHERE r.organization_id = $1 AND r.vault_uri IS NOT NULL
+ORDER BY lower(tm.name), tm.id
+`
+
+type ListTeamDefaultVaultURIsRow struct {
+	TeamID      uuid.UUID
+	TeamName    string
+	VaultUri    string
+	VaultLocked bool
+}
+
+// The Teams whose default Key Vault is a vault URI, an unregistered vault,
+// by name: what registering a vault there changes or clears, and what
+// allowing only Registered vaults clears.
+func (q *Queries) ListTeamDefaultVaultURIs(ctx context.Context, organizationID uuid.UUID) ([]ListTeamDefaultVaultURIsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamDefaultVaultURIs, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamDefaultVaultURIsRow
+	for rows.Next() {
+		var i ListTeamDefaultVaultURIsRow
+		if err := rows.Scan(
+			&i.TeamID,
+			&i.TeamName,
+			&i.VaultUri,
+			&i.VaultLocked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamDefaultVaults = `-- name: ListTeamDefaultVaults :many
+SELECT r.team_id, tm.name AS team_name, r.registered_vault_id, r.vault_uri, r.vault_locked,
+    rv.name AS registered_vault_name, rv.vault_uri AS registered_vault_uri,
+    coalesce(rv.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = rv.id AND s.organization_id = rv.organization_id AND s.team_id = r.team_id
+    ), false)::boolean AS registered_shared,
+    uv.id AS uri_vault_id, uv.name AS uri_vault_name,
+    coalesce(uv.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = uv.id AND s.organization_id = uv.organization_id AND s.team_id = r.team_id
+    ), false)::boolean AS uri_vault_shared
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+LEFT JOIN registered_vaults rv ON rv.id = r.registered_vault_id AND rv.organization_id = r.organization_id
+LEFT JOIN registered_vaults uv ON uv.vault_uri = r.vault_uri AND uv.organization_id = r.organization_id
+WHERE r.organization_id = $1 AND (r.registered_vault_id IS NOT NULL OR r.vault_uri IS NOT NULL)
+ORDER BY lower(tm.name), tm.id
+`
+
+type ListTeamDefaultVaultsRow struct {
+	TeamID              uuid.UUID
+	TeamName            string
+	RegisteredVaultID   *uuid.UUID
+	VaultUri            *string
+	VaultLocked         bool
+	RegisteredVaultName *string
+	RegisteredVaultUri  *string
+	RegisteredShared    bool
+	UriVaultID          *uuid.UUID
+	UriVaultName        *string
+	UriVaultShared      bool
+}
+
+// Every Team default Key Vault of the Organization, with what each is now:
+// a Registered vault's name and whether it's shared with the Team, and for
+// a vault URI, the Registered vault at it, if there is one, and whether
+// that's shared with the Team. Package tenancy keeps them to what the Team
+// may use, under the Organization's lock.
+func (q *Queries) ListTeamDefaultVaults(ctx context.Context, organizationID uuid.UUID) ([]ListTeamDefaultVaultsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamDefaultVaults, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamDefaultVaultsRow
+	for rows.Next() {
+		var i ListTeamDefaultVaultsRow
+		if err := rows.Scan(
+			&i.TeamID,
+			&i.TeamName,
+			&i.RegisteredVaultID,
+			&i.VaultUri,
+			&i.VaultLocked,
+			&i.RegisteredVaultName,
+			&i.RegisteredVaultUri,
+			&i.RegisteredShared,
+			&i.UriVaultID,
+			&i.UriVaultName,
+			&i.UriVaultShared,
 		); err != nil {
 			return nil, err
 		}
@@ -299,6 +638,36 @@ func (q *Queries) ListTeamPasswordLifetimes(ctx context.Context, arg ListTeamPas
 	return items, nil
 }
 
+const setTeamDefaultRegisteredVault = `-- name: SetTeamDefaultRegisteredVault :execrows
+UPDATE team_rotation_defaults SET
+    registered_vault_id = $1, vault_uri = NULL,
+    version = version + 1, updated_by = $2, updated_at = now()
+WHERE organization_id = $3 AND team_id = $4
+`
+
+type SetTeamDefaultRegisteredVaultParams struct {
+	RegisteredVaultID *uuid.UUID
+	UpdatedBy         *uuid.UUID
+	OrganizationID    uuid.UUID
+	TeamID            uuid.UUID
+}
+
+// Makes a Team's default Key Vault, a vault URI, the Registered vault now
+// registered there and shared with the Team: the same vault, which a
+// binding created there would be on. A new version.
+func (q *Queries) SetTeamDefaultRegisteredVault(ctx context.Context, arg SetTeamDefaultRegisteredVaultParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTeamDefaultRegisteredVault,
+		arg.RegisteredVaultID,
+		arg.UpdatedBy,
+		arg.OrganizationID,
+		arg.TeamID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateTeamRotationDefaults = `-- name: UpdateTeamRotationDefaults :one
 UPDATE team_rotation_defaults SET
     lifetime_days = $1::integer,
@@ -309,10 +678,13 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = $6,
     deletion_warning_offset_days = $7::integer,
     deletion_warning_offset_locked = $8,
+    registered_vault_id = $9::uuid,
+    vault_uri = $10::text,
+    vault_locked = $11,
     version = version + 1,
-    updated_by = $9,
+    updated_by = $12,
     updated_at = now()
-WHERE organization_id = $10 AND team_id = $11 AND version = $12
+WHERE organization_id = $13 AND team_id = $14 AND version = $15
 RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at
 `
 
@@ -325,6 +697,9 @@ type UpdateTeamRotationDefaultsParams struct {
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetDays   *int32
 	DeletionWarningOffsetLocked bool
+	RegisteredVaultID           *uuid.UUID
+	VaultUri                    *string
+	VaultLocked                 bool
 	UpdatedBy                   *uuid.UUID
 	OrganizationID              uuid.UUID
 	TeamID                      uuid.UUID
@@ -344,6 +719,9 @@ func (q *Queries) UpdateTeamRotationDefaults(ctx context.Context, arg UpdateTeam
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
+		arg.RegisteredVaultID,
+		arg.VaultUri,
+		arg.VaultLocked,
 		arg.UpdatedBy,
 		arg.OrganizationID,
 		arg.TeamID,

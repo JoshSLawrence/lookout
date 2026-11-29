@@ -60,7 +60,7 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { plural } from "../../labels";
+import { clearsTeamDefaultVault, plural } from "../../labels";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -432,6 +432,10 @@ function EditDialog({
     setDraft((d) => ({ ...d, ...change }));
   };
   const newConnection = !sameConnection(draft.connection, base.connection);
+  // The Teams whose default Key Vault it is that the new sharing leaves out.
+  const losing = draft.sharing.allTeams
+    ? []
+    : detail.teamDefaults.filter((t) => !draft.sharing.teams.some((x) => x.id === t.teamId));
   const save = useMutation({
     mutationFn: () =>
       // What was edited, and the version it was edited from: if another admin
@@ -526,6 +530,11 @@ function EditDialog({
             set({ sharing });
           }}
         />
+        {losing.length > 0 && (
+          <Callout tone="warning">
+            <p>{clearsTeamDefaultVault(losing, "Unsharing")}</p>
+          </Callout>
+        )}
         <ErrorAlert error={save.error ?? connections.error} />
       </div>
     </Dialog>
@@ -666,6 +675,8 @@ function RemoveDialog({
             <p>
               Removing it takes it from Lookout, and from the Teams it’s shared with. Nothing
               changes in Azure.
+              {detail.teamDefaults.length > 0 &&
+                ` ${clearsTeamDefaultVault(detail.teamDefaults, "Removing")}`}
               {vault.unregisteredBindingCount > 0 &&
                 ` ${plural(vault.unregisteredBindingCount, "Rotation binding")} that ${vault.unregisteredBindingCount === 1 ? "reaches" : "reach"} it as an unregistered vault ${vault.unregisteredBindingCount === 1 ? "keeps" : "keep"} working.`}
             </p>

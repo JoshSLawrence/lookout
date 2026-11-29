@@ -144,25 +144,31 @@ export function keptUnregistered(
 
 /**
  * What a binding's dialog starts with: the vault the binding is on, or, for
- * a new one, the shared vault at the app registration default's URI, if it's
- * one's. With vaults to choose from and no default, nothing's chosen: the
- * person says where a client secret is written. A vault's URI is only a
- * choice for a new binding where unregistered vaults are allowed.
+ * a new one, the Team's default Key Vault, if it has one: the Registered
+ * vault, or, where unregistered vaults are allowed, its vault URI. With
+ * vaults to choose from and no default, nothing's chosen: the person says
+ * where a client secret is written. A vault's URI is only a choice for a
+ * new binding where unregistered vaults are allowed.
  */
 export function startingVault(
-  { vaults, unregisteredVaultsAllowed }: TeamKeyVaultList,
+  team: TeamKeyVaultList,
   binding: Pick<RotationBinding, "registeredVault" | "vaultUri"> | undefined,
-  defaultUri: string | null | undefined,
 ): VaultChoice {
   if (binding) {
     return binding.registeredVault
       ? { kind: "registered", id: binding.registeredVault.id }
       : { kind: "uri" };
   }
+  const { vaults, unregisteredVaultsAllowed } = team;
   const byUri: VaultChoice = unregisteredVaultsAllowed ? { kind: "uri" } : null;
+  const registered = team.defaultVault?.registeredVault;
+  if (registered && vaults.some((v) => v.id === registered.id)) {
+    return { kind: "registered", id: registered.id };
+  }
   if (vaults.length === 0) return byUri;
-  if (!defaultUri) return null;
-  const host = vaultHost(defaultUri.trim().toLowerCase());
+  const uri = team.defaultVault?.vaultUri;
+  if (!uri) return null;
+  const host = vaultHost(uri.trim().toLowerCase());
   const match = vaults.find((v) => vaultHost(v.vaultUri) === host);
   return match ? { kind: "registered", id: match.id } : byUri;
 }

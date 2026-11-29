@@ -14,6 +14,8 @@ export interface SettingInputProps {
   id: string;
   "aria-describedby": string;
   "aria-invalid": boolean;
+  /** For a group, such as a radiogroup, the ID of the label that names it. */
+  "aria-labelledby"?: string;
 }
 
 /**
@@ -28,6 +30,7 @@ export function Setting({
   errors = [],
   warnings = [],
   lock,
+  group = false,
   input,
   children,
 }: {
@@ -37,20 +40,33 @@ export function Setting({
   /** Each shown after "Warning:". */
   warnings?: string[];
   lock?: SettingLock;
+  /**
+   * Whether the input is a group of controls, such as a radiogroup, which
+   * the label names by aria-labelledby rather than for.
+   */
+  group?: boolean;
   input: (props: SettingInputProps) => ReactNode;
   children?: ReactNode;
 }) {
   const id = useId();
+  const labelClass = "text-xs font-medium text-fg-2";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor={id} className="text-xs font-medium text-fg-2">
-          {label}
-        </label>
+        {group ? (
+          <span id={`${id}-label`} className={labelClass}>
+            {label}
+          </span>
+        ) : (
+          <label htmlFor={id} className={labelClass}>
+            {label}
+          </label>
+        )}
         {input({
           id,
           "aria-describedby": `${id}-help ${id}-errors`,
           "aria-invalid": errors.length > 0,
+          ...(group ? { "aria-labelledby": `${id}-label` } : {}),
         })}
         <p id={`${id}-help`} className="text-xs text-fg-3">
           {help}

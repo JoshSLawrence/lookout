@@ -356,6 +356,11 @@ export function VaultPicker({
   error,
   uriError,
   help,
+  none,
+  badges = {},
+  anotherBadge,
+  labelledBy,
+  describedBy,
 }: {
   teamName: string;
   /** The Registered vaults shared with the Team. */
@@ -374,6 +379,19 @@ export function VaultPicker({
   error?: ReactNode;
   uriError?: ReactNode;
   help: string;
+  /** A first row that chooses no vault, the choice null, such as a Team's "No default". */
+  none?: { label: string; help: string };
+  /** A neutral Pill for a Registered vault's row, by its ID, such as "Team default". */
+  badges?: Record<string, string>;
+  /** A neutral Pill for "Another vault…", such as "Team default" for the URI typed. */
+  anotherBadge?: string;
+  /**
+   * Inside a Setting, which labels and describes it and shows its errors:
+   * the IDs of its label and description, and no label, help or error of
+   * its own.
+   */
+  labelledBy?: string;
+  describedBy?: string;
 }) {
   const id = useId();
   const uriInput = useRef<HTMLInputElement>(null);
@@ -407,7 +425,7 @@ export function VaultPicker({
       />
     </Field>
   );
-  if (vaults.length === 0 && !kept && anotherAllowed) return uriField;
+  if (vaults.length === 0 && !kept && anotherAllowed && !none) return uriField;
   const atKeptUri = vaults.find((v) => v.vaultUri === keptUri);
 
   // --fg-3 has too little contrast on the chosen row's --accent-soft.
@@ -421,6 +439,11 @@ export function VaultPicker({
       label={
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium [overflow-wrap:anywhere]">{v.name}</span>{" "}
+          {badges[v.id] && (
+            <>
+              <Pill tone="neutral">{badges[v.id]}</Pill>{" "}
+            </>
+          )}
           {v.allTeams && <Pill tone="info">All Teams</Pill>}
           {notShared && <span className="text-fg-2">no longer shared with {teamName}</span>}
         </span>
@@ -445,14 +468,16 @@ export function VaultPicker({
   return (
     <>
       <div className="flex min-w-0 flex-col gap-1">
-        <span id={`${id}-label`} className="text-xs font-medium text-fg-2">
-          Key Vault
-        </span>
+        {!labelledBy && (
+          <span id={`${id}-label`} className="text-xs font-medium text-fg-2">
+            Key Vault
+          </span>
+        )}
         <div
           ref={list}
           role="radiogroup"
-          aria-labelledby={`${id}-label`}
-          aria-describedby={cx(`${id}-help`, error !== undefined && `${id}-error`)}
+          aria-labelledby={labelledBy ?? `${id}-label`}
+          aria-describedby={describedBy ?? cx(`${id}-help`, error !== undefined && `${id}-error`)}
           aria-invalid={error !== undefined ? true : undefined}
           className={cx(
             // Its rows' offsetTop is from here.
@@ -468,6 +493,18 @@ export function VaultPicker({
             if (ev.key === "Enter") ev.preventDefault();
           }}
         >
+          {none && (
+            <Radio
+              className={option}
+              name={id}
+              label={<span className="font-medium">{none.label}</span>}
+              help={none.help}
+              checked={choice === null}
+              onChange={() => {
+                onChoose(null);
+              }}
+            />
+          )}
           {kept && registered(kept, true)}
           {keptUri !== undefined && (
             <Radio
@@ -495,7 +532,12 @@ export function VaultPicker({
             <Radio
               className={option}
               name={id}
-              label={<span className="font-medium">Another vault…</span>}
+              label={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">Another vault…</span>{" "}
+                  {anotherBadge && <Pill tone="neutral">{anotherBadge}</Pill>}
+                </span>
+              }
               help="Enter the URI of a vault that isn’t registered."
               checked={another}
               onChange={() => {
@@ -504,10 +546,12 @@ export function VaultPicker({
             />
           )}
         </div>
-        <p id={`${id}-help`} className="text-xs text-fg-3">
-          {help}
-        </p>
-        {error !== undefined && (
+        {!labelledBy && (
+          <p id={`${id}-help`} className="text-xs text-fg-3">
+            {help}
+          </p>
+        )}
+        {!labelledBy && error !== undefined && (
           <p id={`${id}-error`} className="text-xs text-danger">
             {error}
           </p>

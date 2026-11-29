@@ -31,7 +31,6 @@ import { useRotationNews } from "../useRotationNews";
 import { useWidth } from "../useWidth";
 import { ExpiryPill } from "./AppRegistrationParts";
 import {
-  AppDefaultRow,
   CreateBindingDialog,
   EditBindingDialog,
   ForceRotationDialog,
@@ -54,6 +53,7 @@ import {
   Time,
   cx,
   dataLinkStyles,
+  linkStyles,
   stickyActions,
   stickyActionsHead,
   type Column,
@@ -111,7 +111,7 @@ export function RotationNews({
 
 /**
  * An app registration's Rotation bindings, its page's first tab: what needs
- * attention in a line, a row each, and its app registration default. Its Team
+ * attention in a line, a row each, and where a new one starts. Its Team
  * owners and Organization admins create and edit them, force rotations, write
  * one that's waiting now, and repair Broken bindings, each in a dialog. The
  * rest of each is on its own page, which its name links to.
@@ -261,14 +261,19 @@ export function RotationBindings({
           </Table>
         </>
       )}
-      {canManageBindings && (
-        <AppDefaultRow
-          orgSlug={orgSlug}
-          app={app}
-          saved={detail.appRegistrationDefault}
-          defaults={defaults}
-          policy={policy}
-        />
+      {canManageBindings && app.teamId && (
+        <p className="text-sm text-fg-2">
+          New Rotation bindings start from the{" "}
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: app.teamId }}
+            search={{ tab: "defaults" }}
+            className={linkStyles}
+          >
+            {app.teamName ? `${app.teamName} Team’s` : "Team’s"} defaults
+          </Link>
+          .
+        </p>
       )}
     </div>
   );

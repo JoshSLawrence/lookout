@@ -27,10 +27,6 @@ import (
 // NoticeWindow from any list. Only the addresses being added are checked:
 // one already on the binding stays, and while it's outside the Allowed
 // domains it's marked Blocked and gets nothing (package notify).
-//
-// An app registration default's extra addresses only pre-fill new
-// bindings, so the domain and member checks apply to them, and the rate
-// limit and first notice don't.
 
 // MaxPerBinding is how many extra addresses a Rotation binding, or an app
 // registration default, may have.
@@ -72,8 +68,8 @@ func CheckBindingAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Member
 	return CheckAddresses(ctx, q, m.OrgID, added)
 }
 
-// CheckAddresses checks addresses, already Clean, being added to an
-// app registration default, or to a Rotation binding: each must be in one
+// CheckAddresses checks addresses, already Clean, being added to a
+// Rotation binding: each must be in one
 // of the Allowed domains and not an Organization member's, as for Add.
 func CheckAddresses(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, added []string) error {
 	for _, a := range added {

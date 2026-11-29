@@ -14,11 +14,10 @@ import {
   type CreateRotationBindingRequest,
   type DigestAudience,
   type Note,
-  type SetAppRegistrationDefaultRequest,
   type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
   type SetTeamDigestRequest,
-  type TeamDefaultValues,
+  type SetTeamRotationDefaultsRequest,
   type UpdateRotationBindingRequest,
   type MailConnection,
   type RegisterEntraTenantRequest,
@@ -1408,21 +1407,6 @@ export async function repairRotationBinding(
   );
 }
 
-/** Saves the app registration default, which pre-fills new Rotation bindings. */
-export async function setAppRegistrationDefault(
-  orgSlug: string,
-  appRegistrationId: string,
-  body: SetAppRegistrationDefaultRequest,
-) {
-  return unwrap(
-    "Saving the app registration default",
-    await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", {
-      params: { path: { orgSlug, appRegistrationId } },
-      body,
-    }),
-  );
-}
-
 // --- Claims and claim requests ----------------------------------------------
 
 /**
@@ -1609,9 +1593,9 @@ export const orgDefaultsQuery = (orgSlug: string) =>
   });
 
 /**
- * Every override of the Organization defaults that Rotation bindings and
- * app registration defaults keep: what locking a default would clear.
- * Organization admins only.
+ * Every override of the Organization defaults that Rotation bindings keep,
+ * and every Team default: what locking a default would clear. Organization
+ * admins only.
  */
 export const rotationOverridesQuery = (orgSlug: string) =>
   queryOptions({
@@ -1645,20 +1629,38 @@ export const teamRotationDefaultsQuery = (orgSlug: string, teamId: string) =>
   });
 
 /**
- * Saves a Team's own values over version, the version they were read at.
- * Broken rules throw ValidationFailedError.
+ * Every value a Team's Rotation bindings set for themselves: what locking
+ * one of its defaults would clear. Its Team owners and Organization admins
+ * only.
+ */
+export const teamRotationOverridesQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "rotation-defaults", "overrides"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the overrides of the Team’s defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * Saves a Team's own values and Locks over version, the version they were
+ * read at. Broken rules throw ValidationFailedError.
  */
 export async function setTeamRotationDefaults(
   orgSlug: string,
   teamId: string,
-  own: TeamDefaultValues,
+  change: Omit<SetTeamRotationDefaultsRequest, "version">,
   version: number,
 ) {
   return unwrap(
     "Saving the Team’s defaults",
     await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", {
       params: { path: { orgSlug, teamId } },
-      body: { own, version },
+      body: { ...change, version },
     }),
   );
 }
