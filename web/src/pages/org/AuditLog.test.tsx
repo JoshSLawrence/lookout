@@ -467,7 +467,7 @@ describe("the audit log's links to connections and vaults", () => {
     }
     for (const link of within(table).getAllByRole("link")) {
       const shown = link.textContent;
-      expect(link.getAttribute("aria-label") ?? shown).toMatch(new RegExp(`^${shown}`));
+      expect((link.getAttribute("aria-label") ?? shown).startsWith(shown)).toBe(true);
     }
   });
 
