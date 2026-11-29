@@ -127,7 +127,7 @@ For `direction.md` §2.5, under a **Dusk** heading, and `web/src/palettes/dusk.c
 | `--mark-edge` | `rgba(26,20,54,.12)` | `rgba(238,236,247,.2)` |
 | `--scrim` | `rgba(26,22,48,.45)` | `rgba(0,0,0,.6)` |
 
-For `direction.md`, under the heading: "The sky after the sun has gone: lavender-tinted neutrals in light and indigo in dark, a violet accent, and an ember focus ring, its one warm colour. Info is a sky blue, so it's apart from the violet. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.59:1."
+For `direction.md`, under the heading: "The sky after the sun has gone: lavender-tinted neutrals in light and indigo in dark, a violet accent, and an ember focus ring, its one warm colour. Info is a sea teal in light and a sky blue in dark, so it's apart from the violet. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.59:1."
 
 ## 6. What the build touches
 

@@ -162,7 +162,7 @@ Fog greys with a green tint, a fir-green accent, and success in lake teal, so no
 
 #### Dusk
 
-The sky after the sun has gone: lavender-tinted neutrals in light and indigo in dark, a violet accent, and an ember focus ring, its one warm colour. Info is a sky blue, so it's apart from the violet. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.59:1.
+The sky after the sun has gone: lavender-tinted neutrals in light and indigo in dark, a violet accent, and an ember focus ring, its one warm colour. Info is a sea teal in light and a sky blue in dark, so it's apart from the violet. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.59:1.
 
 | Token | Light | Dark |
 |---|---|---|
