@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -65,6 +66,41 @@ func (h *harness) appSecrets(tenantID, objectID uuid.UUID) []azure.ClientSecret 
 // connection's app registration.
 func (h *harness) connectionSecrets(tenantID uuid.UUID) int {
 	return len(h.appSecrets(tenantID, connectionAppID(tenantID)))
+}
+
+// describeJobs lists the River jobs of a kind, as a failure says what it
+// found: each one's ID, state, attempt, errors and when it's due.
+func (h *harness) describeJobs(kind string) string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT id, state::text, attempt, coalesce(array_length(errors, 1), 0),
+		extract(epoch FROM scheduled_at - now())::float8, coalesce(attempted_by, '{}'), args::text
+		FROM river_job WHERE kind = $1 ORDER BY id`, kind)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	var jobs []string
+	for rows.Next() {
+		var (
+			id            int64
+			state, args   string
+			attempt, errs int
+			dueIn         float64
+			attemptedBy   []string
+		)
+		if err := rows.Scan(&id, &state, &attempt, &errs, &dueIn, &attemptedBy, &args); err != nil {
+			h.t.Fatal(err)
+		}
+		jobs = append(jobs, fmt.Sprintf("%d %s, attempt %d, %d errors, due in %.1fs, attempted by %v, args %s",
+			id, state, attempt, errs, dueIn, attemptedBy, args))
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	if len(jobs) == 0 {
+		return "none"
+	}
+	return strings.Join(jobs, "; ")
 }
 
 // TestWorkerStopDuringASelfRotation covers a worker told to stop, as a signal
@@ -141,9 +177,16 @@ func TestWorkerStopDuringASelfRotation(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'connection_rotation_failed'`); n != 0 {
 		t.Errorf("%d Self-rotation failed events", n)
 	}
-	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND state IN ('scheduled', 'available') AND attempt = 0
-		AND coalesce(jsonb_array_length(to_jsonb(errors)), 0) = 0 AND scheduled_at < now() + interval '1 minute'`, selfrotation.CheckArgs{}.Kind()); n != 1 {
-		t.Error("the job isn't waiting to run again soon, with no attempt counted")
+	// This self-rotation's job: the scheduler the worker runs as it starts
+	// may have queued looks at the Organization's other connections, which the
+	// stop left queued too.
+	kind := selfrotation.CheckArgs{}.Kind()
+	if all, waiting := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND args->>'selfRotationId' = $2`, kind, id.String()),
+		h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND args->>'selfRotationId' = $2
+			AND state IN ('scheduled', 'available') AND attempt = 0 AND coalesce(jsonb_array_length(to_jsonb(errors)), 0) = 0
+			AND scheduled_at < now() + interval '1 minute'`, kind, id.String()); all != 1 || waiting != 1 {
+		t.Errorf("the job isn't the one job of the self-rotation %s, waiting to run again soon with no attempt counted; the %s jobs: %s",
+			id, kind, h.describeJobs(kind))
 	}
 
 	// The next look rotates.
