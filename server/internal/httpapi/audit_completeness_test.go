@@ -556,6 +556,7 @@ func TestEveryChangeIsAudited(t *testing.T) {
 
 	t.Run("extras", func(t *testing.T) { auditExtras(t, s) })
 	t.Run("no secrets in details", func(t *testing.T) { checkAuditDetailsHoldNoSecrets(t, s) })
+	t.Run("every ID in details is placed", func(t *testing.T) { checkAuditDetailIDsArePlaced(t, h) })
 	t.Run("every entry names only its Organization's objects", func(t *testing.T) { checkAuditEntriesStayInTheirOrganization(t, h) })
 	t.Run("the platform audit log shows only platform actions", func(t *testing.T) { checkPlatformAuditScope(t, s) })
 }
@@ -755,6 +756,58 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 		connection(t, h.auditEntriesAfter(last), audit.EntraTenantSwitchedToListSync)
 	})
 	checkAuditEntriesStayInTheirOrganization(t, h)
+	checkAuditDetailIDsArePlaced(t, h)
+}
+
+// checkAuditDetailIDsArePlaced checks that every key in any audit entry's
+// details, at any depth, that ends in "Id" is either one whose object a
+// page of the audit log resolves (audit.ObjectIDKeys) or one listed as not
+// an object's (audit.NotObjectIDKeys), so a new ID is linked, or not, on
+// purpose.
+func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
+	t.Helper()
+	rows, err := h.pool.Query(t.Context(), `SELECT action, details FROM audit_entries`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	unplaced := map[string][]string{}
+	var walk func(action string, v any)
+	walk = func(action string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				_, object := audit.ObjectIDKeys[k]
+				_, other := audit.NotObjectIDKeys[k]
+				if strings.HasSuffix(k, "Id") && !object && !other && !slices.Contains(unplaced[k], action) {
+					unplaced[k] = append(unplaced[k], action)
+				}
+				walk(action, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(action, x)
+			}
+		}
+	}
+	for _, r := range all {
+		var details any
+		if err := json.Unmarshal(r.Details, &details); err != nil {
+			t.Fatal(err)
+		}
+		walk(r.Action, details)
+	}
+	for k, actions := range unplaced {
+		t.Errorf("details key %q, in %v, is in neither audit.ObjectIDKeys nor audit.NotObjectIDKeys: "+
+			"add it to ObjectIDKeys if it holds the ID of an object with a page, else to NotObjectIDKeys with why", k, actions)
+	}
 }
 
 // TestAuditRulesCoverEveryChange fails when an operation that changes

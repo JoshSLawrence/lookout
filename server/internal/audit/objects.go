@@ -50,6 +50,35 @@ var ObjectIDKeys = map[string]string{
 	"tenantId":             TargetEntraTenant,
 }
 
+// NotObjectIDKeys are the keys in an entry's details that end in "Id" but
+// don't hold the ID of an object with a page, so a page's objects don't
+// resolve them, and why. Every details key ending in "Id" is in
+// ObjectIDKeys or here, as the audit completeness tests check, so a new
+// one is placed on purpose.
+var NotObjectIDKeys = map[string]string{
+	"keyId":             "a client secret's key ID in Entra: no page",
+	"clientSecretKeyId": "a client secret's key ID in Entra: no page",
+	"currentKeyId":      "a client secret's key ID in Entra: no page",
+	"newKeyId":          "a client secret's key ID in Entra: no page",
+	"supersededKeyId":   "a client secret's key ID in Entra: no page",
+	"missingKeyId":      "a client secret's key ID in Entra: no page",
+	"clientSecretId":    "a client secret: no page",
+	"clientId":          "an Entra application's client ID, not Lookout's",
+	"appId":             "an Entra application ID, not Lookout's",
+	"keyVaultSecretAppId": "the application ID a Key Vault secret's tag names: " +
+		"Entra's, with no name in the sentence",
+	"objectId":            "an Entra object ID, not Lookout's",
+	"extraAddressId":      "an extra address: no page",
+	"claimRequestId":      "a claim request: no page",
+	"membershipRequestId": "a Membership request: no page",
+	// A binding's vault's connection, for Organization admins only
+	// (AdminDetails): a Key Vault connection's ID or an Entra tenant's, as
+	// vaultConnectionKind says, so no one kind. The slice that links
+	// connections reads it with its kind.
+	"vaultConnectionId":            "a connection of either kind, as vaultConnectionKind says",
+	"vaultConnectionEntraTenantId": "the Entra tenant of a binding's vault's connection, which no sentence names",
+}
+
 // objectsOf returns the objects that entries name, as they'll be sent,
 // that exist now in the Organization and that the reader may open: every
 // kind for an Organization admin (admin), and MemberObjectTypes for anyone
