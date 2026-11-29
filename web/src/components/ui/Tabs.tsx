@@ -5,8 +5,10 @@ import { edgeFade, useHiddenEdges } from "./edgeFade";
 import { cx, tabStyles } from "./styles";
 
 // The scroll padding is the fade's width (edgeFade.ts), so a tab scrolled
-// into view, and its focus ring, stop clear of the fade.
-const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 [scrollbar-width:thin]";
+// into view, and its focus ring, stop clear of the fade. A row scrolls in
+// whole pixels while its tabs end at fractions of one, so a pixel of padding
+// at its end lets the last tab, scrolled to, sit wholly inside it.
+const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 pe-px [scrollbar-width:thin]";
 
 /**
  * Brings the tab that takes focus, such as by the arrow keys, fully into
