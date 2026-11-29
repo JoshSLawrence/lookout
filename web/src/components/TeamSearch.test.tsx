@@ -6,11 +6,13 @@ import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { contoso, fabrikam, handlers, manyTeams } from "../test/handlers";
+import { trackQueryClient } from "../test/queryClients";
 import { server } from "../test/server";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 
 function renderWithQueries(ui: React.ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  trackQueryClient(queryClient);
   return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
