@@ -9132,7 +9132,8 @@ export interface operations {
                 /**
                  * @description Only app registrations with (true), or without (false), a client
                  *     secret that expires, expired ones included, whose exemption turns
-                 *     expiry warnings off: those a digest's Needs attention leaves out.
+                 *     expiry warnings off: those a digest's Needs attention leaves out,
+                 *     whenever they expire.
                  */
                 hasClientSecretsWithoutExpiryWarnings?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
