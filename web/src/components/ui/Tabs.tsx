@@ -11,6 +11,26 @@ import { cx, tabStyles } from "./styles";
 const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 pe-px [scrollbar-width:thin]";
 
 /**
+ * Sends focus that comes into the row from outside it, by Tab or Shift+Tab,
+ * to the open tab, as the ARIA authoring practices say, rather than to the
+ * tab the arrow keys last left it on, where Radix's one stop in the row
+ * stays. Inside the row, Tab and Shift+Tab still leave it, as from the open
+ * tab. Returns whether it moved focus.
+ */
+function enterOpenTab(event: FocusEvent<HTMLElement>): boolean {
+  const row = event.currentTarget;
+  const from = event.relatedTarget;
+  if (from instanceof Node && row.contains(from)) return false;
+  const tab = event.target;
+  if (!(tab instanceof HTMLElement) || tab.getAttribute("role") !== "tab") return false;
+  if (tab.getAttribute("aria-selected") === "true") return false;
+  const open = row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (!open) return false;
+  open.focus();
+  return true;
+}
+
+/**
  * Brings the tab that takes focus, such as by the arrow keys, fully into
  * view in a row that scrolls sideways.
  */
@@ -92,7 +112,7 @@ function tabName({ label, count, countLabel }: Tab): string | undefined {
  * panel: activation is manual, so passing a tab neither loads its panel
  * nor, where the open tab lives in the URL, opens a history entry for it.
  * Tab and Shift+Tab into the row land on the open tab, wherever the arrows
- * left focus. A row wider than the page scrolls sideways, fading out at
+ * left focus, and Tab from any tab goes on to the open panel. A row wider than the page scrolls sideways, fading out at
  * each end with tabs hidden past it. Every panel stays mounted, hidden
  * unless selected, so each tab's aria-controls points at a real element
  * and a panel keeps its state, such as a half-filled form, between visits.
@@ -130,7 +150,9 @@ export function Tabs({
       <div className="border-b border-border">
         <RadixTabs.List
           ref={setRow}
-          onFocus={revealFocused}
+          onFocus={(event) => {
+            if (!enterOpenTab(event)) revealFocused(event);
+          }}
           aria-label={label}
           data-hidden-edges={edges}
           style={edgeFade(edges)}
@@ -141,9 +163,6 @@ export function Tabs({
               key={t.value}
               value={t.value}
               aria-label={tabName(t)}
-              // The open tab is the row's one stop, not the one focus last
-              // left, which Radix would make it. The arrows still move.
-              tabIndex={t.value === selected ? 0 : -1}
               className={tabStyles}
             >
               {t.label}

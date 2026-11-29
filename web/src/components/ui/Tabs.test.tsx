@@ -72,6 +72,60 @@ describe("Tabs", () => {
     expect(screen.getByRole("tab", { name: "App registrations" })).toHaveFocus();
   });
 
+  it("brings Shift+Tab back to the open tab from a tab left of it, too", async () => {
+    render(<Tabs label="Team" tabs={tabs} defaultValue="subs" />);
+    await userEvent.tab();
+    const subs = screen.getByRole("tab", { name: "Subscriptions" });
+    expect(subs).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("No Subscriptions.");
+    expect(screen.getByRole("tabpanel")).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(subs).toHaveFocus();
+  });
+
+  it("goes on to the open panel with Tab from any tab, and leaves the row with Shift+Tab", async () => {
+    render(
+      <>
+        <button type="button">Before</button>
+        <Tabs label="Team" tabs={tabs} defaultValue="subs" />
+      </>,
+    );
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveFocus();
+    // A tab left of the open one, then Tab: the open panel, not the open tab.
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("tabpanel")).toHaveFocus();
+
+    // Back in, another tab that isn't open, then Shift+Tab: out of the row.
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Home}{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "App registrations" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  });
+
+  it("leaves the row with Shift+Tab from a tab right of the open one", async () => {
+    render(
+      <>
+        <button type="button">Before</button>
+        <Tabs label="Team" tabs={tabs} />
+      </>,
+    );
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  });
+
   it("keeps every panel mounted, hiding all but the selected one", async () => {
     render(<Tabs label="Team" tabs={tabs} />);
     for (const tab of screen.getAllByRole("tab")) {
