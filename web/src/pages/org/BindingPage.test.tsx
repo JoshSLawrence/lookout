@@ -646,6 +646,15 @@ describe("a binding's page, when it needs attention", () => {
     });
   });
 
+  it("shows what Graph said, word for word, as plain text", async () => {
+    const said =
+      "Microsoft Graph didn't create the client secret. Lookout tries again. " +
+      "Graph said: 400 Request_BadRequest: The limit is <b>2</b> client secrets.";
+    const main = await show({ ...queued, consecutiveFailures: 1, lastError: said });
+    expect(main).toHaveTextContent(`Last rotation failed: ${said}`);
+    expect(main.querySelector("b")).toBeNull();
+  });
+
   const broken: RotationBinding = {
     ...healthy,
     state: "broken",

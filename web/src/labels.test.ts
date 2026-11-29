@@ -803,6 +803,59 @@ describe("Team email turned on or off", () => {
   });
 });
 
+describe("failed rotations", () => {
+  const failed = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-29T10:14:00Z",
+    action,
+    actor: { type: "system", account: null },
+    actingRole: "system",
+    target: { type: "rotation_binding", id: "b1b1b1b1-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+    teamId: null,
+    entraTenantId: null,
+    details: {
+      appRegistration: "Contoso HR Portal",
+      keyVaultSecretName: "hr-portal",
+      connection: "entra",
+      displayName: "Contoso",
+      ...details,
+    },
+  });
+  const graph = {
+    graphStatus: 400,
+    graphCode: "Request_BadRequest",
+    graphMessage: "The number of password credentials exceeds the limit.",
+  };
+
+  it("says what Graph said, by its status and code", () => {
+    expect(describeAuditEntry(failed("rotation_binding.rotation_failed", graph))).toBe(
+      "Rotation of Contoso HR Portal into hr-portal failed: Graph said 400 Request_BadRequest",
+    );
+    expect(
+      describeAuditEntry(failed("rotation_binding.rotation_failed", { ...graph, failing: true })),
+    ).toBe(
+      "Rotation of Contoso HR Portal into hr-portal failed: Graph said 400 Request_BadRequest; the binding is failing",
+    );
+    expect(
+      describeAuditEntry(failed("rotation_binding.rotation_failed", { graphStatus: 502 })),
+    ).toBe("Rotation of Contoso HR Portal into hr-portal failed: Graph said 502");
+    expect(describeAuditEntry(failed("connection.rotation_failed", graph))).toMatch(
+      /^Self-rotation of .+ failed: Graph said 400 Request_BadRequest$/,
+    );
+  });
+
+  it("says nothing of Graph when it said nothing", () => {
+    expect(describeAuditEntry(failed("rotation_binding.rotation_failed", {}))).toBe(
+      "Rotation of Contoso HR Portal into hr-portal failed",
+    );
+    expect(
+      describeAuditEntry(failed("rotation_binding.rotation_failed", { graphStatus: "400" })),
+    ).toBe("Rotation of Contoso HR Portal into hr-portal failed");
+  });
+});
+
 describe("rotation refusals", () => {
   const refused = (details: Record<string, unknown>): AuditEntry => ({
     id: "1",
