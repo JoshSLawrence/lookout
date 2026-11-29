@@ -186,8 +186,8 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
   await test.step("the audit log records each addition, and removing one stops its email", async () => {
     await orgTab(page, "Audit log").click();
     await expect(
-      page.getByRole("row", {
-        name: new RegExp(`Added ${identity} to the Organization digest \\(Admin version\\)`),
+      page.getByRole("row").filter({
+        hasText: new RegExp(`Added ${identity} to the Organization digest \\(Admin version\\)`),
       }),
     ).toBeVisible();
     await page.goto(`/o/${org.slug}/email/extra-addresses`);

@@ -52,6 +52,24 @@ type perfObjects struct {
 	// the same order, which entries about an app registration name in
 	// their details.
 	bindings, vaults []uuid.UUID
+	// secrets are the app registrations' client secrets, by key ID,
+	// perfClientSecrets of each, so secrets[i] is apps[i % len(apps)]'s. The
+	// rest are what slice 6 of #294 links: requests, Invitations, extra
+	// addresses and the first Account's Subscriptions.
+	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions []uuid.UUID
+}
+
+// perfClientSecrets is how many client secrets each app registration has:
+// its current one, and the superseded ones waiting for cleanup.
+const perfClientSecrets = 3
+
+// newIDs is n new IDs.
+func newIDs(n int) []uuid.UUID {
+	out := make([]uuid.UUID, n)
+	for i := range out {
+		out[i] = uuid.New()
+	}
+	return out
 }
 
 // seedPerfAuditLog makes the Organization org, with the objects its entries
@@ -84,10 +102,15 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	for range perfRegisteredVaults {
 		o.vaults = append(o.vaults, uuid.New())
 	}
+	o.secrets = newIDs(perfClientSecrets * perfAppRegistrations)
+	o.claims, o.memberships, o.invitations = newIDs(2000), newIDs(500), newIDs(300)
+	o.teamExtras, o.orgExtras, o.subscriptions = newIDs(2*perfTeams), newIDs(20), newIDs(100)
 	insertOrganization(t, pool, org, "perf-"+org.String()[:8])
 	insertObjectRows(t, pool, org, objectRows{
 		members: o.accounts, teams: o.teams, tenants: o.tenants[:], apps: o.apps, bindings: o.bindings,
 		kvConnections: o.kvConnections, vaults: o.vaults, mail: true,
+		secrets: o.secrets, claims: o.claims, memberships: o.memberships, invitations: o.invitations,
+		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions,
 	})
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
@@ -147,7 +170,9 @@ func TestAuditLogPerformance(t *testing.T) {
 	// Fresh statistics and a visibility map, as autovacuum keeps them. Only
 	// the owner role may vacuum the table.
 	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE audit_entries, app_registrations, rotation_bindings, teams,
-		organization_members, entra_tenants, key_vault_connections, registered_vaults, mail_connections`); err != nil {
+		organization_members, entra_tenants, key_vault_connections, registered_vaults, mail_connections,
+		client_secrets, claim_requests, membership_requests, invitations, team_extra_addresses,
+		organization_digest_extra_addresses, team_members, organizations, subscriptions`); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("the objects a page names", func(t *testing.T) { checkObjectsPerformance(t, pool, org, o, theirs) })
@@ -293,11 +318,12 @@ func (c *queryCapture) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 
 // checkObjectsPerformance checks the lookup of a page's objects, for a
 // full page naming a full page of each kind, half of them ours and half
-// the neighbour's: it takes no longer than perfBudget, reads the large
-// tables, the app registrations and Rotation bindings, by their indexes,
-// and has an index for every one of its eight lookups, which Postgres uses
-// once it must, rather than reading a table, as it may choose to for a
-// small one.
+// the neighbour's, for an Organization admin and for a member on a few
+// Teams: it takes no longer than perfBudget, reads the large tables, the
+// app registrations, Rotation bindings, client secrets and claim requests,
+// by their indexes, and has an index for every one of its lookups, the
+// reader's Teams among them, which Postgres uses once it must, rather than
+// reading a table, as it may choose to for a small one.
 func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ours, theirs perfObjects) {
 	ctx := t.Context()
 	page := func(a, b []uuid.UUID) []uuid.UUID {
@@ -314,6 +340,19 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 		KeyVaultConnectionIds: page(ours.kvConnections, theirs.kvConnections),
 		KeyVaultIds:           page(ours.vaults, theirs.vaults),
 		MailConnection:        true,
+		// A client secret of each of a page of app registrations.
+		ClientSecretAppRegistrationIds: page(ours.apps, theirs.apps),
+		ClientSecretKeyIds:             page(ours.secrets, theirs.secrets),
+		ClaimRequestIds:                page(ours.claims, theirs.claims),
+		MembershipRequestIds:           page(ours.memberships, theirs.memberships),
+		InvitationIds:                  page(ours.invitations, theirs.invitations),
+		ExtraAddressIds:                append(page(ours.teamExtras, theirs.teamExtras), page(ours.orgExtras, theirs.orgExtras)...),
+		TeamSettingsIds:                page(ours.teams, theirs.teams),
+		SubscriptionIds:                page(ours.subscriptions, theirs.subscriptions),
+		// The first Account, whose Subscriptions they are, and who owns
+		// every Team.
+		Reader: ours.accounts[0],
+		Admin:  true,
 	}
 	cfg := pool.Config().Copy()
 	capture := &queryCapture{}
@@ -329,16 +368,50 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 			t.Fatal(err)
 		}
 	})
-	traced.Close()
+	adminSQL, adminArgs := capture.sql, capture.args
 	t.Logf("%d of the objects named, in %s", len(rows), elapsed)
 	perftest.CheckBudget(t, "the objects", elapsed, perfBudget)
 	// Ours, and none of the neighbour's.
 	if want := len(params.AppRegistrationIds)/2 + len(params.RotationBindingIds)/2 + len(params.TeamIds)/2 +
 		len(params.AccountIds)/2 + len(params.EntraTenantIds)/2 + len(params.KeyVaultConnectionIds)/2 +
-		len(params.KeyVaultIds)/2 + 1; len(rows) != want {
+		len(params.KeyVaultIds)/2 + 1 + len(params.ClientSecretKeyIds)/2 + len(params.ClaimRequestIds)/2 +
+		len(params.MembershipRequestIds)/2 + len(params.InvitationIds)/2 + len(params.ExtraAddressIds)/2 +
+		len(params.TeamSettingsIds)/2 + len(params.SubscriptionIds)/2; len(rows) != want {
 		t.Errorf("%d objects, want our %d", len(rows), want)
 	}
+	// A member who isn't an Organization admin, whose Teams it reads, takes no
+	// longer.
+	member := params
+	member.Admin, member.Reader = false, ours.accounts[1]
+	elapsed = bestOf(3, func() {
+		if _, err = dbq.New(traced).ListAuditObjects(ctx, member); err != nil {
+			t.Fatal(err)
+		}
+	})
+	traced.Close()
+	memberSQL, memberArgs := capture.sql, capture.args
+	t.Logf("a member's objects, in %s", elapsed)
+	perftest.CheckBudget(t, "a member's objects", elapsed, perfBudget)
 
+	// Each reader's plan: an Organization admin's folds away the checks of
+	// the reader's Teams, which a member's must make.
+	for _, reader := range []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"an Organization admin's", adminSQL, adminArgs},
+		{"a member's", memberSQL, memberArgs},
+	} {
+		t.Run(reader.name, func(t *testing.T) { checkObjectsPlan(t, pool, reader.sql, reader.args) })
+	}
+}
+
+// checkObjectsPlan checks the plan of a lookup of a page's objects, query
+// with args: it reads the large tables by their indexes, and has an index
+// for every one of its lookups, which Postgres uses once it must.
+func checkObjectsPlan(t *testing.T, pool *pgxpool.Pool, query string, args []any) {
+	ctx := t.Context()
 	explainObjects := func(t *testing.T, seqScanOff bool) string {
 		t.Helper()
 		var plan []string
@@ -348,7 +421,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 					return err
 				}
 			}
-			r, err := tx.Query(ctx, "EXPLAIN "+capture.sql, capture.args...)
+			r, err := tx.Query(ctx, "EXPLAIN "+query, args...)
 			if err != nil {
 				return err
 			}
@@ -356,12 +429,12 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 			return err
 		})
 		if err != nil {
-			t.Fatalf("explain: %v\n%s", err, capture.sql)
+			t.Fatalf("explain: %v\n%s", err, query)
 		}
 		return strings.Join(plan, "\n")
 	}
 	plan := explainObjects(t, false)
-	for _, table := range []string{"app_registrations", "rotation_bindings"} {
+	for _, table := range []string{"app_registrations", "rotation_bindings", "client_secrets", "claim_requests"} {
 		if strings.Contains(plan, "Seq Scan on "+table) {
 			t.Errorf("the objects' lookup reads all of %s:\n%s", table, plan)
 		}

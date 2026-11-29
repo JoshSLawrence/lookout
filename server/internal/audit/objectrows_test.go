@@ -9,13 +9,18 @@ import (
 )
 
 // objectRows are rows of every kind of object an audit entry can name that
-// has a page, for one Organization, by ID. members are Accounts that are
-// its members; the first owns its Teams. Its app registrations are in its
-// first Entra tenant, and its Rotation bindings and Registered vaults spread
-// over them and it.
+// has a place, for one Organization, by ID. members are Accounts that are
+// its members; the first owns its Teams, made its claim and Membership
+// requests, and has its Subscriptions. Its app registrations are in its
+// first Entra tenant, and its Rotation bindings, Registered vaults and
+// client secrets (secrets, by key ID) spread over them and it, as its claim
+// requests, Membership requests and Team extra addresses (teamExtras) do
+// over its Teams. orgExtras are the Organization digest's extra addresses.
 type objectRows struct {
-	members, teams, tenants, apps, bindings, kvConnections, vaults []uuid.UUID
-	mail                                                           bool
+	members, teams, tenants, apps, bindings, kvConnections, vaults   []uuid.UUID
+	secrets, claims, memberships, invitations, teamExtras, orgExtras []uuid.UUID
+	subscriptions                                                    []uuid.UUID
+	mail                                                             bool
 }
 
 // insertOrganization makes an Organization with ID id, created by a new
@@ -63,6 +68,30 @@ func insertObjectRows(t testing.TB, pool *pgxpool.Pool, org uuid.UUID, r objectR
 		{`INSERT INTO registered_vaults (id, organization_id, name, vault_uri, entra_tenant_id)
 			SELECT id, $1, 'Vault ' || n, 'https://vault-' || n || '.vault.azure.net/', ($3::uuid[])[1]
 			FROM unnest($2::uuid[]) WITH ORDINALITY AS v (id, n)`, []any{org, r.vaults, r.tenants}},
+		{`INSERT INTO client_secrets (key_id, app_registration_id, display_name)
+			SELECT id, ($2::uuid[])[1 + (n - 1) % cardinality($2::uuid[])], 'secret ' || n
+			FROM unnest($1::uuid[]) WITH ORDINALITY AS s (id, n)`, []any{r.secrets, r.apps}},
+		// Decided, as most requests an entry names are, so that one
+		// requester may have several of a Team's.
+		{`INSERT INTO claim_requests (id, organization_id, app_registration_id, team_id, team_name, requested_by, justification,
+				status, decided_at)
+			SELECT id, $1, ($3::uuid[])[1 + (n - 1) % cardinality($3::uuid[])], ($4::uuid[])[1 + (n - 1) % cardinality($4::uuid[])],
+				'Team', ($5::uuid[])[1], 'Ours', 'denied', now()
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS c (id, n)`, []any{org, r.claims, r.apps, r.teams, r.members}},
+		{`INSERT INTO membership_requests (id, organization_id, team_id, team_name, requested_by, status, decided_at)
+			SELECT id, $1, ($3::uuid[])[1 + (n - 1) % cardinality($3::uuid[])], 'Team', ($4::uuid[])[1], 'denied', now()
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS m (id, n)`, []any{org, r.memberships, r.teams, r.members}},
+		{`INSERT INTO invitations (id, organization_id, email, invited_by, expires_at)
+			SELECT id, $1, 'invitee-' || n || '@contoso.example', ($3::uuid[])[1], now() + interval '7 days'
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS i (id, n)`, []any{org, r.invitations, r.members}},
+		{`INSERT INTO team_extra_addresses (id, organization_id, team_id, address, address_key)
+			SELECT id, $1, ($3::uuid[])[1 + (n - 1) % cardinality($3::uuid[])], 'ops-' || n || '@contoso.example', 'ops-' || n || '@contoso.example'
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS x (id, n)`, []any{org, r.teamExtras, r.teams}},
+		{`INSERT INTO organization_digest_extra_addresses (id, organization_id, address, address_key)
+			SELECT id, $1, 'digest-' || n || '@contoso.example', 'digest-' || n || '@contoso.example'
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS x (id, n)`, []any{org, r.orgExtras}},
+		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds)
+			SELECT id, $1, ($3::uuid[])[1], ARRAY['rotated'] FROM unnest($2::uuid[]) AS id`, []any{org, r.subscriptions, r.members}},
 	}
 	if r.mail {
 		steps = append(steps, struct {
@@ -97,6 +126,7 @@ func newObjectRows(n int) objectRows {
 	}
 	return objectRows{
 		members: ids(n), teams: ids(n), tenants: ids(1), apps: ids(n), bindings: ids(n),
-		kvConnections: ids(n), vaults: ids(n), mail: true,
+		kvConnections: ids(n), vaults: ids(n), secrets: ids(n), claims: ids(n), memberships: ids(n),
+		invitations: ids(n), teamExtras: ids(n), orgExtras: ids(n), subscriptions: ids(n), mail: true,
 	}
 }

@@ -3703,27 +3703,42 @@ export interface components {
             nextCursor: string | null;
             /**
              * @description The objects this page's entries name that exist now and that the
-             *     reader may open the page of, so the web app can link their names
-             *     and leave the rest plain. An object is named by an entry's target,
-             *     its `appRegistrationId`, `teamId` or `entraTenantId`, or an ID in
-             *     its details, under a key such as `teamId` or `registeredVaultId`,
-             *     at any depth. Only what the reader is sent counts: a detail left
-             *     out for them is never resolved. An Organization admin may open
-             *     every kind; anyone else, an app registration, a Rotation binding
-             *     and a Team. Each object is listed once, by type then ID. Always
-             *     empty in the platform audit log.
+             *     reader may open the place of, a page or the tab or list that
+             *     shows it, so the web app can link their names and leave the rest
+             *     plain. An object is named by an entry's target, its
+             *     `appRegistrationId`, `teamId` or `entraTenantId`, its actor, or
+             *     an ID in its details, under a key such as `teamId`,
+             *     `registeredVaultId` or `keyId`, at any depth. A Team named names
+             *     its `team_settings` too. Only what the reader is sent counts: a
+             *     detail left out for them is never resolved. An Organization
+             *     admin may open every kind, but only their own `subscription`,
+             *     and is offered the `organization`, its settings, on every page
+             *     with an entry, as entries name them in words alone.
+             *     Anyone else may open an app registration, its client secrets, a
+             *     Rotation binding and a Team; a claim request of one of their
+             *     Teams, or that they made; a Membership request to join a Team
+             *     they own, or that they made; the `team_settings` of their Teams;
+             *     the extra addresses of the Teams they own; and their own
+             *     Subscriptions. Each object is listed once, by type then ID.
+             *     Always empty in the platform audit log.
              */
             objects: components["schemas"]["AuditObject"][];
         };
         /**
-         * @description An object an audit entry names that has a page. An `account` is one
-         *     while it's a member of the Organization; a `mail_connection`'s ID is
-         *     the Organization's, as for its audit entries' target.
+         * @description An object an audit entry names that has a place: a page, or a tab
+         *     or list that shows it. An `account` is one while it's a member of
+         *     the Organization; a `mail_connection`'s ID and an `organization`'s,
+         *     its settings and defaults, are the Organization's, as for their
+         *     audit entries' target. A `client_secret`'s ID is its key ID in
+         *     Entra, on its app registration's Client secrets tab. An
+         *     `extra_address` is a Team's or the Organization digest's. A
+         *     `team_settings`' ID is its Team's: the Team's Defaults and Team
+         *     digest.
          */
         AuditObject: {
             /** @enum {string} */
-            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection";
-            /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID. */
+            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription";
+            /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID. */
             id: string;
         };
         AuditActions: {

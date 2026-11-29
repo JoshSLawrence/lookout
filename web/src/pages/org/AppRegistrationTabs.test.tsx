@@ -863,6 +863,69 @@ describe("a binding that no rotation has written to its vault yet", () => {
   });
 });
 
+describe("a link to a client secret, ?clientSecret=…", () => {
+  let scrolled: Element[] = [];
+  beforeEach(() => {
+    scrolled = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+  });
+  // Two named alike, as Lookout names those it creates, which differ by a date.
+  const older = {
+    ...(app.clientSecrets[0] as AppRegistration["clientSecrets"][number]),
+    id: "5c5c5c5c-0000-4000-8000-000000000002",
+    keyId: "6d6d6d6d-0000-4000-8000-000000000002",
+    displayName: "Lookout: payroll-prod 2026-08-02",
+    superseded: true,
+  };
+  const newer = {
+    ...older,
+    id: "5c5c5c5c-0000-4000-8000-000000000003",
+    keyId: "6d6d6d6d-0000-4000-8000-000000000003",
+    displayName: "Lookout: payroll-prod 2026-11-02",
+  };
+  const withSecrets = {
+    appRegistration: { ...app, clientSecrets: [older, newer], clientSecretCount: 2 },
+  };
+  const secrets = () => screen.getByRole("tabpanel", { name: /^Client secrets/ });
+  const secretRow = (name: string) => {
+    const found = within(secrets()).getByText(name).closest("tr");
+    if (!found) throw new Error(`no row for ${name}`);
+    return found;
+  };
+  const marked = () =>
+    within(secrets())
+      .getAllByRole("row")
+      .filter((r) => r.getAttribute("aria-current") === "true");
+
+  it("opens the Client secrets tab, marks its row, scrolls to it, and leaves the URL", async () => {
+    await show(mixed, withSecrets, { search: `?clientSecret=${older.keyId}` });
+    expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "true");
+    expect(marked()).toEqual([secretRow(older.displayName)]);
+    expect(scrolled).toEqual([secretRow(older.displayName)]);
+    // The link's instruction leaves the URL, in place of its entry, and the
+    // tab it opened stays.
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=client-secrets");
+    });
+    expect(document.body).toHaveFocus();
+    expect(marked()).toEqual([secretRow(older.displayName)]);
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it("opens the tab and marks nothing for a key ID it doesn't have", async () => {
+    await show(mixed, withSecrets, {
+      search: "?clientSecret=6d6d6d6d-0000-4000-8000-00000000ffff",
+    });
+    expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "true");
+    expect(marked()).toEqual([]);
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=client-secrets");
+    });
+  });
+});
+
 describe("a link to a binding, ?binding=…", () => {
   let scrolled: Element[] = [];
   beforeEach(() => {

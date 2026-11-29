@@ -156,10 +156,12 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
 
   const audit = `/o/${org.slug}/audit`;
   const registeredRow = page.getByRole("row", { name: /Registered the vault Payments production/ });
+  // The What column's links: Who links Avery too, for an Organization admin.
+  const what = (row: typeof registeredRow) => row.getByRole("cell").last().getByRole("link");
 
   await test.step("registering a vault links the vault and the connection that reaches it", async () => {
     await page.goto(audit);
-    await expect(registeredRow.getByRole("link")).toHaveCount(2);
+    await expect(what(registeredRow)).toHaveCount(2);
     expect(await axeInBothThemes(page)).toEqual([]);
     await registeredRow.getByRole("link", { name: "Vault writer, Key Vault connection" }).click();
     await expect(page).toHaveURL(new RegExp(`/key-vaults/connections/${writer.id}$`));
@@ -183,13 +185,9 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
       hasText:
         /from the Key Vault connection Spare writer to the Key Vault connection Vault writer/,
     });
-    await expect(moved.getByRole("link")).toHaveText([
-      "Payments production",
-      "Spare writer",
-      "Vault writer",
-    ]);
+    await expect(what(moved)).toHaveText(["Payments production", "Spare writer", "Vault writer"]);
     await page.setViewportSize({ width: 320, height: 720 });
-    await expect(moved.getByRole("link")).toHaveCount(3);
+    await expect(what(moved)).toHaveCount(3);
     // The table scrolls inside its card; the page doesn't.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await page.setViewportSize({ width: 1280, height: 720 });

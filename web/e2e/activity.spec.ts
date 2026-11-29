@@ -204,8 +204,12 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
   }).toString();
   await page.goto(link.toString());
   const table = page.getByRole("table", { name: `Activity of ${team}` });
-  const second = table.getByRole("row", { name: /Set the Team digest .* daily at 07:45/ });
-  const earlier = table.getByRole("row", { name: /Set the Team digest .* daily at 06:30/ });
+  const second = table
+    .getByRole("row")
+    .filter({ hasText: /Set the Team digest .* daily at 07:45/ });
+  const earlier = table
+    .getByRole("row")
+    .filter({ hasText: /Set the Team digest .* daily at 06:30/ });
   await expect(second).toBeVisible();
   await expect(earlier).toHaveCount(0);
   await expect(table.getByRole("row", { name: /Created the Team/ })).toHaveCount(0);

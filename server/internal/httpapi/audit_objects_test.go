@@ -47,8 +47,9 @@ func (f *activityFixture) objectsOn(t *testing.T, b *browser, path string, query
 // Activity offers to link: those its entries name that exist now and whose
 // pages the reader may open. An Organization admin gets every kind, and a
 // Team member only app registrations, Rotation bindings and Teams, even of
-// another Team, never a member, a connection or a vault. Something deleted,
-// or a member who has left, isn't offered.
+// another Team, and their own Team's settings, never another Team's, a
+// member, a connection or a vault. Something deleted, or a member who has
+// left, isn't offered.
 func TestAuditPageObjects(t *testing.T) {
 	parallel(t)
 	f := newActivityFixture(t)
@@ -60,6 +61,7 @@ func TestAuditPageObjects(t *testing.T) {
 		team     = api.AuditObjectTypeTeam
 		account  = api.AuditObjectTypeAccount
 		tenant   = api.AuditObjectTypeEntraTenant
+		settings = api.AuditObjectTypeTeamSettings
 	)
 	app := appPath(f.appID)
 	payments, billing := teamPath("contoso", f.payments)+"/activity", teamPath("contoso", f.billing)+"/activity"
@@ -95,6 +97,9 @@ func TestAuditPageObjects(t *testing.T) {
 	has(t, all, team, f.billing.String(), true)
 	has(t, all, account, f.blake.accountID.String(), true)
 	has(t, all, tenant, f.tenantID.String(), true)
+	// Avery, who did most of it, for the Who column.
+	has(t, all, account, f.avery.accountID.String(), true)
+	has(t, all, settings, f.payments.String(), true)
 	// And so does an Activity, read by one: the Team's names the member it
 	// added, and both the Entra tenant of the app registration.
 	has(t, f.objectsOn(t, f.dana, payments, nil), account, f.blake.accountID.String(), true)
@@ -140,6 +145,8 @@ func TestAuditPageObjects(t *testing.T) {
 		has(t, objects, appKind, f.appID.String(), true)
 		has(t, objects, binding, bindingID, true)
 		has(t, objects, team, f.payments.String(), true)
+		// And its Defaults and Team digest, which its tabs show him.
+		has(t, objects, settings, f.payments.String(), true)
 	}
 
 	// Billing takes the app registration over. Releasing it deleted its
@@ -154,6 +161,10 @@ func TestAuditPageObjects(t *testing.T) {
 	has(t, mallory, team, f.payments.String(), true)
 	has(t, mallory, team, f.billing.String(), true)
 	has(t, mallory, binding, bindingID, false)
+	// Billing's settings, and not Payments': their tabs are for each Team's
+	// own Team members.
+	has(t, mallory, settings, f.billing.String(), true)
+	has(t, mallory, settings, f.payments.String(), false)
 	has(t, f.objectsOn(t, f.dana, auditLog, nil), binding, bindingID, false)
 	onlyMemberKinds(t, f.objectsOn(t, f.mallory, billing, nil))
 

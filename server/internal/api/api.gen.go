@@ -74,12 +74,20 @@ func (e AuditEntryActingRole) Valid() bool {
 const (
 	AuditObjectTypeAccount            AuditObjectType = "account"
 	AuditObjectTypeAppRegistration    AuditObjectType = "app_registration"
+	AuditObjectTypeClaimRequest       AuditObjectType = "claim_request"
+	AuditObjectTypeClientSecret       AuditObjectType = "client_secret"
 	AuditObjectTypeEntraTenant        AuditObjectType = "entra_tenant"
+	AuditObjectTypeExtraAddress       AuditObjectType = "extra_address"
+	AuditObjectTypeInvitation         AuditObjectType = "invitation"
 	AuditObjectTypeKeyVault           AuditObjectType = "key_vault"
 	AuditObjectTypeKeyVaultConnection AuditObjectType = "key_vault_connection"
 	AuditObjectTypeMailConnection     AuditObjectType = "mail_connection"
+	AuditObjectTypeMembershipRequest  AuditObjectType = "membership_request"
+	AuditObjectTypeOrganization       AuditObjectType = "organization"
 	AuditObjectTypeRotationBinding    AuditObjectType = "rotation_binding"
+	AuditObjectTypeSubscription       AuditObjectType = "subscription"
 	AuditObjectTypeTeam               AuditObjectType = "team"
+	AuditObjectTypeTeamSettings       AuditObjectType = "team_settings"
 )
 
 // Valid indicates whether the value is a known member of the AuditObjectType enum.
@@ -89,7 +97,15 @@ func (e AuditObjectType) Valid() bool {
 		return true
 	case AuditObjectTypeAppRegistration:
 		return true
+	case AuditObjectTypeClaimRequest:
+		return true
+	case AuditObjectTypeClientSecret:
+		return true
 	case AuditObjectTypeEntraTenant:
+		return true
+	case AuditObjectTypeExtraAddress:
+		return true
+	case AuditObjectTypeInvitation:
 		return true
 	case AuditObjectTypeKeyVault:
 		return true
@@ -97,9 +113,17 @@ func (e AuditObjectType) Valid() bool {
 		return true
 	case AuditObjectTypeMailConnection:
 		return true
+	case AuditObjectTypeMembershipRequest:
+		return true
+	case AuditObjectTypeOrganization:
+		return true
 	case AuditObjectTypeRotationBinding:
 		return true
+	case AuditObjectTypeSubscription:
+		return true
 	case AuditObjectTypeTeam:
+		return true
+	case AuditObjectTypeTeamSettings:
 		return true
 	default:
 		return false
@@ -1818,11 +1842,17 @@ type AuditEntry struct {
 // AuditEntryActingRole The role the actor acted in.
 type AuditEntryActingRole string
 
-// AuditObject An object an audit entry names that has a page. An `account` is one
-// while it's a member of the Organization; a `mail_connection`'s ID is
-// the Organization's, as for its audit entries' target.
+// AuditObject An object an audit entry names that has a place: a page, or a tab
+// or list that shows it. An `account` is one while it's a member of
+// the Organization; a `mail_connection`'s ID and an `organization`'s,
+// its settings and defaults, are the Organization's, as for their
+// audit entries' target. A `client_secret`'s ID is its key ID in
+// Entra, on its app registration's Client secrets tab. An
+// `extra_address` is a Team's or the Organization digest's. A
+// `team_settings`' ID is its Team's: the Team's Defaults and Team
+// digest.
 type AuditObject struct {
-	// Id Its ID, as an entry names it. An Entra tenant's is its tenant ID.
+	// Id Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID.
 	Id   string          `json:"id"`
 	Type AuditObjectType `json:"type"`
 }
@@ -1838,15 +1868,24 @@ type AuditPage struct {
 	NextCursor *string `json:"nextCursor"`
 
 	// Objects The objects this page's entries name that exist now and that the
-	// reader may open the page of, so the web app can link their names
-	// and leave the rest plain. An object is named by an entry's target,
-	// its `appRegistrationId`, `teamId` or `entraTenantId`, or an ID in
-	// its details, under a key such as `teamId` or `registeredVaultId`,
-	// at any depth. Only what the reader is sent counts: a detail left
-	// out for them is never resolved. An Organization admin may open
-	// every kind; anyone else, an app registration, a Rotation binding
-	// and a Team. Each object is listed once, by type then ID. Always
-	// empty in the platform audit log.
+	// reader may open the place of, a page or the tab or list that
+	// shows it, so the web app can link their names and leave the rest
+	// plain. An object is named by an entry's target, its
+	// `appRegistrationId`, `teamId` or `entraTenantId`, its actor, or
+	// an ID in its details, under a key such as `teamId`,
+	// `registeredVaultId` or `keyId`, at any depth. A Team named names
+	// its `team_settings` too. Only what the reader is sent counts: a
+	// detail left out for them is never resolved. An Organization
+	// admin may open every kind, but only their own `subscription`,
+	// and is offered the `organization`, its settings, on every page
+	// with an entry, as entries name them in words alone.
+	// Anyone else may open an app registration, its client secrets, a
+	// Rotation binding and a Team; a claim request of one of their
+	// Teams, or that they made; a Membership request to join a Team
+	// they own, or that they made; the `team_settings` of their Teams;
+	// the extra addresses of the Teams they own; and their own
+	// Subscriptions. Each object is listed once, by type then ID.
+	// Always empty in the platform audit log.
 	Objects []AuditObject `json:"objects"`
 }
 

@@ -517,11 +517,14 @@ var auditPageOps = []string{
 	"GET /api/v1/platform/audit",
 }
 
-// memberObjectTypes are the kinds of object whose pages any member may
-// open, which are all an audit page offers anyone but an Organization
-// admin.
+// memberObjectTypes are the kinds of object an audit page may offer anyone
+// but an Organization admin: those whose pages any member may open, and
+// those offered by the reader's part in each (audit.MemberObjectTypes),
+// which package audit's tests check one by one.
 var memberObjectTypes = []api.AuditObjectType{
 	api.AuditObjectTypeAppRegistration, api.AuditObjectTypeRotationBinding, api.AuditObjectTypeTeam,
+	api.AuditObjectTypeClientSecret, api.AuditObjectTypeClaimRequest, api.AuditObjectTypeMembershipRequest,
+	api.AuditObjectTypeTeamSettings, api.AuditObjectTypeExtraAddress, api.AuditObjectTypeSubscription,
 }
 
 // auditObjectsProblem says what's wrong with the objects of a page of audit

@@ -165,7 +165,7 @@ function AppRegistrationView({
 }) {
   const app = d.appRegistration;
   const connection = isConnection(app);
-  const { tab, openTab, marked } = useOpenTab(d.canSeeActivity);
+  const { tab, openTab, marked, markedSecret } = useOpenTab(d.canSeeActivity);
   // The Activity loads once it's first opened, and then keeps its filters.
   const [activityOpened, setActivityOpened] = useState(tab === "activity");
   if (tab === "activity" && !activityOpened) setActivityOpened(true);
@@ -219,7 +219,7 @@ function AppRegistrationView({
       value: "client-secrets",
       label: "Client secrets",
       count: app.clientSecrets.length,
-      content: <ClientSecrets orgSlug={orgSlug} detail={d} tenant={tenant} />,
+      content: <ClientSecrets orgSlug={orgSlug} detail={d} tenant={tenant} marked={markedSecret} />,
     },
     {
       value: "certificates",
@@ -408,13 +408,18 @@ function AppRegistrationView({
 
 /**
  * The open tab, which lives in the URL, and the Rotation binding that a link
- * named, ?binding=…. Once read, the link leaves the URL; the binding stays
- * marked.
+ * named, ?binding=…, or the client secret, ?clientSecret=… (by key ID),
+ * which opens the Client secrets tab. Once read, the link leaves the URL, in
+ * place of its entry, so Back and Forward don't mark it again; the row
+ * stays marked.
  */
 function useOpenTab(canSeeActivity: boolean) {
   const search = validateAppRegistrationSearch(useSearch({ strict: false }));
-  // It doesn't scroll, so a marked binding's row, just scrolled to, stays.
-  const [tab, openTab] = useUrlTab(search.tab, "bindings");
+  // It doesn't scroll, so a marked row, just scrolled to, stays.
+  const [tab, openTab] = useUrlTab(
+    search.clientSecret !== undefined ? "client-secrets" : search.tab,
+    "bindings",
+  );
   const [read, setRead] = useState<string>();
   const [marked, setMarked] = useState<MarkedBinding>();
   if (search.binding !== read) {
@@ -430,6 +435,20 @@ function useOpenTab(canSeeActivity: boolean) {
   useEffect(() => {
     if (search.binding !== undefined) linkRead();
   }, [search.binding]);
+  const [readSecret, setReadSecret] = useState<string>();
+  const [markedSecret, setMarkedSecret] = useState<MarkedBinding>();
+  if (search.clientSecret !== readSecret) {
+    setReadSecret(search.clientSecret);
+    if (search.clientSecret !== undefined) {
+      setMarkedSecret({ id: search.clientSecret, links: (markedSecret?.links ?? 0) + 1 });
+    }
+  }
+  const secretLinkRead = useEffectEvent(() => {
+    openTab("client-secrets", { replace: true });
+  });
+  useEffect(() => {
+    if (search.clientSecret !== undefined) secretLinkRead();
+  }, [search.clientSecret]);
 
   // A linked tab this person can't see opens the first one instead, for good:
   // being let see it later mustn't change tabs under them.
@@ -440,7 +459,7 @@ function useOpenTab(canSeeActivity: boolean) {
   useEffect(() => {
     if (refused) refuse();
   }, [refused]);
-  return { tab: refused ? "bindings" : tab, openTab, marked } as const;
+  return { tab: refused ? "bindings" : tab, openTab, marked, markedSecret } as const;
 }
 
 /** Which Entra tenant it's in, how Lookout writes there, and whose it is. */
@@ -823,16 +842,23 @@ function SecretExpiry({ secret, role }: { secret: ClientSecret; role?: BindingRo
  * binding's current or a superseded client secret; a superseded one offers
  * Clean up to those who can manage the binding, as the binding's page does.
  * Where there's no room for the Expires and Managed columns, as on a phone,
- * their pills go under the name.
+ * their pills go under the name. A link's client secret, ?clientSecret=…,
+ * is marked as a linked Rotation binding is.
  */
 function ClientSecrets({
   orgSlug,
   detail,
   tenant,
+  marked,
 }: {
   orgSlug: string;
   detail: AppRegistrationDetail;
   tenant?: EntraTenant;
+  /**
+   * The client secret a link named, by key ID: its row is marked and
+   * scrolled to. One that isn't here marks nothing.
+   */
+  marked?: MarkedBinding;
 }) {
   const { appRegistration: app, clientSecretNotes, canEditNotes } = detail;
   const notes = new Map(clientSecretNotes.map((n) => [n.clientSecretId, n.note]));
@@ -913,7 +939,10 @@ function ClientSecrets({
                 >
                   {({ view, form }) => (
                     <>
-                      <tr>
+                      <MarkableRow
+                        marked={marked?.id === s.keyId ? marked.links : 0}
+                        settled={width !== 0 || typeof ResizeObserver === "undefined"}
+                      >
                         <Cell className={cx("align-top", compact ? "min-w-40" : "min-w-52")}>
                           <div className="flex flex-wrap items-baseline gap-x-2">
                             <span className="font-medium [overflow-wrap:anywhere]">{name}</span>
@@ -955,7 +984,14 @@ function ClientSecrets({
                           </>
                         )}
                         <Cell className="align-top">{view}</Cell>
-                        <Cell actions className={cx("align-top", stickyActions)}>
+                        <Cell
+                          actions
+                          className={cx(
+                            "align-top",
+                            stickyActions,
+                            marked?.id === s.keyId && "bg-surface-2!",
+                          )}
+                        >
                           <ActionGroup>
                             <Link
                               to="/o/$orgSlug/notifications"
@@ -976,7 +1012,7 @@ function ClientSecrets({
                             )}
                           </ActionGroup>
                         </Cell>
-                      </tr>
+                      </MarkableRow>
                       {/* Editing the Note takes the row's full width, under it. */}
                       {form && (
                         <tr>
@@ -994,6 +1030,42 @@ function ClientSecrets({
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * A table row a link may mark (marked, how many links have, 0 if none):
+ * `--surface-2` with a 3px `--accent` inset bar and `aria-current`, as a
+ * linked Rotation binding's, scrolled into view once for each link, once
+ * the table has its layout (settled).
+ */
+function MarkableRow({
+  marked,
+  settled,
+  children,
+}: {
+  marked: number;
+  settled: boolean;
+  children: ReactNode;
+}) {
+  const row = useRef<HTMLTableRowElement>(null);
+  const scrolledFor = useRef(0);
+  useEffect(() => {
+    if (!settled || marked === scrolledFor.current) return;
+    scrolledFor.current = marked;
+    row.current?.scrollIntoView({ block: "center" });
+  }, [marked, settled]);
+  return (
+    <tr
+      ref={row}
+      aria-current={marked > 0 ? "true" : undefined}
+      className={cx(
+        "scroll-mt-16",
+        marked > 0 && "bg-surface-2 [&>td:first-child]:shadow-[inset_3px_0_0_var(--accent)]",
+      )}
+    >
+      {children}
+    </tr>
   );
 }
 

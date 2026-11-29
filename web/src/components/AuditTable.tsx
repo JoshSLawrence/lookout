@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ScrollText, SearchX } from "lucide-react";
 
 import type { AuditEntry, AuditObject, AuditPage } from "../api/client";
-import { OpenableObjects, sentenceLinks } from "../auditLinks";
+import { OpenableObjects, actorLink, sentenceLinks } from "../auditLinks";
 import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
 import {
   Button,
@@ -58,11 +58,35 @@ function Sentence({
 }
 
 /**
+ * Who wrote an entry: the member's name, a data link to their page where
+ * the page's objects say the reader may open it (#294, D4), or Lookout.
+ */
+function Who({
+  entry,
+  orgSlug,
+  objects,
+}: {
+  entry: AuditEntry;
+  orgSlug?: string;
+  objects: OpenableObjects;
+}) {
+  const name = entry.actor.account?.displayName ?? "Lookout";
+  const link = orgSlug === undefined ? undefined : actorLink(orgSlug, entry, objects);
+  if (link === undefined) return <span className="font-medium">{name}</span>;
+  return (
+    <Link {...link.link} className={`font-medium ${dataLinkStyles}`} aria-label={link.label}>
+      {name}
+    </Link>
+  );
+}
+
+/**
  * A page of audit entries, newest first, with a button for older ones,
  * and a status line that counts what's shown. With filtered, it says
  * they match the filters, and an empty log offers Clear filters. With
- * orgSlug, the objects a sentence names link to their pages where the API
- * says the reader may open them, except own, the page's own object.
+ * orgSlug, the objects a sentence names link to their places, and Who to
+ * the member's page, where the API says the reader may open them, except
+ * own, the page's own object.
  */
 export function AuditTable({
   query,
@@ -128,7 +152,7 @@ export function AuditTable({
                   <Time at={e.at} />
                 </Cell>
                 <Cell className="min-w-36 align-top">
-                  <span className="font-medium">{e.actor.account?.displayName ?? "Lookout"}</span>
+                  <Who entry={e} orgSlug={orgSlug} objects={objects} />
                   <span className="block text-xs text-fg-3">{actingRoleLabel[e.actingRole]}</span>
                 </Cell>
                 {/* A long name, such as a Key Vault secret's, breaks rather than widening the table. */}

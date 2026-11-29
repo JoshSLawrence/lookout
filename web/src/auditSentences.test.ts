@@ -35,7 +35,8 @@ function marked(e: AuditEntry): string {
     .map((p) => {
       if (typeof p === "string") return p;
       const id = p.appRegistrationId === undefined ? p.id : `${p.appRegistrationId}/${p.id}`;
-      return `[${p.name}](${p.type} ${id})`;
+      // The Organization's settings have no ID.
+      return id === "" ? `[${p.name}](${p.type})` : `[${p.name}](${p.type} ${id})`;
     })
     .join("");
 }
@@ -56,6 +57,12 @@ const binding = { appRegistration: app, appRegistrationId: appId, keyVaultSecret
 const A = `[${app}](app_registration ${appId})`;
 const B = `[payroll](rotation_binding ${appId}/${bindingId})`;
 const T = `[Payments](team ${teamId})`;
+// Words for an object, rather than its name, which link to its place (#294,
+// slice 6).
+const CR = "[claim request](claim_request r1)";
+const D = `[defaults](team_settings ${teamId})`;
+const TD = `[Team digest](team_settings ${teamId})`;
+const OD = "[Organization defaults](organization)";
 
 describe("the app registrations, Rotation bindings and Teams an audit sentence names", () => {
   it.each<[string, AuditEntry, string]>([
@@ -85,7 +92,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         teamId: null,
         details: { appRegistration: app, team: "Payments", teamId },
       }),
-      `Approved ${T}’s claim request for ${A}`,
+      `Approved ${T}’s ${CR} for ${A}`,
     ],
     [
       "a claim request submitted",
@@ -103,7 +110,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         target: { type: "claim_request", id: "r1" },
         details: { appRegistration: app, team: "Payments", teamId, automatic: true },
       }),
-      `Denied ${T}’s claim request for ${A} automatically`,
+      `Denied ${T}’s ${CR} for ${A} automatically`,
     ],
     [
       "a claim request cancelled",
@@ -112,7 +119,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         target: { type: "claim_request", id: "r1" },
         details: { appRegistration: app, team: "Payments", teamId },
       }),
-      `Cancelled ${T}’s claim request for ${A}`,
+      `Cancelled ${T}’s ${CR} for ${A}`,
     ],
     [
       "an exemption of an app registration",
@@ -179,7 +186,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         target: { type: "app_registration", id: appId },
         details: { appRegistration: app },
       }),
-      `Edited the Note on ${A}`,
+      `Edited the [Note](app_registration ${appId}) on ${A}`,
     ],
     [
       "a Note on a Rotation binding, by the binding's ID in its details",
@@ -321,7 +328,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         target: { type: "client_secret", id: "s1" },
         details: { appRegistration: app, keyId: "k1" },
       }),
-      `Found the orphaned client secret k1 on ${A}, and left it in Entra`,
+      `Found the orphaned client secret [k1](client_secret ${appId}/k1) on ${A}, and left it in Entra`,
     ],
     [
       "orphans Lookout couldn't tell apart",
@@ -372,7 +379,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
           ],
         },
       }),
-      `Locking the ${T} Team’s defaults cleared overrides on ${A}: Lifetime 90 days on the Rotation binding payroll of Payroll API`,
+      `Locking the ${T} Team’s ${D} cleared overrides on ${A}: Lifetime 90 days on the Rotation binding payroll of Payroll API`,
     ],
     [
       "a Team created",
@@ -402,7 +409,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         appRegistrationId: null,
         details: { team: "Payments", to: { cadence: "off" } },
       }),
-      `Set the Team digest of ${T} to off`,
+      `Set the ${TD} of ${T} to off`,
     ],
     [
       "a Team's digest sent now",
@@ -412,7 +419,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         appRegistrationId: null,
         details: { team: "Payments", to: "self" },
       }),
-      `Sent the Team digest of ${T} now, to themselves`,
+      `Sent the ${TD} of ${T} now, to themselves`,
     ],
     [
       "a Team's email turned off",
@@ -422,7 +429,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         appRegistrationId: null,
         details: { team: "Payments", group: "digest", receiving: false },
       }),
-      `Turned off the Team digest from ${T}`,
+      `Turned off the ${TD} from ${T}`,
     ],
     [
       "an extra address of a Team's",
@@ -442,7 +449,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
         appRegistrationId: null,
         details: { team: "Payments", from: { lifetimeDays: 90 }, to: { lifetimeDays: 30 } },
       }),
-      `Changed the ${T} Team’s defaults: Lifetime 90 days → 30 days`,
+      `Changed the ${T} Team’s ${D}: Lifetime 90 days → 30 days`,
     ],
     [
       "a Team's defaults an Organization Lock cleared",
@@ -456,7 +463,7 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
           cleared: [{ field: "lifetimeDays", old: 30 }],
         },
       }),
-      `Locking the Organization defaults cleared the ${T} Team’s defaults: Lifetime, 30 days`,
+      `Locking the ${OD} cleared the ${T} Team’s ${D}: Lifetime, 30 days`,
     ],
     [
       "a Membership request",
@@ -589,26 +596,26 @@ describe("the members an audit sentence names", () => {
     [
       "a Membership request approved",
       teamEntry("membership_request.approved", { ...sam, automatic: true }),
-      `Approved ${S}’s request to join ${T} automatically: they were added to it`,
-      2,
+      `Approved ${S}’s [request](membership_request m1) to join ${T} automatically: they were added to it`,
+      3,
     ],
     [
       "a Membership request denied",
       teamEntry("membership_request.denied", sam),
-      `Denied ${S}’s request to join ${T}`,
-      2,
+      `Denied ${S}’s [request](membership_request m1) to join ${T}`,
+      3,
     ],
     [
       "a Membership request Lookout cancelled",
       teamEntry("membership_request.cancelled", { ...sam, automatic: true }),
-      `Cancelled ${S}’s request to join ${T} automatically`,
-      2,
+      `Cancelled ${S}’s [request](membership_request m1) to join ${T} automatically`,
+      3,
     ],
     [
       "a Membership request its requester cancelled, who isn't named",
       teamEntry("membership_request.cancelled", sam),
-      `Cancelled their request to join ${T}`,
-      1,
+      `Cancelled their [request](membership_request m1) to join ${T}`,
+      2,
     ],
   ])("names them in %s", (_, e, want, n) => {
     expect(marked(e)).toBe(want);
@@ -745,8 +752,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed what new Rotation bindings may use from any vault URI, with the Key Vault connection ${KV} to Registered vaults only (keeping the Key Vault connection ${KV} for others)`,
-      1,
+      `Changed [what new Rotation bindings may use](organization) from any vault URI, with the Key Vault connection ${KV} to Registered vaults only (keeping the Key Vault connection ${KV} for others)`,
+      2,
     ],
     [
       "the setting for unregistered vaults, from an Entra connection to none",
@@ -760,8 +767,8 @@ describe("the vaults and connections an audit sentence names", () => {
           to: { unregisteredVaults: "allowed", connection: null, entraTenantId: null },
         },
       }),
-      `Changed what new Rotation bindings may use from any vault URI, with ${E}’s Entra connection to any vault URI, with the app registration’s own Entra tenant’s connection`,
-      1,
+      `Changed [what new Rotation bindings may use](organization) from any vault URI, with ${E}’s Entra connection to any vault URI, with the app registration’s own Entra tenant’s connection`,
+      2,
     ],
     [
       "a Rotation binding created on a Registered vault",
@@ -875,7 +882,7 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the ${T} Team’s defaults: Key Vault ${W} → ${V}, Locked`,
+      `Changed the ${T} Team’s ${D}: Key Vault ${W} → ${V}, Locked`,
       3,
     ],
     [
@@ -897,8 +904,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Registering ${V} changed the ${T} Team’s defaults: Key Vault contoso-payments.vault.azure.net → ${V}`,
-      2,
+      `Registering ${V} changed the ${T} Team’s ${D}: Key Vault contoso-payments.vault.azure.net → ${V}`,
+      3,
     ],
     [
       "a Team's default Key Vault Locked",
@@ -925,8 +932,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the ${T} Team’s defaults: Key Vault Locked to ${V}`,
-      2,
+      `Changed the ${T} Team’s ${D}: Key Vault Locked to ${V}`,
+      3,
     ],
     [
       "a Team's default Key Vault cleared by unsharing it",
@@ -945,8 +952,273 @@ describe("the vaults and connections an audit sentence names", () => {
           vaultLocked: true,
         },
       }),
-      `Unsharing ${V} cleared the ${T} Team’s default Key Vault, and its Lock`,
+      `Unsharing ${V} cleared the ${T} Team’s [default Key Vault](team_settings ${teamId}), and its Lock`,
+      3,
+    ],
+  ])("names them in %s", (_, e, want, n) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBe(n);
+  });
+});
+
+describe("the places an audit sentence names (#294, slice 6)", () => {
+  const secret = `[ci](client_secret ${appId}/k1)`;
+  const P = `[Payments](team ${teamId})`;
+  const onApp = (action: string, details: Record<string, unknown>) =>
+    entry({
+      action,
+      target: { type: "app_registration", id: appId },
+      details: { appRegistration: app, ...details },
+    });
+  const onTeam = (action: string, details: Record<string, unknown>, id = teamId) =>
+    entry({
+      action,
+      target: { type: "team", id },
+      appRegistrationId: null,
+      details: { team: "Payments", ...details },
+    });
+  const onOrganization = (action: string, details: Record<string, unknown>) =>
+    entry({
+      action,
+      target: { type: "organization", id: "o1" },
+      appRegistrationId: null,
+      teamId: null,
+      details,
+    });
+
+  it.each<[string, AuditEntry, string, number]>([
+    // A client secret, by its name or key ID, beside its app registration.
+    [
+      "a Note on a client secret",
+      onApp("note.edited", { clientSecret: "ci", clientSecretId: "c1", clientSecretKeyId: "k1" }),
+      `Edited the Note on the client secret ${secret} of ${A}`,
       2,
+    ],
+    [
+      "a client secret exempted",
+      onApp("exemption.set", {
+        scope: "client_secret",
+        clientSecret: "ci",
+        clientSecretKeyId: "k1",
+        reason: "Owned by the vendor",
+      }),
+      `Exempted the client secret ${secret} of ${A} from management: “Owned by the vendor”`,
+      2,
+    ],
+    [
+      "a client secret's exemption removed",
+      onApp("exemption.removed", {
+        scope: "client_secret",
+        clientSecret: "ci",
+        clientSecretKeyId: "k1",
+      }),
+      `Removed the exemption of the client secret ${secret} of ${A}`,
+      2,
+    ],
+    [
+      "a cleanup forced",
+      entry({
+        action: "rotation_binding.cleanup_forced",
+        details: { ...binding, clientSecret: "ci", keyId: "k1" },
+      }),
+      `Forced the cleanup of the superseded client secret ${secret} of ${A}`,
+      2,
+    ],
+    [
+      "a cleanup, by key ID where the client secret has no name",
+      entry({ action: "rotation_binding.cleaned_up", details: { ...binding, keyId: "k1" } }),
+      `Deleted the superseded client secret [k1](client_secret ${appId}/k1) of ${A} from Entra`,
+      2,
+    ],
+    [
+      "a cleanup that failed",
+      entry({
+        action: "rotation_binding.cleanup_failed",
+        details: { ...binding, clientSecret: "ci", keyId: "k1" },
+      }),
+      `Couldn’t delete the superseded client secret ${secret} of ${A} from Entra`,
+      2,
+    ],
+    [
+      "a binding repaired, with the client secret it adopted",
+      entry({
+        action: "rotation_binding.repaired",
+        details: { ...binding, clientSecret: "ci", clientSecretKeyId: "k1" },
+      }),
+      `Repaired the Rotation binding ${B} of ${A}, adopting ${secret} as current`,
+      3,
+    ],
+    [
+      "an orphan deleted",
+      onApp("client_secret.orphan_deleted", { clientSecret: "ci", keyId: "k1" }),
+      `Deleted the orphaned client secret ${secret} of ${A} from Entra`,
+      2,
+    ],
+    [
+      "several client secrets with one name, by the first of their key IDs",
+      onApp("client_secret.orphan_ambiguous", { clientSecret: "ci", keyIds: ["k1", "k2"] }),
+      `Found several client secrets named ${secret} on ${A}, so couldn’t tell which Lookout created, and left them all`,
+      2,
+    ],
+    // Requests, by the words for them.
+    [
+      "a claim request approved",
+      entry({
+        action: "claim_request.approved",
+        target: { type: "claim_request", id: "r1" },
+        details: { appRegistration: app, team: "Payments" },
+      }),
+      `Approved ${P}’s [claim request](claim_request r1) for ${A}`,
+      3,
+    ],
+    [
+      "a member added by an approved Membership request",
+      onTeam("team.member_added", {
+        accountId: "m1",
+        displayName: "Sam Lee",
+        role: "member",
+        via: "membership_request",
+        membershipRequestId: "mr1",
+      }),
+      `Added [Sam Lee](account m1) to ${P} as Team member, by approving their [Membership request](membership_request mr1)`,
+      3,
+    ],
+    // An Invitation and an extra address, by their address.
+    [
+      "an Invitation",
+      entry({
+        action: "invitation.sent",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example" },
+      }),
+      "Invited [ana@fabrikam.example](invitation i1)",
+      1,
+    ],
+    [
+      "an Invitation revoked",
+      entry({
+        action: "invitation.revoked",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example" },
+      }),
+      "Revoked the Invitation to [ana@fabrikam.example](invitation i1)",
+      1,
+    ],
+    [
+      "a Team's extra address",
+      onTeam("team.extra_address_added", {
+        extraAddressId: "x1",
+        address: "it-ops@contoso.example",
+        receives: { digest: true },
+      }),
+      `Added [it-ops@contoso.example](extra_address x1) to the email of ${P} (Team digest)`,
+      2,
+    ],
+    [
+      "a Team's extra address removed, which is gone",
+      onTeam("team.extra_address_removed", {
+        extraAddressId: "x1",
+        address: "it-ops@contoso.example",
+      }),
+      `Removed it-ops@contoso.example from the email of ${P}`,
+      1,
+    ],
+    [
+      "an extra address of the Organization digest",
+      onOrganization("organization.digest_extra_address_added", {
+        extraAddressId: "x2",
+        address: "audit@contoso.example",
+        version: "admin",
+      }),
+      "Added [audit@contoso.example](extra_address x2) to the Organization digest (Admin version)",
+      1,
+    ],
+    // A Team's settings, by the words for them.
+    [
+      "a Team's email group turned on",
+      onTeam("team.email_opt_out_changed", { group: "routine", receiving: true }),
+      `Turned on [Routine updates](team_settings ${teamId}) from ${P}`,
+      2,
+    ],
+    [
+      "a Team's Needs attention email turned off",
+      onTeam("team.email_opt_out_changed", { group: "attention", receiving: false }),
+      `Turned off [Needs attention](team_settings ${teamId}) emails from ${P}`,
+      2,
+    ],
+    // The Organization's settings, by the words for them.
+    [
+      "the Organization defaults changed",
+      onOrganization("organization_defaults.changed", {
+        from: { lifetime: 90 },
+        to: { lifetime: 30 },
+      }),
+      `Changed the ${OD}: Lifetime`,
+      1,
+    ],
+    [
+      "overrides an Organization Lock cleared, and not the list",
+      onApp("app_registration.overrides_cleared", {
+        lockedBy: "organization",
+        cleared: [
+          {
+            kind: "rotation_binding",
+            appRegistration: app,
+            keyVaultSecretName: "payroll",
+            field: "lifetimeDays",
+            old: 90,
+          },
+        ],
+      }),
+      `Cleared overrides of Locked ${OD} on ${A}: Lifetime 90 days on the Rotation binding payroll of Payroll API`,
+      2,
+    ],
+    [
+      "the time zone",
+      onOrganization("organization.time_zone_changed", { from: "UTC", to: "Europe/London" }),
+      "Changed the Organization’s [time zone](organization) from UTC to Europe/London",
+      1,
+    ],
+    [
+      "the Orphan handling",
+      onOrganization("organization.orphan_handling_changed", { from: "report_only", to: "delete" }),
+      "Changed the [Orphan handling](organization) from Report only to Delete",
+      1,
+    ],
+    [
+      "the schedule for extra addresses",
+      onOrganization("organization.digest_extra_schedule_changed", { to: { cadence: "off" } }),
+      "Set the [Organization digest to extra addresses](organization) to off",
+      1,
+    ],
+    // A Subscription, the reader's own.
+    [
+      "a Subscription",
+      entry({
+        action: "subscription.created",
+        target: { type: "subscription", id: "s1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {},
+      }),
+      "Created a [Subscription](subscription s1)",
+      1,
+    ],
+    [
+      "a Subscription deleted, which is gone",
+      entry({
+        action: "subscription.deleted",
+        target: { type: "subscription", id: "s1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {},
+      }),
+      "Deleted a Subscription",
+      0,
     ],
   ])("names them in %s", (_, e, want, n) => {
     expect(marked(e)).toBe(want);

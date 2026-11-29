@@ -20,9 +20,26 @@ LIMIT sqlc.arg(page_size)::integer;
 
 -- name: ListAuditObjects :many
 -- Which of these objects exist in the Organization, each by its primary
--- key: a page of the audit log's objects, as package audit resolves them
--- (Page.Objects). An Account counts while it's a member. The Mail
--- connection, the Organization's one, is asked for by mail_connection.
+-- key, and may be opened by the reader: a page of the audit log's objects,
+-- as package audit resolves them (Page.Objects). An Account counts while
+-- it's a member. The Mail connection, the Organization's one, is asked for
+-- by mail_connection. A client secret is asked
+-- for by its app registration and key ID, pair by pair, and is named by its
+-- key ID.
+--
+-- Package audit asks an Organization admin's kinds only for one (admin).
+-- The kinds below whose reader depends on the object are checked here,
+-- against the reader's Teams, read once (mine): a claim request for its
+-- Team's members and its requester, a Membership request for its Team's
+-- owners and its requester, as the Requests list shows them; a Team's
+-- settings, its Defaults and its digest, for its members; a Team's extra
+-- address for its owners; and a Subscription only for the member whose it
+-- is. An Organization admin may open every one but another's Subscription.
+WITH mine AS (
+    SELECT team_id, role
+    FROM team_members
+    WHERE organization_id = sqlc.arg(organization_id)::uuid AND account_id = sqlc.arg(reader)::uuid
+)
 SELECT 'app_registration'::text AS type, id::text AS id
 FROM app_registrations
 WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@app_registration_ids::uuid[])
@@ -53,4 +70,47 @@ WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@key_vault
 UNION ALL
 SELECT 'mail_connection', organization_id::text
 FROM mail_connections
-WHERE organization_id = sqlc.arg(organization_id)::uuid AND sqlc.arg(mail_connection)::boolean;
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND sqlc.arg(mail_connection)::boolean
+UNION ALL
+SELECT 'client_secret', cs.key_id::text
+FROM client_secrets cs
+JOIN app_registrations a ON a.id = cs.app_registration_id
+WHERE a.organization_id = sqlc.arg(organization_id)::uuid
+  AND (cs.app_registration_id, cs.key_id) IN (
+      SELECT unnest(@client_secret_app_registration_ids::uuid[]), unnest(@client_secret_key_ids::uuid[]))
+UNION ALL
+SELECT 'claim_request', r.id::text
+FROM claim_requests r
+WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@claim_request_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
+       OR r.team_id IN (SELECT team_id FROM mine))
+UNION ALL
+SELECT 'membership_request', r.id::text
+FROM membership_requests r
+WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@membership_request_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
+       OR r.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
+UNION ALL
+SELECT 'invitation', id::text
+FROM invitations
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@invitation_ids::uuid[])
+UNION ALL
+SELECT 'extra_address', x.id::text
+FROM team_extra_addresses x
+WHERE x.organization_id = sqlc.arg(organization_id)::uuid AND x.id = ANY (@extra_address_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR x.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
+UNION ALL
+SELECT 'extra_address', id::text
+FROM organization_digest_extra_addresses
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@extra_address_ids::uuid[])
+  AND sqlc.arg(admin)::boolean
+UNION ALL
+SELECT 'team_settings', t.id::text
+FROM teams t
+WHERE t.organization_id = sqlc.arg(organization_id)::uuid AND t.id = ANY (@team_settings_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR t.id IN (SELECT team_id FROM mine))
+UNION ALL
+SELECT 'subscription', id::text
+FROM subscriptions
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@subscription_ids::uuid[])
+  AND account_id = sqlc.arg(reader)::uuid;
