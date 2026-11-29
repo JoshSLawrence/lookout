@@ -285,7 +285,7 @@ func (s *Service) OrganizationAudit(ctx context.Context, m Membership, f audit.F
 	if !m.IsAdmin() {
 		return audit.Page{}, ErrForbidden
 	}
-	f.AdminDetails = true
+	f.AdminDetails, f.Reader = true, m.AccountID
 	return audit.ListOrganization(ctx, s.pool, m.OrgID, f, before, size)
 }
 

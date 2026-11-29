@@ -50,49 +50,107 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 }
 
 const listAuditObjects = `-- name: ListAuditObjects :many
+WITH mine AS (
+    SELECT team_id, role
+    FROM team_members
+    WHERE organization_id = $1::uuid AND account_id = $2::uuid
+)
 SELECT 'app_registration'::text AS type, id::text AS id
 FROM app_registrations
-WHERE organization_id = $1::uuid AND id = ANY ($2::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($3::uuid[])
 UNION ALL
 SELECT 'rotation_binding', id::text
 FROM rotation_bindings
-WHERE organization_id = $1::uuid AND id = ANY ($3::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($4::uuid[])
 UNION ALL
 SELECT 'team', id::text
 FROM teams
-WHERE organization_id = $1::uuid AND id = ANY ($4::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($5::uuid[])
 UNION ALL
 SELECT 'account', account_id::text
 FROM organization_members
-WHERE organization_id = $1::uuid AND account_id = ANY ($5::uuid[])
+WHERE organization_id = $1::uuid AND account_id = ANY ($6::uuid[])
 UNION ALL
 SELECT 'entra_tenant', tenant_id::text
 FROM entra_tenants
-WHERE organization_id = $1::uuid AND tenant_id = ANY ($6::uuid[])
+WHERE organization_id = $1::uuid AND tenant_id = ANY ($7::uuid[])
 UNION ALL
 SELECT 'key_vault_connection', id::text
 FROM key_vault_connections
-WHERE organization_id = $1::uuid AND id = ANY ($7::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($8::uuid[])
 UNION ALL
 SELECT 'key_vault', id::text
 FROM registered_vaults
-WHERE organization_id = $1::uuid AND id = ANY ($8::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($9::uuid[])
 UNION ALL
 SELECT 'mail_connection', organization_id::text
 FROM mail_connections
-WHERE organization_id = $1::uuid AND $9::boolean
+WHERE organization_id = $1::uuid AND $10::boolean
+UNION ALL
+SELECT 'client_secret', cs.key_id::text
+FROM client_secrets cs
+JOIN app_registrations a ON a.id = cs.app_registration_id
+WHERE a.organization_id = $1::uuid
+  AND (cs.app_registration_id, cs.key_id) IN (
+      SELECT unnest($11::uuid[]), unnest($12::uuid[]))
+UNION ALL
+SELECT 'claim_request', r.id::text
+FROM claim_requests r
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($13::uuid[])
+  AND ($14::boolean OR r.requested_by = $2::uuid
+       OR r.team_id IN (SELECT team_id FROM mine))
+UNION ALL
+SELECT 'membership_request', r.id::text
+FROM membership_requests r
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($15::uuid[])
+  AND ($14::boolean OR r.requested_by = $2::uuid
+       OR r.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
+UNION ALL
+SELECT 'invitation', id::text
+FROM invitations
+WHERE organization_id = $1::uuid AND id = ANY ($16::uuid[])
+UNION ALL
+SELECT 'extra_address', x.id::text
+FROM team_extra_addresses x
+WHERE x.organization_id = $1::uuid AND x.id = ANY ($17::uuid[])
+  AND ($14::boolean OR x.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
+UNION ALL
+SELECT 'extra_address', id::text
+FROM organization_digest_extra_addresses
+WHERE organization_id = $1::uuid AND id = ANY ($17::uuid[])
+  AND $14::boolean
+UNION ALL
+SELECT 'team_settings', t.id::text
+FROM teams t
+WHERE t.organization_id = $1::uuid AND t.id = ANY ($18::uuid[])
+  AND ($14::boolean OR t.id IN (SELECT team_id FROM mine))
+UNION ALL
+SELECT 'subscription', id::text
+FROM subscriptions
+WHERE organization_id = $1::uuid AND id = ANY ($19::uuid[])
+  AND account_id = $2::uuid
 `
 
 type ListAuditObjectsParams struct {
-	OrganizationID        uuid.UUID
-	AppRegistrationIds    []uuid.UUID
-	RotationBindingIds    []uuid.UUID
-	TeamIds               []uuid.UUID
-	AccountIds            []uuid.UUID
-	EntraTenantIds        []uuid.UUID
-	KeyVaultConnectionIds []uuid.UUID
-	KeyVaultIds           []uuid.UUID
-	MailConnection        bool
+	OrganizationID                 uuid.UUID
+	Reader                         uuid.UUID
+	AppRegistrationIds             []uuid.UUID
+	RotationBindingIds             []uuid.UUID
+	TeamIds                        []uuid.UUID
+	AccountIds                     []uuid.UUID
+	EntraTenantIds                 []uuid.UUID
+	KeyVaultConnectionIds          []uuid.UUID
+	KeyVaultIds                    []uuid.UUID
+	MailConnection                 bool
+	ClientSecretAppRegistrationIds []uuid.UUID
+	ClientSecretKeyIds             []uuid.UUID
+	ClaimRequestIds                []uuid.UUID
+	Admin                          bool
+	MembershipRequestIds           []uuid.UUID
+	InvitationIds                  []uuid.UUID
+	ExtraAddressIds                []uuid.UUID
+	TeamSettingsIds                []uuid.UUID
+	SubscriptionIds                []uuid.UUID
 }
 
 type ListAuditObjectsRow struct {
@@ -101,12 +159,25 @@ type ListAuditObjectsRow struct {
 }
 
 // Which of these objects exist in the Organization, each by its primary
-// key: a page of the audit log's objects, as package audit resolves them
-// (Page.Objects). An Account counts while it's a member. The Mail
-// connection, the Organization's one, is asked for by mail_connection.
+// key, and may be opened by the reader: a page of the audit log's objects,
+// as package audit resolves them (Page.Objects). An Account counts while
+// it's a member. The Mail connection, the Organization's one, is asked for
+// by mail_connection. A client secret is asked
+// for by its app registration and key ID, pair by pair, and is named by its
+// key ID.
+//
+// Package audit asks an Organization admin's kinds only for one (admin).
+// The kinds below whose reader depends on the object are checked here,
+// against the reader's Teams, read once (mine): a claim request for its
+// Team's members and its requester, a Membership request for its Team's
+// owners and its requester, as the Requests list shows them; a Team's
+// settings, its Defaults and its digest, for its members; a Team's extra
+// address for its owners; and a Subscription only for the member whose it
+// is. An Organization admin may open every one but another's Subscription.
 func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsParams) ([]ListAuditObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditObjects,
 		arg.OrganizationID,
+		arg.Reader,
 		arg.AppRegistrationIds,
 		arg.RotationBindingIds,
 		arg.TeamIds,
@@ -115,6 +186,15 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 		arg.KeyVaultConnectionIds,
 		arg.KeyVaultIds,
 		arg.MailConnection,
+		arg.ClientSecretAppRegistrationIds,
+		arg.ClientSecretKeyIds,
+		arg.ClaimRequestIds,
+		arg.Admin,
+		arg.MembershipRequestIds,
+		arg.InvitationIds,
+		arg.ExtraAddressIds,
+		arg.TeamSettingsIds,
+		arg.SubscriptionIds,
 	)
 	if err != nil {
 		return nil, err

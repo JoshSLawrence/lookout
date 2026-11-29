@@ -82,6 +82,12 @@ func (s *objectsScene) record(t *testing.T, org uuid.UUID, e audit.Entry) {
 	}
 }
 
+// withoutOrganization is p's objects but the Organization's settings,
+// which an Organization admin's every page offers.
+func withoutOrganization(p audit.Page) []audit.Object {
+	return slices.DeleteFunc(slices.Clone(p.Objects), func(o audit.Object) bool { return o.Type == audit.TargetOrganization })
+}
+
 func objectIDs(p audit.Page, typ string) []string {
 	var out []string
 	for _, o := range p.Objects {
@@ -149,9 +155,18 @@ func TestPageObjects(t *testing.T) {
 	}
 
 	admin := read(t, s.org, audit.Filter{AdminDetails: true})
-	want := []audit.Object{{Type: audit.TargetAccount, ID: s.member.String()}, {Type: audit.TargetMailConnection, ID: s.org.String()}}
+	// With the Organization's settings, on every page of an Organization
+	// admin's (TestPageObjectsOfferTheOrganization).
+	want := []audit.Object{
+		{Type: audit.TargetAccount, ID: s.member.String()}, {Type: audit.TargetMailConnection, ID: s.org.String()},
+		{Type: audit.TargetOrganization, ID: s.org.String()},
+	}
 	for _, id := range sorted(team, related) {
 		want = append(want, audit.Object{Type: audit.TargetTeam, ID: id})
+	}
+	// A Team named names its settings too.
+	for _, id := range sorted(team, related) {
+		want = append(want, audit.Object{Type: audit.ObjectTeamSettings, ID: id})
 	}
 	if !slices.Equal(admin.Objects, want) {
 		t.Errorf("an Organization admin's objects are %v, want %v", admin.Objects, want)
@@ -174,13 +189,13 @@ func TestPageObjects(t *testing.T) {
 		t.Fatalf("the Team the details name: %v, want %v", got, sorted(related))
 	}
 	f.WithoutDetails = map[audit.Action][]string{audit.KeyVaultShared: {"teamId"}}
-	if got := read(t, s.org, f).Objects; len(got) != 0 {
+	if got := withoutOrganization(read(t, s.org, f)); len(got) != 0 {
 		t.Errorf("objects %v, from a detail the reader isn't sent", got)
 	}
 
 	// The other Organization's page names its own Team, by the same ID as
 	// ours, and not ours.
-	if got := read(t, s.other, audit.Filter{AdminDetails: true}).Objects; len(got) != 0 {
+	if got := withoutOrganization(read(t, s.other, audit.Filter{AdminDetails: true})); len(got) != 0 {
 		t.Errorf("the other Organization's objects are %v, want none: the Team it names isn't its", got)
 	}
 }
@@ -196,8 +211,8 @@ func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.T
 func (c *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // A full page costs one query for its entries and one for its objects,
-// however many objects of however many kinds it names, and a page that
-// names none, only the first.
+// however many objects of however many kinds it names, the reader's Teams
+// included, and a page that names none, only the first.
 func TestPageObjectsTakeOneQuery(t *testing.T) {
 	d := dbtest.Migrated(t)
 	s := newObjectsScene(t, d)
@@ -209,13 +224,25 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 			Details: map[string]any{
 				"accountId": s.member.String(), "teamId": s.team.String(), "bindingId": uuid.NewString(),
 				"keyVaultConnectionId": map[string]any{"from": uuid.NewString(), "to": uuid.NewString()},
-				"n":                    i,
+				"keyId":                uuid.NewString(), "keyIds": []any{uuid.NewString(), uuid.NewString()},
+				"extraAddressId": uuid.NewString(), "membershipRequestId": uuid.NewString(),
+				"n": i,
 			},
 		})
+		// And the kinds named by target, by an Account.
+		for _, typ := range []string{audit.TargetClaimRequest, audit.TargetInvitation, audit.TargetSubscription, audit.TargetOrganization} {
+			id := uuid.NewString()
+			if typ == audit.TargetOrganization {
+				id = s.org.String()
+			}
+			s.record(t, s.org, audit.Entry{Action: audit.InvitationSent, TargetType: typ, TargetID: id,
+				Actor: audit.Account(s.member, audit.RoleOrganizationAdmin)})
+		}
 		s.record(t, s.org, audit.Entry{Action: audit.MailConnectionUpdated, TargetType: audit.TargetMailConnection, TargetID: s.org.String(),
 			Related: audit.ForEntraTenant(uuid.New())})
 	}
-	s.record(t, s.other, audit.Entry{Action: audit.InvitationSent, TargetType: audit.TargetInvitation, TargetID: uuid.NewString()})
+	// An entry that names nothing with a place.
+	s.record(t, s.other, audit.Entry{Action: audit.InvitationSent, TargetType: "perf", TargetID: uuid.NewString()})
 
 	cfg := d.App.Config().Copy()
 	counter := &queryCounter{}
@@ -233,8 +260,8 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 		queries int64
 		objects bool
 	}{
-		{"an Organization admin's full page", s.org, audit.Filter{AdminDetails: true}, 2, true},
-		{"a member's full page", s.org, audit.Filter{}, 2, true},
+		{"an Organization admin's full page", s.org, audit.Filter{AdminDetails: true, Reader: s.member}, 2, true},
+		{"a member's full page", s.org, audit.Filter{Reader: s.member}, 2, true},
 		{"a page that names nothing with a page", s.other, audit.Filter{AdminDetails: true}, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,7 +281,10 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 }
 
 // Every kind of object is offered when it's in the reader's Organization,
-// by its own type, and not when it's another Organization's, or gone.
+// by its own type, as the API names it, and not when it's another
+// Organization's, or gone. Each is named the way its entries name it: by
+// target, by a detail, and a client secret by its key ID beside its app
+// registration.
 func TestPageObjectsOfEveryKind(t *testing.T) {
 	d := dbtest.Migrated(t)
 	ctx := t.Context()
@@ -266,41 +296,93 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 	our, their := newObjectRows(1), newObjectRows(1)
 	insertObjectRows(t, d.Owner, ours, our)
 	insertObjectRows(t, d.Owner, theirs, their)
+	// The reader, whose Subscriptions they are, and who's on every Team.
+	reader := our.members[0]
+	// Kinds named by the same ID as another.
+	sameID := map[string]string{
+		"team": "team", "team_settings": "team", "mail_connection": "organization", "organization": "organization",
+	}
 
-	for _, tc := range []struct {
+	byTarget := func(typ string) func(id uuid.UUID) audit.Entry {
+		return func(id uuid.UUID) audit.Entry { return audit.Entry{TargetType: typ, TargetID: id.String()} }
+	}
+	byDetail := func(key string) func(id uuid.UUID) audit.Entry {
+		return func(id uuid.UUID) audit.Entry {
+			return audit.Entry{TargetType: "perf", TargetID: "1", Details: map[string]any{key: id.String()}}
+		}
+	}
+	type kindCase struct {
+		// typ is the type as the API names it: AuditObject's.
 		typ                string
 		ours, theirs, gone uuid.UUID
-	}{
-		{audit.TargetAppRegistration, our.apps[0], their.apps[0], uuid.New()},
-		{audit.TargetRotationBinding, our.bindings[0], their.bindings[0], uuid.New()},
-		{audit.TargetTeam, our.teams[0], their.teams[0], uuid.New()},
-		{audit.TargetAccount, our.members[0], their.members[0], uuid.New()},
-		{audit.TargetEntraTenant, our.tenants[0], their.tenants[0], uuid.New()},
-		{audit.TargetKeyVaultConnection, our.kvConnections[0], their.kvConnections[0], uuid.New()},
-		{audit.TargetKeyVault, our.vaults[0], their.vaults[0], uuid.New()},
+		entry              func(id uuid.UUID) audit.Entry
+	}
+	cases := []kindCase{
+		{"app_registration", our.apps[0], their.apps[0], uuid.New(), byTarget(audit.TargetAppRegistration)},
+		{"rotation_binding", our.bindings[0], their.bindings[0], uuid.New(), byTarget(audit.TargetRotationBinding)},
+		{"team", our.teams[0], their.teams[0], uuid.New(), byTarget(audit.TargetTeam)},
+		{"account", our.members[0], their.members[0], uuid.New(), byTarget(audit.TargetAccount)},
+		{"entra_tenant", our.tenants[0], their.tenants[0], uuid.New(), byTarget(audit.TargetEntraTenant)},
+		{"key_vault_connection", our.kvConnections[0], their.kvConnections[0], uuid.New(), byTarget(audit.TargetKeyVaultConnection)},
+		{"key_vault", our.vaults[0], their.vaults[0], uuid.New(), byTarget(audit.TargetKeyVault)},
 		// The Mail connection's ID is its Organization's.
-		{audit.TargetMailConnection, ours, theirs, quiet},
-	} {
+		{"mail_connection", ours, theirs, quiet, byTarget(audit.TargetMailConnection)},
+		// A client secret by its key ID, beside its app registration's ID,
+		// as in a Note's entry or a Subscription's; the neighbour's beside
+		// its own app registration's.
+		{"client_secret", our.secrets[0], their.secrets[0], uuid.New(), func(id uuid.UUID) audit.Entry {
+			app := our.apps[0]
+			if id == their.secrets[0] {
+				app = their.apps[0]
+			}
+			return audit.Entry{TargetType: "perf", TargetID: "1", Details: map[string]any{
+				"clientSecret": map[string]any{"appRegistrationId": app.String(), "keyId": id.String()},
+			}}
+		}},
+		{"claim_request", our.claims[0], their.claims[0], uuid.New(), byTarget(audit.TargetClaimRequest)},
+		{"membership_request", our.memberships[0], their.memberships[0], uuid.New(), byTarget(audit.TargetMembershipRequest)},
+		{"invitation", our.invitations[0], their.invitations[0], uuid.New(), byTarget(audit.TargetInvitation)},
+		{"extra_address", our.teamExtras[0], their.teamExtras[0], uuid.New(), byDetail("extraAddressId")},
+		// The Organization digest's extra addresses are the same kind.
+		{"extra_address", our.orgExtras[0], their.orgExtras[0], uuid.New(), byDetail("extraAddressId")},
+		// A Team's settings are named by the Team.
+		{"team_settings", our.teams[0], their.teams[0], uuid.New(), byDetail("teamId")},
+		{"subscription", our.subscriptions[0], their.subscriptions[0], uuid.New(), byTarget(audit.TargetSubscription)},
+	}
+	// Every kind has a case, but the Organization's settings, which
+	// TestPageObjectsOfferTheOrganization covers.
+	for _, typ := range audit.ObjectTypes {
+		if typ != audit.TargetOrganization && !slices.ContainsFunc(cases, func(c kindCase) bool { return c.typ == typ }) {
+			t.Errorf("no case for %s", typ)
+		}
+	}
+	for _, tc := range cases {
 		t.Run(tc.typ, func(t *testing.T) {
-			// Each Organization's audit log names all three, by target.
+			// Each Organization's audit log names all three.
 			for _, org := range []uuid.UUID{ours, quiet} {
 				for _, id := range []uuid.UUID{tc.ours, tc.theirs, tc.gone} {
-					if err := audit.Record(ctx, dbq.New(d.Owner), audit.Entry{
-						Organization: &org, Actor: audit.System(), Action: audit.InvitationSent,
-						TargetType: tc.typ, TargetID: id.String(),
-					}); err != nil {
+					e := tc.entry(id)
+					e.Organization, e.Actor, e.Action = &org, audit.System(), audit.InvitationSent
+					if err := audit.Record(ctx, dbq.New(d.Owner), e); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
 			read := func(org uuid.UUID) []audit.Object {
 				t.Helper()
-				p, err := audit.ListOrganization(ctx, d.App, org, audit.Filter{Action: audit.InvitationSent, AdminDetails: true}, 0, audit.MaxPageSize)
+				p, err := audit.ListOrganization(ctx, d.App, org,
+					audit.Filter{Action: audit.InvitationSent, AdminDetails: true, Reader: reader}, 0, audit.MaxPageSize)
 				if err != nil {
 					t.Fatal(err)
 				}
 				var got []audit.Object
 				for _, o := range p.Objects {
+					// A Team is offered with its settings, and the Mail
+					// connection with the Organization's settings, by the same
+					// ID, which their own cases check.
+					if o.Type != tc.typ && sameID[o.Type] == sameID[tc.typ] && sameID[o.Type] != "" {
+						continue
+					}
 					if o.ID == tc.ours.String() || o.ID == tc.theirs.String() || o.ID == tc.gone.String() {
 						got = append(got, o)
 					}
@@ -316,6 +398,41 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 				t.Errorf("an Organization with none of them is offered %v", got)
 			}
 		})
+	}
+}
+
+// An Organization admin is offered the Organization's settings, by its ID,
+// on any page with an entry, as sentences name them in words alone ("the
+// Organization defaults"); anyone else never is, and an empty page offers
+// nothing.
+func TestPageObjectsOfferTheOrganization(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	org, quiet := uuid.New(), uuid.New()
+	insertOrganization(t, d.Owner, org, "contoso")
+	insertOrganization(t, d.Owner, quiet, "tailspin")
+	if err := audit.Record(ctx, dbq.New(d.Owner), audit.Entry{
+		Organization: &org, Actor: audit.System(), Action: audit.OrphanHandlingChanged,
+		TargetType: audit.TargetOrganization, TargetID: org.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(org uuid.UUID, f audit.Filter) []audit.Object {
+		t.Helper()
+		p, err := audit.ListOrganization(ctx, d.App, org, f, 0, audit.MaxPageSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Objects
+	}
+	if got, want := read(org, audit.Filter{AdminDetails: true}), []audit.Object{{Type: "organization", ID: org.String()}}; !slices.Equal(got, want) {
+		t.Errorf("an Organization admin is offered %v, want %v", got, want)
+	}
+	if got := read(org, audit.Filter{}); len(got) != 0 {
+		t.Errorf("a member is offered %v, want nothing", got)
+	}
+	if got := read(quiet, audit.Filter{AdminDetails: true}); len(got) != 0 {
+		t.Errorf("an empty page offers %v, want nothing", got)
 	}
 }
 
@@ -356,4 +473,143 @@ func TestPageObjectsResolveOnlyWhatIsSent(t *testing.T) {
 	if offered(audit.Filter{TeamDetailsSeenBy: &audit.Viewer{Account: rows.members[0], Teams: []uuid.UUID{uuid.New()}}}) {
 		t.Error("the binding's Registered vault is offered though its ID was left out of the entry")
 	}
+}
+
+// The kinds whose reader depends on the object are offered as the
+// Requests list, a Team's tabs and the Notifications page show them: to a
+// member who isn't an Organization admin, a claim request of one of their
+// Teams, or their own; a Membership request to join a Team they own, or
+// their own; the settings of their own Teams, and not another's; the extra
+// addresses of the Teams they own; and their own Subscription. Never an
+// Invitation, the Organization's settings, its digest's extra addresses or
+// a member's page. An Organization admin is offered every one of them but
+// another member's Subscription.
+func TestPageObjectsFollowTheReader(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	org := uuid.New()
+	insertOrganization(t, d.Owner, org, "contoso")
+	rows := newObjectRows(3)
+	insertObjectRows(t, d.Owner, org, rows)
+	// The first member owns every Team, made every request and has every
+	// Subscription; reader and admin are the other two.
+	owner, reader, admin := rows.members[0], rows.members[1], rows.members[2]
+	onTeam, owned, otherTeam := rows.teams[0], rows.teams[1], rows.teams[2]
+	readerClaim, readerRequest, readerSubscription, adminSubscription := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO team_members (team_id, organization_id, account_id, role) VALUES ($1, $3, $4, 'member'), ($2, $3, $4, 'owner')`,
+			[]any{onTeam, owned, org, reader}},
+		// The reader's own requests, for the Team they're not on, one
+		// decided since.
+		{`INSERT INTO claim_requests (id, organization_id, app_registration_id, team_id, team_name, requested_by, justification,
+				status, decided_at)
+			VALUES ($1, $2, $3, $4, 'Other', $5, 'Mine', 'denied', now())`, []any{readerClaim, org, rows.apps[2], otherTeam, reader}},
+		{`INSERT INTO membership_requests (id, organization_id, team_id, team_name, requested_by) VALUES ($1, $2, $3, 'Other', $4)`,
+			[]any{readerRequest, org, otherTeam, reader}},
+		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds) VALUES ($1, $3, $4, ARRAY['rotated']), ($2, $3, $5, ARRAY['rotated'])`,
+			[]any{readerSubscription, adminSubscription, org, reader, admin}},
+	} {
+		if _, err := d.Owner.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatalf("%s: %v", step.sql, err)
+		}
+	}
+
+	record := func(e audit.Entry) {
+		t.Helper()
+		e.Organization, e.Action = &org, audit.InvitationSent
+		if e.Actor.Role == "" {
+			e.Actor = audit.System()
+		}
+		if err := audit.Record(ctx, dbq.New(d.Owner), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets := map[string][]uuid.UUID{
+		audit.TargetClaimRequest:      append(slices.Clone(rows.claims), readerClaim),
+		audit.TargetMembershipRequest: append(slices.Clone(rows.memberships), readerRequest),
+		audit.TargetSubscription:      append(slices.Clone(rows.subscriptions), readerSubscription, adminSubscription),
+		audit.TargetInvitation:        rows.invitations,
+		audit.TargetOrganization:      {org},
+	}
+	for typ, ids := range targets {
+		for _, id := range ids {
+			record(audit.Entry{TargetType: typ, TargetID: id.String()})
+		}
+	}
+	for _, id := range append(slices.Clone(rows.teamExtras), rows.orgExtras...) {
+		record(audit.Entry{TargetType: "perf", TargetID: "1", Details: map[string]any{"extraAddressId": id.String()}})
+	}
+	for _, team := range rows.teams {
+		record(audit.Entry{TargetType: "perf", TargetID: "1", Related: audit.ForTeam(team)})
+	}
+	record(audit.Entry{TargetType: "perf", TargetID: "1", Actor: audit.Account(owner, audit.RoleTeamOwner),
+		Related: audit.ForAppRegistration(rows.apps[0], rows.tenants[0], nil), Details: map[string]any{"keyId": rows.secrets[0].String()}})
+
+	offered := func(f audit.Filter) map[string][]string {
+		t.Helper()
+		f.Action = audit.InvitationSent
+		p, err := audit.ListOrganization(ctx, d.App, org, f, 0, audit.MaxPageSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]string{}
+		for _, o := range p.Objects {
+			out[o.Type] = append(out[o.Type], o.ID)
+		}
+		return out
+	}
+	sorted := func(ids ...uuid.UUID) []string {
+		out := make([]string, len(ids))
+		for i, id := range ids {
+			out[i] = id.String()
+		}
+		slices.Sort(out)
+		return out
+	}
+	check := func(t *testing.T, got map[string][]string, want map[string][]string) {
+		t.Helper()
+		for _, typ := range audit.ObjectTypes {
+			if !slices.Equal(got[typ], want[typ]) {
+				t.Errorf("%s: offered %v, want %v", typ, got[typ], want[typ])
+			}
+		}
+	}
+
+	t.Run("a Team member and Team owner", func(t *testing.T) {
+		check(t, offered(audit.Filter{Reader: reader}), map[string][]string{
+			"app_registration": sorted(rows.apps[0]),
+			"team":             sorted(rows.teams...),
+			"client_secret":    sorted(rows.secrets[0]),
+			// On their Team, of the Team they own, and their own to another.
+			"claim_request": sorted(rows.claims[0], rows.claims[1], readerClaim),
+			// Of the Team they own, and their own; not of the Team they're
+			// only a Team member of.
+			"membership_request": sorted(rows.memberships[1], readerRequest),
+			// Their two Teams', and not the other Team's.
+			"team_settings": sorted(onTeam, owned),
+			// The Team they own's only.
+			"extra_address": sorted(rows.teamExtras[1]),
+			"subscription":  sorted(readerSubscription),
+		})
+	})
+	t.Run("an Organization admin on no Team", func(t *testing.T) {
+		check(t, offered(audit.Filter{AdminDetails: true, Reader: admin}), map[string][]string{
+			"app_registration":   sorted(rows.apps[0]),
+			"team":               sorted(rows.teams...),
+			"account":            sorted(owner),
+			"entra_tenant":       sorted(rows.tenants[0]),
+			"client_secret":      sorted(rows.secrets[0]),
+			"claim_request":      sorted(append(slices.Clone(rows.claims), readerClaim)...),
+			"membership_request": sorted(append(slices.Clone(rows.memberships), readerRequest)...),
+			"team_settings":      sorted(rows.teams...),
+			"extra_address":      sorted(append(slices.Clone(rows.teamExtras), rows.orgExtras...)...),
+			"invitation":         sorted(rows.invitations...),
+			"organization":       sorted(org),
+			// Their own, and not another member's.
+			"subscription": sorted(adminSubscription),
+		})
+	})
 }

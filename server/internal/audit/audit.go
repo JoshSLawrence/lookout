@@ -264,6 +264,10 @@ type Filter struct {
 	// and the page's Objects are only those any member may open
 	// (MemberObjectTypes). The entries stay.
 	AdminDetails bool
+	// Reader is the reader's Account, by which the page's objects that
+	// depend on who reads them are offered: their own Subscriptions, and
+	// their Teams' requests and settings (MemberObjectTypes).
+	Reader uuid.UUID
 
 	// badActor is an actor SetActor couldn't read.
 	badActor bool
@@ -498,7 +502,7 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 		}
 	}
 	p := page(entries, size)
-	if p.Objects, err = objectsOf(ctx, db, orgID, p.Entries, f.AdminDetails); err != nil {
+	if p.Objects, err = objectsOf(ctx, db, orgID, f.Reader, p.Entries, f.AdminDetails); err != nil {
 		return Page{}, err
 	}
 	return p, nil

@@ -18,6 +18,14 @@ export const auditObjectKind: Record<AuditObject["type"], string> = {
   key_vault_connection: "Key Vault connection",
   key_vault: "Registered vault",
   mail_connection: "Mail connection",
+  client_secret: "client secret",
+  claim_request: "claim request",
+  membership_request: "Membership request",
+  invitation: "Invitation",
+  extra_address: "extra address",
+  team_settings: "Team settings",
+  organization: "Organization",
+  subscription: "Subscription",
 };
 
 /** The most links a sentence has: more would run together. */
