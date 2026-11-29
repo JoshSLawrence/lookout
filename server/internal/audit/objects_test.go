@@ -475,6 +475,67 @@ func TestPageObjectsResolveOnlyWhatIsSent(t *testing.T) {
 	}
 }
 
+// A deleted Team's claim and Membership requests are kept, with no Team,
+// and the Requests list still shows them, by the Team's name: they're
+// offered to an Organization admin and to their requester, and the Team
+// isn't, so the web links them without its filter.
+func TestPageObjectsOfferADeletedTeamsRequests(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	org := uuid.New()
+	insertOrganization(t, d.Owner, org, "contoso")
+	rows := newObjectRows(2)
+	insertObjectRows(t, d.Owner, org, rows)
+	// The first member made every request; the second is a member on no
+	// Team, who reads as an Organization admin.
+	requester, admin := rows.members[0], rows.members[1]
+	gone := rows.teams[0]
+	// Deleting the Team sets its requests' Team to none (migrations 00013
+	// and 00027), and takes its Team members with it.
+	if _, err := d.Owner.Exec(ctx, `DELETE FROM teams WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := d.Owner.QueryRow(ctx, `SELECT count(*) FROM claim_requests WHERE id = $1 AND team_id IS NULL`,
+		rows.claims[0]).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("the deleted Team's claim request isn't kept with no Team: %d, %v", left, err)
+	}
+	for _, e := range []audit.Entry{
+		{TargetType: audit.TargetClaimRequest, TargetID: rows.claims[0].String(), Related: audit.ForTeam(gone)},
+		{TargetType: audit.TargetMembershipRequest, TargetID: rows.memberships[0].String(), Related: audit.ForTeam(gone)},
+	} {
+		e.Organization, e.Action, e.Actor = &org, audit.InvitationSent, audit.System()
+		if err := audit.Record(ctx, dbq.New(d.Owner), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, f := range map[string]audit.Filter{
+		"an Organization admin": {AdminDetails: true, Reader: admin},
+		"their requester":       {Reader: requester},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.Action = audit.InvitationSent
+			p, err := audit.ListOrganization(ctx, d.App, org, f, 0, audit.MaxPageSize)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string][]string{}
+			for _, o := range p.Objects {
+				got[o.Type] = append(got[o.Type], o.ID)
+			}
+			if want := []string{rows.claims[0].String()}; !slices.Equal(got["claim_request"], want) {
+				t.Errorf("claim_request: offered %v, want %v", got["claim_request"], want)
+			}
+			if want := []string{rows.memberships[0].String()}; !slices.Equal(got["membership_request"], want) {
+				t.Errorf("membership_request: offered %v, want %v", got["membership_request"], want)
+			}
+			if len(got["team"]) != 0 || len(got["team_settings"]) != 0 {
+				t.Errorf("the deleted Team is offered: %v", got)
+			}
+		})
+	}
+}
+
 // The kinds whose reader depends on the object are offered as the
 // Requests list, a Team's tabs and the Notifications page show them: to a
 // member who isn't an Organization admin, a claim request of one of their

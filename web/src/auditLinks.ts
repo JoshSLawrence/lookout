@@ -135,18 +135,23 @@ export function auditNamePage(
             : { tab: "client-secrets" },
       };
     // A decided request is in the Requests list's Decided tab, filtered
-    // to its kind and Team (#294, D12).
+    // to its kind and Team (#294, D12). A deleted Team's are still there,
+    // with no Team to filter by, so a Team that's gone isn't the filter.
     case "claim_request":
-    case "membership_request":
+    case "membership_request": {
+      const team = name.teamId;
       return {
         to: "/o/$orgSlug/requests",
         params: { orgSlug },
         search: {
           tab: "decided",
           kind: name.type === "claim_request" ? "claim" : "membership",
-          ...(name.teamId === undefined ? {} : { teamId: name.teamId }),
+          ...(team !== undefined && objects.has({ type: "team", id: team })
+            ? { teamId: team }
+            : {}),
         },
       };
+    }
     case "invitation":
       return { to: "/o/$orgSlug/members", params: { orgSlug }, search: { tab: "invitations" } };
     case "extra_address":

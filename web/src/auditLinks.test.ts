@@ -407,7 +407,34 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     ]);
   });
 
+  it("opens a client secret on the app registration beside its key ID, as the server pairs them", () => {
+    const beside = "6f1c2a8e-0d3b-4c5a-9e7f-1a2b3c4d5e6f";
+    const e = at({
+      action: "client_secret.orphan_reported",
+      target: { type: "app_registration", id: appId },
+      appRegistrationId: appId,
+      details: {
+        appRegistration: "Payroll API",
+        appRegistrationId: beside,
+        clientSecret: "ci",
+        keyId: "k1",
+      },
+    });
+    expect(places(e, [{ type: "client_secret", id: "k1" }])).toEqual([
+      {
+        label: "ci, client secret",
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug: "contoso", appRegistrationId: beside },
+        search: { tab: "client-secrets", clientSecret: "k1" },
+      },
+    ]);
+  });
+
   it("opens a decided request in Requests, Decided, filtered to its kind and Team", () => {
+    const team: AuditObject = { type: "team", id: teamId };
+    // The request's link, beside the Team's own where it's offered.
+    const requestLinks = (e: AuditEntry, objects: AuditObject[]) =>
+      places(e, objects).filter((l) => l.to === "/o/$orgSlug/requests");
     const e = at({
       action: "claim_request.denied",
       target: { type: "claim_request", id: "r1" },
@@ -415,12 +442,22 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
       teamId,
       details: { appRegistration: "Payroll API", team: "Payments" },
     });
-    expect(places(e, [{ type: "claim_request", id: "r1" }])).toEqual([
+    expect(requestLinks(e, [{ type: "claim_request", id: "r1" }, team])).toEqual([
       {
         label: "claim request, Payments, Payroll API",
         to: "/o/$orgSlug/requests",
         params: { orgSlug: "contoso" },
         search: { tab: "decided", kind: "claim", teamId },
+      },
+    ]);
+    // A deleted Team's request is still in the list, with no Team to
+    // filter by: the link filters to its kind alone.
+    expect(places(e, [{ type: "claim_request", id: "r1" }])).toEqual([
+      {
+        label: "claim request, Payments, Payroll API",
+        to: "/o/$orgSlug/requests",
+        params: { orgSlug: "contoso" },
+        search: { tab: "decided", kind: "claim" },
       },
     ]);
     const m = at({
@@ -429,7 +466,7 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
       teamId,
       details: { accountId: "m1", displayName: "Alex Kim", team: "Payments" },
     });
-    expect(places(m, [{ type: "membership_request", id: "mr1" }])).toEqual([
+    expect(requestLinks(m, [{ type: "membership_request", id: "mr1" }, team])).toEqual([
       {
         label: "request, Alex Kim, Payments",
         to: "/o/$orgSlug/requests",

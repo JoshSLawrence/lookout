@@ -619,10 +619,11 @@ function binding(e: AuditEntry, id?: string): AuditName | string {
 
 /**
  * A client secret an entry names, by name, its key ID, keyId, and its app
- * registration, whose Client secrets tab shows it.
+ * registration, whose Client secrets tab shows it: the one beside the key ID
+ * in its details, or else the entry's, as the server pairs them.
  */
 function clientSecret(e: AuditEntry, name: string, keyId: string): AuditName | string {
-  const appRegistrationId = e.appRegistrationId ?? text(e.details, "appRegistrationId");
+  const appRegistrationId = text(e.details, "appRegistrationId") || e.appRegistrationId;
   if (!name || !keyId || !appRegistrationId) return name;
   return { type: "client_secret", id: keyId, name, appRegistrationId };
 }
