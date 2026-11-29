@@ -99,13 +99,18 @@ func TestRescueLeavesAWaitingRotation(t *testing.T) {
 		live, (worker.RescueStuckJobsAfter + 15*time.Second).Seconds())
 
 	// A worker that died left a rotation of another binding running, for
-	// longer than its job may run.
-	crashed, err := client.Insert(ctx, bindings.RotateArgs{BindingID: uuid.New()}, nil)
+	// longer than its job may run. It's inserted due in an hour, so the
+	// worker that's running can't fetch it before it looks crashed (#348).
+	crashed, err := client.Insert(ctx, bindings.RotateArgs{BindingID: uuid.New()}, &river.InsertOpts{ScheduledAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.exec(`UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() - make_interval(secs => $2),
-		attempted_by = ARRAY['a-worker-that-died'] WHERE id = $1`, crashed.Job.ID, (timeout + 15*time.Second).Seconds())
+	tag, err := h.pool.Exec(ctx, `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() - make_interval(secs => $2),
+		attempted_by = ARRAY['a-worker-that-died'], scheduled_at = now() - make_interval(secs => $2)
+		WHERE id = $1 AND state = 'scheduled'`, crashed.Job.ID, (timeout + 15*time.Second).Seconds())
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("make the job look crashed: %v, %d rows; want the job still scheduled", err, tag.RowsAffected())
+	}
 
 	await := func(what string, id int64, within time.Duration) *river.Event {
 		t.Helper()
