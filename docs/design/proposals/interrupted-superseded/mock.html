@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupted rotation mockup</title>
+<!--
+  A mockup for ../interrupted-superseded.md (#272). Self-contained: no network, and one
+  small script for the theme control. The tokens are copied from web/src/index.css
+  (Tidewater). It follows the system theme until Light or Dark is pressed; frame 2
+  forces each theme. Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root,.t-light{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"],.t-dark{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+svg{flex:none}
+
+/* The mockup's own chrome: its title, the theme control and each frame's caption. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:80ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.frame.flush{padding:0}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.stack>*+*{margin-top:12px}
+.muted{color:var(--fg-2)} .faint{color:var(--fg-3)} .small{font-size:12px;line-height:16px} .sm13{font-size:13px;line-height:19px}
+.nowrap{white-space:nowrap}
+
+/* Page header */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph>div:first-child{min-width:0;flex:1 1 280px}
+.ph h1,.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.divider{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+h3.sec{margin:24px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn.icon{padding:0;width:34px}.btn.icon.sm{width:28px}.btn.icon.xs{width:24px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+/* Proposed: the success tone as an outline, for "Partially managed". No new token. */
+.pill.success-outline{background:transparent;color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)}
+.pills{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* Tables */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.act,th.act{text-align:right;white-space:nowrap}
+td .name{font-weight:500}
+td small,.cell-sub{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+tr.marked td{background:var(--surface-2)}
+tr.marked td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+tfoot td{background:var(--surface-2);font-size:12px;color:var(--fg-2)}
+
+/* Definition lists */
+dl.dl{margin:0;display:grid;grid-template-columns:minmax(120px,200px) 1fr;gap:8px 16px;font-size:13.5px}
+dl.dl dt{color:var(--fg-2)} dl.dl dd{margin:0;min-width:0}
+dl.rail{margin:0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+dl.rail>div{display:flex;justify-content:space-between;gap:12px;align-items:center}
+dl.rail dt{color:var(--fg-2)} dl.rail dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+dl.rail .ruled{border-top:1px solid var(--border);padding-top:11px;margin-top:3px}
+@media (max-width:520px){dl.dl{grid-template-columns:1fr;gap:2px 0}dl.dl dd{margin-bottom:8px}}
+
+/* Fields */
+.field{display:block;margin:0 0 14px}
+.field>label,.field>.label,.legend{display:block;font-size:12px;font-weight:500;color:var(--fg);margin:0 0 5px}
+.input,.select,.textarea{display:block;width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:400 13.5px/20px inherit;font-family:inherit}
+.input[disabled],.select[disabled],.textarea[disabled]{background:var(--surface-2);color:var(--fg-2);opacity:1;cursor:not-allowed}
+.help{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--fg-3)}
+
+/* Dialog, drawn in place over a scrim */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center}
+.dialog{width:100%;max-width:480px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px}
+.dialog.wide{max-width:600px}
+.dialog h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+.dialog>p{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+.scrim{grid-template-columns:minmax(0,1fr)}
+.scrim.two{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));align-items:start}
+/* This mockup's own: a forced theme for the side-by-side frame, the line under a key ID, a phone frame, and an email. */
+.t-light,.t-dark{background:var(--bg);color:var(--fg);border-radius:14px;padding:16px;border:1px solid var(--border)}
+.cap{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--fg-3);letter-spacing:.02em}
+.cap+*{margin-top:0}
+.sn{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px}
+.sn b{font-weight:500;overflow-wrap:anywhere}
+.sn code{color:var(--fg-3)}
+.kid{margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+.line{margin:2px 0 0;font-size:12px;line-height:16px;color:var(--fg-2)}
+.line.bad{color:var(--danger)}
+.when{margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);white-space:nowrap}
+.under{margin-top:8px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.of{font-size:12px;line-height:16px;color:var(--fg-2);overflow-wrap:anywhere}
+.col{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.phone{width:390px;max-width:100%;margin:0 auto;border:1px solid var(--border-strong);border-radius:22px;padding:14px 12px;background:var(--bg)}
+.mark-new{box-shadow:inset 3px 0 0 var(--accent)}
+.btn.danger-solid{background:var(--danger);border-color:var(--danger);color:var(--danger-fg)}
+.dialog .sub{display:block;font-weight:500;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog p.plain{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.mail{max-width:560px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 24px;font-size:15px;line-height:23px}
+.mail .eb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--fg-3);margin:0 0 10px}
+.mail h3{margin:0 0 10px;font-size:19px;line-height:26px;font-weight:600}
+.mail p{margin:0 0 12px}
+.mail h4{margin:18px 0 6px;font-size:15px;line-height:22px;font-weight:600}
+.mail table{background:var(--surface-2);border-radius:10px;font-size:13.5px;margin:0 0 4px}
+.mail td{border:0;padding:6px 12px}
+.mail td:first-child{color:var(--fg-3);white-space:nowrap;width:1%}
+.tooltip{display:inline-block;margin-top:6px;max-width:280px;background:var(--fg);color:var(--bg);border-radius:6px;padding:5px 8px;font-size:12px;line-height:16px}
+/* A name cell keeps room to read in, so a wide table scrolls inside its container on a phone. */
+.tw td:first-child{min-width:240px}
+.phone .tw td:first-child,.t-light .tw td:first-child,.t-dark .tw td:first-child{min-width:160px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>The superseded client secret an interrupted rotation left</h1>
+      <p>Mockup for <code>docs/design/proposals/interrupted-superseded.md</code> (#272). Static screens with placeholder names. What's new is marked <span class="tag">new</span>, and a row that changes has an accent edge.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button><button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <h2 class="frame-h">1. The binding's page: today, and proposed</h2>
+  <p class="frame-p">billing-api's rotation on 26 Nov was interrupted. The next one, on 27 Nov, succeeded. The binding now tracks two superseded client secrets: the one the interrupted rotation left, and the one from 2025 that the rotation really replaced. Today they read the same, and both ask for a restart.</p>
+  <div class="frame stack">
+    <p class="cap">Today</p>
+    <div class="tw">
+      <table aria-label="Client secrets of billing-api-client-secret, today">
+        <thead><tr><th>Client secret</th><th>Role</th><th>Expires</th><th class="act"><span class="sr">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-27 · 1</b><code>Qx7…</code></div><div class="kid">Key ID <code>5f0c0000-0000-4000-8000-000000000001</code></div></td>
+            <td><span class="pill success">Current</span></td>
+            <td><span class="pill success dot">Expires in 12 months</span><div class="when">27 Nov 2027, 09:52</div></td>
+            <td class="act"></td>
+          </tr>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Works until 26 Nov 2027, 09:41; restart apps reading the vault at startup.</p></td>
+            <td><span class="pill warning">Superseded</span></td>
+            <td><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></td>
+            <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+          </tr>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2025-12-16 · 1</b><code>Ab1…</code></div><div class="kid">Key ID <code>9a8b0000-0000-4000-8000-000000000002</code></div><p class="line">Works until 16 Dec 2026, 09:41; restart apps reading the vault at startup.</p></td>
+            <td><span class="pill warning">Superseded</span></td>
+            <td><span class="pill outline">Cleanup in 17 days</span><div class="when">16 Dec 2026, 09:41</div></td>
+            <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cap" style="margin-top:20px">Proposed <span class="tag">new</span></p>
+    <div class="tw">
+      <table aria-label="Client secrets of billing-api-client-secret, proposed">
+        <thead><tr><th>Client secret</th><th>Role</th><th>Expires</th><th class="act"><span class="sr">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-27 · 1</b><code>Qx7…</code></div><div class="kid">Key ID <code>5f0c0000-0000-4000-8000-000000000001</code></div></td>
+            <td><span class="pill success">Current</span></td>
+            <td><span class="pill success dot">Expires in 12 months</span><div class="when">27 Nov 2027, 09:52</div></td>
+            <td class="act"></td>
+          </tr>
+          <tr>
+            <td class="mark-new"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p></td>
+            <td><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span></td>
+            <td><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></td>
+            <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+          </tr>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2025-12-16 · 1</b><code>Ab1…</code></div><div class="kid">Key ID <code>9a8b0000-0000-4000-8000-000000000002</code></div><p class="line">Works until 16 Dec 2026, 09:41; restart apps reading the vault at startup.</p></td>
+            <td><span class="pill warning">Superseded</span></td>
+            <td><span class="pill outline">Cleanup in 17 days</span><div class="when">16 Dec 2026, 09:41</div></td>
+            <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">The marked row has no "Works until" and no restart hint. The row the rotation really replaced keeps both. Clean up is the same on each.</p>
+  </div>
+
+  <h2 class="frame-h">2. The marked row, in light and in dark</h2>
+  <p class="frame-p">The same row with each theme forced, whatever the control above says. The sentence is <code>--fg-2</code> on <code>--surface</code>; the pill is the existing outline.</p>
+  <div class="two">
+    <div class="t-light">
+      <p class="cap">Light</p>
+      <div class="tw"><table aria-label="The marked row, light"><tbody><tr>
+        <td style="border-top:0"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p>
+          <div class="under"><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span><div><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></div></div></td>
+        <td class="act" style="border-top:0"><button class="btn danger xs" type="button">Clean up</button></td>
+      </tr></tbody></table></div>
+    </div>
+    <div class="t-dark">
+      <p class="cap">Dark</p>
+      <div class="tw"><table aria-label="The marked row, dark"><tbody><tr>
+        <td style="border-top:0"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p>
+          <div class="under"><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span><div><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></div></div></td>
+        <td class="act" style="border-top:0"><button class="btn danger xs" type="button">Clean up</button></td>
+      </tr></tbody></table></div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. The binding's page at 390px, with two left</h2>
+  <p class="frame-p">Below 520px the table puts each row's pills and expiry under its name, as it does today. Two attempts were interrupted before one succeeded, so two rows are marked. The second also shows a failed cleanup, whose line goes under the sentence.</p>
+  <div class="frame">
+    <div class="phone">
+      <h3 class="sec" style="margin-top:0">Client secrets of this binding</h3>
+      <div class="tw">
+        <table aria-label="Client secrets of billing-api-client-secret, at 390px">
+          <thead><tr><th>Client secret</th><th class="act"><span class="sr">Actions</span></th></tr></thead>
+          <tbody>
+            <tr>
+              <td><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-27 · 1</b><code>Qx7…</code></div><div class="kid">Key ID <code>5f0c0000-0000-4000-8000-000000000001</code></div>
+                <div class="under"><span class="pill success">Current</span><div><span class="pill success dot">Expires in 12 months</span><div class="when">27 Nov 2027, 09:52</div></div></div></td>
+              <td class="act"></td>
+            </tr>
+            <tr>
+              <td class="mark-new"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 2</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p>
+                <div class="under"><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span><div><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 10:03</div></div></div></td>
+              <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+            </tr>
+            <tr>
+              <td class="mark-new"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>t9K…</code></div><div class="kid">Key ID <code>3c4d0000-0000-4000-8000-000000000004</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p><p class="line bad">Last cleanup failed: Microsoft Graph refused to remove it. Lookout tries again.</p>
+                <div class="under"><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span><span class="pill info dot">Cleanup queued</span></span><div><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></div></div></td>
+              <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+            </tr>
+            <tr>
+              <td><div class="sn"><b>Lookout: billing-api-client-secret 2025-12-16 · 1</b><code>Ab1…</code></div><div class="kid">Key ID <code>9a8b0000-0000-4000-8000-000000000002</code></div><p class="line">Works until 16 Dec 2026, 09:41; restart apps reading the vault at startup.</p>
+                <div class="under"><span class="pill warning">Superseded</span><div><span class="pill outline">Cleanup in 17 days</span><div class="when">16 Dec 2026, 09:41</div></div></div></td>
+              <td class="act"><button class="btn danger xs" type="button">Clean up</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">4. The app registration's Client secrets tab</h2>
+  <p class="frame-p">The same sentence under the key ID, and the same pill in Managed. This tab never had the restart hint.</p>
+  <div class="frame">
+    <p class="status"><b>4</b> client secrets · 1 unmanaged, working</p>
+    <div class="tw">
+      <table aria-label="Client secrets of billing-api">
+        <thead><tr><th>Client secret</th><th>Expires</th><th>Managed</th><th>Note</th><th class="act"><span class="sr">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-27 · 1</b><code>Qx7…</code></div><div class="kid">Key ID <code>5f0c0000-0000-4000-8000-000000000001</code></div></td>
+            <td><span class="pill success dot">Expires in 12 months</span><div class="when">27 Nov 2027, 09:52</div></td>
+            <td><div class="col"><span class="pill success">Current</span><span class="of">of <a class="d" href="#"><code>billing-api-client-secret</code></a></span></div></td>
+            <td class="faint">—</td>
+            <td class="act"><button class="btn ghost sm" type="button">Subscribe</button></td>
+          </tr>
+          <tr>
+            <td class="mark-new"><div class="sn"><b>Lookout: billing-api-client-secret 2026-11-26 · 1</b><code>m3P…</code></div><div class="kid">Key ID <code>7d2e0000-0000-4000-8000-000000000003</code></div><p class="line">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</p></td>
+            <td><span class="pill outline">Cleanup in 12 months</span><div class="when">26 Nov 2027, 09:41</div></td>
+            <td><div class="col"><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span><span class="of">of <a class="d" href="#"><code>billing-api-client-secret</code></a></span><button class="btn danger xs" type="button">Clean up</button></div></td>
+            <td class="faint">—</td>
+            <td class="act"><button class="btn ghost sm" type="button">Subscribe</button></td>
+          </tr>
+          <tr>
+            <td><div class="sn"><b>Lookout: billing-api-client-secret 2025-12-16 · 1</b><code>Ab1…</code></div><div class="kid">Key ID <code>9a8b0000-0000-4000-8000-000000000002</code></div></td>
+            <td><span class="pill outline">Cleanup in 17 days</span><div class="when">16 Dec 2026, 09:41</div></td>
+            <td><div class="col"><span class="pill warning">Superseded</span><span class="of">of <a class="d" href="#"><code>billing-api-client-secret</code></a></span><button class="btn danger xs" type="button">Clean up</button></div></td>
+            <td class="faint">—</td>
+            <td class="act"><button class="btn ghost sm" type="button">Subscribe</button></td>
+          </tr>
+          <tr>
+            <td><div class="sn"><b>reports-export</b><code>Zk2…</code></div><div class="kid">Key ID <code>1e1f0000-0000-4000-8000-000000000005</code></div></td>
+            <td><span class="pill warning dot">Expires in 24 days</span><div class="when">23 Dec 2026, 14:00</div></td>
+            <td><span class="pill">Unmanaged</span></td>
+            <td class="faint">—</td>
+            <td class="act"><button class="btn ghost sm" type="button">Subscribe</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">5. The Clean up dialog</h2>
+  <p class="frame-p">Unchanged but for one paragraph, the same sentence. It's plain text, not a Callout: Lookout neither warns nor reassures. The description still says that anything signing in with it stops working, because a late write can't be ruled out. On the right, the dialog for the other superseded client secret, which is as it is today.</p>
+  <div class="frame flush">
+    <div class="scrim two" style="gap:16px">
+      <div class="dialog" role="dialog" aria-label="Clean up, for the marked client secret">
+        <h3>Delete the superseded client secret Lookout: billing-api-client-secret 2026-11-26 · 1?</h3>
+        <p>It’s deleted from billing-api in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.</p>
+        <p class="plain">Left by an interrupted rotation: Lookout found no sign it reached Key Vault. <span class="tag">new</span></p>
+        <dl class="dl" style="margin-bottom:14px">
+          <dt>Display name</dt><dd>Lookout: billing-api-client-secret 2026-11-26 · 1</dd>
+          <dt>Key ID</dt><dd><code>7d2e0000-0000-4000-8000-000000000003</code></dd>
+          <dt>Hint</dt><dd><code>m3P…</code></dd>
+          <dt>Expiry</dt><dd>26 Nov 2027, 09:41 (Expires in 12 months)</dd>
+        </dl>
+        <div class="field"><label for="n1">App registration name</label><input id="n1" class="input" value="" autocomplete="off"><span class="help">Type billing-api to confirm.</span></div>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete from Entra</button></div>
+      </div>
+      <div class="dialog" role="dialog" aria-label="Clean up, for the client secret the rotation replaced">
+        <h3>Delete the superseded client secret Lookout: billing-api-client-secret 2025-12-16 · 1?</h3>
+        <p>It’s deleted from billing-api in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.</p>
+        <dl class="dl" style="margin-bottom:14px">
+          <dt>Display name</dt><dd>Lookout: billing-api-client-secret 2025-12-16 · 1</dd>
+          <dt>Key ID</dt><dd><code>9a8b0000-0000-4000-8000-000000000002</code></dd>
+          <dt>Hint</dt><dd><code>Ab1…</code></dd>
+          <dt>Expiry</dt><dd>16 Dec 2026, 09:41 (Expires in 17 days)</dd>
+        </dl>
+        <div class="field"><label for="n2">App registration name</label><input id="n2" class="input" value="" autocomplete="off"><span class="help">Type billing-api to confirm.</span></div>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete from Entra</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">6. The master list's open row <span class="tag">decision 4</span></h2>
+  <p class="frame-p">There's no room for the sentence here, so the pill carries it: as its tooltip, drawn open below, and as what a screen reader reads, the way Orphaned does.</p>
+  <div class="frame">
+    <div class="tw">
+      <table aria-label="Client secrets of billing-api, in the master list">
+        <thead><tr><th>Client secret</th><th>Hint</th><th>Expires</th><th>Managed</th></tr></thead>
+        <tbody>
+          <tr><td>Lookout: billing-api-client-secret 2026-11-27 · 1</td><td><code>Qx7…</code></td><td><span class="pill success dot">Expires in 12 months</span></td><td><span class="pill success">Managed</span></td></tr>
+          <tr><td class="mark-new">Lookout: billing-api-client-secret 2026-11-26 · 1</td><td><code>m3P…</code></td><td><span class="pill outline">Cleanup in 12 months</span></td><td><span class="pills"><span class="pill warning">Superseded</span><span class="pill outline">Interrupted rotation</span></span><br><span class="tooltip" role="tooltip">Left by an interrupted rotation: Lookout found no sign it reached Key Vault.</span></td></tr>
+          <tr><td>Lookout: billing-api-client-secret 2025-12-16 · 1</td><td><code>Ab1…</code></td><td><span class="pill outline">Cleanup in 17 days</span></td><td><span class="pill warning">Superseded</span></td></tr>
+          <tr><td>reports-export</td><td><code>Zk2…</code></td><td><span class="pill warning dot">Expires in 24 days</span></td><td><span class="pill">Unmanaged</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">7. The two emails about it <span class="tag">decision 5</span></h2>
+  <p class="frame-p">The Deletion warning, sent before it expires, and Deleted, sent once it's cleaned up. Each gets the sentence as its second paragraph. Nothing else in them changes. Drawn as a sketch of the email, not its real frame.</p>
+  <div class="frame two">
+    <div class="mail">
+      <div class="eb"><span class="pill warning dot">Deletes on 26 Nov 2027</span>Payments Team · billing-api</div>
+      <h3>A superseded client secret of billing-api is deleted on 26 Nov 2027</h3>
+      <p>Lookout deletes it when it expires, on <b>26 Nov 2027, 09:41 UTC</b>. Anything still using it must read the current value from the Key Vault secret <b>billing-api-client-secret</b> before then.</p>
+      <p>Left by an interrupted rotation: Lookout found no sign it reached Key Vault. <span class="tag">new</span></p>
+      <table><tbody>
+        <tr><td>Client secret</td><td>Lookout: billing-api-client-secret 2026-11-26 · 1</td></tr>
+        <tr><td>Key ID</td><td><code>7d2e0000-0000-4000-8000-000000000003</code></td></tr>
+        <tr><td>Hint</td><td><code>m3P</code></td></tr>
+        <tr><td>Expires</td><td>26 Nov 2027, 09:41 UTC</td></tr>
+      </tbody></table>
+      <h4>What happens next</h4>
+      <p>Once it expires, Lookout’s cleanup deletes it from the app registration, and emails when it has. Anything still using it can’t sign in with it after that.</p>
+      <span class="btn primary">Open the Rotation binding</span>
+    </div>
+    <div class="mail">
+      <div class="eb"><span class="pill">Deleted</span>Payments Team · billing-api</div>
+      <h3>A superseded client secret of billing-api was deleted</h3>
+      <p>Someone forced a cleanup: Lookout deleted it before it expired. Anything still using it can’t sign in: it must read the current value from the Key Vault secret <b>billing-api-client-secret</b>.</p>
+      <p>Left by an interrupted rotation: Lookout found no sign it reached Key Vault. <span class="tag">new</span></p>
+      <table><tbody>
+        <tr><td>Client secret</td><td>Lookout: billing-api-client-secret 2026-11-26 · 1</td></tr>
+        <tr><td>Key ID</td><td><code>7d2e0000-0000-4000-8000-000000000003</code></td></tr>
+        <tr><td>Hint</td><td><code>m3P</code></td></tr>
+        <tr><td>Would have expired</td><td>26 Nov 2027, 09:41 UTC</td></tr>
+      </tbody></table>
+      <h4>What happens next</h4>
+      <p>Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.</p>
+      <span class="btn primary">Open the Rotation binding</span>
+    </div>
+  </div>
+
+  <h2 class="frame-h">8. Activity <span class="tag">decision 6</span></h2>
+  <p class="frame-p">The rotation that tracked it says so. Today nothing in the audit log records where such a client secret came from.</p>
+  <div class="frame">
+    <div class="tw">
+      <table aria-label="Activity">
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap">29 Nov 2026, 11:20</td><td class="nowrap">Alex Kim</td><td>Forced the cleanup of the superseded client secret Lookout: billing-api-client-secret 2026-11-26 · 1 of <a class="d" href="#">billing-api</a></td></tr>
+          <tr><td class="nowrap">27 Nov 2026, 09:52</td><td class="nowrap">Lookout</td><td>Rotated <a class="d" href="#">billing-api</a>’s client secret into <a class="d" href="#">billing-api-client-secret</a>, and found 1 client secret an interrupted rotation left <span class="tag">new</span></td></tr>
+          <tr><td class="nowrap">26 Nov 2026, 09:55</td><td class="nowrap">Lookout</td><td>Rotation of <a class="d" href="#">billing-api</a> into <a class="d" href="#">billing-api-client-secret</a> failed</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+</script>
+</body>
+</html>
+
