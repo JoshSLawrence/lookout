@@ -105,8 +105,9 @@ export function MembersPage() {
             open={inviting}
             onOpenChange={setInviting}
             onSent={async () => {
-              // The new Invitation is in the Invitations tab.
-              openTab("invitations");
+              // The new Invitation is in the Invitations tab, which the
+              // page opens by itself, so it changes the entry it's on.
+              openTab("invitations", { replace: true });
               await queryClient.invalidateQueries({
                 queryKey: ["orgs", orgSlug, "invitations"],
               });

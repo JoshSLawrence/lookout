@@ -403,6 +403,7 @@ describe("the Members page", () => {
       "aria-selected",
       "true",
     );
+    const entries = window.history.length;
     await userEvent.click(screen.getByRole("button", { name: "Invite" }));
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Email address" }),
@@ -413,6 +414,11 @@ describe("the Members page", () => {
       "aria-selected",
       "true",
     );
+    // The page opened the tab by itself, so it changed the entry it's on.
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=invitations");
+    });
+    expect(window.history.length).toBe(entries);
     expect(await screen.findByRole("row", { name: /erin@contoso\.example/ })).toHaveTextContent(
       "Pending",
     );
