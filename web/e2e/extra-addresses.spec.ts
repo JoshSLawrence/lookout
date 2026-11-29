@@ -198,7 +198,9 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     await page.getByRole("tab", { name: "Activity" }).click();
     const activity = page.getByRole("table", { name: `Activity of ${team}` });
     await expect(
-      activity.getByRole("row", { name: new RegExp(`Added ${address} to the email of ${team}`) }),
+      activity
+        .getByRole("row")
+        .filter({ hasText: new RegExp(`Added ${address} to the email of ${team}`) }),
     ).toBeVisible();
     await page.getByRole("tab", { name: "Notifications" }).click();
     await card.getByRole("button", { name: `Remove ${address}` }).click();

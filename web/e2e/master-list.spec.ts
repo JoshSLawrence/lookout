@@ -127,7 +127,7 @@ test("filter the master list, open an app registration, edit its Note and refres
   // The edit is audited.
   await orgTab(page, "Audit log").click();
   await expect(
-    page.getByRole("row", { name: /Edited the Note on Contoso Payroll API/ }),
+    page.getByRole("row").filter({ hasText: /Edited the Note on Contoso Payroll API/ }),
   ).toBeVisible();
 });
 

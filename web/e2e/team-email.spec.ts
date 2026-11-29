@@ -146,10 +146,14 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     await page.getByRole("tab", { name: "Activity" }).click();
     const activity = page.getByRole("table", { name: `Activity of ${team}` });
     await expect(
-      activity.getByRole("row", { name: new RegExp(`Turned off Routine updates from ${team}`) }),
+      activity
+        .getByRole("row")
+        .filter({ hasText: new RegExp(`Turned off Routine updates from ${team}`) }),
     ).toContainText("Dana Invitee");
     await expect(
-      activity.getByRole("row", { name: new RegExp(`Turned off the Team digest from ${team}`) }),
+      activity
+        .getByRole("row")
+        .filter({ hasText: new RegExp(`Turned off the Team digest from ${team}`) }),
     ).toBeVisible();
   });
 });
