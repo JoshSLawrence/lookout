@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ScrollText, SearchX } from "lucide-react";
 
 import type { AuditEntry, AuditObject, AuditPage } from "../api/client";
-import { OpenableObjects, auditNamePage, auditObjectKind } from "../auditLinks";
+import { OpenableObjects, sentenceLinks } from "../auditLinks";
 import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
 import {
   Button,
@@ -21,16 +21,12 @@ import {
 
 const columns: Column[] = ["When", "Who", "What"];
 
-/** The most links a sentence has: more would run together. */
-const maxLinks = 3;
-
 /**
  * An entry's sentence, with each object it names that has a page as a data
  * link to it, with orgSlug, where the page's objects say the reader may
- * open it and it isn't the page's own (own). The link's text is the name;
- * a screen reader hears its kind after it. A name that isn't a link is
- * plain text, unmarked, and so is an object's name after its first link,
- * and any after maxLinks.
+ * open it and it isn't the page's own (own), as sentenceLinks says. The
+ * link's text is the name; a screen reader hears its kind after it. A name
+ * that isn't a link is plain text, unmarked.
  */
 function Sentence({
   entry,
@@ -43,27 +39,18 @@ function Sentence({
   objects: OpenableObjects;
   own?: AuditObject;
 }) {
-  const linked = new Set<string>();
-  return auditSentence(entry).map((part) => {
+  const sentence = auditSentence(entry);
+  const links = orgSlug === undefined ? [] : sentenceLinks(sentence, orgSlug, objects, own);
+  return sentence.map((part, i) => {
     if (typeof part === "string") return part;
-    const key = `${part.type}:${part.id}`;
-    const link =
-      orgSlug === undefined || linked.has(key) || linked.size >= maxLinks
-        ? undefined
-        : auditNamePage(orgSlug, part, objects, own);
+    const link = links[i];
     if (link === undefined) return part.name;
-    linked.add(key);
     return (
       // Its kind is in its name, after the words it shows, rather than in
       // hidden text, which Chromium sets apart with a space ("Vault writer ,
       // Key Vault connection") and places outside the table's scroll
       // container, widening a phone's page.
-      <Link
-        key={key}
-        {...link}
-        className={dataLinkStyles}
-        aria-label={`${part.name}, ${auditObjectKind[part.type]}`}
-      >
+      <Link key={link.key} {...link.link} className={dataLinkStyles} aria-label={link.label}>
         {part.name}
       </Link>
     );
@@ -144,7 +131,8 @@ export function AuditTable({
                   <span className="font-medium">{e.actor.account?.displayName ?? "Lookout"}</span>
                   <span className="block text-xs text-fg-3">{actingRoleLabel[e.actingRole]}</span>
                 </Cell>
-                <Cell className="min-w-64 align-top">
+                {/* A long name, such as a Key Vault secret's, breaks rather than widening the table. */}
+                <Cell className="min-w-64 align-top [overflow-wrap:anywhere]">
                   {outcome && (
                     <Pill tone={outcome.tone} dot className="mr-2 align-[1px]">
                       {outcome.label}

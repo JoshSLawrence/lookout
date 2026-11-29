@@ -3,7 +3,7 @@ import type { LinkProps } from "@tanstack/react-router";
 import type { ActivityOf } from "./api/queries";
 import type { AuditObject, AuditPage } from "./api/client";
 import { connectionPage } from "./connectionPages";
-import type { AuditName } from "./labels";
+import type { AuditName, AuditSentence } from "./labels";
 
 /**
  * How a link in an audit sentence tells a screen reader its object's kind,
@@ -19,6 +19,9 @@ export const auditObjectKind: Record<AuditObject["type"], string> = {
   key_vault: "Registered vault",
   mail_connection: "Mail connection",
 };
+
+/** The most links a sentence has: more would run together. */
+export const maxLinks = 3;
 
 /** An object's key in a set of them. */
 function key(o: Pick<AuditObject, "type" | "id">): string {
@@ -78,4 +81,43 @@ export function auditNamePage(
     default:
       return undefined;
   }
+}
+
+/** A name in an audit sentence that's a link: where to, and what a screen reader hears. */
+export interface AuditLink {
+  key: string;
+  link: LinkProps;
+  /**
+   * Its accessible name: its words, then its kind ("Vault writer, Key Vault
+   * connection"), or undefined, its words alone, for words that describe it
+   * and so say its kind already ("the Mail connection").
+   */
+  label: string | undefined;
+}
+
+/**
+ * Which names in a sentence are links, part by part, as auditNamePage says,
+ * undefined for words and for the names that aren't: an object's name after
+ * its first link, and any name after maxLinks of them.
+ */
+export function sentenceLinks(
+  sentence: AuditSentence,
+  orgSlug: string,
+  objects: OpenableObjects,
+  own?: Pick<AuditObject, "type" | "id">,
+): (AuditLink | undefined)[] {
+  const linked = new Set<string>();
+  return sentence.map((part) => {
+    if (typeof part === "string") return undefined;
+    const key = `${part.type}:${part.id}`;
+    if (linked.has(key) || linked.size >= maxLinks) return undefined;
+    const link = auditNamePage(orgSlug, part, objects, own);
+    if (link === undefined) return undefined;
+    linked.add(key);
+    return {
+      key,
+      link,
+      label: part.description ? undefined : `${part.name}, ${auditObjectKind[part.type]}`,
+    };
+  });
 }

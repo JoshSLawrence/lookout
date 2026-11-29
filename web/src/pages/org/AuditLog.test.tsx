@@ -365,6 +365,17 @@ describe("the audit log's links to connections and vaults", () => {
       entraTenantId: goneTenantId,
       details: { displayName: "Fabrikam workforce" },
     }),
+    // Its words for the Entra tenant are its link.
+    entry({
+      ...admin,
+      id: "19",
+      action: "entra_tenant.switched_to_list_sync",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "entra_tenant", id: tenantId },
+      entraTenantId: tenantId,
+      details: { displayName: "Contoso workforce" },
+    }),
     // Changed before it was removed: plain by the same rule.
     entry({
       ...admin,
@@ -436,17 +447,27 @@ describe("the audit log's links to connections and vaults", () => {
         [],
       ],
       ["Removed the Entra tenant Fabrikam workforce", []],
+      [
+        "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.",
+        [["this Entra tenant", tenant]],
+      ],
       ["Changed the Entra tenant Fabrikam workforce", []],
     ]);
-    // A screen reader hears each link's kind after its name.
+    // A screen reader hears each link's kind after its name, unless its
+    // words already say it. Either way, its name starts with what it shows.
     const table = screen.getByRole("table");
     for (const [name, count] of [
       ["Contoso workforce, Entra tenant", 2],
       ["Vault writer, Key Vault connection", 2],
       ["Payments prod, Registered vault", 1],
-      ["Mail connection, Mail connection", 1],
+      ["Mail connection", 1],
+      ["this Entra tenant", 1],
     ] as const) {
       expect(within(table).getAllByRole("link", { name })).toHaveLength(count);
+    }
+    for (const link of within(table).getAllByRole("link")) {
+      const shown = link.textContent;
+      expect(link.getAttribute("aria-label") ?? shown).toMatch(new RegExp(`^${shown}`));
     }
   });
 

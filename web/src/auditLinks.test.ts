@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { AuditEntry, AuditObject } from "./api/client";
-import { OpenableObjects, activityObject, auditNamePage } from "./auditLinks";
-import { auditSentence, describeAuditEntry } from "./labels";
+import {
+  OpenableObjects,
+  activityObject,
+  auditNamePage,
+  maxLinks,
+  sentenceLinks,
+} from "./auditLinks";
+import { auditSentence, describeAuditEntry, type AuditName } from "./labels";
 
 function entry(over: Pick<AuditEntry, "action" | "target" | "details">): AuditEntry {
   return {
@@ -259,5 +265,69 @@ describe("an audit entry's link", () => {
       "Replaced the client secret of the Key Vault connection ",
       { type: "key_vault_connection", id: connection.id, name: "Vault writer" },
     ]);
+  });
+});
+
+describe("a sentence's links", () => {
+  const vaults = ["1", "2", "3", "4"].map((n): AuditName => ({
+    type: "key_vault",
+    id: `cccccccc-0000-4000-8000-00000000000${n}`,
+    name: `Vault ${n}`,
+  }));
+  const [first, second, third, fourth] = vaults as [AuditName, AuditName, AuditName, AuditName];
+  const all = new OpenableObjects([{ objects: vaults.map(({ type, id }) => ({ type, id })) }]);
+  /** Which parts are links, by their accessible names. */
+  const names = (parts: (string | AuditName)[]) =>
+    sentenceLinks(parts, "contoso", all).map((l) => l && (l.label ?? "words"));
+
+  it("links an object once, the first time the sentence names it", () => {
+    expect(names(["Moved ", first, " to ", second, ", then back to ", first])).toEqual([
+      undefined,
+      "Vault 1, Registered vault",
+      undefined,
+      "Vault 2, Registered vault",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it(`links at most ${String(maxLinks)} names`, () => {
+    expect(names([first, ", ", second, ", ", third, " and ", fourth])).toEqual([
+      "Vault 1, Registered vault",
+      undefined,
+      "Vault 2, Registered vault",
+      undefined,
+      "Vault 3, Registered vault",
+      undefined,
+      undefined,
+    ]);
+    // A name that isn't a link doesn't count.
+    const some = new OpenableObjects([
+      { objects: [second, third, fourth].map(({ type, id }) => ({ type, id })) },
+    ]);
+    expect(
+      sentenceLinks([first, second, third, fourth], "contoso", some).map((l) => l?.label),
+    ).toEqual([
+      undefined,
+      "Vault 2, Registered vault",
+      "Vault 3, Registered vault",
+      "Vault 4, Registered vault",
+    ]);
+  });
+
+  it("gives words that describe an object no kind after them, as they say it", () => {
+    const mail: AuditName = {
+      type: "mail_connection",
+      id: "o",
+      name: "Mail connection",
+      description: true,
+    };
+    const links = sentenceLinks(
+      ["Changed the ", mail],
+      "contoso",
+      new OpenableObjects([{ objects: [{ type: "mail_connection", id: "o" }] }]),
+    );
+    expect(links[1]?.label).toBeUndefined();
+    expect(links[1]?.link.to).toBe("/o/$orgSlug/email");
   });
 });

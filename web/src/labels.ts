@@ -469,6 +469,11 @@ export interface AuditName {
   type: AuditObject["type"];
   id: string;
   name: string;
+  /**
+   * Whether name is words that describe it, such as "this Entra tenant",
+   * rather than its name, and so already say its kind.
+   */
+  description?: true;
 }
 
 /** An audit entry's sentence: its words, and the objects it names, in order. */
@@ -505,6 +510,14 @@ function s(
  */
 function target(e: AuditEntry, name: string): AuditName {
   return { type: e.target.type as AuditObject["type"], id: e.target.id, name };
+}
+
+/**
+ * The entry's target, by words that describe it and so say its kind
+ * already: "this Entra tenant", "Mail connection".
+ */
+function described(e: AuditEntry, words: string): AuditName {
+  return { ...target(e, words), description: true };
 }
 
 /** Describes an audit entry in a sentence, from its action and details. */
@@ -550,11 +563,11 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "invitation.declined":
       return `Declined the Invitation to ${text(d, "email")}`;
     case "mail_connection.created":
-      return s`Set up the ${target(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
+      return s`Set up the ${described(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
     case "mail_connection.updated":
       return d.clientSecretChanged === true
-        ? s`Changed the ${target(e, "Mail connection")} and its client secret, sending as ${text(d, "senderMailbox")}`
-        : s`Changed the ${target(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
+        ? s`Changed the ${described(e, "Mail connection")} and its client secret, sending as ${text(d, "senderMailbox")}`
+        : s`Changed the ${described(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
     case "entra_tenant.registered":
       return s`Registered the Entra tenant ${target(e, text(d, "displayName"))}`;
     case "entra_tenant.updated":
@@ -563,9 +576,9 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Removed the Entra tenant ${target(e, text(d, "displayName"))}`;
     // These two don't name the Entra tenant: the words for it are its link.
     case "entra_tenant.switched_to_list_sync":
-      return s`Switched to list sync: Microsoft Graph refused delta queries for ${target(e, "this Entra tenant")}.`;
+      return s`Switched to list sync: Microsoft Graph refused delta queries for ${described(e, "this Entra tenant")}.`;
     case "entra_tenant.switched_to_delta_sync":
-      return s`Switched back to delta query: Microsoft Graph accepted delta queries for ${target(e, "this Entra tenant")}.`;
+      return s`Switched back to delta query: Microsoft Graph accepted delta queries for ${described(e, "this Entra tenant")}.`;
     case "key_vault.registered":
       return s`Registered the vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
     case "key_vault.updated": {
@@ -871,7 +884,7 @@ function clientSecretName(d: Record<string, unknown>): string {
  */
 function connectionName(e: AuditEntry): AuditSentence {
   const d = e.details;
-  if (text(d, "connection") === "mail") return s`the ${target(e, "Mail connection")}`;
+  if (text(d, "connection") === "mail") return s`the ${described(e, "Mail connection")}`;
   const name = text(d, "displayName");
   if (text(d, "connection") === "key_vault") return s`the Key Vault connection ${target(e, name)}`;
   return name ? s`the Entra connection of ${target(e, name)}` : ["an Entra connection"];
