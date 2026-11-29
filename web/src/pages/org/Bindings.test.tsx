@@ -182,6 +182,7 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(defaults),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
   );
 }
@@ -303,6 +304,54 @@ describe("creating a Rotation binding", () => {
     ]);
   });
 
+  it("follows the Team's defaults, says where each value comes from, and sends only what differs", async () => {
+    const sent: { overrides?: unknown }[] = [];
+    useOrg();
+    server.use(
+      handlers.teamRotationDefaults({
+        own: { rotationThresholdDays: 21, lifetimeDays: 365 },
+        effective: {
+          ...organizationSources(),
+          lifetimeDays: { days: 365, source: "team", lockedBy: null },
+          rotationThresholdDays: { days: 21, source: "team", lockedBy: null },
+        },
+      }),
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding({ ...binding, rotationQueued: true }, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: { overrides?: unknown }) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    const field = (name: string) => within(form).getByLabelText(name);
+    const team = app.teamName ?? "";
+
+    expect(field("Rotation threshold (days)")).toHaveValue("21");
+    expect(field("Lifetime")).toHaveValue("365");
+    expect(form).toHaveTextContent(`${team} Team default.`);
+    // The Organization's, where the Team sets none.
+    expect(field("Heads-up offset (days)")).toHaveValue("40");
+
+    await userEvent.clear(field("Deletion-warning offset (days)"));
+    await userEvent.type(field("Deletion-warning offset (days)"), "10");
+    expect(form).toHaveTextContent("This binding’s own. The Organization default is 15 days.");
+    await userEvent.clear(field("Rotation threshold (days)"));
+    await userEvent.type(field("Rotation threshold (days)"), "25");
+    expect(form).toHaveTextContent(`This binding’s own. The ${team} Team default is 21 days.`);
+
+    await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await screen.findByRole("status");
+    // The Lifetime follows the Team's; the others are the binding's own.
+    expect(sent.map((b) => b.overrides)).toEqual([
+      { rotationThresholdDays: 25, deletionWarningOffsetDays: 10 },
+    ]);
+  });
+
   it("disables Locked defaults, and shows the API's Key Vault pre-check failure", async () => {
     const defaults = builtinDefaults();
     defaults.rotationThreshold = { days: 30, locked: true };
@@ -381,6 +430,28 @@ describe("binding an existing Key Vault secret", () => {
 });
 
 describe("a Rotation binding", () => {
+  it("says on its page where each of its values comes from", async () => {
+    useOrg();
+    const main = await showPage({
+      ...binding,
+      overrides: { deletionWarningOffsetDays: 10 },
+      sources: {
+        lifetimeDays: { days: 365, source: "team", lockedBy: null },
+        rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
+        headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
+        deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
+      },
+    });
+    const details = within(main).getByRole("heading", { name: "Details" }).closest("section");
+    if (!details) throw new Error("no Details card");
+    expect(said(details, "Lifetime")).toHaveTextContent("365 days· Team default");
+    expect(said(details, "Rotation threshold")).toHaveTextContent("45 daysLocked by Payments");
+    expect(said(details, "Heads-up offset")).toHaveTextContent("60 daysLocked by the Organization");
+    expect(said(details, "Deletion-warning offset")).toHaveTextContent(
+      "10 days· this binding’s own",
+    );
+  });
+
   it("is a row, and forces a rotation from its menu", async () => {
     const forced: string[] = [];
     useOrg();

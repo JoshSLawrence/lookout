@@ -1,7 +1,13 @@
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 
 /** The Team page's tabs. */
-export const teamTabs = ["members", "app-registrations", "notifications", "activity"] as const;
+export const teamTabs = [
+  "members",
+  "app-registrations",
+  "notifications",
+  "defaults",
+  "activity",
+] as const;
 
 /**
  * Tabs the Team page had, and the tab that has their content now: the

@@ -68,6 +68,8 @@ import { rotationPhase, rotationRefetchMs } from "../../rotation";
 import { useRotationNews } from "../../useRotationNews";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
+import { ValueSource } from "../../components/RotationValues";
+import { rotationValueNames } from "../../rotationValues";
 
 /**
  * One Rotation binding: what's wrong with it, its rotation and its client
@@ -659,6 +661,12 @@ function DetailsCard({
               </>
             ),
           },
+          // Where each of its values comes from: the Organization, its
+          // Team or itself.
+          ...rotationValueNames.map(([key, name]) => ({
+            term: name,
+            detail: <ValueSource value={b.sources[key]} teamName={app.teamName ?? undefined} />,
+          })),
           {
             term: "Extra addresses",
             detail:

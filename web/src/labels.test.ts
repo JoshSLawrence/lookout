@@ -244,6 +244,78 @@ describe("overrides a Lock cleared", () => {
   });
 });
 
+describe("Team defaults", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+  const none = {
+    lifetimeDays: null,
+    rotationThresholdDays: null,
+    headsUpOffsetDays: null,
+    deletionWarningOffsetDays: null,
+    locked: {},
+  };
+
+  it("names the actions", () => {
+    expect(auditActionLabel("team.rotation_defaults_changed")).toBe("Team defaults changed");
+    expect(auditActionLabel("team.rotation_defaults_cleared")).toBe(
+      "Team defaults cleared by a Lock",
+    );
+  });
+
+  it("says what changed, from what to what", () => {
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: none,
+          to: { ...none, rotationThresholdDays: 21, lifetimeDays: 365 },
+        }),
+      ),
+    ).toBe(
+      "Changed the Payments Team’s defaults: Lifetime Organization default → 365 days, rotation threshold Organization default → 21 days",
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, rotationThresholdDays: 21 },
+          to: none,
+        }),
+      ),
+    ).toBe(
+      "Changed the Payments Team’s defaults: rotation threshold 21 days → Organization default",
+    );
+  });
+
+  it("lists what an Organization Lock cleared, with the old values", () => {
+    const cleared = [
+      { teamId: "t1", team: "Payments", field: "rotationThresholdDays", old: 45, locked: true },
+    ];
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_cleared", {
+          team: "Payments",
+          reason: "organization_lock",
+          cleared,
+        }),
+      ),
+    ).toBe(
+      "Locking the Organization defaults cleared the Payments Team’s defaults: rotation threshold, 45 days, Locked",
+    );
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.changed", {
+          from: { rotationThreshold: { days: 30, locked: false } },
+          to: { rotationThreshold: { days: 30, locked: true } },
+          clearedTeamDefaults: cleared,
+        }),
+      ),
+    ).toBe(
+      "Changed the Organization defaults: rotation threshold. Locking cleared 1 Team default: the Payments Team’s rotation threshold, 45 days, Locked",
+    );
+  });
+});
+
 describe("audit log export labels", () => {
   const exported = (details: Record<string, unknown>): AuditEntry => ({
     id: "1",

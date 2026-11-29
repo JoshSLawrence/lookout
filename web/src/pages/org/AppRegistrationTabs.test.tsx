@@ -254,6 +254,7 @@ async function show(
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
     handlers.registeredVaults([vault(health)], () => {
       vaultLoads++;

@@ -152,6 +152,12 @@ function rotationBinding(overrides: object) {
       deletionWarningOffsetDays: 15,
     },
     invalidReason: null,
+    sources: {
+      lifetimeDays: { days: 180, source: "organization", lockedBy: null },
+      rotationThresholdDays: { days: 30, source: "organization", lockedBy: null },
+      headsUpOffsetDays: { days: 40, source: "organization", lockedBy: null },
+      deletionWarningOffsetDays: { days: 15, source: "organization", lockedBy: null },
+    },
     extraRecipients: [],
     blockedExtraRecipients: [],
     state: "active",

@@ -202,6 +202,7 @@ function serve(
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
     handlers.registeredVault(
       { vault: ofVault, teamBindings: [], bindings: [], bindingsTotal: 0 },

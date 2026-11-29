@@ -513,6 +513,76 @@ describe("Organization defaults", () => {
     });
   });
 
+  it("names the Teams that set their own, and lists their values a Lock clears", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso HR Sync",
+            keyVaultSecretName: "hr-sync-secret",
+            field: "rotationThresholdDays",
+            days: 14,
+          },
+        ],
+        teamDefaults: [
+          {
+            teamId: "a0a0a0a0-0000-4000-8000-000000000001",
+            team: "Identity",
+            field: "rotationThresholdDays",
+            days: 20,
+            locked: false,
+          },
+          {
+            teamId: "a0a0a0a0-0000-4000-8000-000000000002",
+            team: "Payments",
+            field: "rotationThresholdDays",
+            days: 45,
+            locked: true,
+          },
+          {
+            teamId: "a0a0a0a0-0000-4000-8000-000000000002",
+            team: "Payments",
+            field: "lifetimeDays",
+            days: 365,
+            locked: false,
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    expect(
+      await screen.findByText(
+        "2 Teams set their own: Identity (20 days) and Payments (45 days, Locked).",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 Team sets its own: Payments (365 days).")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation threshold" }));
+    expect(
+      await screen.findByText("Locking clears 2 Team defaults and 1 override:"),
+    ).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "rotation threshold 20 days, the Team default of Identity",
+      "rotation threshold 45 days, the Team default of Payments, Locked",
+      "rotation threshold 14 days on the Rotation binding hr-sync-secret of Contoso HR Sync",
+    ]);
+    expect(
+      screen.getByText(/Every Team and every Rotation binding then uses the Locked value/),
+    ).toBeInTheDocument();
+    // Locked, the setting no longer names the Teams: the Lock clears them.
+    expect(screen.queryByText(/2 Teams set their own/)).toBeNull();
+  });
+
   it("says which overrides a Lock clears, before saving", async () => {
     useDefaults();
     server.use(

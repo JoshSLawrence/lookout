@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ValidationFailedError,
@@ -19,17 +19,18 @@ import {
   setOrgTimeZone,
   setOrphanHandling,
 } from "../../api/queries";
-import { describeOverride, plural } from "../../labels";
+import { describeOverride, describeTeamDefault, plural, teamsThatSetTheirOwn } from "../../labels";
 import { timeZoneOptions } from "../../timeZones";
 import {
   Button,
   Callout,
   Card,
+  DaysSetting,
   ErrorAlert,
-  Input,
   Loading,
   PageHeader,
   Select,
+  Setting,
   Skeleton,
   pageWidth,
 } from "../../components/ui";
@@ -89,7 +90,7 @@ function Defaults({ orgSlug }: { orgSlug: string }) {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Organization defaults"
-        description="These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
+        description="These apply to every Rotation binding that doesn’t set its own, where its Team doesn’t either. Lock one and every Rotation binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
       />
       {defaults.isPending && <FormSkeleton />}
       <ErrorAlert error={defaults.error} />
@@ -336,7 +337,14 @@ function DefaultsForm({
   if (draft.deletionWarningLocked && !saved.deletionWarningOffset.locked) {
     locking.add("deletionWarningOffsetDays");
   }
-  const clearing = (overrides.data ?? []).filter((o) => locking.has(o.field));
+  const clearing = (overrides.data?.overrides ?? []).filter((o) => locking.has(o.field));
+  const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
+  // Each unlocked default names the Teams that set their own value of it.
+  const teamsOwn = (field: string, locked: boolean) => {
+    const teams = (overrides.data?.teamDefaults ?? []).filter((t) => t.field === field);
+    if (locked || teams.length === 0) return undefined;
+    return <p className="text-xs text-fg-3">{teamsThatSetTheirOwn(teams)}</p>;
+  };
   const defaultsChanged = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
   const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
   const orphanChanged = orphanDraft !== undefined && orphanDraft !== orphanHandling.data;
@@ -390,7 +398,10 @@ function DefaultsForm({
               ...(errors["lifetime.days"] ?? []),
               ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
             ]}
-            warnings={lifetimeWarnings}
+            warnings={lifetimeWarnings.map(
+              (m) =>
+                `${m} Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.`,
+            )}
             lock={{
               locked: draft.lifetimeLocked,
               label: "Lock the Lifetime",
@@ -415,6 +426,7 @@ function DefaultsForm({
               </Select>
             )}
           >
+            {teamsOwn("lifetimeDays", draft.lifetimeLocked)}
             <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
               <legend className="float-left w-full text-xs font-medium text-fg-2">
                 Lifetimes a Rotation binding may choose
@@ -463,7 +475,9 @@ function DefaultsForm({
                 update({ thresholdLocked });
               },
             }}
-          />
+          >
+            {teamsOwn("rotationThresholdDays", draft.thresholdLocked)}
+          </DaysSetting>
         </Card>
 
         {/* The Notifications page links here, for Organization admins. */}
@@ -487,7 +501,9 @@ function DefaultsForm({
                   update({ headsUpLocked });
                 },
               }}
-            />
+            >
+              {teamsOwn("headsUpOffsetDays", draft.headsUpLocked)}
+            </DaysSetting>
             <DaysSetting
               label="Deletion-warning offset (days)"
               help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
@@ -503,7 +519,9 @@ function DefaultsForm({
                   update({ deletionWarningLocked });
                 },
               }}
-            />
+            >
+              {teamsOwn("deletionWarningOffsetDays", draft.deletionWarningLocked)}
+            </DaysSetting>
             <DaysSetting
               label="Expiry warning offsets for unmanaged client secrets (days)"
               help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
@@ -567,20 +585,36 @@ function DefaultsForm({
         </Card>
       </div>
 
-      {clearing.length > 0 && (
+      {(clearing.length > 0 || clearingTeams.length > 0) && (
         <Callout
           tone="warning"
           className="mt-5"
-          title={`Locking clears ${plural(clearing.length, "override")}:`}
+          title={`Locking clears ${[
+            clearingTeams.length > 0 ? plural(clearingTeams.length, "Team default") : "",
+            clearing.length > 0 ? plural(clearing.length, "override") : "",
+          ]
+            .filter(Boolean)
+            .join(" and ")}:`}
         >
-          <ul aria-label="Overrides the Lock clears" className="list-disc pl-4">
+          <ul
+            aria-label={
+              clearingTeams.length > 0
+                ? "Team defaults and overrides the Lock clears"
+                : "Overrides the Lock clears"
+            }
+            className="list-disc pl-4"
+          >
+            {clearingTeams.map((t) => (
+              <li key={`team ${t.teamId} ${t.field}`}>{describeTeamDefault(t)}</li>
+            ))}
             {clearing.map((o) => (
               <li key={`${o.kind} ${o.id} ${o.field}`}>{describeOverride(o, o.days)}</li>
             ))}
           </ul>
           <p className="mt-1">
-            Every Rotation binding then uses the Locked value. The audit log records each override
-            and its value, so it can be set again after unlocking.
+            {clearingTeams.length > 0
+              ? "Every Team and every Rotation binding then uses the Locked value. The audit log records each value, so it can be set again after unlocking."
+              : "Every Rotation binding then uses the Locked value. The audit log records each override and its value, so it can be set again after unlocking."}
           </p>
         </Callout>
       )}
@@ -675,128 +709,6 @@ function SaveBar({
         </Callout>
       )}
     </div>
-  );
-}
-
-/** A default's lock. Without one, the default has no lock. */
-interface Lock {
-  locked: boolean;
-  label: string;
-  onChange: (locked: boolean) => void;
-}
-
-interface InputProps {
-  id: string;
-  "aria-describedby": string;
-  "aria-invalid": boolean;
-}
-
-/**
- * One setting: its input, its lock, help, any errors and any warnings,
- * which don't block saving. Every lock sits in one column at the right of
- * its card, so they line up whether or not a setting has one.
- */
-function Setting({
-  label,
-  help,
-  errors = [],
-  warnings = [],
-  lock,
-  input,
-  children,
-}: {
-  label: string;
-  help: ReactNode;
-  errors?: string[];
-  warnings?: string[];
-  lock?: Lock;
-  input: (props: InputProps) => ReactNode;
-  children?: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor={id} className="text-xs font-medium text-fg-2">
-          {label}
-        </label>
-        {input({
-          id,
-          "aria-describedby": `${id}-help ${id}-errors`,
-          "aria-invalid": errors.length > 0,
-        })}
-        <p id={`${id}-help`} className="text-xs text-fg-3">
-          {help}
-        </p>
-        {children}
-        <div id={`${id}-errors`}>
-          {errors.map((message) => (
-            <p key={message} className="mt-1 text-xs text-danger">
-              {message}
-            </p>
-          ))}
-          {warnings.map((message) => (
-            <p
-              key={message}
-              className="mt-1.5 rounded-sm bg-warning-soft px-2 py-1.5 text-xs text-warning-soft-fg"
-            >
-              Warning: {message} Until then, Rotation bindings in that Entra tenant can’t use the
-              longer Lifetimes.
-            </p>
-          ))}
-        </div>
-      </div>
-      {/* Level with the input: under the label's 16px line and 4px gap. */}
-      <div className="mt-5 flex h-[34px] items-center self-start">
-        {lock && (
-          <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
-            <input
-              type="checkbox"
-              className="size-4 cursor-pointer accent-accent"
-              checked={lock.locked}
-              aria-label={lock.label}
-              onChange={(e) => {
-                lock.onChange(e.target.checked);
-              }}
-            />
-            Locked
-          </label>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function DaysSetting({
-  value,
-  onChange,
-  inputMode = "numeric",
-  ...setting
-}: {
-  label: string;
-  help: string;
-  value: string;
-  inputMode?: "numeric" | "text";
-  errors?: string[];
-  onChange: (value: string) => void;
-  lock?: Lock;
-}) {
-  return (
-    <Setting
-      {...setting}
-      input={(props) => (
-        <Input
-          {...props}
-          type="text"
-          inputMode={inputMode}
-          value={value}
-          onChange={(e) => {
-            onChange(e.target.value);
-          }}
-          className={inputMode === "numeric" ? "max-w-40" : "max-w-64"}
-        />
-      )}
-    />
   );
 }
 

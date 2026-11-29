@@ -22,6 +22,7 @@ import {
   Card,
   Cell,
   Checkbox,
+  DaysSetting,
   Chip,
   ConfirmDialog,
   DefinitionList,
@@ -70,12 +71,13 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
-import type { Management, TeamKeyVault, VaultHealth } from "../api/client";
+import type { Management, RotationValues, TeamKeyVault, VaultHealth } from "../api/client";
 import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
+import { RotationValueList } from "../components/RotationValues";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
 import { palettes } from "../palettes";
@@ -123,6 +125,7 @@ export function ComponentGallery() {
       <Layouts />
       <Cards />
       <StatCards />
+      <Settings />
       <VaultPickers />
       <PalettePickers />
     </main>
@@ -1003,6 +1006,63 @@ function VaultPickerDemo({
         help="The vaults shared with Payments. Lookout checks it can reach the vault before saving."
       />
     </div>
+  );
+}
+
+function Settings() {
+  const [threshold, setThreshold] = useState("21");
+  const [locked, setLocked] = useState(true);
+  const values: RotationValues = {
+    lifetimeDays: { days: 365, source: "team", lockedBy: null },
+    rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
+    headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
+    deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
+  };
+  return (
+    <Section
+      title="Settings and value sources"
+      description="A settings form’s rows, with a Locked column on the right, and where a Rotation binding’s values come from."
+    >
+      <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
+        <Card title="Rotation bindings">
+          <DaysSetting
+            label="Rotation threshold (days)"
+            help="How many days before the current client secret expires Lookout rotates it."
+            value={threshold}
+            onChange={setThreshold}
+            lock={{ locked, label: "Lock the rotation threshold", onChange: setLocked }}
+          />
+          <DaysSetting
+            label="Deletion-warning offset (days)"
+            help="Blank follows the Organization default."
+            value=""
+            placeholder="Organization default: 15"
+            width="max-w-56"
+            onChange={() => undefined}
+          />
+          <DaysSetting
+            label="Heads-up offset (days)"
+            help="Locked by the Organization defaults. Every Team uses 60 days."
+            value="60"
+            disabled
+            onChange={() => undefined}
+          />
+          <DaysSetting
+            label="Lifetime (days)"
+            help="How long each new client secret stays valid."
+            value="200"
+            errors={[
+              "200 days isn’t a Lifetime Lookout offers. Choose 90, 180, 365, 545 or 730 days.",
+            ]}
+            warnings={["A saved value an Entra tenant’s policy has since tightened below."]}
+            onChange={() => undefined}
+          />
+        </Card>
+        <Card title="Value sources">
+          <RotationValueList values={values} teamName="Payments" />
+        </Card>
+      </div>
+    </Section>
   );
 }
 

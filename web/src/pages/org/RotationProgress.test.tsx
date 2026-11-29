@@ -159,6 +159,7 @@ function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
   );
   now(b, over);

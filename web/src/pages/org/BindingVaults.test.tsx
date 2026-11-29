@@ -149,6 +149,7 @@ function open(
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults(vaults, unregisteredAllowed),
     handlers.appRegistration(d),
     handlers.createRotationBinding(registered, record),
@@ -640,6 +641,7 @@ describe("editing a Rotation binding's vault", () => {
       handlers.teams({ teams: [] }),
       handlers.claimRequests([]),
       handlers.orgDefaults(builtinDefaults()),
+      handlers.teamRotationDefaults(),
       handlers.teamKeyVaults([platform]),
       handlers.appRegistration(d),
       handlers.saveRotationBinding(registered, (r) => {

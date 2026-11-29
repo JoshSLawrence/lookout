@@ -590,6 +590,52 @@ export const handlers = {
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
   ) => json("get", "/api/v1/orgs/{orgSlug}/unregistered-vaults", 200, body),
 
+  /**
+   * A Team's defaults: by default a Team that sets nothing, under the
+   * built-in Organization defaults.
+   */
+  teamRotationDefaults: (
+    body: Partial<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "get", 200>
+    > = {},
+  ) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", 200, {
+      teamId: "d1d1d1d1-0000-4000-8000-000000000001",
+      own: {},
+      effective: organizationSources(),
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      canManage: true,
+      ...body,
+    }),
+
+  /** Answers each PUT with what it was sent, as the Team's own values. */
+  setTeamRotationDefaults: (
+    respond: (body: {
+      own: Record<string, number | null | undefined>;
+      version: number;
+    }) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "put", 200>,
+    onRequest: (body: unknown) => void = () => undefined,
+  ) =>
+    http.put(
+      apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults"),
+      async ({ request }) => {
+        const body = (await request.clone().json()) as {
+          own: Record<string, number | null | undefined>;
+          version: number;
+        };
+        onRequest(body);
+        return HttpResponse.json(respond(body));
+      },
+    ),
+
+  /** Refuses each PUT of a Team's defaults with body, such as a 422's violations. */
+  setTeamRotationDefaultsFails: (status: 409 | 422, body: Record<string, unknown>) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults"), () =>
+      HttpResponse.json(body, { status }),
+    ),
+
   /** Answers 403, which isn't retried. */
   teamKeyVaultsFails: (message: string) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 403, {

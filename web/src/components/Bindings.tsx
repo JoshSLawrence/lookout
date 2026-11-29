@@ -13,7 +13,9 @@ import {
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
+  type RotationValues,
   type TeamKeyVaultList,
+  type TeamRotationDefaults,
 } from "../api/client";
 import {
   createRotationBinding,
@@ -23,6 +25,7 @@ import {
   repairRotationBinding,
   setAppRegistrationDefault,
   teamKeyVaultsQuery,
+  teamRotationDefaultsQuery,
   updateRotationBinding,
   writeRotationNow,
 } from "../api/queries";
@@ -39,7 +42,14 @@ import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultRequest } from "../keyVaults";
 import { describeExpiry } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
-import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
+import {
+  layer,
+  resolve,
+  resolveTeam,
+  type Overrides,
+  type TeamDefaults,
+  type TenantPolicy,
+} from "../rotationPolicy";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { useOpen, type OpenedBy } from "./openedBy";
 import { NOTE_MAX_LENGTH } from "./NoteEditor";
@@ -129,10 +139,12 @@ function WithDefaults({
 }
 
 /**
- * What a binding's dialog shows until the vaults the Team may choose from
- * load. They're loaded as it opens, and what it opened with stays: the
- * list changing under it must not change what's chosen. Without the list,
- * there's no form, as it would be the form of a Team with none.
+ * What a binding's dialog shows until the vaults the Team may choose from,
+ * and the Team's defaults, load. They're loaded as it opens, and what it
+ * opened with stays: the list changing under it must not change what's
+ * chosen. Without the list, there's no form, as it would be the form of a
+ * Team with none; without the defaults, the form couldn't tell which values
+ * are the binding's own.
  */
 function WithVaults({
   orgSlug,
@@ -141,19 +153,27 @@ function WithVaults({
 }: {
   orgSlug: string;
   app: AppRegistration;
-  children: (team: TeamKeyVaultList) => ReactNode;
+  children: (team: TeamKeyVaultList, teamDefaults: TeamRotationDefaults) => ReactNode;
 }) {
   const query = useQuery({
     ...teamKeyVaultsQuery(orgSlug, app.teamId ?? ""),
     refetchOnMount: "always",
   });
+  const defaultsQuery = useQuery({
+    ...teamRotationDefaultsQuery(orgSlug, app.teamId ?? ""),
+    refetchOnMount: "always",
+  });
   const [vaults, setVaults] = useState<TeamKeyVaultList>();
   if (vaults === undefined && query.isFetchedAfterMount && query.isSuccess) setVaults(query.data);
+  const [teamDefaults, setTeamDefaults] = useState<TeamRotationDefaults>();
+  if (teamDefaults === undefined && defaultsQuery.isFetchedAfterMount && defaultsQuery.isSuccess) {
+    setTeamDefaults(defaultsQuery.data);
+  }
 
   // The dialog opened before it had a field to focus, or the button that
   // loaded the list again had it, and has gone.
   const form = useRef<HTMLDivElement>(null);
-  const loaded = vaults !== undefined;
+  const loaded = vaults !== undefined && teamDefaults !== undefined;
   useEffect(() => {
     const dialog = form.current?.closest("[role=dialog]");
     const focused = document.activeElement;
@@ -164,7 +184,23 @@ function WithVaults({
     first?.focus();
   }, [loaded]);
 
-  if (vaults) return <div ref={form}>{children(vaults)}</div>;
+  if (vaults && teamDefaults) return <div ref={form}>{children(vaults, teamDefaults)}</div>;
+  if (defaultsQuery.isFetchedAfterMount && defaultsQuery.isError) {
+    return (
+      <Callout tone="danger" title={`Couldn’t load the defaults of ${app.teamName ?? "the Team"}`}>
+        <p>{defaultsQuery.error.message}</p>
+        <Button
+          size="sm"
+          className="mt-2"
+          loading={defaultsQuery.isFetching}
+          loadingLabel="Loading…"
+          onClick={() => void defaultsQuery.refetch()}
+        >
+          Try again
+        </Button>
+      </Callout>
+    );
+  }
   if (query.isFetchedAfterMount && query.isError) {
     return (
       <Callout
@@ -224,11 +260,12 @@ export function CreateBindingDialog({
       <WithDefaults defaults={defaults}>
         {(d) => (
           <WithVaults orgSlug={orgSlug} app={detail.appRegistration}>
-            {(team) => (
+            {(team, teamDefaults) => (
               <BindingForm
                 orgSlug={orgSlug}
                 app={detail.appRegistration}
                 team={team}
+                teamDefaults={teamDefaults}
                 isAdmin={isAdmin}
                 defaults={d}
                 appDefault={detail.appRegistrationDefault}
@@ -924,11 +961,12 @@ export function EditBindingDialog({
       <WithDefaults defaults={defaults}>
         {(d) => (
           <WithVaults orgSlug={orgSlug} app={app}>
-            {(team) => (
+            {(team, teamDefaults) => (
               <BindingForm
                 orgSlug={orgSlug}
                 app={app}
                 team={team}
+                teamDefaults={teamDefaults}
                 isAdmin={isAdmin}
                 binding={b}
                 defaults={d}
@@ -961,8 +999,14 @@ const dayFields = [
   ["deletionWarning", "deletionWarningOffsetDays"],
 ] as const;
 
+/** A value a binding follows unless it sets its own, and whether it's Locked. */
+interface Base {
+  days: number;
+  locked: boolean;
+}
+
 /** The Organization default of each value, and whether it's Locked. */
-function orgValues(d: OrganizationDefaults) {
+function orgValues(d: OrganizationDefaults): Record<keyof Days, Base> {
   return {
     lifetime: d.lifetime,
     threshold: d.rotationThreshold,
@@ -972,13 +1016,39 @@ function orgValues(d: OrganizationDefaults) {
 }
 
 /**
- * The overrides a binding, or an app registration default, sends: each
- * value that differs from its Organization default. A value equal to an
- * unlocked default follows the default, and a Locked one is never sent:
- * every binding uses it, whatever the form says.
+ * What a binding of the Team uses for each value unless it sets its own:
+ * its Team's default, or the Organization's, and whether either Locks it.
  */
-function overridesOf(days: Days, d: OrganizationDefaults, blankIsDefault: boolean) {
-  const org = orgValues(d);
+function inheritedValues(v: RotationValues): Record<keyof Days, Base> {
+  const base = (x: RotationValues[keyof RotationValues]) => ({
+    days: x.days,
+    locked: x.lockedBy !== null,
+  });
+  return {
+    lifetime: base(v.lifetimeDays),
+    threshold: base(v.rotationThresholdDays),
+    headsUp: base(v.headsUpOffsetDays),
+    deletionWarning: base(v.deletionWarningOffsetDays),
+  };
+}
+
+/** A Team's own values, as the rules take them. */
+function teamDefaultsOf(t: TeamRotationDefaults, name: string | null): TeamDefaults {
+  const own: TeamDefaults = name ? { name } : {};
+  for (const [, field] of dayFields) {
+    const v = t.own[field];
+    if (typeof v === "number") own[field] = v;
+  }
+  return own;
+}
+
+/**
+ * The overrides a binding, or an app registration default, sends: each
+ * value that differs from what it would otherwise use, base. A value equal
+ * to an unlocked base follows it, and a Locked one is never sent: every
+ * binding uses it, whatever the form says.
+ */
+function overridesOf(days: Days, org: Record<keyof Days, Base>, blankIsDefault: boolean) {
   const overrides: Overrides & BindingOverrides = {};
   const errors: Record<string, string[]> = {};
   for (const [key, field] of dayFields) {
@@ -1071,6 +1141,7 @@ function BindingForm({
   orgSlug,
   app,
   team,
+  teamDefaults,
   isAdmin,
   binding: current,
   defaults,
@@ -1082,6 +1153,8 @@ function BindingForm({
   app: AppRegistration;
   /** The vaults that the Team that claims app may choose from, as the dialog opened. */
   team: TeamKeyVaultList;
+  /** The defaults of the Team that claims app, as the dialog opened. */
+  teamDefaults: TeamRotationDefaults;
   isAdmin: boolean;
   /** The binding to edit; without one, the form creates one. */
   binding?: RotationBinding;
@@ -1101,8 +1174,31 @@ function BindingForm({
   const keptUri = keptUnregistered(team, binding);
   // A new binding with no vault it may be created on.
   const nowhere = !binding && vaults.length === 0 && !unregisteredVaultsAllowed;
-  const org = orgValues(defaults);
+  // What each value is unless the binding sets its own: the Team's
+  // default, or the Organization's, by the rule the API applies.
+  const teamOwn = teamDefaultsOf(teamDefaults, app.teamName);
+  const inherited = layer(defaults, teamOwn, {});
+  const org = inheritedValues(inherited);
   const unmanaged = app.clientSecrets.filter((s) => !s.managed);
+  /**
+   * A value's help: who Locks it; or that it's the binding's own, and what
+   * it would otherwise be; or that it's the Team's default; or, following
+   * the Organization default, what it is.
+   */
+  const sourceHelp = (key: keyof Days, field: (typeof dayFields)[number][1], help: string) => {
+    const v = inherited[field];
+    if (v.lockedBy === "organization") return lockedHelp;
+    if (v.lockedBy === "team") return `Locked by the ${app.teamName ?? "Team"}’s defaults.`;
+    const whose =
+      v.source === "team"
+        ? `${app.teamName ? `${app.teamName} ` : ""}Team default`
+        : "Organization default";
+    const text = days[key].trim();
+    if (/^\d{1,4}$/.test(text) && Number(text) !== v.days) {
+      return `This binding’s own. The ${whose} is ${String(v.days)} days.`;
+    }
+    return v.source === "team" ? `${whose}.` : help;
+  };
   const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
     if (org[key].locked) return String(org[key].days);
     const own = binding ? binding.overrides[field] : appDefault?.overrides[field];
@@ -1178,9 +1274,9 @@ function BindingForm({
 
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
-  const { overrides, errors } = overridesOf(days, defaults, false);
+  const { overrides, errors } = overridesOf(days, org, false);
   if (Object.keys(errors).length === 0) {
-    addViolations(errors, resolve(defaults, overrides, policy).violations);
+    addViolations(errors, resolveTeam(defaults, teamOwn, overrides, policy).violations);
   }
   if (choice === null) errors.vault = ["Choose a Key Vault."];
   if (choice?.kind === "uri" && keptUri === undefined) {
@@ -1364,7 +1460,11 @@ function BindingForm({
         <Field
           label="Lifetime"
           error={errorOf(errors.lifetimeDays)}
-          help={org.lifetime.locked ? lockedHelp : "How long each new client secret stays valid."}
+          help={sourceHelp(
+            "lifetime",
+            "lifetimeDays",
+            "How long each new client secret stays valid.",
+          )}
         >
           <Select
             value={days.lifetime}
@@ -1387,7 +1487,11 @@ function BindingForm({
           value={days.threshold}
           errors={errors.rotationThresholdDays}
           locked={org.threshold.locked}
-          help="How many days before the current client secret expires Lookout rotates it."
+          help={sourceHelp(
+            "threshold",
+            "rotationThresholdDays",
+            "How many days before the current client secret expires Lookout rotates it.",
+          )}
           onChange={(threshold) => {
             setDays({ ...days, threshold });
           }}
@@ -1397,7 +1501,11 @@ function BindingForm({
           value={days.headsUp}
           errors={errors.headsUpOffsetDays}
           locked={org.headsUp.locked}
-          help="How many days before expiry the Heads-up goes out."
+          help={sourceHelp(
+            "headsUp",
+            "headsUpOffsetDays",
+            "How many days before expiry the Heads-up goes out.",
+          )}
           onChange={(headsUp) => {
             setDays({ ...days, headsUp });
           }}
@@ -1407,7 +1515,11 @@ function BindingForm({
           value={days.deletionWarning}
           errors={errors.deletionWarningOffsetDays}
           locked={org.deletionWarning.locked}
-          help="How many days before a superseded client secret expires the Deletion warning goes out."
+          help={sourceHelp(
+            "deletionWarning",
+            "deletionWarningOffsetDays",
+            "How many days before a superseded client secret expires the Deletion warning goes out.",
+          )}
           onChange={(deletionWarning) => {
             setDays({ ...days, deletionWarning });
           }}
@@ -1503,7 +1615,7 @@ function DaysField({
   onChange: (value: string) => void;
 }) {
   return (
-    <Field label={label} error={errorOf(errors)} help={locked ? lockedHelp : help}>
+    <Field label={label} error={errorOf(errors)} help={help}>
       <Input
         inputMode="numeric"
         value={value}
@@ -1636,7 +1748,7 @@ function AppDefaultForm({
     },
   });
 
-  const { overrides, errors } = overridesOf(days, defaults, true);
+  const { overrides, errors } = overridesOf(days, org, true);
   if (Object.keys(errors).length === 0) {
     addViolations(errors, resolve(defaults, overrides, policy).violations);
   }
@@ -1712,7 +1824,7 @@ function AppDefaultForm({
           value={days.threshold}
           errors={errors.rotationThresholdDays}
           locked={org.threshold.locked}
-          help="Optional."
+          help={org.threshold.locked ? lockedHelp : "Optional."}
           placeholder={blank("threshold")}
           onChange={(threshold) => {
             setDays({ ...days, threshold });
@@ -1723,7 +1835,7 @@ function AppDefaultForm({
           value={days.headsUp}
           errors={errors.headsUpOffsetDays}
           locked={org.headsUp.locked}
-          help="Optional."
+          help={org.headsUp.locked ? lockedHelp : "Optional."}
           placeholder={blank("headsUp")}
           onChange={(headsUp) => {
             setDays({ ...days, headsUp });
@@ -1734,7 +1846,7 @@ function AppDefaultForm({
           value={days.deletionWarning}
           errors={errors.deletionWarningOffsetDays}
           locked={org.deletionWarning.locked}
-          help="Optional."
+          help={org.deletionWarning.locked ? lockedHelp : "Optional."}
           placeholder={blank("deletionWarning")}
           onChange={(deletionWarning) => {
             setDays({ ...days, deletionWarning });
