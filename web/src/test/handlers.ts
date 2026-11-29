@@ -1109,12 +1109,14 @@ export const handlers = {
 
   /**
    * Counts nothing, for the Organization or any Team, as for an Organization
-   * with no app registrations. It counts the connections only when asked, as
-   * the API does for an Organization admin's Overview.
+   * with no app registrations. It counts the connections only when asked for
+   * the Organization's, as the API does for an Organization admin's
+   * Overview: it ignores includeConnections with a teamId.
    */
   emptySummary: () =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/app-registration-summary"), ({ request }) => {
-      const asked = new URL(request.url).searchParams.get("includeConnections") === "true";
+      const q = new URL(request.url).searchParams;
+      const asked = q.get("includeConnections") === "true" && !q.has("teamId");
       return HttpResponse.json(summary(asked ? { connections: {} } : {}));
     }),
 
