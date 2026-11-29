@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  Outlet,
   createRootRouteWithContext,
   createRoute,
   createRouter,
@@ -84,6 +83,7 @@ import {
   type SignInSearch,
 } from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
+import { RouterRoot } from "./RouterRoot";
 import { validateStopSearch, type StopSearch } from "./teamEmailStop";
 
 export interface RouterContext {
@@ -91,7 +91,7 @@ export interface RouterContext {
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: Outlet,
+  component: RouterRoot,
 });
 
 // Without a session, every page lands here, with the page in returnTo, so
@@ -586,6 +586,10 @@ export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
     context: { queryClient },
+    // Back, Forward and a reload return the window to where its history
+    // entry left it (direction.md §3, Back and Forward). RouterRoot takes
+    // it the rest of the way once a page that loads again has grown.
+    scrollRestoration: true,
     defaultErrorComponent: ErrorPage,
     // An address no route matches, as it can't be decoded. It's found at the
     // root, outside the shell.

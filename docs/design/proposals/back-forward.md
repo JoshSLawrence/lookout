@@ -70,9 +70,9 @@ Every page, with what it keeps and where. Two questions for each:
 
 | What | Where it lives | Across pages |
 |---|---|---|
-| **Scroll position** | Nowhere. The router isn't told to restore it (`createAppRouter`, `router.tsx:576`), and it sets the browser's own restoring to manual | **Lost.** Every return is at the top of the page *(inference, from the router's source at 1.171; to confirm in slice 1)* |
+| **Scroll position** | Nowhere. The router isn't told to restore it (`createAppRouter`, `router.tsx:576`), and it sets the browser's own restoring to manual | **Lost.** Every return is at the top of the page *(inference, from the router's source at 1.171; to confirm in slice 1)*. **Corrected in slice 4**, in a browser: the router leaves the browser's own restoring on unless told to restore, and the browser restores the window while the page's data is cached, across pages and between one page's tabs. It's lost when the page renders short at first, as a list does once it has gone from the query cache, after five minutes: the window stops where the short page ends (371 left, 218 back) |
 | **Expanded rows** in any app registration list (the master list, a Team's, an Entra tenant's) | Component state, one per row (`AppRegistrationsPage.tsx:1034`) | **Lost.** All closed |
-| **Pages loaded with "Load more"** (app registration lists, audit log, Activity) | The query cache | Kept while the cache has them, a few minutes *(inference)*; then the first page only |
+| **Pages loaded with "Load more"** (app registration lists, audit log, Activity) | The query cache | Kept while the cache has them, a few minutes *(inference; confirmed in slice 4 for the master list's Show more)*; then the first page only |
 
 ### 2.3 What is never restored today, and shouldn't be
 
@@ -209,8 +209,8 @@ Order: 1, 2, 3, 4, 5. Slice 1 alone closes the issue as reported. Slices 2 to 4 
 
 ## 8. Unsure of
 
-- **Scroll, until it's measured.** I read that every return lands at the top from the router's source, not from a browser. Slice 1's first test settles it. If the browser already restores some of it, slice 4 shrinks.
-- **Scroll restoration and lists that load.** The router restores scroll when the page has rendered. A list that isn't in the cache any more renders short at first, so the position may be lost on a return after a few minutes. Slice 4 should test a return after the cache has gone, and may need the list's loaded height held.
+- **Scroll, until it's measured.** I read that every return lands at the top from the router's source, not from a browser. Slice 1's first test settles it. If the browser already restores some of it, slice 4 shrinks. *Measured in slice 4: the browser restored it whenever the page's data was cached (§2.2).*
+- **Scroll restoration and lists that load.** The router restores scroll when the page has rendered. A list that isn't in the cache any more renders short at first, so the position may be lost on a return after a few minutes. Slice 4 should test a return after the cache has gone, and may need the list's loaded height held. *Slice 4 found it lost, and turns on the router's scroll restoration, which keeps each entry's place, with `RouterRoot` following the page as it grows until the window gets there, the person moves it, or 15 s pass. A list's "Show more" pages aren't loaded again, so the window gets only as far as the first page reaches.*
 - **Unsaved input in a settings form.** Back leaves the Defaults page and drops what was typed, without asking. That's today's behaviour and I've left it: asking "leave without saving?" changes a flow. It's worth its own issue.
 - **Sign-in after a session ends.** The page goes to `/sign-in`, then to Entra, then back. I didn't trace what Back does from there. It's outside this rule (§4.3) but worth one manual check.
 - **Unit tests that expect a replace.** Some tests of the four pages in slice 2 may assert the history's length. They'd change with the rule, which is a change to the test's meaning, not a weakening: the pull request should say so.

@@ -49,6 +49,7 @@ import {
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
+import { useEntryOpen } from "../../useEntryOpen";
 import { useWidth } from "../../useWidth";
 import {
   bindingStates,
@@ -1077,7 +1078,8 @@ function Row({
   tenant: EntraTenant | undefined;
   layout: Layout;
 }) {
-  const [open, setOpen] = useState(false);
+  // Kept with the history entry, so Back opens it again.
+  const [open, setOpen] = useEntryOpen(`app-registration ${app.id}`);
   const detailId = useId();
   const phone = !layout.expiry;
   const attention = <BindingsAttention app={app} />;

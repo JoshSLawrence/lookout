@@ -983,3 +983,184 @@ test("the Requests page's filters stay as its tabs open, and To decide has no pa
   await expect(page).toHaveURL(at(requests, "?kind=claim"));
   await back(page, at(p.o));
 });
+
+/**
+ * Scrolls the window to y, or as far down as it goes, and answers where it
+ * got to once the browser has said it scrolled.
+ */
+async function scrollWindow(page: Page, y = Number.MAX_SAFE_INTEGER) {
+  return page.evaluate(
+    (to) =>
+      new Promise<number>((resolve) => {
+        const before = window.scrollY;
+        window.scrollTo(0, to);
+        if (window.scrollY === before) {
+          resolve(before);
+        } else {
+          window.addEventListener(
+            "scroll",
+            () => {
+              resolve(window.scrollY);
+            },
+            { once: true },
+          );
+        }
+      }),
+    y,
+  );
+}
+
+function scrollY(page: Page) {
+  return page.evaluate(() => window.scrollY);
+}
+
+/**
+ * Gives the master list six more app registrations, copies of fake
+ * Contoso's named Fabrikam copy 1 to 6: on a second page, which Show more
+ * opens, when paged. Its answers wait while held, as a slow API's would.
+ */
+async function moreAppRegistrations(page: Page, api: string, { paged }: { paged: boolean }) {
+  let held: Promise<void> | undefined;
+  await page.route(
+    (url) => url.pathname === `${api}/app-registrations` && url.searchParams.get("limit") !== "1",
+    async (route) => {
+      await held;
+      const url = new URL(route.request().url());
+      const more = url.searchParams.get("cursor") === "more";
+      url.searchParams.delete("cursor");
+      const response = await route.fetch({ url: url.toString() });
+      const body = (await response.json()) as {
+        appRegistrations: { id: string; displayName: string }[];
+        nextCursor: string | null;
+      };
+      const copies = body.appRegistrations.map((a, i) => ({
+        ...a,
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        displayName: `Fabrikam copy ${String(i + 1)}`,
+      }));
+      if (!paged) body.appRegistrations.push(...copies);
+      else if (more) body.appRegistrations = copies;
+      body.nextCursor = paged && !more ? "more" : null;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  return {
+    /** Holds the answers until the function it returns is called. */
+    hold: () => {
+      let release: () => void = () => undefined;
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = undefined;
+        release();
+      };
+    },
+  };
+}
+
+test.describe("how a page was left comes back with its entry", () => {
+  test("the master list: where it was scrolled, its open rows and what it showed more of", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    await moreAppRegistrations(page, p.api, { paged: true });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    const copies = page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ });
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(copies).toHaveCount(6);
+    await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, list);
+    await expect(copies).toHaveCount(6);
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    // The page after it opened at the top, and comes back there.
+    await forward(page, at(`${p.o}/teams`));
+    await expect(heading(page, "Teams")).toBeVisible();
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await back(page, list);
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    // The page before it was at the top.
+    await back(page, at(p.o));
+    await expect.poll(() => scrollY(page)).toBe(0);
+  });
+
+  test("the master list, once it has gone from the cache: where it was, once it has loaded, and after a reload", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    // Six minutes on, the list has gone from the query cache, and on Back
+    // it loads again, slowly: the page is short until it has.
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    release();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+
+    // A reload keeps them too.
+    const z = await scrollWindow(page, Math.floor(y / 2));
+    expect(z).toBeGreaterThan(0);
+    await page.reload();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(z);
+  });
+
+  test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await page.goto(payroll.path);
+    await expect(heading(page, "Contoso Payroll API")).toBeVisible();
+    await openTab(page, "Details");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=details"));
+    // Down the page, with the tabs still in view, below the top bar.
+    const tabs = await page
+      .getByRole("tablist")
+      .evaluate((t) => t.getBoundingClientRect().top + window.scrollY);
+    const y = await scrollWindow(page, tabs - 120);
+    expect(y).toBeGreaterThan(0);
+    await openTab(page, "Activity");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=activity"));
+    await scrollWindow(page, 0);
+
+    await back(page, at(payroll.path, "?tab=details"));
+    await expectTab(page, "Details");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    await forward(page, at(payroll.path, "?tab=activity"));
+    await expectTab(page, "Activity");
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await back(page, at(payroll.path, "?tab=details"));
+    await expect.poll(() => scrollY(page)).toBe(y);
+  });
+});

@@ -60,6 +60,7 @@ import {
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
+import { useEntryOpen } from "../../useEntryOpen";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
@@ -605,7 +606,8 @@ function PendingRow({
   columns: number;
   actions: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Kept with the history entry, so Back opens it again.
+  const [open, setOpen] = useEntryOpen(`request ${item.request.id}`);
   const detailId = useId();
   const text = requestText(item);
   const pending = (
