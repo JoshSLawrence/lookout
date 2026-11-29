@@ -271,22 +271,35 @@ func TestEchoes(t *testing.T) {
 	}
 }
 
-// A message is kept, bounded, unless what's kept of it may echo the token.
+// A message is kept, bounded as its caller says, unless what's kept of it may
+// echo the token.
 func TestSafeMessage(t *testing.T) {
 	const msg = "Caller is not authorized to perform action on resource."
-	if got := SafeMessage("  "+msg+"\n", bearerToken); got != msg {
+	if got := SafeMessage("  "+msg+"\n", MaxCause, bearerToken); got != msg {
 		t.Errorf("%q, want %q", got, msg)
 	}
-	if got := SafeMessage("Invalid token "+bearerToken[40:56], bearerToken); got != "" {
+	if got := SafeMessage("Invalid token "+bearerToken[40:56], MaxCause, bearerToken); got != "" {
 		t.Errorf("%q is kept", got)
 	}
 	long := strings.Repeat("x", 2*MaxCause)
-	if got := SafeMessage(long, bearerToken); len(got) > MaxCause || !strings.HasSuffix(got, "…") {
+	if got := SafeMessage(long, MaxCause, bearerToken); len(got) > MaxCause || !strings.HasSuffix(got, "…") {
 		t.Errorf("%d bytes kept: %q", len(got), got)
 	}
 	// What's cut off isn't kept, so it can't be an echo.
-	if got := SafeMessage(long+bearerToken, bearerToken); got == "" {
+	if got := SafeMessage(long+bearerToken, MaxCause, bearerToken); got == "" {
 		t.Error("a message whose echo is cut off isn't kept")
+	}
+	// A caller may keep more, and what more it keeps is looked in too: eight
+	// characters of the token, after MaxCause bytes, are an echo within 1,000.
+	echo := long + " Invalid token " + strings.ToUpper(bearerToken[60:68])
+	if got := SafeMessage(echo, 1000, bearerToken); got != "" {
+		t.Errorf("an echo after MaxCause bytes, within the bound, is kept: %q", got)
+	}
+	if got := SafeMessage(long, 1000, bearerToken); got != long {
+		t.Errorf("%d bytes kept of %d, within a bound of 1,000", len(got), len(long))
+	}
+	if got := SafeMessage(long+long, 1000, bearerToken); len(got) > 1000 || !strings.HasSuffix(got, "…") {
+		t.Errorf("%d bytes kept, within a bound of 1,000", len(got))
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 func TestParseVaultURI(t *testing.T) {
@@ -222,6 +223,64 @@ func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
 				t.Errorf("%d vault requests", len(f.requests))
 			}
 		})
+	}
+}
+
+// kvForbiddenByRbac is the message of Key Vault's 403 for a missing role, as a
+// real vault words it: what it says of the role comes after 300 bytes.
+const kvForbiddenByRbac = "Caller is not authorized to perform action on resource.\r\n" +
+	"If role assignments, deny assignments or role definitions were changed recently, please observe propagation time.\r\n" +
+	"Caller: appid=11111111-1111-4111-8111-111111111111;oid=22222222-2222-4222-8222-222222222222;" +
+	"iss=https://sts.windows.net/11111111-aaaa-4aaa-8aaa-111111111111/\r\n" +
+	"Action: 'Microsoft.KeyVault/vaults/secrets/readMetadata/action'\r\n" +
+	"Resource: '/subscriptions/33333333-3333-4333-8333-333333333333/resourcegroups/contoso/providers/microsoft.keyvault/vaults/contoso-prod/secrets/contoso-secret'\r\n" +
+	"Assignment: (not found)\r\nDenyAssignmentId: null\r\nDecisionReason: null \r\nVault: contoso-prod;location=westus2\r\n"
+
+// TestKeyVaultKeepsAReadErrorsMessage covers what a read's error keeps of the
+// vault's message: enough of a 403's to say which role is missing, and nothing,
+// past MaxCause bytes too, of one that may echo the request's bearer token.
+func TestKeyVaultKeepsAReadErrorsMessage(t *testing.T) {
+	checkErr := func(t *testing.T, msg string) string {
+		t.Helper()
+		f := newFakeVaultServer(t)
+		f.handle = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": "Forbidden", "message": msg,
+				"innererror": map[string]any{"code": "ForbiddenByRbac"}}})
+			_, _ = w.Write(body)
+		}
+		_, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+		var kv *KeyVaultError
+		if !errors.As(err, &kv) || kv.Problem != KeyVaultForbidden {
+			t.Fatalf("Check = %v, want %s", err, KeyVaultForbidden)
+		}
+		return err.Error()
+	}
+	if len(kvForbiddenByRbac) > maxVaultMessage || strings.Index(kvForbiddenByRbac, "Action:") < tokenerr.MaxCause {
+		t.Fatalf("the message is %d bytes, its Action at %d: it doesn't test the bound", len(kvForbiddenByRbac), strings.Index(kvForbiddenByRbac, "Action:"))
+	}
+	got := checkErr(t, kvForbiddenByRbac)
+	for _, line := range []string{"Action: 'Microsoft.KeyVault/vaults/secrets/readMetadata/action'", "Resource: '/subscriptions/", "DecisionReason: null"} {
+		if !strings.Contains(got, line) {
+			t.Errorf("the error leaves out %q: %q", line, got)
+		}
+	}
+	// The fake's bearer token is kv-token. An echo of it, in any case, after
+	// MaxCause bytes and within what's kept, drops the whole message.
+	for name, echo := range map[string]string{
+		"as sent":       "Authorization: Bearer kv-token",
+		"recased":       "Authorization: Bearer KV-TOKEN",
+		"inside a word": "token xkv-tokenx was refused",
+	} {
+		msg := kvForbiddenByRbac + echo
+		if len(msg) > maxVaultMessage {
+			t.Fatalf("%s: the message is %d bytes: the echo would be cut off", name, len(msg))
+		}
+		got := checkErr(t, msg)
+		if strings.Contains(strings.ToLower(got), "kv-token") || strings.Contains(got, "Caller is not authorized") {
+			t.Errorf("%s: an echo of the token is kept: %q", name, got)
+		}
 	}
 }
 
