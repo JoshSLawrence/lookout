@@ -3,9 +3,10 @@
  * colour scheme is a palette, as "theme" already means System, Light or
  * Dark. The first is the default, whose tokens are index.css's own; each
  * other has a file in palettes/ of the same id, imported by index.css.
- * Each has its own mark: components/marks/ draws it in the page, and its
- * favicon, which index.html names too, in the browser's tab. direction.md
- * §2.5 says how to add one.
+ * Each gives the one mark (components/marks/) its own colours, through its
+ * --mark-* tokens, and has its own favicon, the mark in its light colours,
+ * which index.html names too, for the browser's tab. direction.md §2.5 says
+ * how to add one.
  */
 export const palettes = [
   {
@@ -25,7 +26,7 @@ export const palettes = [
   name: string;
   /** One line about it, for the picker. */
   description: string;
-  /** Its mark, in web/public, for the browser's tab; marks/ has it for the page. */
+  /** The mark in its light colours, in web/public, for the browser's tab. */
   favicon: string;
 }[];
 

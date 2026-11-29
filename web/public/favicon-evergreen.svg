@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- The Lookout mark for the Evergreen colour scheme, "ridge behind
-       ridge": the tower against a pale low sun, on the nearer of two
-       ridges. One simple drawing, the same at every size, on a 32-unit
-       grid whose even lines are whole pixels at 16 px.
-       web/src/components/marks/EvergreenMark.tsx draws the same shapes:
-       change both together.
+  <!-- The Lookout mark, "ridge behind ridge", in the Evergreen colour
+       scheme's light colours. Lookout has one mark; each scheme gives it
+       its own colours. One simple drawing, the same at every size, on a
+       32-unit grid whose even lines are whole pixels at 16 px.
+       web/src/components/marks/RidgeMark.tsx draws the same shapes, as do
+       favicon.svg and the other schemes' favicons: change them together.
        The edge shows only in a dark theme, where the tile's dark ground
        would merge with a dark tab bar: the mark-edge token's dark value. -->
   <style>

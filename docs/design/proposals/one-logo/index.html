@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One logo, plain or braced: mockup</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+html { font: 14px/21px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { padding: 28px 32px 64px; max-width: 1280px; margin: 0 auto; background: var(--bg); color: var(--fg); }
+h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 36px 0 4px; }
+.lede, .note { color: var(--fg-2); max-width: 84ch; }
+.note { font-size: 13px; line-height: 19px; }
+code { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.rows { display: grid; gap: 12px; margin-top: 10px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 10px; }
+.panel { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.cap { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); }
+.cap b { color: var(--fg); font-weight: 600; font-size: 13px; }
+.sub { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); margin-bottom: 8px; }
+.line { display: flex; align-items: flex-end; gap: 18px; }
+.line > b { width: 74px; flex: none; align-self: center; font-size: 13px; font-weight: 600; }
+.line > b small { display: block; font-size: 12px; font-weight: 400; color: var(--fg-3); }
+figure { display: grid; justify-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--fg-3); text-align: center; }
+canvas, .mark { display: block; flex: none; }
+canvas.px { image-rendering: pixelated; }
+.touch { border-radius: 22.5%; }
+.slot { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); color: var(--fg); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.tab { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 9px 9px 0 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; font-size: 12px; color: var(--fg); }
+.tabbar { padding: 8px 10px 0; border-radius: 10px; background: var(--border); display: inline-block; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 500; line-height: 22px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--border); color: var(--fg); margin-left: 6px; }
+</style>
+</head>
+<body>
+<h1>One logo, plain or braced</h1>
+<p class="lede">The ridge drawing becomes Lookout’s only logo. Two versions of the same drawing: <b>A, plain</b>, exactly as Evergreen has it, and <b>B, braced</b>, with one pair of cross-braces between the tower’s legs and nothing else changed. Each is shown in four colour schemes, light and dark, at 16, 32, 64, 180 and 192 px and in an email’s header. The small sizes are real renders, shown at true size and enlarged pixel for pixel.</p>
+
+<section data-only="verdict">
+<h2>1. The small sizes, side by side</h2>
+<p class="note">In Tidewater’s colours. At 16 px the braces can’t be drawn: the space between the legs is four pixels wide, and they fill it in. At 32 px they read, a little soft. From 64 px they’re crisp.</p>
+<div id="verdict" class="pair"></div>
+</section>
+
+<section data-only="tidewater">
+<h2>2. Tidewater</h2>
+<p class="note">The default scheme. Its colours don’t change. These are the colours of the favicon, the app icons, the email’s image and the README.</p>
+<div id="tidewater" class="rows"></div>
+</section>
+
+<section data-only="evergreen">
+<h2>3. Evergreen</h2>
+<p class="note">As built today, for A.</p>
+<div id="evergreen" class="rows"></div>
+</section>
+
+<section data-only="dusk">
+<h2>4. Dusk</h2>
+<p class="note">Its dark colours are the ones already shown for Dusk. Its light colours are new here: a violet sky that turns rose at the horizon.</p>
+<div id="dusk" class="rows"></div>
+</section>
+
+<section data-only="sundown">
+<h2>5. The sundown scheme <span class="tag">dark is provisional</span></h2>
+<p class="note">Light: the orange sky of the scheme’s light theme. Dark: a stand-in, a dusky blue sky over an apricot horizon, until that scheme’s dark direction is chosen.</p>
+<div id="sundown" class="rows"></div>
+</section>
+
+<section data-only="threshold">
+<h2>6. A third way: braces only from 48 px up <span class="tag">departs from “one drawing at every size”</span></h2>
+<p class="note">B where it’s crisp, A where it isn’t: plain in the browser’s tab, the sidebar and the email; braced on the sign-in card, the app icons and the README. It’s two drawings to keep in step.</p>
+<div id="threshold" class="pair"></div>
+</section>
+
+<section data-only="places">
+<h2>7. Where it shows</h2>
+<p class="note">A, in Tidewater’s colours: the browser’s tab, the sidebar and an email’s header.</p>
+<div id="places" class="pair"></div>
+</section>
+
+<script>
+// Every colour in this file is in this object: each scheme's mark colours, and enough of its page to draw a panel.
+const S = {
+  tidewater: {
+    light: { bg: "#f3f5f4", surface: "#ffffff", border: "#dde3e0", fg: "#14201d", "fg-2": "#4a5753", "fg-3": "#62706b", sky1: "#0e5f7d", sky2: "#8fcdd3", sun: "#fbe7ae", ink: "#0b2226", edge: ["#0b2226", 0.12] },
+    dark: { bg: "#0c1211", surface: "#141c1a", border: "#26322f", fg: "#e9efed", "fg-2": "#a7b4b0", "fg-3": "#84928d", sky1: "#135a75", sky2: "#7dbac0", sun: "#f0dca6", ink: "#0a1f23", edge: ["#e9efed", 0.2] },
+  },
+  evergreen: {
+    light: { bg: "#f2f5f3", surface: "#ffffff", border: "#dbe2dd", fg: "#13201a", "fg-2": "#48564e", "fg-3": "#5f6e66", sky1: "#186a4f", sky2: "#a8d8c0", sun: "#f6ecc0", ink: "#0c2219", edge: ["#0c2219", 0.12] },
+    dark: { bg: "#0b120e", surface: "#131b16", border: "#25312a", fg: "#e8efea", "fg-2": "#a6b4ab", "fg-3": "#83928a", sky1: "#1b5f49", sky2: "#93c2ab", sun: "#ebe1b6", ink: "#0b1f17", edge: ["#e8efea", 0.2] },
+  },
+  dusk: {
+    light: { bg: "#f6f4fb", surface: "#ffffff", border: "#e2def0", fg: "#1a1630", "fg-2": "#534d6e", "fg-3": "#6a6488", sky1: "#5546a6", sky2: "#f0a7b4", sun: "#fde3b6", ink: "#1a1436", edge: ["#1a1436", 0.12] },
+    dark: { bg: "#0d0c17", surface: "#161526", border: "#322f52", fg: "#eeecf7", "fg-2": "#b5b1ca", "fg-3": "#928dac", sky1: "#2d2670", sky2: "#c7667f", sun: "#f7cf95", ink: "#100d24", edge: ["#eeecf7", 0.2] },
+  },
+  sundown: {
+    light: { bg: "#f7f5f2", surface: "#ffffff", border: "#e4e1dc", fg: "#1c1917", "fg-2": "#5c554e", "fg-3": "#6f685f", sky1: "#ea580c", sky2: "#f59e0b", sun: "#fcd34d", ink: "#3b1a35", edge: ["#3b1a35", 0.12] },
+    dark: { bg: "#10121f", surface: "#181b2c", border: "#2f3350", fg: "#eeeef6", "fg-2": "#b3b5cb", "fg-3": "#9092ad", sky1: "#2f3c74", sky2: "#e9966b", sun: "#fbd88e", ink: "#131a35", edge: ["#eeeef6", 0.2] },
+  },
+};
+const NAMES = { tidewater: "Tidewater", evergreen: "Evergreen", dusk: "Dusk", sundown: "Sundown" };
+const vars = (t) => ["bg", "surface", "border", "fg", "fg-2", "fg-3"].map((k) => `--${k}:${t[k]}`).join(";");
+document.body.style.cssText = vars(S.tidewater.light);
+
+// The one change in B: a pair of cross-braces between the legs, 1.25 units wide, from each leg's top to the other's foot.
+const BRACES = '<path d="M8 18 L17 26 M16 18 L7 26" fill="none" stroke="INK" stroke-width="1.25"/>';
+let n = 0;
+/** The mark as an SVG document. `braced` adds the braces; `square` leaves the corners for iOS to round; `baked` is the email's pale edge. */
+function svg(c, braced, { square = false, baked = false } = {}) {
+  const id = `g${n++}`;
+  const rx = square ? 0 : 7;
+  const edge = square ? "" : baked
+    ? '<rect x="0.25" y="0.25" width="31.5" height="31.5" rx="6.75" fill="none" stroke="#e9efed" stroke-opacity="0.16" stroke-width="0.575"/>'
+    : `<rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="${c.edge[0]}" stroke-opacity="${c.edge[1]}" stroke-width="1"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.sky1}"/><stop offset="1" stop-color="${c.sky2}"/></linearGradient><clipPath id="${id}t"><rect width="32" height="32" rx="${rx}"/></clipPath></defs><g clip-path="url(#${id}t)"><rect width="32" height="32" fill="url(#${id}s)"/><circle cx="12" cy="15" r="8" fill="${c.sun}"/><path d="M0 21 C6 19 12 21 18 20 C24 19 28 16 32 15 V32 H0 Z" fill="${c.ink}" opacity="0.35"/><g fill="${c.ink}"><path d="M12 4 L20 10 H4 Z"/><rect x="6" y="10" width="12" height="6"/><rect x="4" y="16" width="16" height="2"/><path d="M6 18 H8 L7 27 H5 Z M16 18 H18 L19 27 H17 Z"/>${braced ? BRACES.replace("INK", c.ink) : ""}<path d="M0 27 C8 25 14 26 20 27 C26 28 30 27 32 26 V32 H0 Z"/></g><rect x="8" y="12" width="8" height="2" fill="${c.sun}"/></g>${edge}</svg>`;
+}
+/** The mark as a vector image, for the larger sizes. */
+const vec = (c, braced, size, opts, cls = "") => `<img class="mark ${cls}" width="${size}" height="${size}" alt="" src="data:image/svg+xml,${encodeURIComponent(svg(c, braced, opts))}">`;
+/** The mark rendered to `px` pixels, and shown `zoom` times as large, pixel for pixel. */
+const todo = [];
+function raster(c, braced, px, zoom = 1, opts) {
+  const id = `c${n++}`;
+  todo.push({ id, px, src: `data:image/svg+xml,${encodeURIComponent(svg(c, braced, opts))}` });
+  return `<canvas id="${id}" class="${zoom > 1 ? "px" : ""}" width="${px}" height="${px}" style="width:${px * zoom}px;height:${px * zoom}px"></canvas>`;
+}
+const fig = (html, cap) => `<figure>${html}<figcaption>${cap}</figcaption></figure>`;
+function panel(into, t, cap, html) {
+  const p = document.createElement("div");
+  p.className = "panel";
+  p.style.cssText = vars(t);
+  p.innerHTML = `<p class="cap">${cap}</p>${html}`;
+  document.getElementById(into).append(p);
+}
+/** One version at every size the brief names, and in an email's header. */
+function line(c, braced) {
+  return `<div class="line"><b>${braced ? "B" : "A"}<small>${braced ? "braced" : "plain"}</small></b>
+${fig(raster(c, braced, 16), "16")}${fig(raster(c, braced, 16, 6), "16, enlarged 6×")}
+${fig(raster(c, braced, 32), "32")}${fig(raster(c, braced, 32, 3), "32, enlarged 3×")}
+${fig(raster(c, braced, 64), "64")}
+${fig(vec(c, braced, 180, { square: true }, "touch"), "180, as iOS rounds it")}
+${fig(vec(c, braced, 192), "192")}
+${fig(`<span class="slot">${raster(c, braced, 28, 1, { baked: true })}Lookout</span>`, "email header, 28")}</div>`;
+}
+for (const id of Object.keys(S)) for (const theme of ["light", "dark"]) {
+  panel(id, S[id][theme], `<b>${NAMES[id]}</b> · ${theme === "light" ? "Light" : "Dark"}${id === "sundown" && theme === "dark" ? " · provisional" : ""}`, line(S[id][theme], false) + line(S[id][theme], true));
+}
+for (const theme of ["light", "dark"]) {
+  const c = S.tidewater[theme];
+  const cell = (braced) => `<div><p class="sub">${braced ? "B, braced" : "A, plain"}</p><div class="line" style="gap:14px">${fig(raster(c, braced, 16, 8), "16 px")}${fig(raster(c, braced, 32, 4), "32 px")}${fig(raster(c, braced, 64, 2), "64 px")}</div></div>`;
+  panel("verdict", c, theme === "light" ? "Light, each enlarged to the same size" : "Dark, each enlarged to the same size", cell(false) + cell(true));
+  panel("threshold", c, theme === "light" ? "Light" : "Dark", `<div class="line">${fig(raster(c, false, 16), "16, plain")}${fig(raster(c, false, 26), "26, plain")}${fig(raster(c, false, 28, 1, { baked: true }), "email, plain")}${fig(raster(c, false, 32), "32, plain")}${fig(raster(c, true, 56), "56, braced")}${fig(raster(c, true, 64), "64, braced")}${fig(vec(c, true, 120, { square: true }, "touch"), "180, braced")}${fig(vec(c, true, 128), "192, braced")}</div>`);
+  panel("places", c, theme === "light" ? "Light" : "Dark", `<div class="line" style="align-items:center;gap:28px"><span class="tabbar"><span class="tab">${raster(c, false, 16)}Overview · Lookout</span></span><span class="brand">${raster(c, false, 26)}Lookout</span><span class="slot">${raster(S.tidewater.light, false, 28, 1, { baked: true })}Lookout</span></div>`);
+}
+// Draw each raster once its image has loaded.
+for (const { id, px, src } of todo) {
+  const img = new Image();
+  img.onload = () => document.getElementById(id).getContext("2d").drawImage(img, 0, 0, px, px);
+  img.src = src;
+}
+
+// ?only=<id> shows one section alone, for the screenshots.
+const only = new URLSearchParams(location.search).get("only");
+if (only) for (const el of document.querySelectorAll("section, .lede")) el.hidden = el.dataset.only !== only;
+</script>
+</body>
+</html>

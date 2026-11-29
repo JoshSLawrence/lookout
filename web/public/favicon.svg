@@ -1,12 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- The Lookout mark, "tower in the firs": the tower between two firs
-       above the water, against a pale low sun, with its reflection below.
-       Tidewater's: the page swaps it for another colour scheme's favicon
+  <!-- The Lookout mark, "ridge behind ridge": the fire-lookout tower
+       against a pale low sun, on the nearer of two ridges. Lookout has one
+       mark; each colour scheme gives it its own colours. This is Tidewater's,
+       in its light values: the page swaps it for another scheme's favicon
        (web/src/palettes.ts). One simple drawing, the same at every size, on
        a 32-unit grid whose even lines are whole pixels at 16 px.
-       assets/icon.svg is this drawing at 2x, and
-       web/src/components/marks/TidewaterMark.tsx inlines it in the page:
-       change all three together.
+       assets/icon.svg is this drawing at 2x, each favicon-<id>.svg is it in
+       another scheme's colours, and web/src/components/marks/RidgeMark.tsx
+       draws it in the page: change them together (marks.test.tsx checks
+       they agree).
        The edge shows only in a dark theme, where the tile's dark ground
        would merge with a dark tab bar: the mark-edge token's dark value. -->
   <style>
@@ -23,17 +25,16 @@
   </defs>
   <g clip-path="url(#tile)">
     <rect width="32" height="32" fill="url(#sky)"/>
-    <circle cx="16" cy="17" r="8.5" fill="#fbe7ae"/>
+    <circle cx="12" cy="15" r="8" fill="#fbe7ae"/>
+    <path d="M0 21 C6 19 12 21 18 20 C24 19 28 16 32 15 V32 H0 Z" fill="#0b2226" opacity="0.35"/>
     <g fill="#0b2226">
-      <path d="M3.5 11 L6.5 18 H5.5 L8 26 H-1 L1.5 18 H0.5 Z M28.5 11 L31.5 18 H30.5 L33 26 H24 L26.5 18 H25.5 Z"/>
-      <path d="M16 4 L24 10 H8 Z"/>
-      <rect x="10" y="10" width="12" height="6"/>
-      <rect x="8" y="16" width="16" height="2"/>
-      <path d="M10 18 H12 L11 26 H9 Z M20 18 H22 L23 26 H21 Z"/>
+      <path d="M12 4 L20 10 H4 Z"/>
+      <rect x="6" y="10" width="12" height="6"/>
+      <rect x="4" y="16" width="16" height="2"/>
+      <path d="M6 18 H8 L7 27 H5 Z M16 18 H18 L19 27 H17 Z"/>
+      <path d="M0 27 C8 25 14 26 20 27 C26 28 30 27 32 26 V32 H0 Z"/>
     </g>
-    <rect y="26" width="32" height="6" fill="#0e5f7d"/>
-    <rect x="12" y="12" width="8" height="2" fill="#fbe7ae"/>
-    <rect x="11" y="28" width="10" height="2" rx="1" fill="#fbe7ae"/>
+    <rect x="8" y="12" width="8" height="2" fill="#fbe7ae"/>
   </g>
   <rect class="edge" x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#e9efed" stroke-opacity="0" stroke-width="1"/>
 </svg>

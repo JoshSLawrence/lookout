@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The Lookout mark, ridge behind ridge, in Tidewater's dark colours: the mark tokens' dark values, with the dark mark-edge. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#135a75"/>
+      <stop offset="1" stop-color="#7dbac0"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect width="32" height="32" rx="7"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="32" height="32" fill="url(#sky)"/>
+    <circle cx="12" cy="15" r="8" fill="#f0dca6"/>
+    <path d="M0 21 C6 19 12 21 18 20 C24 19 28 16 32 15 V32 H0 Z" fill="#0a1f23" opacity="0.35"/>
+    <g fill="#0a1f23">
+      <path d="M12 4 L20 10 H4 Z"/>
+      <rect x="6" y="10" width="12" height="6"/>
+      <rect x="4" y="16" width="16" height="2"/>
+      <path d="M6 18 H8 L7 27 H5 Z M16 18 H18 L19 27 H17 Z"/>
+      <path d="M0 27 C8 25 14 26 20 27 C26 28 30 27 32 26 V32 H0 Z"/>
+    </g>
+    <rect x="8" y="12" width="8" height="2" fill="#f0dca6"/>
+  </g>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#e9efed" stroke-opacity="0.2" stroke-width="1"/>
+</svg>

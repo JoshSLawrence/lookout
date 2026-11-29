@@ -32,7 +32,7 @@ describe("PalettePicker", () => {
       "evergreen",
     ]);
     for (const preview of previews) expect(preview).toHaveAttribute("aria-hidden", "true");
-    // Each with its own mark.
+    // Each with the mark in its own colours.
     expect(
       [...container.querySelectorAll("[data-testid='brand-mark']")].map((m) =>
         m.getAttribute("data-palette-mark"),
