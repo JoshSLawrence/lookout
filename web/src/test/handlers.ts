@@ -1505,22 +1505,6 @@ export const handlers = {
       onRequest,
     ),
 
-  setAppRegistrationDefault: (
-    body: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
-      "put",
-      200
-    >,
-    onRequest?: (r: Request) => void,
-  ) =>
-    json(
-      "put",
-      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
-      200,
-      body,
-      onRequest,
-    ),
-
   /**
    * Answers the Organization audit log a page at a time: pages[0] for no
    * cursor, and pages[n] for cursor n. onRequest sees each request's URL.

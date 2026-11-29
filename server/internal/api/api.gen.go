@@ -798,15 +798,12 @@ func (e RotationOverrideField) Valid() bool {
 
 // Defines values for RotationOverrideKind.
 const (
-	OverrideOfAppRegistrationDefault RotationOverrideKind = "app_registration_default"
-	OverrideOfRotationBinding        RotationOverrideKind = "rotation_binding"
+	OverrideOfRotationBinding RotationOverrideKind = "rotation_binding"
 )
 
 // Valid indicates whether the value is a known member of the RotationOverrideKind enum.
 func (e RotationOverrideKind) Valid() bool {
 	switch e {
-	case OverrideOfAppRegistrationDefault:
-		return true
 	case OverrideOfRotationBinding:
 		return true
 	default:
@@ -1599,34 +1596,9 @@ type AppRegistrationCounts struct {
 	WithSuperseded int `json:"withSuperseded"`
 }
 
-// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
-// bindings. It never names a Key Vault secret; new bindings are named
-// `<app registration name>-client-secret` until someone changes it.
-type AppRegistrationDefault struct {
-	ExtraRecipients []string `json:"extraRecipients"`
-
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides BindingOverrides `json:"overrides"`
-
-	// UpdatedAt Null if nobody has set it.
-	UpdatedAt *time.Time `json:"updatedAt"`
-	VaultUri  *string    `json:"vaultUri"`
-}
-
 // AppRegistrationDetail defines model for AppRegistrationDetail.
 type AppRegistrationDetail struct {
 	AppRegistration AppRegistration `json:"appRegistration"`
-
-	// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
-	// bindings. It never names a Key Vault secret; new bindings are named
-	// `<app registration name>-client-secret` until someone changes it.
-	AppRegistrationDefault AppRegistrationDefault `json:"appRegistrationDefault"`
 
 	// Bindings Its Rotation bindings, oldest first.
 	Bindings []RotationBinding `json:"bindings"`
@@ -1635,7 +1607,7 @@ type AppRegistrationDetail struct {
 	CanEditNotes bool `json:"canEditNotes"`
 
 	// CanManageBindings Whether the signed-in Account may create and edit its Rotation
-	// bindings and app registration default, and force rotations: a
+	// bindings, and force rotations: a
 	// Team owner of the claiming Team, or an Organization admin.
 	CanManageBindings bool `json:"canManageBindings"`
 
@@ -1777,8 +1749,7 @@ type AuditTarget struct {
 	Type string `json:"type"`
 }
 
-// BindingOverrides The values a Rotation binding, or an app registration default, sets
-// for itself, in days. Null or missing takes the default of the Team
+// BindingOverrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 // that claims the app registration, or where it sets none, the
 // Organization default. A Locked value, the Organization's or the
 // Team's, can't be overridden: a value that differs from it answers
@@ -2216,8 +2187,7 @@ type CreateRotationBindingRequest struct {
 	// Note Markdown. Lookout shows it with raw HTML removed.
 	Note *NoteBody `json:"note,omitempty"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -3735,8 +3705,7 @@ type RotationBinding struct {
 	// body.
 	Note Note `json:"note"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -3826,7 +3795,7 @@ type RotationInProgress struct {
 	WritesAt *time.Time `json:"writesAt"`
 }
 
-// RotationOverride One value a Rotation binding or an app registration default sets for itself.
+// RotationOverride One value a Rotation binding sets for itself.
 type RotationOverride struct {
 	// AppRegistration The app registration's display name.
 	AppRegistration   string             `json:"appRegistration"`
@@ -3836,18 +3805,24 @@ type RotationOverride struct {
 	// Field The value's field in `BindingOverrides`.
 	Field RotationOverrideField `json:"field"`
 
-	// Id The Rotation binding's ID, or for an app registration default, its app registration's.
+	// Id The Rotation binding's ID.
 	Id openapi_types.UUID `json:"id"`
 
-	// KeyVaultSecretName A Rotation binding's Key Vault secret name. Null for an app registration default.
-	KeyVaultSecretName *string              `json:"keyVaultSecretName"`
-	Kind               RotationOverrideKind `json:"kind"`
+	// KeyVaultSecretName The Rotation binding's Key Vault secret name.
+	KeyVaultSecretName *string `json:"keyVaultSecretName"`
+
+	// Kind What keeps it: a Rotation binding. App registration defaults,
+	// which kept them too, were retired; the audit log's older entries
+	// still name some, as `app_registration_default`.
+	Kind RotationOverrideKind `json:"kind"`
 }
 
 // RotationOverrideField The value's field in `BindingOverrides`.
 type RotationOverrideField string
 
-// RotationOverrideKind defines model for RotationOverride.Kind.
+// RotationOverrideKind What keeps it: a Rotation binding. App registration defaults,
+// which kept them too, were retired; the audit log's older entries
+// still name some, as `app_registration_default`.
 type RotationOverrideKind string
 
 // RotationOverrides defines model for RotationOverrides.
@@ -4009,24 +3984,6 @@ type SendTestEmailRequest struct {
 	//
 	// Example: someone@contoso.example
 	To string `json:"to"`
-}
-
-// SetAppRegistrationDefaultRequest defines model for SetAppRegistrationDefaultRequest.
-type SetAppRegistrationDefaultRequest struct {
-	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
-	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
-
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides *BindingOverrides `json:"overrides,omitempty"`
-
-	// VaultUri Empty or null for none.
-	VaultUri *string `json:"vaultUri,omitempty"`
 }
 
 // SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
@@ -4820,8 +4777,7 @@ type UpdateRotationBindingRequest struct {
 	// Example: contoso-payroll-api-client-secret
 	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
 
-	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the default of the Team
+	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
 	// that claims the app registration, or where it sets none, the
 	// Organization default. A Locked value, the Organization's or the
 	// Team's, can't be overridden: a value that differs from it answers
@@ -5581,9 +5537,6 @@ type SetClientSecretNoteJSONRequestBody = SetNoteRequest
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
 
-// SetAppRegistrationDefaultJSONRequestBody defines body for SetAppRegistrationDefault for application/json ContentType.
-type SetAppRegistrationDefaultJSONRequestBody = SetAppRegistrationDefaultRequest
-
 // ApproveClaimRequestJSONRequestBody defines body for ApproveClaimRequest for application/json ContentType.
 type ApproveClaimRequestJSONRequestBody = DecideClaimRequestRequest
 
@@ -5808,9 +5761,6 @@ type ServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
-	// SetAppRegistrationDefault Set the app registration default
-	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
-	SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -7640,41 +7590,6 @@ func (siw *ServerInterfaceWrapper) ReleaseAppRegistration(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseAppRegistration(w, r, orgSlug, appRegistrationId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// SetAppRegistrationDefault operation middleware
-func (siw *ServerInterfaceWrapper) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "appRegistrationId" -------------
-	var appRegistrationId AppRegistrationId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetAppRegistrationDefault(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11665,7 +11580,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", wrapper.SetAppRegistrationDefault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
@@ -14270,128 +14184,6 @@ func (response ReleaseAppRegistration409JSONResponse) VisitReleaseAppRegistratio
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefaultRequestObject struct {
-	OrgSlug           OrgSlug           `json:"orgSlug"`
-	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
-	Body              *SetAppRegistrationDefaultJSONRequestBody
-}
-
-type SetAppRegistrationDefaultResponseObject interface {
-	VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error
-}
-
-type SetAppRegistrationDefault200JSONResponse AppRegistrationDefault
-
-func (response SetAppRegistrationDefault200JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SetAppRegistrationDefault400JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response SetAppRegistrationDefault401JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response SetAppRegistrationDefault403JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SetAppRegistrationDefault404JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault409JSONResponse struct{ ConflictJSONResponse }
-
-func (response SetAppRegistrationDefault409JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault413JSONResponse struct{ PayloadTooLargeJSONResponse }
-
-func (response SetAppRegistrationDefault413JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAppRegistrationDefault422JSONResponse struct{ ValidationFailedJSONResponse }
-
-func (response SetAppRegistrationDefault422JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -23641,9 +23433,6 @@ type StrictServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(ctx context.Context, request ReleaseAppRegistrationRequestObject) (ReleaseAppRegistrationResponseObject, error)
-	// SetAppRegistrationDefault Set the app registration default
-	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
-	SetAppRegistrationDefault(ctx context.Context, request SetAppRegistrationDefaultRequestObject) (SetAppRegistrationDefaultResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -24857,40 +24646,6 @@ func (sh *strictHandler) ReleaseAppRegistration(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReleaseAppRegistrationResponseObject); ok {
 		if err := validResponse.VisitReleaseAppRegistrationResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SetAppRegistrationDefault operation middleware
-func (sh *strictHandler) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
-	var request SetAppRegistrationDefaultRequestObject
-
-	request.OrgSlug = orgSlug
-	request.AppRegistrationId = appRegistrationId
-
-	var body SetAppRegistrationDefaultJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SetAppRegistrationDefault(ctx, request.(SetAppRegistrationDefaultRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SetAppRegistrationDefault")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SetAppRegistrationDefaultResponseObject); ok {
-		if err := validResponse.VisitSetAppRegistrationDefaultResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

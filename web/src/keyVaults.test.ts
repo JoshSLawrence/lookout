@@ -71,26 +71,34 @@ describe("the vault a binding keeps", () => {
   });
 });
 
+/** A Team's default Key Vault by its vault URI. */
+const atUri = (vaultUri: string) => ({ registeredVault: null, vaultUri });
+
 describe("the vault a binding's dialog starts with", () => {
   it("is nothing for a new one, without a default", () => {
-    expect(startingVault(team([production]), undefined, null)).toBeNull();
-    expect(startingVault(team([]), undefined, null)).toEqual({ kind: "uri" });
+    expect(startingVault(team([production]), undefined)).toBeNull();
+    expect(startingVault(team([]), undefined)).toEqual({ kind: "uri" });
   });
 
   it("is never a URI for a new one, where only Registered vaults are allowed", () => {
-    expect(startingVault(team([], false), undefined, null)).toBeNull();
-    expect(startingVault(team([], false), undefined, production.vaultUri)).toBeNull();
-    expect(startingVault(team([production], false), undefined, null)).toBeNull();
+    expect(startingVault(team([], false), undefined)).toBeNull();
+    expect(startingVault(team([], false, atUri(production.vaultUri)), undefined)).toBeNull();
+    expect(startingVault(team([production], false), undefined)).toBeNull();
     expect(
-      startingVault(team([production], false), undefined, "https://kv-contoso-x.vault.azure.net/"),
+      startingVault(
+        team([production], false, atUri("https://kv-contoso-x.vault.azure.net/")),
+        undefined,
+      ),
     ).toBeNull();
-    expect(startingVault(team([production], false), undefined, production.vaultUri)).toEqual({
-      kind: "registered",
-      id: production.id,
-    });
+    expect(startingVault(team([production], false, atUri(production.vaultUri)), undefined)).toEqual(
+      {
+        kind: "registered",
+        id: production.id,
+      },
+    );
     // One that's on a URI starts where it is.
     const unregistered = { ...binding, registeredVault: null };
-    expect(startingVault(team([production], false), unregistered, null)).toEqual({ kind: "uri" });
+    expect(startingVault(team([production], false), unregistered)).toEqual({ kind: "uri" });
   });
 });
 
@@ -107,26 +115,22 @@ describe("the vault a new binding's dialog starts with, by the Team's default", 
   };
 
   it("is the Team's default Key Vault", () => {
-    expect(startingVault(team([other, production], true, asDefault), undefined, null)).toEqual({
+    expect(startingVault(team([other, production], true, asDefault), undefined)).toEqual({
       kind: "registered",
       id: production.id,
     });
     // Or its vault URI, where unregistered vaults are allowed.
-    const byUri = { registeredVault: null, vaultUri: "https://kv-contoso-x.vault.azure.net/" };
-    expect(startingVault(team([other], true, byUri), undefined, null)).toEqual({ kind: "uri" });
-    expect(startingVault(team([other], false, byUri), undefined, null)).toBeNull();
+    const byUri = atUri("https://kv-contoso-x.vault.azure.net/");
+    expect(startingVault(team([other], true, byUri), undefined)).toEqual({ kind: "uri" });
+    expect(startingVault(team([other], false, byUri), undefined)).toBeNull();
   });
 
-  it("gives way to the app registration default's vault, and never to a binding's own", () => {
+  it("never moves a binding that's elsewhere", () => {
     expect(
-      startingVault(team([other, production], true, asDefault), undefined, other.vaultUri),
-    ).toEqual({ kind: "registered", id: other.id });
-    expect(
-      startingVault(
-        team([other, production], true, asDefault),
-        { registeredVault: { id: other.id, name: other.name }, vaultUri: other.vaultUri },
-        null,
-      ),
+      startingVault(team([other, production], true, asDefault), {
+        registeredVault: { id: other.id, name: other.name },
+        vaultUri: other.vaultUri,
+      }),
     ).toEqual({ kind: "registered", id: other.id });
   });
 });

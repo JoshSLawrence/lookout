@@ -130,61 +130,6 @@ async function bindHrPortal(page: Page, prefix: string) {
   return { org, row };
 }
 
-test("a Locked default never leaves the app registration default unsaveable", async ({ page }) => {
-  test.setTimeout(90_000);
-  await claimHrPortal(page, "E2E Locked default");
-  const row = page.getByText("App registration default:").locator("..");
-  const editDefault = async () => {
-    await page.getByRole("button", { name: "Edit the app registration default" }).click();
-    return page.getByRole("form", { name: "App registration default" });
-  };
-
-  // Avery saves a rotation threshold of 21 days as the app registration
-  // default...
-  let form = await editDefault();
-  await form.getByLabel("Default rotation threshold (days)").fill("21");
-  await form.getByRole("button", { name: "Save the app registration default" }).click();
-  await expect(row).toContainText("rotation threshold 21 days");
-
-  // ...then Locks the Organization's at 30. The page says what that clears
-  // before she saves.
-  await orgTab(page, "Defaults").click();
-  const defaults = page.getByRole("form", { name: "Organization defaults" });
-  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
-  await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
-  await expect(
-    defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
-  ).toHaveText(["rotation threshold 21 days on the app registration default of Contoso HR Portal"]);
-  await defaults.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
-  await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
-  await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
-  await expect(row).toContainText(
-    "none. New Rotation bindings start from the Organization defaults.",
-  );
-
-  // The audit log keeps what it cleared, with its old value.
-  await orgTab(page, "Audit log").click();
-  await expect(
-    page.getByRole("row", {
-      name: /Locking cleared 1 override: rotation threshold 21 days on the app registration default of Contoso HR Portal/,
-    }),
-  ).toBeVisible();
-  await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
-
-  // The dialog shows the Locked value, and the vault URI still saves.
-  form = await editDefault();
-  const threshold = form.getByLabel("Default rotation threshold (days)");
-  await expect(threshold).toBeDisabled();
-  await expect(threshold).toHaveValue("30");
-  await form.getByLabel("Default vault URI").fill("https://contoso-payroll.vault.azure.net/");
-  await form.getByRole("button", { name: "Save the app registration default" }).click();
-  await expect(row).toContainText("vault https://contoso-payroll.vault.azure.net/.");
-  await expect(row).not.toContainText("rotation threshold");
-});
-
 test("bind a client secret to Key Vault, see it rotated, and force a rotation that's written now", async ({
   page,
 }) => {

@@ -17,7 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// Rotation bindings and app registration defaults. Every member may reach
+// Rotation bindings. Every member may reach
 // these routes; package bindings authorizes each change (BindingRoutes),
 // and package notes each Note edit.
 
@@ -182,33 +182,6 @@ func (s *Server) SetRotationBindingNote(ctx context.Context, req api.SetRotation
 	return api.SetRotationBindingNote200JSONResponse(noteJSON(n)), nil
 }
 
-// SetAppRegistrationDefault implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default.
-func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRegistrationDefaultRequestObject) (api.SetAppRegistrationDefaultResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	b := req.Body
-	set := bindings.DefaultSettings{Overrides: overridesFromJSON(b.Overrides)}
-	if b.VaultUri != nil {
-		set.VaultURI = *b.VaultUri
-	}
-	if b.ExtraRecipients != nil {
-		set.ExtraRecipients = *b.ExtraRecipients
-	}
-	d, err := s.Bindings.SetDefault(ctx, m, req.AppRegistrationId, set)
-	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
-		return api.SetAppRegistrationDefault422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_app_registration_default", v)}, nil
-	}
-	if isExtraAddressError(err) {
-		return extraAddressFailure(err, m, appRegistrationNotFound)
-	}
-	if err != nil {
-		return bindingFailure(err, appRegistrationNotFound)
-	}
-	return api.SetAppRegistrationDefault200JSONResponse(appDefaultJSON(d)), nil
-}
-
 func settingsFromJSON(registeredVault *uuid.UUID, vault *string, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
 	s := bindings.Settings{RegisteredVaultID: registeredVault, VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
 	if recipients != nil {
@@ -264,16 +237,6 @@ func overridesJSON(o rotationpolicy.Overrides) api.BindingOverrides {
 	return api.BindingOverrides{
 		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
 		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
-	}
-}
-
-func appDefaultJSON(d bindings.AppDefault) api.AppRegistrationDefault {
-	recipients := d.ExtraRecipients
-	if recipients == nil {
-		recipients = []string{}
-	}
-	return api.AppRegistrationDefault{
-		VaultUri: d.VaultURI, Overrides: overridesJSON(d.Overrides), ExtraRecipients: recipients, UpdatedAt: d.UpdatedAt,
 	}
 }
 
@@ -514,6 +477,3 @@ func (e apiError) VisitWriteRotationNowResponse(w http.ResponseWriter) error    
 func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitForceCleanupResponse(w http.ResponseWriter) error           { return e.visit(w) }
 func (e apiError) VisitRepairRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
-	return e.visit(w)
-}

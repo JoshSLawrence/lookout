@@ -63,7 +63,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canEditNotes: false,
     claimRequests: [],
     bindings: [],
-    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: true,

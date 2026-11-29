@@ -143,28 +143,16 @@ export function keptUnregistered(
 }
 
 /**
- * The vault URI a new binding's dialog starts from: the app registration
- * default's, if it names one, or else the Team's default Key Vault's.
- */
-export function defaultVaultUri(
-  team: Pick<TeamKeyVaultList, "defaultVault">,
-  appDefaultUri: string | null | undefined,
-): string | undefined {
-  return appDefaultUri || team.defaultVault?.vaultUri || undefined;
-}
-
-/**
  * What a binding's dialog starts with: the vault the binding is on, or, for
- * a new one, the shared vault the app registration default's URI is, or
- * else the Team's default Key Vault. With vaults to choose from and no
- * default, nothing's chosen: the person says where a client secret is
- * written. A vault's URI is only a choice for a new binding where
- * unregistered vaults are allowed.
+ * a new one, the Team's default Key Vault, if it has one: the Registered
+ * vault, or, where unregistered vaults are allowed, its vault URI. With
+ * vaults to choose from and no default, nothing's chosen: the person says
+ * where a client secret is written. A vault's URI is only a choice for a
+ * new binding where unregistered vaults are allowed.
  */
 export function startingVault(
   team: TeamKeyVaultList,
   binding: Pick<RotationBinding, "registeredVault" | "vaultUri"> | undefined,
-  appDefaultUri: string | null | undefined,
 ): VaultChoice {
   if (binding) {
     return binding.registeredVault
@@ -173,12 +161,12 @@ export function startingVault(
   }
   const { vaults, unregisteredVaultsAllowed } = team;
   const byUri: VaultChoice = unregisteredVaultsAllowed ? { kind: "uri" } : null;
-  const registered = !appDefaultUri ? team.defaultVault?.registeredVault : null;
+  const registered = team.defaultVault?.registeredVault;
   if (registered && vaults.some((v) => v.id === registered.id)) {
     return { kind: "registered", id: registered.id };
   }
   if (vaults.length === 0) return byUri;
-  const uri = defaultVaultUri(team, appDefaultUri);
+  const uri = team.defaultVault?.vaultUri;
   if (!uri) return null;
   const host = vaultHost(uri.trim().toLowerCase());
   const match = vaults.find((v) => vaultHost(v.vaultUri) === host);

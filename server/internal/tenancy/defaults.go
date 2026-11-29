@@ -97,8 +97,7 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 // rotationpolicy.Violations. Either way nothing changes. A change is
 // audited with the old and new values; saving the same ones again changes
 // and records nothing. Locking a default clears the Rotation bindings'
-// and app registration defaults' overrides of it; the audit entry lists
-// each with its old value, and each app registration whose overrides it
+// overrides of it; the audit entry lists each with its old value, and each app registration whose overrides it
 // cleared gets an entry of its own, for its Activity and its Team's. It
 // clears each Team's own value of it too, and its Lock: the entry lists
 // those in clearedTeamDefaults, and each Team gets an entry of its own.

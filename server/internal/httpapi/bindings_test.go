@@ -986,57 +986,10 @@ func TestBindingNotes(t *testing.T) {
 	}
 }
 
-// TestAppRegistrationDefault covers the template that pre-fills new
-// bindings.
-func TestAppRegistrationDefault(t *testing.T) {
-	parallel(t)
-	o := newBindingsOrg(t)
-	o.addDana()
-	h := o.h
-	path := appPath(o.hr.Id) + "/rotation-default"
-	set := api.SetAppRegistrationDefaultRequest{
-		VaultUri:        new("https://Contoso-Payments.vault.azure.net"),
-		Overrides:       &api.BindingOverrides{LifetimeDays: new(90), RotationThresholdDays: new(14), HeadsUpOffsetDays: new(20), DeletionWarningOffsetDays: new(7)},
-		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
-	}
-	wantError(t, h.call(o.dana, http.MethodPut, path, set), http.StatusForbidden, "forbidden")
-	res := h.call(o.blake, http.MethodPut, path, set)
-	wantStatus(t, res, http.StatusOK)
-	got := decode[api.AppRegistrationDefault](t, res)
-	if got.VaultUri == nil || *got.VaultUri != testVault || *got.Overrides.LifetimeDays != 90 || got.UpdatedAt == nil {
-		t.Errorf("default = %+v", got)
-	}
-	if d := o.detail(o.hr.Id); d.AppRegistrationDefault.VaultUri == nil || !d.CanManageBindings {
-		t.Errorf("detail = %+v", d.AppRegistrationDefault)
-	}
-	if d := h.appRegistration(o.dana, "contoso", o.hr.Id); d.CanManageBindings {
-		t.Error("a Team member may manage bindings")
-	}
-
-	bad := set
-	bad.VaultUri = new("https://attacker.example/")
-	wantError(t, h.call(o.blake, http.MethodPut, path, bad), http.StatusBadRequest, "invalid_vault_uri")
-	bad = set
-	bad.Overrides = &api.BindingOverrides{RotationThresholdDays: new(200)}
-	wantStatus(t, h.call(o.blake, http.MethodPut, path, bad), http.StatusUnprocessableEntity)
-	wantError(t, h.call(o.avery, http.MethodPut, appPath(o.export.Id)+"/rotation-default", set), http.StatusConflict, "not_claimed")
-
-	// Empty clears it.
-	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{})
-	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.AppRegistrationDefault](t, res); got.VaultUri != nil || got.UpdatedAt != nil {
-		t.Errorf("cleared default = %+v", got)
-	}
-	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults`); n != 0 {
-		t.Errorf("%d defaults left", n)
-	}
-}
-
 // TestLockingClearsOverrides covers an Organization admin locking a
-// default that Rotation bindings and app registration defaults override:
-// Lookout keeps no override of a Locked default, so the overrides go, an
-// app registration default left setting nothing goes, everything else
-// stays, and unlocking it again restores nothing.
+// default that Rotation bindings override: Lookout keeps no override of a
+// Locked default, so the overrides go, everything else stays, and
+// unlocking it again restores nothing.
 func TestLockingClearsOverrides(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -1046,15 +999,11 @@ func TestLockingClearsOverrides(t *testing.T) {
 	})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
-	hrDefault := api.SetAppRegistrationDefaultRequest{
-		VaultUri:        new(testVault),
-		Overrides:       &api.BindingOverrides{RotationThresholdDays: new(21), DeletionWarningOffsetDays: new(10)},
-		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
-	}
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", hrDefault), http.StatusOK)
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
-	}), http.StatusOK)
+	res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}, AdoptCurrentValue: new(true),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	ci := decode[api.RotationBinding](t, res)
 
 	d := builtinDefaults()
 	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
@@ -1068,20 +1017,14 @@ func TestLockingClearsOverrides(t *testing.T) {
 	if got.Effective == nil || got.Effective.RotationThresholdDays != 30 || got.Effective.HeadsUpOffsetDays != 45 || got.InvalidReason != nil {
 		t.Errorf("binding effective = %+v, invalid = %v", got.Effective, got.InvalidReason)
 	}
-	ad := detail.AppRegistrationDefault
-	if ad.Overrides.RotationThresholdDays != nil || ad.Overrides.DeletionWarningOffsetDays == nil || *ad.Overrides.DeletionWarningOffsetDays != 10 ||
-		ad.VaultUri == nil || *ad.VaultUri != testVault || len(ad.ExtraRecipients) != 1 {
-		t.Errorf("HR Portal's app registration default = %+v", ad)
-	}
-	if ad := o.detail(o.build.Id).AppRegistrationDefault; ad.UpdatedAt != nil || ad.Overrides.RotationThresholdDays != nil {
-		t.Errorf("Build Pipeline's app registration default, which set only the threshold, = %+v", ad)
+	if got := o.detail(o.build.Id).Bindings[0]; got.Overrides.RotationThresholdDays != nil {
+		t.Errorf("Build Pipeline's binding, which set only the threshold, = %+v", got.Overrides)
 	}
 	// The audit entry lists each one cleared, with its old value...
 	want := fmt.Sprintf(`[
-		{"kind": "app_registration_default", "id": %[1]q, "appRegistrationId": %[1]q, "appRegistration": "Contoso Build Pipeline", "field": "rotationThresholdDays", "old": 21},
-		{"kind": "rotation_binding", "id": %[2]q, "appRegistrationId": %[3]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21},
-		{"kind": "app_registration_default", "id": %[3]q, "appRegistrationId": %[3]q, "appRegistration": "Contoso HR Portal", "field": "rotationThresholdDays", "old": 21}
-	]`, o.build.Id, b.Id, o.hr.Id)
+		{"kind": "rotation_binding", "id": %[1]q, "appRegistrationId": %[2]q, "appRegistration": "Contoso Build Pipeline", "keyVaultSecretName": "contoso-build-pipeline-client-secret", "field": "rotationThresholdDays", "old": 21},
+		{"kind": "rotation_binding", "id": %[3]q, "appRegistrationId": %[4]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21}
+	]`, ci.Id, o.build.Id, b.Id, o.hr.Id)
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
 		AND details->'clearedOverrides' = $1::jsonb`, want); n != 1 {
 		var got string
@@ -1092,7 +1035,7 @@ func TestLockingClearsOverrides(t *testing.T) {
 	// Team's Activity shows.
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.overrides_cleared'
 		AND acting_role = 'organization_admin' AND team_id = $1 AND app_registration_id = $2
-		AND jsonb_array_length(details->'cleared') = 2`, o.payments.Id, o.hr.Id); n != 1 {
+		AND jsonb_array_length(details->'cleared') = 1`, o.payments.Id, o.hr.Id); n != 1 {
 		t.Errorf("%d entries for HR Portal's cleared overrides", n)
 	}
 	res = h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/activity")
@@ -1122,7 +1065,9 @@ func TestLockingClearsOverrides(t *testing.T) {
 // TestMigrationClearsLockedOverrides plants the overrides of a Locked
 // default that Lookout kept before locking cleared them, and applies
 // migration 00029 again: it clears them, and deletes an app registration
-// default left setting nothing, but keeps the rest.
+// default left setting nothing, but keeps the rest. App registration
+// defaults went in migration 00062, so it plants them at 28, and checks
+// them at 29.
 func TestMigrationClearsLockedOverrides(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -1130,22 +1075,19 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		Overrides: &api.BindingOverrides{HeadsUpOffsetDays: new(45)}, AdoptCurrentValue: new(true),
 	}), http.StatusCreated)
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
-		VaultUri: new(testVault),
-	}), http.StatusOK)
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
-		Overrides: &api.BindingOverrides{DeletionWarningOffsetDays: new(10)},
-	}), http.StatusOK)
 	d := builtinDefaults()
 	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
 	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
 
 	h.migrateTo(28)
 	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 21`)
-	h.exec(`UPDATE app_registration_rotation_defaults SET rotation_threshold_days = 21`)
+	h.exec(`INSERT INTO app_registration_rotation_defaults (app_registration_id, organization_id, vault_uri, rotation_threshold_days)
+		SELECT id, organization_id, $2, 21 FROM app_registrations WHERE id = $1`, o.hr.Id, testVault)
+	h.exec(`INSERT INTO app_registration_rotation_defaults (app_registration_id, organization_id, deletion_warning_offset_days, rotation_threshold_days)
+		SELECT id, organization_id, 10, 21 FROM app_registrations WHERE id = $1`, o.build.Id)
 	h.exec(`INSERT INTO app_registration_rotation_defaults (app_registration_id, organization_id, rotation_threshold_days)
 		SELECT id, organization_id, 21 FROM app_registrations WHERE id = $1`, o.export.Id)
-	h.migrateToLatest()
+	h.migrateTo(29)
 
 	// It audits them, as the system: one entry for the Organization, and
 	// one for each app registration, in its Team's Activity.
@@ -1176,6 +1118,7 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults WHERE app_registration_id = $1`, o.export.Id); n != 0 {
 		t.Error("the app registration default that set only the Locked value is left")
 	}
+	h.migrateToLatest()
 }
 
 // TestListRotationOverrides covers the list the Defaults page shows of
@@ -1187,9 +1130,6 @@ func TestListRotationOverrides(t *testing.T) {
 	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21), HeadsUpOffsetDays: new(45)}, AdoptCurrentValue: new(true),
 	}), http.StatusCreated)
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
-		VaultUri: new(testVault), Overrides: &api.BindingOverrides{LifetimeDays: new(90)},
-	}), http.StatusOK)
 
 	path := "/api/v1/orgs/contoso/defaults/overrides"
 	wantError(t, h.get(o.blake.Client, path), http.StatusForbidden, "organization_admin_required")
@@ -1207,25 +1147,19 @@ func TestListRotationOverrides(t *testing.T) {
 	want := []string{
 		"Contoso HR Portal rotation_binding contoso-hr-portal-client-secret rotationThresholdDays 21",
 		"Contoso HR Portal rotation_binding contoso-hr-portal-client-secret headsUpOffsetDays 45",
-		"Contoso HR Portal app_registration_default  lifetimeDays 90",
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("overrides = %q, want %q", lines, want)
 	}
 }
 
-// TestSavingWhileLocked covers saving a Rotation binding or app
-// registration default while a default it once overrode is Locked: the
-// other values save, restating the Locked value is accepted but not kept,
-// and only a different value is refused.
+// TestSavingWhileLocked covers saving a Rotation binding while a default
+// it once overrode is Locked: the other values save, restating the Locked
+// value is accepted but not kept, and only a different value is refused.
 func TestSavingWhileLocked(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
-	path := appPath(o.hr.Id) + "/rotation-default"
-	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
-	}), http.StatusOK)
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}, AdoptCurrentValue: new(true),
 	})
@@ -1235,32 +1169,10 @@ func TestSavingWhileLocked(t *testing.T) {
 	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
 	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
 
-	// The vault URI and extra recipients save, without the Locked value...
-	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
-		VaultUri: new(testVault), ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
-	})
-	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.AppRegistrationDefault](t, res); got.VaultUri == nil || len(got.ExtraRecipients) != 1 {
-		t.Errorf("default = %+v", got)
-	}
-	// ...or restating it, which isn't kept.
-	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
-		VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(30), HeadsUpOffsetDays: new(45)},
-	})
-	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.AppRegistrationDefault](t, res); got.Overrides.RotationThresholdDays != nil || got.Overrides.HeadsUpOffsetDays == nil {
-		t.Errorf("default overrides = %+v", got.Overrides)
-	}
-	// Restating only the Locked value leaves nothing to keep.
-	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(30)},
-	}), http.StatusOK)
-	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults`); n != 0 {
-		t.Errorf("%d app registration defaults left", n)
-	}
 	// A different value is refused.
-	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
-		VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName,
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
 	})
 	wantStatus(t, res, http.StatusUnprocessableEntity)
 	if v := decode[api.ValidationError](t, res); len(v.Violations) != 1 || v.Violations[0].Rule != api.Locked {
@@ -1281,8 +1193,8 @@ func TestSavingWhileLocked(t *testing.T) {
 }
 
 // TestReleaseDeletesBindings covers releasing an app registration: its
-// bindings, the client secrets they tracked, their Notes and its default
-// go, and nothing changes in Entra or Key Vault.
+// bindings, the client secrets they tracked and their Notes go, and nothing
+// changes in Entra or Key Vault.
 func TestReleaseDeletesBindings(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -1291,8 +1203,6 @@ func TestReleaseDeletesBindings(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	o.mustRotate()
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default",
-		api.SetAppRegistrationDefaultRequest{VaultUri: new(testVault)}), http.StatusOK)
 	wantStatus(t, h.setNote(o.blake, "contoso", o.hr.Id, nil, "App note", 0), http.StatusOK)
 	added, removed := h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso)
 	writes := len(h.keyVault.AllValues())
@@ -1305,7 +1215,7 @@ func TestReleaseDeletesBindings(t *testing.T) {
 		t.Errorf("deleted bindings = %+v", got.DeletedBindings)
 	}
 	d := got.AppRegistration
-	if len(d.Bindings) != 0 || d.AppRegistrationDefault.VaultUri != nil || d.Note.Body != "App note" || len(d.AppRegistration.ClientSecrets) != 2 {
+	if len(d.Bindings) != 0 || d.Note.Body != "App note" || len(d.AppRegistration.ClientSecrets) != 2 {
 		t.Errorf("after release: %+v", d)
 	}
 	for _, s := range d.AppRegistration.ClientSecrets {
@@ -1314,10 +1224,9 @@ func TestReleaseDeletesBindings(t *testing.T) {
 		}
 	}
 	for table, n := range map[string]int{
-		"rotation_bindings":                  h.count(`SELECT count(*) FROM rotation_bindings`),
-		"binding_client_secrets":             h.count(`SELECT count(*) FROM binding_client_secrets`),
-		"notes on bindings":                  h.count(`SELECT count(*) FROM notes WHERE binding_id IS NOT NULL`),
-		"app_registration_rotation_defaults": h.count(`SELECT count(*) FROM app_registration_rotation_defaults`),
+		"rotation_bindings":      h.count(`SELECT count(*) FROM rotation_bindings`),
+		"binding_client_secrets": h.count(`SELECT count(*) FROM binding_client_secrets`),
+		"notes on bindings":      h.count(`SELECT count(*) FROM notes WHERE binding_id IS NOT NULL`),
 	} {
 		if n != 0 {
 			t.Errorf("%d rows left in %s", n, table)
@@ -1599,8 +1508,6 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 			api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/repair",
 			api.RepairRotationBindingRequest{ClientSecretId: secretID(t, o.hr, "hr-portal")}},
-		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default": {http.MethodPut, appPath(o.hr.Id) + "/rotation-default",
-			api.SetAppRegistrationDefaultRequest{VaultUri: new("https://attacker.vault.azure.net/")}},
 	}
 	for route := range httpapi.BindingRoutes {
 		if _, ok := attacks[route]; !ok {
@@ -1623,7 +1530,7 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		t.Error("a refused request reached the Key Vault pre-check")
 	}
 	got := o.detail(o.hr.Id)
-	if got.Bindings[0].VaultUri != testVault || got.Bindings[0].RotationQueued || got.AppRegistrationDefault.VaultUri != nil || len(o.detail(o.build.Id).Bindings) != 0 {
+	if got.Bindings[0].VaultUri != testVault || got.Bindings[0].RotationQueued || len(o.detail(o.build.Id).Bindings) != 0 {
 		t.Error("a refused request changed something")
 	}
 }

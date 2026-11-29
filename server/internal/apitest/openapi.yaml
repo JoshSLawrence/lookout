@@ -81,8 +81,8 @@ tags:
   - name: bindings
     description: |
       Rotation bindings: which Key Vault secret a claimed app registration's
-      client secret is rotated into, when, and who hears about it, and the
-      app registration default that pre-fills new ones. Team owners of the
+      client secret is rotated into, when, and who hears about it. A new
+      one starts from its Team's defaults. Team owners of the
       claiming Team, and Organization admins, create and edit them, force
       rotations and cleanups, and repair Broken bindings. Lookout never
       returns, stores or logs a client secret's value.
@@ -1659,8 +1659,22 @@ paths:
         - A Lock holds a value the Team sets (`lock_needs_value`). A Lock of
           a value the Organization Locks isn't kept.
 
-        A Team Lock holds the value for every one of the Team's Rotation
-        bindings, so Lookout keeps no binding's own value of it: locking one
+        `vault` is the Team's default Key Vault, or null for none: a
+        Registered vault shared with the Team, by `registeredVaultId`, or
+        where the Organization allows unregistered vaults, any vault by its
+        `vaultUri`, which means the Registered vault if one is registered
+        there. They're checked as a Rotation binding's are: 403
+        `vault_not_available`, 403 `unregistered_vaults_not_allowed`, or 400
+        `invalid_vault_uri` or `invalid_vault`. `vaultLocked` needs a `vault`
+        (422 `lock_needs_value`, field `vault`). The default vault isn't
+        inherited: it's where a new binding's dialog starts, and, Locked,
+        the only vault a binding of the Team may be created on or moved to.
+        A binding already on another vault stays, and may be edited without
+        moving.
+
+        A Team Lock of one of the four values holds it for every one of the
+        Team's Rotation bindings, so Lookout keeps no binding's own value of
+        it: locking one
         clears every override of it from the Team's bindings, which
         `GET …/rotation-defaults/overrides` lists first. Their effective
         values change to the Locked one. Otherwise saving clears nothing: a
@@ -2111,9 +2125,7 @@ paths:
         `invalid_sync_interval`.
 
         Lookout keeps no override of a Locked default, so locking one
-        clears every Rotation binding's and app registration default's
-        override of it, and deletes any app registration default left
-        setting nothing. It clears each Team's own value of it too, with the
+        clears every Rotation binding's override of it. It clears each Team's own value of it too, with the
         Team's Lock of it. Their effective values don't change: a Locked
         default is what they used already. `GET /defaults/overrides` lists
         what a Lock would clear.
@@ -2165,8 +2177,8 @@ paths:
       summary: List the overrides of the Organization defaults
       description: |
         Organization admins only. Every value the Organization's Rotation
-        bindings and app registration defaults set for themselves instead
-        of taking the Organization default, one item per value, ordered by
+        bindings set for themselves instead of taking the Organization
+        default, one item per value, ordered by
         app registration, and in `teamDefaults` every value its Teams set
         for their Rotation bindings, by Team. Locking a default clears the
         overrides of it, and the Teams' values of it, so the Defaults page
@@ -4757,56 +4769,6 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
-  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default:
-    put:
-      operationId: setAppRegistrationDefault
-      summary: Set the app registration default
-      description: |
-        Replaces the app registration default: a template that pre-fills
-        the app registration's new Rotation bindings with a vault, overrides
-        and extra addresses. Every field is optional, and it never names a
-        Key Vault secret. The vault URI and overrides follow the same rules
-        as a binding's. An extra address it didn't have must be in one of
-        the Allowed domains (400 `domain_not_allowed`, 409
-        `no_allowed_domains`) and not an Organization member's (409
-        `is_organization_member`), as a binding's must; it sends nothing.
-        Leaving everything empty clears it. Team owners of
-        the claiming Team, and Organization admins, can.
-      tags:
-        - bindings
-      security:
-        - session: []
-          csrf: []
-      parameters:
-        - $ref: "#/components/parameters/OrgSlug"
-        - $ref: "#/components/parameters/AppRegistrationId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetAppRegistrationDefaultRequest"
-      responses:
-        "200":
-          description: The app registration default as saved.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AppRegistrationDefault"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          $ref: "#/components/responses/ValidationFailed"
   /api/v1/orgs/{orgSlug}/claim-requests:
     get:
       operationId: listClaimRequests
@@ -9891,7 +9853,6 @@ components:
         - canEditNotes
         - claimRequests
         - bindings
-        - appRegistrationDefault
         - canManageBindings
         - rotationPropagationWaitSeconds
         - canSeeActivity
@@ -9921,13 +9882,11 @@ components:
           description: Its Rotation bindings, oldest first.
           items:
             $ref: "#/components/schemas/RotationBinding"
-        appRegistrationDefault:
-          $ref: "#/components/schemas/AppRegistrationDefault"
         canManageBindings:
           type: boolean
           description: |
             Whether the signed-in Account may create and edit its Rotation
-            bindings and app registration default, and force rotations: a
+            bindings, and force rotations: a
             Team owner of the claiming Team, or an Organization admin.
         rotationPropagationWaitSeconds:
           type: integer
@@ -10176,7 +10135,7 @@ components:
     RotationOverride:
       type: object
       additionalProperties: false
-      description: One value a Rotation binding or an app registration default sets for itself.
+      description: One value a Rotation binding sets for itself.
       required:
         - kind
         - id
@@ -10190,14 +10149,16 @@ components:
           type: string
           enum:
             - rotation_binding
-            - app_registration_default
           x-enum-varnames:
             - OverrideOfRotationBinding
-            - OverrideOfAppRegistrationDefault
+          description: |
+            What keeps it: a Rotation binding. App registration defaults,
+            which kept them too, were retired; the audit log's older entries
+            still name some, as `app_registration_default`.
         id:
           type: string
           format: uuid
-          description: The Rotation binding's ID, or for an app registration default, its app registration's.
+          description: The Rotation binding's ID.
         appRegistrationId:
           type: string
           format: uuid
@@ -10207,7 +10168,7 @@ components:
         keyVaultSecretName:
           type: string
           nullable: true
-          description: A Rotation binding's Key Vault secret name. Null for an app registration default.
+          description: The Rotation binding's Key Vault secret name.
         field:
           type: string
           enum:
@@ -10227,8 +10188,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The values a Rotation binding, or an app registration default, sets
-        for itself, in days. Null or missing takes the default of the Team
+        The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
         that claims the app registration, or where it sets none, the
         Organization default. A Locked value, the Organization's or the
         Team's, can't be overridden: a value that differs from it answers
@@ -10926,46 +10886,6 @@ components:
         Lookout didn't write, may be overwritten by this binding's rotations.
         Needed only when the request otherwise answers 409
         `key_vault_secret_exists`.
-    AppRegistrationDefault:
-      type: object
-      additionalProperties: false
-      description: |
-        The app registration default: what pre-fills its new Rotation
-        bindings. It never names a Key Vault secret; new bindings are named
-        `<app registration name>-client-secret` until someone changes it.
-      required:
-        - vaultUri
-        - overrides
-        - extraRecipients
-        - updatedAt
-      properties:
-        vaultUri:
-          type: string
-          nullable: true
-        overrides:
-          $ref: "#/components/schemas/BindingOverrides"
-        extraRecipients:
-          type: array
-          items:
-            type: string
-        updatedAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: Null if nobody has set it.
-    SetAppRegistrationDefaultRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        vaultUri:
-          type: string
-          nullable: true
-          maxLength: 300
-          description: Empty or null for none.
-        overrides:
-          $ref: "#/components/schemas/BindingOverrides"
-        extraRecipients:
-          $ref: "#/components/schemas/ExtraRecipients"
     CreateClaimRequestRequest:
       type: object
       additionalProperties: false

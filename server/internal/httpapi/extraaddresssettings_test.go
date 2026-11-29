@@ -436,23 +436,6 @@ func TestBindingExtraAddressGuardrails(t *testing.T) {
 	if n := notices("eu-ops@eu.contoso.example"); n != 0 {
 		t.Errorf("%d binding notices to an address a Team noticed today", n)
 	}
-
-	// An app registration default refuses what a binding would, and keeps
-	// what it had.
-	setDefault := func(recipients ...string) *response {
-		t.Helper()
-		return h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{ExtraRecipients: &recipients})
-	}
-	wantError(t, setDefault("vendor@fabrikam.example"), http.StatusBadRequest, "domain_not_allowed")
-	wantError(t, setDefault("dana+x@eu.contoso.example", "dana@contoso.example"), http.StatusBadRequest, "domain_not_allowed")
-	h.setAddresses(o.dana, "dana@eu.contoso.example", "dana.upn@contoso.example")
-	wantError(t, setDefault("dana+x@eu.contoso.example"), http.StatusConflict, "is_organization_member")
-	wantStatus(t, setDefault("team@eu.contoso.example"), http.StatusOK)
-	wantStatus(t, h.setExtraSettings(o.avery, api.SetExtraAddressSettingsRequest{Domains: []string{"fabrikam.example"}}), http.StatusOK)
-	wantStatus(t, setDefault("team@eu.contoso.example"), http.StatusOK)
-	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'extra_address_added' AND 'team@eu.contoso.example' = ANY (addresses)`); n != 0 {
-		t.Errorf("an app registration default sent %d notices", n)
-	}
 }
 
 // TestBindingExtraAddressRateLimit: additions to Rotation bindings count

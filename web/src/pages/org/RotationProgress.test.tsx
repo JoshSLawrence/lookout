@@ -133,12 +133,6 @@ function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
         canEditNotes: true,
         claimRequests: [],
         bindings: [b],
-        appRegistrationDefault: {
-          vaultUri: null,
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: null,
-        },
         canManageBindings: true,
         rotationPropagationWaitSeconds: 600,
         canSeeActivity: false,

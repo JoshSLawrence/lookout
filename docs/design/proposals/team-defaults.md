@@ -1,6 +1,6 @@
 # Team defaults with Locks
 
-**Status: approved, D1–D9 as recommended. Slices 1 and 2 are built (§12); 3–5 are to come.** Spike for #336.
+**Status: approved, D1–D9 as recommended. Built: slices 1 and 2 (§12), and 3 to 5 (§13).** Spike for #336.
 
 **Mockup:** [`team-defaults/mock.html`](team-defaults/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the precedence, the Team's Defaults tab for a Team owner and a Team member, the binding dialog, Organization defaults, the app registration and binding pages, and Activity.
 
@@ -250,3 +250,19 @@ Where the build differs from the sections above, and why:
 ### Notes for slice 4
 
 - `team_rotation_defaults.registered_vault_id`'s foreign key has no `ON DELETE` action, so removing a Registered vault that's a Team's default fails until the Team's default is cleared. `ON DELETE SET NULL` won't do: with `vault_locked` still true, it breaks `CHECK (NOT vault_locked OR num_nonnulls(registered_vault_id, vault_uri) = 1)`. So removing a vault, and unsharing one, must clear each Team default that names it, with its Lock, in the same transaction and before the vault goes, and audit each as `team.rotation_defaults_cleared` (D8). Slice 4 needs a test that removes a vault that's a Team's Locked default and finds the default and its Lock cleared, and the removal through.
+
+## 13. As built (slices 3 to 5)
+
+Where the build differs from the sections above, and why:
+
+- **A Lock needs a value** (§5's check), and the API says so with a new rule, 422 `lock_needs_value`, against the value's field, or `vault` for the Key Vault. On the tab, ticking Locked on a blank value fills in the value in force, the Organization's, so the Lock has something to hold.
+- **A Team Lock clears only bindings' overrides.** Slice 3 shipped while app registration defaults still existed; it left their overrides, which slice 5 then removed with them.
+- **The vault's refusals are the binding's** (§6): 403 `vault_not_available` and `unregistered_vaults_not_allowed`, and 400 `invalid_vault_uri` and `invalid_vault`, rather than new 409s, so one vault gets one answer wherever it's named. A Locked Team vault refuses another with 409 `vault_locked_by_team`, as §6 has it.
+- **Only a change of vault is a move, for the vault's Lock.** A binding already elsewhere may stay, be edited, and take another Key Vault secret name in its own vault; moving it to another vault needs the Team's.
+- **D8 covers what else takes a vault from a Team**, in the same transaction, audited as `team.rotation_defaults_cleared` with the reason: unsharing (`vault_unshared`), removing (`vault_removed`, before the vault goes, as §12's note says), registering a vault URI that's a Team's default without sharing it with the Team (`vault_registered`), and allowing only Registered vaults (`unregistered_vaults_not_allowed`). A vault URI registered and shared with the Team becomes that Registered vault, which is no change to the Team.
+- **The Callout that counts the bindings a vault Lock leaves** reads `bindingVaults`, which `GET …/rotation-defaults/overrides` returns beside the overrides.
+- **Under a Lock to a vault URI, the dialog doesn't narrow its rows**: it starts there, says it's Locked, and shows the API's refusal of another under the vault. Under a Lock to a Registered vault it narrows them as mockup 4 shows.
+- **The vault's page, not only its dialogs, names the Teams whose default it is** (`teamDefaults` in its detail), and its remove and sharing dialogs say what they clear. The setting for unregistered vaults doesn't count the Team defaults it would clear; their Teams' Activity records each.
+- **Components.** `Setting` gained `group`, for a control that's a group, such as a radiogroup, which its label names. `VaultPicker` gained a first row that chooses none ("No default"), neutral `Pill`s per row ("Team default", "Where it is now"), and a label and description from outside. The component gallery shows each.
+- **The migration** (00062) records the Organization's list as `organization_defaults.app_registration_defaults_removed`, and each app registration's as `app_registration.rotation_default_removed`, with `vaultBecameTeamDefault`. A Team that already had a default Key Vault keeps it. Migrating down recreates the empty table; nothing comes back.
+- **`RotationOverride.kind`** is now only `rotation_binding`; older audit entries that name an app registration default are still described.

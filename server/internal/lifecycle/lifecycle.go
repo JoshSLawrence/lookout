@@ -40,8 +40,7 @@
 // database fires nothing retroactively either.
 //
 // Recipients. Heads-up and Deletion warning go to the owning Team's members
-// and to the binding's extra recipients. (The app registration default's
-// extra recipients only pre-fill new bindings.) Expiry warning and Expired
+// and to the binding's extra recipients. Expiry warning and Expired
 // go to the claiming Team's members, if a Team claims the app
 // registration. Every event also goes to the Subscribers whose
 // Subscriptions match it, so an unclaimed app registration's Expiry

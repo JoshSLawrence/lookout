@@ -179,36 +179,6 @@ WHERE binding_id = @binding_id AND role = 'current';
 SELECT * FROM client_secrets
 WHERE app_registration_id = @app_registration_id AND id = @id;
 
--- name: GetAppRegistrationRotationDefault :one
-SELECT * FROM app_registration_rotation_defaults
-WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id;
-
--- name: UpsertAppRegistrationRotationDefault :one
-INSERT INTO app_registration_rotation_defaults (
-    app_registration_id, organization_id, vault_uri,
-    lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
-    extra_recipients, updated_by
-) VALUES (
-    @app_registration_id, @organization_id, sqlc.narg(vault_uri)::text,
-    sqlc.narg(lifetime_days)::integer, sqlc.narg(rotation_threshold_days)::integer,
-    sqlc.narg(heads_up_offset_days)::integer, sqlc.narg(deletion_warning_offset_days)::integer,
-    @extra_recipients::text[], @updated_by
-)
-ON CONFLICT (app_registration_id) DO UPDATE SET
-    vault_uri = EXCLUDED.vault_uri,
-    lifetime_days = EXCLUDED.lifetime_days,
-    rotation_threshold_days = EXCLUDED.rotation_threshold_days,
-    heads_up_offset_days = EXCLUDED.heads_up_offset_days,
-    deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
-    extra_recipients = EXCLUDED.extra_recipients,
-    updated_by = EXCLUDED.updated_by,
-    updated_at = now()
-RETURNING *;
-
--- name: DeleteAppRegistrationRotationDefault :execrows
-DELETE FROM app_registration_rotation_defaults
-WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id;
-
 -- name: DeleteBindingsOf :many
 -- Deletes an app registration's Rotation bindings, with the client secrets
 -- they track and their Notes, as releasing it does, and returns them.

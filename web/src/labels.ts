@@ -279,6 +279,7 @@ const auditActionLabels: Record<string, string> = {
   "connection.cleaned_up": "Connection’s superseded client secret removed",
   "organization_defaults.changed": "Organization defaults changed",
   "organization_defaults.overrides_cleared": "Overrides of Locked defaults cleared",
+  "organization_defaults.app_registration_defaults_removed": "App registration defaults removed",
   "organization.time_zone_changed": "Time zone changed",
   "organization.orphan_handling_changed": "Orphan handling changed",
   "subscription.created": "Subscription created",
@@ -320,6 +321,7 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.paused": "Rotation binding paused",
   "rotation_binding.resumed": "Rotation binding resumed",
   "app_registration.rotation_default_changed": "App registration default changed",
+  "app_registration.rotation_default_removed": "App registration default removed",
   "app_registration.overrides_cleared": "Overrides cleared by a Lock",
   "team.rotation_defaults_changed": "Team defaults changed",
   "team.rotation_defaults_cleared": "Team defaults cleared",
@@ -561,6 +563,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
+    case "organization_defaults.app_registration_defaults_removed": {
+      const n = Array.isArray(d.removedAppRegistrationDefaults)
+        ? d.removedAppRegistrationDefaults.length
+        : 0;
+      return `Removed ${plural(n, "app registration default")} on upgrade: new Rotation bindings start from their Team’s defaults`;
+    }
     case "organization_defaults.overrides_cleared":
       return `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${describeClearedOverrides(d.clearedOverrides)}`;
     case "organization.time_zone_changed":
@@ -696,6 +704,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return describeTeamDefaultsChange(d);
     case "team.rotation_defaults_cleared":
       return describeTeamDefaultsCleared(d);
+    case "app_registration.rotation_default_removed":
+      return describeAppDefaultRemoved(d);
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -1097,6 +1107,36 @@ function describeTeamDefaultsChange(d: Record<string, unknown>): string {
 }
 
 /**
+ * An app registration default the upgrade removed, with what it held and
+ * what became of its vault: "Removed the app registration default of
+ * ledger-export on upgrade: Lifetime 365 days, extra address
+ * finance-ops@contoso.example. Its vault became the Payments Team’s default
+ * Key Vault."
+ */
+function describeAppDefaultRemoved(d: Record<string, unknown>): string {
+  const held = Object.keys(overrideFieldNames).flatMap((k) =>
+    typeof d[k] === "number" ? [`${overrideFieldNames[k] ?? k} ${String(d[k])} days`] : [],
+  );
+  const vault = typeof d.vaultUri === "string" ? vaultHost(d.vaultUri) : "";
+  if (vault) held.unshift(`vault ${vault}`);
+  const addresses = Array.isArray(d.extraRecipients)
+    ? d.extraRecipients.filter((a): a is string => typeof a === "string")
+    : [];
+  if (addresses.length > 0) {
+    held.push(
+      `${addresses.length === 1 ? "extra address" : "extra addresses"} ${addresses.join(", ")}`,
+    );
+  }
+  const said = `Removed the app registration default of ${text(d, "appRegistration")} on upgrade${
+    held.length > 0 ? `: ${held.join(", ")}` : ""
+  }.`;
+  if (d.vaultBecameTeamDefault === true) {
+    return `${said} Its vault became the ${text(d, "team")} Team’s default Key Vault.`;
+  }
+  return said;
+}
+
+/**
  * A Team's default Key Vault as the audit log records it, by its name, or
  * its host: "none" if it has none.
  */
@@ -1157,7 +1197,12 @@ const overrideFieldNames: Record<string, string> = {
 };
 
 /** What keeps an override, and which value it is. */
-type OverrideOf = Pick<RotationOverride, "kind" | "appRegistration" | "field"> & {
+type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
+  /**
+   * A Rotation binding's, or in older audit entries, an app registration
+   * default's, which were retired.
+   */
+  kind: RotationOverride["kind"] | "app_registration_default";
   keyVaultSecretName?: string | null;
 };
 

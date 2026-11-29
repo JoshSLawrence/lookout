@@ -218,12 +218,6 @@ function now(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> =
         canEditNotes: true,
         claimRequests: [],
         bindings,
-        appRegistrationDefault: {
-          vaultUri: null,
-          overrides: {},
-          extraRecipients: [],
-          updatedAt: null,
-        },
         canManageBindings: true,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,
@@ -1019,7 +1013,6 @@ describe("who may change what", () => {
             "More actions for payroll-api",
             "More actions for payroll-reporting",
             "Write now to payroll-reporting",
-            "Edit the app registration default",
           ].sort(),
         );
       });

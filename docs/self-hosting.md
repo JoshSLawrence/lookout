@@ -1335,6 +1335,28 @@ There's nothing to do. Until the new `api` and `worker` run, a self-rotation
 keeps none, and calls from an old one don't fall back. A client secret entered
 through an old `api` ends the fallback, as through a new one.
 
+### Upgrading to Team default Key Vaults
+
+Migration 00062 retires app registration defaults: a new Rotation binding
+starts from its Team's defaults instead. For each Team whose app
+registration defaults all name the same vault, that vault becomes the Team's
+default Key Vault, unlocked, unless the Team has one already; the rest is
+dropped, and the audit log records each one removed, with all it held, as
+the system. No Rotation binding changes, and none rotates at another time.
+
+The migration drops the table an old `api` reads, so upgrade with `api`
+stopped:
+
+1. [Back up](#backups) Postgres.
+2. Stop `api`.
+3. Run the new release's `migrate` to completion.
+4. Start the new `api`, `worker` and `web`.
+
+An old `api` that's still running fails to show an app registration's page,
+to list what locking an Organization default would clear or Lock one, and to
+release an app registration, from `migrate` finishing to its own restart. `worker` doesn't read the table, so
+it may keep running.
+
 ### Upgrading to separate database roles
 
 A deployment set up before Lookout split its

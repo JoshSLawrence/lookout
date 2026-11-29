@@ -432,6 +432,51 @@ describe("Team defaults", () => {
   });
 });
 
+describe("retired app registration defaults", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+
+  it("says what the upgrade removed, and what became of the vault", () => {
+    expect(auditActionLabel("app_registration.rotation_default_removed")).toBe(
+      "App registration default removed",
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.rotation_default_removed", {
+          appRegistration: "ledger-export",
+          vaultUri: "https://kv-payments-prod.vault.azure.net/",
+          lifetimeDays: 365,
+          rotationThresholdDays: null,
+          extraRecipients: ["finance-ops@contoso.example"],
+          team: "Payments",
+          vaultBecameTeamDefault: true,
+        }),
+      ),
+    ).toBe(
+      "Removed the app registration default of ledger-export on upgrade: vault kv-payments-prod.vault.azure.net, Lifetime 365 days, extra address finance-ops@contoso.example. Its vault became the Payments Team’s default Key Vault.",
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.rotation_default_removed", {
+          appRegistration: "billing-api",
+          vaultUri: null,
+          extraRecipients: [],
+          vaultBecameTeamDefault: false,
+        }),
+      ),
+    ).toBe("Removed the app registration default of billing-api on upgrade.");
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.app_registration_defaults_removed", {
+          removedAppRegistrationDefaults: [{}, {}],
+        }),
+      ),
+    ).toBe(
+      "Removed 2 app registration defaults on upgrade: new Rotation bindings start from their Team’s defaults",
+    );
+  });
+});
+
 describe("audit log export labels", () => {
   const exported = (details: Record<string, unknown>): AuditEntry => ({
     id: "1",

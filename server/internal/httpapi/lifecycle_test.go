@@ -160,17 +160,13 @@ func flatText(s string) string {
 // TestLifecycleEventsOfABinding walks one Rotation binding through its
 // lifecycle by a controllable clock: Heads-up, Rotated, Deletion warning
 // and Deleted. Each event fires once, at the right time, to the Team's
-// members and the binding's extra recipients, but not the app registration
-// default's, which only pre-fill new bindings. Nothing fires twice when the
+// members and the binding's extra recipients. Nothing fires twice when the
 // scheduler runs again, restarts, or runs on several workers at once.
 func TestLifecycleEventsOfABinding(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
-	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
-		ExtraRecipients: &api.ExtraRecipients{"platform@contoso.example", "ONCALL@contoso.example"},
-	}), http.StatusOK)
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		AdoptCurrentValue: new(true), ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	})

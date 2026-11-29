@@ -435,9 +435,6 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
-	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", func(*orgFixture) any {
-		return api.SetAppRegistrationDefaultRequest{VaultUri: new("https://attacker-vault.vault.azure.net/")}
-	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", func(to *orgFixture) any {
 		return api.CreateClaimRequestRequest{TeamId: to.teamID, Justification: "Hijacked"}
 	}).with(func(from, to *orgFixture) []attack {
@@ -1022,8 +1019,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		claimPath := "/api/v1/orgs/" + f.slug + "/app-registrations/"
 		wantStatus(t, h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/claim",
 			api.ClaimAppRegistrationRequest{TeamId: f.teamID}), http.StatusOK)
-		// The claimed app registration has a Rotation binding, with a Note,
-		// and a default.
+		// The claimed app registration has a Rotation binding, with a Note.
 		h.allowUnregisteredVaults(f.admin, f.slug)
 		f.vaultURI = "https://" + f.slug + "-isolated.vault.azure.net/"
 		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
@@ -1047,8 +1043,9 @@ func TestOrganizationIsolation(t *testing.T) {
 		})
 		wantStatus(t, res, http.StatusCreated)
 		f.keyVaultConnectionID = decode[api.KeyVaultConnection](t, res).Id
-		wantStatus(t, h.call(f.admin, http.MethodPut, claimPath+app.Id.String()+"/rotation-default",
-			api.SetAppRegistrationDefaultRequest{VaultUri: &f.vaultURI}), http.StatusOK)
+		// Its Team's default Key Vault is its vault.
+		wantStatus(t, h.call(f.admin, http.MethodPut, "/api/v1/orgs/"+f.slug+"/teams/"+f.teamID.String()+"/rotation-defaults",
+			api.SetTeamRotationDefaultsRequest{Vault: &api.SetTeamDefaultVault{VaultUri: &f.vaultURI}, Version: 0}), http.StatusOK)
 		requested := findApp(h.appRegistrations(f.admin, f.slug, ""), reg.requested)
 		f.requestedAppID, f.requestedAppName = requested.Id, requested.DisplayName
 		res = h.call(f.admin, http.MethodPost, claimPath+requested.Id.String()+"/claim-requests",
@@ -1254,8 +1251,6 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'rotationBindings', (SELECT jsonb_agg(b ORDER BY b.id) FROM rotation_bindings b WHERE b.organization_id = $1),
 		'bindingClientSecrets', (SELECT jsonb_agg(c ORDER BY c.binding_id, c.key_id) FROM binding_client_secrets c
 			JOIN rotation_bindings b ON b.id = c.binding_id WHERE b.organization_id = $1),
-		'appRegistrationDefaults', (SELECT jsonb_agg(d ORDER BY d.app_registration_id) FROM app_registration_rotation_defaults d
-			WHERE d.organization_id = $1),
 		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
 		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1),

@@ -11,11 +11,10 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
-// What keeps a RotationOverride.
-const (
-	OverrideOfBinding    = "rotation_binding"
-	OverrideOfAppDefault = "app_registration_default"
-)
+// OverrideOfBinding is what keeps a RotationOverride: a Rotation binding.
+// App registration defaults, which kept them too, are gone (migration
+// 00062), though the audit log still names some.
+const OverrideOfBinding = "rotation_binding"
 
 // Override fields, as the API's BindingOverrides names them.
 const (
@@ -25,19 +24,15 @@ const (
 	FieldDeletionWarning = "deletionWarningOffsetDays"
 )
 
-// RotationOverride is one value that a Rotation binding or an app
-// registration default sets for itself, instead of taking the
-// Organization default.
+// RotationOverride is one value that a Rotation binding sets for itself,
+// instead of taking its Team's default or the Organization's.
 type RotationOverride struct {
-	// Kind is OverrideOfBinding or OverrideOfAppDefault.
+	// Kind is OverrideOfBinding.
 	Kind string
-	// ID is the Rotation binding's, or for an app registration default,
-	// its app registration's.
-	ID                uuid.UUID
-	AppRegistrationID uuid.UUID
-	AppRegistration   string
-	// KeyVaultSecretName is a Rotation binding's, and "" for an app
-	// registration default.
+	// ID is the Rotation binding's.
+	ID                 uuid.UUID
+	AppRegistrationID  uuid.UUID
+	AppRegistration    string
 	KeyVaultSecretName string
 	// Field is the value's field in BindingOverrides, such as
 	// FieldThreshold.
@@ -49,8 +44,8 @@ type RotationOverride struct {
 }
 
 // Overrides lists every override that the Organization's Rotation
-// bindings and app registration defaults keep, so that the Defaults page
-// can say what locking a default would clear. Only Organization admins
+// bindings keep, so that the Defaults page can say what locking a default
+// would clear. Only Organization admins
 // can.
 func (s *Service) Overrides(ctx context.Context, m Membership) ([]RotationOverride, error) {
 	if !m.IsAdmin() {
@@ -62,7 +57,7 @@ func (s *Service) Overrides(ctx context.Context, m Membership) ([]RotationOverri
 func listOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]RotationOverride, error) {
 	rows, err := q.ListRotationOverrides(ctx, orgID)
 	if err != nil {
-		return nil, fmt.Errorf("list the Rotation bindings' and app registration defaults' overrides: %w", err)
+		return nil, fmt.Errorf("list the Rotation bindings' overrides: %w", err)
 	}
 	out := make([]RotationOverride, len(rows))
 	for i, r := range rows {
@@ -125,14 +120,12 @@ func Locks(d rotationpolicy.Defaults, field string) bool {
 	return false
 }
 
-// clearLockedOverrides clears every override of a default d Locks, from
-// the Organization's Rotation bindings and app registration defaults,
-// deletes the app registration defaults left setting nothing, and returns
-// what it cleared. A Locked default is what every binding uses, so
-// Lookout keeps no override of one, and rotationpolicy.Resolve never meets
-// a stale one. The caller holds the Organization's lock, which saving a
-// binding or app registration default takes too, so nothing changes
-// between listing the overrides and clearing them.
+// clearLockedOverrides clears every override of a default d Locks from
+// the Organization's Rotation bindings, and returns what it cleared. A
+// Locked default is what every binding uses, so Lookout keeps no override
+// of one, and rotationpolicy.Resolve never meets a stale one. The caller
+// holds the Organization's lock, which saving a binding takes too, so
+// nothing changes between listing the overrides and clearing them.
 func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, d rotationpolicy.Defaults) ([]RotationOverride, error) {
 	if !d.Lifetime.Locked && !d.RotationThreshold.Locked && !d.HeadsUpOffset.Locked && !d.DeletionWarningOffset.Locked {
 		return nil, nil
@@ -155,15 +148,6 @@ func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
 	}); err != nil {
 		return nil, fmt.Errorf("clear the Rotation bindings' overrides of Locked defaults: %w", err)
-	}
-	if _, err := q.ClearLockedAppRegistrationDefaultOverrides(ctx, dbq.ClearLockedAppRegistrationDefaultOverridesParams{
-		OrganizationID: orgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
-		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
-	}); err != nil {
-		return nil, fmt.Errorf("clear the app registration defaults' overrides of Locked defaults: %w", err)
-	}
-	if _, err := q.DeleteEmptyAppRegistrationRotationDefaults(ctx, orgID); err != nil {
-		return nil, fmt.Errorf("delete the app registration defaults left empty: %w", err)
 	}
 	return cleared, nil
 }

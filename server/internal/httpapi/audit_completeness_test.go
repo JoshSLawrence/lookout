@@ -230,7 +230,6 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     writes(actsAsTeamManager, audit.AppRegistrationDefaultChanged),
 
 	// Approving claims the app registration for the request's Team.
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": writes(actsAsAdmin, audit.AppRegistrationClaimed, audit.ClaimRequestApproved),
@@ -293,6 +292,12 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.OrganizationOverridesCleared:    "TestMigrationClearsLockedOverrides",
 	// An Organization Lock clears the Teams' own values of it too (#336).
 	audit.TeamRotationDefaultsCleared: "TestOrganizationLockClearsTeamDefaults",
+	// App registration defaults are gone (#336, slice 5): nothing writes
+	// AppRegistrationDefaultChanged now, though older entries keep it, and
+	// migration 00062 wrote the entries of their removal.
+	audit.AppRegistrationDefaultChanged:              "TestAppRegistrationDefaultsMigration",
+	audit.AppRegistrationDefaultRemoved:              "TestAppRegistrationDefaultsMigration",
+	audit.OrganizationAppRegistrationDefaultsRemoved: "TestAppRegistrationDefaultsMigration",
 	// The system's, when it finds an orphaned client secret (#95).
 	audit.OrphanDeleted:   "TestSweepDeletesOrphans",
 	audit.OrphanReported:  "TestSweepReportsOrphans",

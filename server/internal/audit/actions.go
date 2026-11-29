@@ -123,6 +123,7 @@ var specs = []spec{
 
 	{OrganizationDefaultsChanged, GroupSettings, 0},
 	{OrganizationOverridesCleared, GroupSettings, 0},
+	{OrganizationAppRegistrationDefaultsRemoved, GroupSettings, 0},
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
 	{OrphanHandlingChanged, GroupSettings, 0},
 
@@ -169,6 +170,7 @@ var specs = []spec{
 	{BindingPaused, GroupRotation, relApp},
 	{BindingResumed, GroupRotation, relApp},
 	{AppRegistrationDefaultChanged, GroupRotation, relApp},
+	{AppRegistrationDefaultRemoved, GroupRotation, relApp},
 	{AppRegistrationOverridesCleared, GroupRotation, relApp},
 	{TeamRotationDefaultsChanged, GroupRotation, RelTeam},
 	{TeamRotationDefaultsCleared, GroupRotation, RelTeam},

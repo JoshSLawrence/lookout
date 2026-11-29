@@ -320,7 +320,6 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", expect: teamOwners},
-	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", expect: teamOwners},
 
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},

@@ -14,7 +14,6 @@ import {
   type CreateRotationBindingRequest,
   type DigestAudience,
   type Note,
-  type SetAppRegistrationDefaultRequest,
   type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
   type SetTeamDigestRequest,
@@ -1408,21 +1407,6 @@ export async function repairRotationBinding(
   );
 }
 
-/** Saves the app registration default, which pre-fills new Rotation bindings. */
-export async function setAppRegistrationDefault(
-  orgSlug: string,
-  appRegistrationId: string,
-  body: SetAppRegistrationDefaultRequest,
-) {
-  return unwrap(
-    "Saving the app registration default",
-    await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", {
-      params: { path: { orgSlug, appRegistrationId } },
-      body,
-    }),
-  );
-}
-
 // --- Claims and claim requests ----------------------------------------------
 
 /**
@@ -1609,9 +1593,9 @@ export const orgDefaultsQuery = (orgSlug: string) =>
   });
 
 /**
- * Every override of the Organization defaults that Rotation bindings and
- * app registration defaults keep: what locking a default would clear.
- * Organization admins only.
+ * Every override of the Organization defaults that Rotation bindings keep,
+ * and every Team default: what locking a default would clear. Organization
+ * admins only.
  */
 export const rotationOverridesQuery = (orgSlug: string) =>
   queryOptions({

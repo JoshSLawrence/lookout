@@ -598,11 +598,11 @@ describe("Organization defaults", () => {
             days: 21,
           },
           {
-            kind: "app_registration_default",
-            id: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistration: "Contoso Payroll API",
-            keyVaultSecretName: null,
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000002",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
+            appRegistration: "Contoso HR Sync",
+            keyVaultSecretName: "hr-sync-secret",
             field: "rotationThresholdDays",
             days: 14,
           },
@@ -633,7 +633,7 @@ describe("Organization defaults", () => {
         .map((li) => li.textContent),
     ).toEqual([
       "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API",
-      "rotation threshold 14 days on the app registration default of Contoso Payroll API",
+      "rotation threshold 14 days on the Rotation binding hr-sync-secret of Contoso HR Sync",
     ]);
 
     await userEvent.click(lock);

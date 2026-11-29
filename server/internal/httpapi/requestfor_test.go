@@ -1064,9 +1064,6 @@ var requestBuilders = map[string]requestBuilder{
 		app, b := tg.o.freshBinding()
 		return tg.at(http.MethodPut, bindingPathOf(app, b)+"/note", api.SetNoteRequest{Body: "Read by the payroll job", Version: 0})
 	},
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default": func(tg target) opRequest {
-		return tg.at(http.MethodPut, appPathOf(tg.o.app)+"/rotation-default", api.SetAppRegistrationDefaultRequest{VaultUri: &tg.o.vaultURI})
-	},
 
 	"GET /api/v1/orgs/{orgSlug}/claim-requests": orgStatic(http.MethodGet, "/claim-requests", nil),
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": func(tg target) opRequest {

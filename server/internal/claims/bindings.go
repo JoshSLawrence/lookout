@@ -29,8 +29,7 @@ type ReleasedBinding struct {
 // releaseBindings deletes the Rotation bindings of an app registration
 // being released, in the release's transaction q, and returns them: with
 // them go the client secrets they tracked as current and superseded, any
-// rotation they had pending, and their Notes. The app registration's
-// default goes too: it pre-filled the releasing Team's bindings.
+// rotation they had pending, and their Notes.
 //
 // It first locks the bindings, so no rotation can start meanwhile, and
 // fails with ErrRotationInProgress if one holds an unexpired rotation
@@ -57,11 +56,6 @@ func releaseBindings(ctx context.Context, q *dbq.Queries, orgID, appRegistration
 	rows, err := q.DeleteBindingsOf(ctx, dbq.DeleteBindingsOfParams{OrganizationID: orgID, AppRegistrationID: appRegistrationID})
 	if err != nil {
 		return nil, fmt.Errorf("delete the app registration's Rotation bindings: %w", err)
-	}
-	if _, err := q.DeleteAppRegistrationRotationDefault(ctx, dbq.DeleteAppRegistrationRotationDefaultParams{
-		OrganizationID: orgID, AppRegistrationID: appRegistrationID,
-	}); err != nil {
-		return nil, fmt.Errorf("delete the app registration default: %w", err)
 	}
 	out := make([]ReleasedBinding, len(rows))
 	for i, r := range rows {

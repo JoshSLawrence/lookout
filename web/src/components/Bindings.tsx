@@ -7,7 +7,6 @@ import {
   ApiError,
   ValidationFailedError,
   type AppRegistration,
-  type AppRegistrationDefault,
   type AppRegistrationDetail,
   type BindingOverrides,
   type ManagedClientSecret,
@@ -23,7 +22,6 @@ import {
   forceRotation,
   orgQuery,
   repairRotationBinding,
-  setAppRegistrationDefault,
   teamKeyVaultsQuery,
   teamRotationDefaultsQuery,
   updateRotationBinding,
@@ -39,19 +37,11 @@ import {
   vaultUriProblem,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import {
-  defaultVaultUri,
-  keptUnregistered,
-  keptVault,
-  startingVault,
-  vaultHost,
-  vaultRequest,
-} from "../keyVaults";
+import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } from "../keyVaults";
 import { describeExpiry } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   layer,
-  resolve,
   resolveTeam,
   type Overrides,
   type TeamDefaults,
@@ -275,7 +265,6 @@ export function CreateBindingDialog({
                 teamDefaults={teamDefaults}
                 isAdmin={isAdmin}
                 defaults={d}
-                appDefault={detail.appRegistrationDefault}
                 policy={policy}
                 onDone={(text) => {
                   setOpen(false);
@@ -1012,16 +1001,6 @@ interface Base {
   locked: boolean;
 }
 
-/** The Organization default of each value, and whether it's Locked. */
-function orgValues(d: OrganizationDefaults): Record<keyof Days, Base> {
-  return {
-    lifetime: d.lifetime,
-    threshold: d.rotationThreshold,
-    headsUp: d.headsUpOffset,
-    deletionWarning: d.deletionWarningOffset,
-  };
-}
-
 /**
  * What a binding of the Team uses for each value unless it sets its own:
  * its Team's default, or the Organization's, and whether either Locks it.
@@ -1051,18 +1030,17 @@ function teamDefaultsOf(t: TeamRotationDefaults, name: string | null): TeamDefau
 }
 
 /**
- * The overrides a binding, or an app registration default, sends: each
+ * The overrides a binding sends: each
  * value that differs from what it would otherwise use, base. A value equal
  * to an unlocked base follows it, and a Locked one is never sent: every
  * binding uses it, whatever the form says.
  */
-function overridesOf(days: Days, org: Record<keyof Days, Base>, blankIsDefault: boolean) {
+function overridesOf(days: Days, org: Record<keyof Days, Base>) {
   const overrides: Overrides & BindingOverrides = {};
   const errors: Record<string, string[]> = {};
   for (const [key, field] of dayFields) {
     if (org[key].locked) continue;
     const text = days[key].trim();
-    if (text === "" && blankIsDefault) continue;
     if (!/^\d{1,4}$/.test(text)) {
       errors[field] = ["Enter a whole number of days."];
       continue;
@@ -1158,7 +1136,6 @@ function BindingForm({
   isAdmin,
   binding: current,
   defaults,
-  appDefault,
   policy,
   onDone,
 }: {
@@ -1172,7 +1149,6 @@ function BindingForm({
   /** The binding to edit; without one, the form creates one. */
   binding?: RotationBinding;
   defaults: OrganizationDefaults;
-  appDefault?: AppRegistrationDefault;
   policy: TenantPolicy;
   onDone: (message: string) => void;
 }) {
@@ -1268,17 +1244,15 @@ function BindingForm({
   };
   const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
     if (org[key].locked) return String(org[key].days);
-    const own = binding ? binding.overrides[field] : appDefault?.overrides[field];
+    const own = binding?.overrides[field];
     return String(own ?? org[key].days);
   };
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
-  const [choice, setChoice] = useState(() => startingVault(team, binding, appDefault?.vaultUri));
+  const [choice, setChoice] = useState(() => startingVault(team, binding));
   // "Another vault…" starts empty beside a Registered vault: its URI would
   // mean that vault again.
   const [vaultUri, setVaultUri] = useState(
-    choice?.kind === "uri"
-      ? (binding?.vaultUri ?? defaultVaultUri(team, appDefault?.vaultUri) ?? "")
-      : "",
+    choice?.kind === "uri" ? (binding?.vaultUri ?? team.defaultVault?.vaultUri ?? "") : "",
   );
   const [name, setName] = useState(
     binding?.keyVaultSecretName ?? defaultKeyVaultSecretName(app.displayName),
@@ -1289,9 +1263,7 @@ function BindingForm({
     headsUp: start("headsUp", "headsUpOffsetDays"),
     deletionWarning: start("deletionWarning", "deletionWarningOffsetDays"),
   });
-  const [recipients, setRecipients] = useState(
-    (binding?.extraRecipients ?? appDefault?.extraRecipients ?? []).join(", "),
-  );
+  const [recipients, setRecipients] = useState((binding?.extraRecipients ?? []).join(", "));
   const [note, setNote] = useState("");
   const [adopt, setAdopt] = useState(false);
   // Set once the API says the Key Vault secret exists and Lookout didn't
@@ -1343,7 +1315,7 @@ function BindingForm({
 
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
-  const { overrides, errors } = overridesOf(days, org, false);
+  const { overrides, errors } = overridesOf(days, org);
   if (Object.keys(errors).length === 0) {
     addViolations(errors, resolveTeam(defaults, teamOwn, overrides, policy).violations);
   }
@@ -1700,249 +1672,5 @@ function DaysField({
         }}
       />
     </Field>
-  );
-}
-
-/**
- * The app registration default, which pre-fills new Rotation bindings on
- * this app registration, as one row. Editing it opens a dialog, where every
- * value is optional; a blank one takes the Organization default.
- */
-export function AppDefaultRow({
-  orgSlug,
-  app,
-  saved,
-  defaults,
-  policy,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  saved: AppRegistrationDefault;
-  defaults: UseQueryResult<OrganizationDefaults>;
-  policy: TenantPolicy;
-}) {
-  const [open, setOpen] = useState(false);
-  const summary = [
-    saved.vaultUri && `vault ${saved.vaultUri}`,
-    saved.overrides.lifetimeDays && `Lifetime ${String(saved.overrides.lifetimeDays)} days`,
-    saved.overrides.rotationThresholdDays &&
-      `rotation threshold ${String(saved.overrides.rotationThresholdDays)} days`,
-    saved.overrides.headsUpOffsetDays &&
-      `heads-up ${String(saved.overrides.headsUpOffsetDays)} days`,
-    saved.overrides.deletionWarningOffsetDays &&
-      `deletion warning ${String(saved.overrides.deletionWarningOffsetDays)} days`,
-    saved.extraRecipients.length > 0 && `extra addresses ${saved.extraRecipients.join(", ")}`,
-  ].filter(Boolean);
-  return (
-    <div className="mt-3 flex items-start gap-3 rounded-md border border-border bg-surface px-3.5 py-2.5 text-[13px] shadow-sm">
-      <p className="min-w-0 flex-1 text-fg-2 [overflow-wrap:anywhere]">
-        <span className="font-medium text-fg">App registration default:</span>{" "}
-        {summary.length === 0
-          ? "none. New Rotation bindings start from the Organization defaults."
-          : `new Rotation bindings start with ${summary.join("; ")}.`}
-      </p>
-      <Dialog
-        open={open}
-        onOpenChange={setOpen}
-        trigger={
-          <Button
-            size="xs"
-            variant="ghost"
-            icon={Pencil}
-            aria-label="Edit the app registration default"
-          >
-            Edit
-          </Button>
-        }
-        title="App registration default"
-        description="It pre-fills new Rotation bindings on this app registration. Every value is optional: a blank one takes the Organization default."
-      >
-        <WithDefaults defaults={defaults}>
-          {(d) => (
-            <AppDefaultForm
-              orgSlug={orgSlug}
-              app={app}
-              saved={saved}
-              defaults={d}
-              policy={policy}
-              onClose={() => {
-                setOpen(false);
-              }}
-            />
-          )}
-        </WithDefaults>
-      </Dialog>
-    </div>
-  );
-}
-
-function AppDefaultForm({
-  orgSlug,
-  app,
-  saved,
-  defaults,
-  policy,
-  onClose,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  saved: AppRegistrationDefault;
-  defaults: OrganizationDefaults;
-  policy: TenantPolicy;
-  onClose: () => void;
-}) {
-  const reload = useReload(orgSlug);
-  const org = orgValues(defaults);
-  // A Locked value shows as it is, whatever was saved before it was
-  // Locked, and isn't sent.
-  const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
-    if (org[key].locked) return String(org[key].days);
-    const n = saved.overrides[field];
-    return n === null || n === undefined ? "" : String(n);
-  };
-  const [vaultUri, setVaultUri] = useState(saved.vaultUri ?? "");
-  const [days, setDays] = useState<Days>({
-    lifetime: start("lifetime", "lifetimeDays"),
-    threshold: start("threshold", "rotationThresholdDays"),
-    headsUp: start("headsUp", "headsUpOffsetDays"),
-    deletionWarning: start("deletionWarning", "deletionWarningOffsetDays"),
-  });
-  const [recipients, setRecipients] = useState(saved.extraRecipients.join(", "));
-  const save = useMutation({
-    mutationFn: () =>
-      setAppRegistrationDefault(orgSlug, app.id, {
-        vaultUri: vaultUri.trim() || null,
-        overrides,
-        extraRecipients: parseRecipients(recipients),
-      }),
-    onSuccess: async () => {
-      await reload();
-      onClose();
-    },
-  });
-
-  const { overrides, errors } = overridesOf(days, org, true);
-  if (Object.keys(errors).length === 0) {
-    addViolations(errors, resolve(defaults, overrides, policy).violations);
-  }
-  if (vaultUri.trim() !== "") {
-    const problem = vaultUriProblem(vaultUri);
-    if (problem) errors.vaultUri = [problem];
-  }
-  const recipientProblem = recipientsProblem(parseRecipients(recipients));
-  if (recipientProblem) errors.extraRecipients = [recipientProblem];
-  if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
-  const addressError =
-    save.error instanceof ApiError && extraAddressCodes.includes(save.error.code)
-      ? save.error.message
-      : undefined;
-  if (addressError && !errors.extraRecipients) errors.extraRecipients = [addressError];
-  const invalid = Object.keys(errors).length > 0;
-  const blank = (key: keyof Days) => `Organization default: ${String(org[key].days)}`;
-
-  return (
-    <DialogForm
-      label="App registration default"
-      onSubmit={() => {
-        if (!invalid) save.mutate();
-      }}
-      footer={
-        <>
-          <Cancel />
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={invalid}
-            loading={save.isPending}
-            loadingLabel="Saving…"
-          >
-            Save the app registration default
-          </Button>
-        </>
-      }
-    >
-      <Field label="Default vault URI" error={errorOf(errors.vaultUri)} help="Optional.">
-        <Input
-          value={vaultUri}
-          onChange={(ev) => {
-            setVaultUri(ev.target.value);
-          }}
-        />
-      </Field>
-      <div className="grid gap-3 min-[480px]:grid-cols-2">
-        <Field
-          label="Default Lifetime"
-          error={errorOf(errors.lifetimeDays)}
-          help={org.lifetime.locked ? lockedHelp : "Optional."}
-        >
-          <Select
-            value={days.lifetime}
-            disabled={org.lifetime.locked}
-            onChange={(ev) => {
-              setDays({ ...days, lifetime: ev.target.value });
-            }}
-          >
-            <option value="">{`Organization default (${String(org.lifetime.days)} days)`}</option>
-            {(org.lifetime.locked ? [org.lifetime.days] : defaults.lifetime.allowedDays).map(
-              (d) => (
-                <option key={d} value={String(d)}>
-                  {d} days
-                </option>
-              ),
-            )}
-          </Select>
-        </Field>
-        <DaysField
-          label="Default rotation threshold (days)"
-          value={days.threshold}
-          errors={errors.rotationThresholdDays}
-          locked={org.threshold.locked}
-          help={org.threshold.locked ? lockedHelp : "Optional."}
-          placeholder={blank("threshold")}
-          onChange={(threshold) => {
-            setDays({ ...days, threshold });
-          }}
-        />
-        <DaysField
-          label="Default heads-up offset (days)"
-          value={days.headsUp}
-          errors={errors.headsUpOffsetDays}
-          locked={org.headsUp.locked}
-          help={org.headsUp.locked ? lockedHelp : "Optional."}
-          placeholder={blank("headsUp")}
-          onChange={(headsUp) => {
-            setDays({ ...days, headsUp });
-          }}
-        />
-        <DaysField
-          label="Default deletion-warning offset (days)"
-          value={days.deletionWarning}
-          errors={errors.deletionWarningOffsetDays}
-          locked={org.deletionWarning.locked}
-          help={org.deletionWarning.locked ? lockedHelp : "Optional."}
-          placeholder={blank("deletionWarning")}
-          onChange={(deletionWarning) => {
-            setDays({ ...days, deletionWarning });
-          }}
-        />
-      </div>
-      <Field
-        label="Default extra addresses"
-        error={errorOf(errors.extraRecipients)}
-        help="Optional. Each must be in one of the allowed domains. Separate them with commas."
-      >
-        <Textarea
-          rows={2}
-          value={recipients}
-          onChange={(ev) => {
-            setRecipients(ev.target.value);
-            if (addressError) save.reset();
-          }}
-        />
-      </Field>
-      {!(save.error instanceof ValidationFailedError) &&
-        save.error instanceof ApiError &&
-        !addressError && <ErrorAlert error={save.error} />}
-    </DialogForm>
   );
 }

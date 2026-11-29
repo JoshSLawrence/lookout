@@ -142,8 +142,7 @@ var NoteRoutes = map[string]bool{
 }
 
 // BindingRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that create and edit Rotation bindings and app registration defaults,
-// force rotations and cleanups, hurry a rotation that's waiting, and repair
+// that create and edit Rotation bindings, force rotations and cleanups, hurry a rotation that's waiting, and repair
 // Broken bindings. Any Organization member may reach them, because Team
 // owners needn't be Organization admins: package bindings authorizes each
 // one, reading the Account's Organization role and Team role inside the
@@ -155,7 +154,6 @@ var BindingRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": true,
-	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     true,
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,

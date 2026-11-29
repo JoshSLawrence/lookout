@@ -92,7 +92,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canEditNotes: true,
     claimRequests: [],
     bindings: [],
-    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     // Even if the API said so, a connection's app registration gets no
     // binding UI.
     canManageBindings: true,

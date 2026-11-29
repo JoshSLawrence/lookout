@@ -80,7 +80,7 @@ type Server struct {
 	Notes *notes.Service
 	// Claims manages claims, claim requests and releases.
 	Claims *claims.Service
-	// Bindings manages Rotation bindings and app registration defaults.
+	// Bindings manages Rotation bindings.
 	Bindings *bindings.Service
 	// SelfRotation reads and turns on or off the self-rotation of
 	// connection client secrets.

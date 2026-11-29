@@ -204,24 +204,6 @@ func (q *Queries) CountBindingsOf(ctx context.Context, arg CountBindingsOfParams
 	return items, nil
 }
 
-const deleteAppRegistrationRotationDefault = `-- name: DeleteAppRegistrationRotationDefault :execrows
-DELETE FROM app_registration_rotation_defaults
-WHERE organization_id = $1 AND app_registration_id = $2
-`
-
-type DeleteAppRegistrationRotationDefaultParams struct {
-	OrganizationID    uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-func (q *Queries) DeleteAppRegistrationRotationDefault(ctx context.Context, arg DeleteAppRegistrationRotationDefaultParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAppRegistrationRotationDefault, arg.OrganizationID, arg.AppRegistrationID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteBindingsOf = `-- name: DeleteBindingsOf :many
 DELETE FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2
@@ -381,34 +363,6 @@ func (q *Queries) EndPropagationWait(ctx context.Context, arg EndPropagationWait
 		arg.Lease,
 	)
 	return err
-}
-
-const getAppRegistrationRotationDefault = `-- name: GetAppRegistrationRotationDefault :one
-SELECT app_registration_id, organization_id, vault_uri, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, updated_by, updated_at FROM app_registration_rotation_defaults
-WHERE organization_id = $1 AND app_registration_id = $2
-`
-
-type GetAppRegistrationRotationDefaultParams struct {
-	OrganizationID    uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-func (q *Queries) GetAppRegistrationRotationDefault(ctx context.Context, arg GetAppRegistrationRotationDefaultParams) (AppRegistrationRotationDefault, error) {
-	row := q.db.QueryRow(ctx, getAppRegistrationRotationDefault, arg.OrganizationID, arg.AppRegistrationID)
-	var i AppRegistrationRotationDefault
-	err := row.Scan(
-		&i.AppRegistrationID,
-		&i.OrganizationID,
-		&i.VaultUri,
-		&i.LifetimeDays,
-		&i.RotationThresholdDays,
-		&i.HeadsUpOffsetDays,
-		&i.DeletionWarningOffsetDays,
-		&i.ExtraRecipients,
-		&i.UpdatedBy,
-		&i.UpdatedAt,
-	)
-	return i, err
 }
 
 const getBinding = `-- name: GetBinding :one
@@ -2493,69 +2447,6 @@ func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (R
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
 		&i.RotationWriteNowForced,
-	)
-	return i, err
-}
-
-const upsertAppRegistrationRotationDefault = `-- name: UpsertAppRegistrationRotationDefault :one
-INSERT INTO app_registration_rotation_defaults (
-    app_registration_id, organization_id, vault_uri,
-    lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
-    extra_recipients, updated_by
-) VALUES (
-    $1, $2, $3::text,
-    $4::integer, $5::integer,
-    $6::integer, $7::integer,
-    $8::text[], $9
-)
-ON CONFLICT (app_registration_id) DO UPDATE SET
-    vault_uri = EXCLUDED.vault_uri,
-    lifetime_days = EXCLUDED.lifetime_days,
-    rotation_threshold_days = EXCLUDED.rotation_threshold_days,
-    heads_up_offset_days = EXCLUDED.heads_up_offset_days,
-    deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
-    extra_recipients = EXCLUDED.extra_recipients,
-    updated_by = EXCLUDED.updated_by,
-    updated_at = now()
-RETURNING app_registration_id, organization_id, vault_uri, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, updated_by, updated_at
-`
-
-type UpsertAppRegistrationRotationDefaultParams struct {
-	AppRegistrationID         uuid.UUID
-	OrganizationID            uuid.UUID
-	VaultUri                  *string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	ExtraRecipients           []string
-	UpdatedBy                 *uuid.UUID
-}
-
-func (q *Queries) UpsertAppRegistrationRotationDefault(ctx context.Context, arg UpsertAppRegistrationRotationDefaultParams) (AppRegistrationRotationDefault, error) {
-	row := q.db.QueryRow(ctx, upsertAppRegistrationRotationDefault,
-		arg.AppRegistrationID,
-		arg.OrganizationID,
-		arg.VaultUri,
-		arg.LifetimeDays,
-		arg.RotationThresholdDays,
-		arg.HeadsUpOffsetDays,
-		arg.DeletionWarningOffsetDays,
-		arg.ExtraRecipients,
-		arg.UpdatedBy,
-	)
-	var i AppRegistrationRotationDefault
-	err := row.Scan(
-		&i.AppRegistrationID,
-		&i.OrganizationID,
-		&i.VaultUri,
-		&i.LifetimeDays,
-		&i.RotationThresholdDays,
-		&i.HeadsUpOffsetDays,
-		&i.DeletionWarningOffsetDays,
-		&i.ExtraRecipients,
-		&i.UpdatedBy,
-		&i.UpdatedAt,
 	)
 	return i, err
 }
