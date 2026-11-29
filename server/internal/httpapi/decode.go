@@ -22,7 +22,7 @@ import (
 // but white space after its JSON value, one that leaves out a required
 // boolean or a field presenceRequiredOrNull or presenceRequiredIfSent lists,
 // and one that sends one of those fields, or a field it must name, more than
-// once in names that match whatever their case.
+// once, counting names in any case.
 //
 // Only UnmarshalRead, which decodes whole request bodies, is strict.
 // Unmarshal stays encoding/json's, because the generated union and
@@ -189,7 +189,8 @@ func members(raw json.RawMessage) ([]member, error) {
 // whether it has it. It matches names whatever their case, as encoding/json
 // does, so {"Connection": {}} is checked as {"connection": {}} is. It fails if
 // the object sends the field more than once, in any case: encoding/json would
-// merge the values, field by field, so no one of them is what it decoded.
+// merge them, field by field if they're objects, or keep the last if it's
+// null, so the one checked needn't be what it decoded.
 func sentOnce(object []member, name, path string) (json.RawMessage, bool, error) {
 	var sent json.RawMessage
 	n := 0
@@ -200,7 +201,7 @@ func sentOnce(object []member, name, path string) (json.RawMessage, bool, error)
 		}
 	}
 	if n > 1 {
-		err := fmt.Errorf("the body sends %s more than once, in names that match whatever their case: send it once", name)
+		err := fmt.Errorf("the body sends %s more than once, counting names in any case: send it once", name)
 		if path != "" {
 			err = fmt.Errorf("%s: %w", path, err)
 		}
