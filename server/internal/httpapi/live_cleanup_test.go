@@ -139,7 +139,7 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 
 	// Bind it, rotating at once: the original client secret is superseded.
 	res := h.call(avery, http.MethodPost, appPath+"/bindings", api.CreateRotationBindingRequest{
-		ClientSecretId: original.Id, VaultUri: new(vaultURI.String()), KeyVaultSecretName: name,
+		ClientSecretId: new(original.Id), VaultUri: new(vaultURI.String()), KeyVaultSecretName: name,
 	})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)

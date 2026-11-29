@@ -50,6 +50,13 @@
 //	paused  → (before) a sync finds it restored; after 30 days deleted, it's
 //	                   dropped, with its bindings
 //
+// A binding created with a new client secret (NewBinding.StartFresh) has
+// no current client secret until its first rotation writes one: it's
+// active, or failing if that rotation keeps failing, and AwaitingFirst. It
+// can't become broken, as it has no client secret to go missing, and
+// nothing works from it until a rotation succeeds; Lookout never deletes it
+// for that.
+//
 // What each state allows:
 //
 //	          scheduled rotation  forced rotation  scheduled cleanup  forced cleanup
@@ -118,6 +125,10 @@ var (
 	ErrVaultSecretTaken = errors.New("another Rotation binding already writes that Key Vault secret")
 	// ErrInvalidNote means the Note is too long or isn't valid text.
 	ErrInvalidNote = errors.New("invalid Note")
+	// ErrInvalidStart means what a new binding starts with doesn't add up:
+	// a new client secret with a client secret to start from, or to adopt,
+	// or an existing one with none chosen.
+	ErrInvalidStart = errors.New("invalid start")
 )
 
 // PrecheckError means the Key Vault pre-check failed: Lookout can't reach
@@ -298,6 +309,15 @@ const WithheldError = "Its Team members and Organization admins can see why."
 // arms (checkVaultSecret).
 func (b Binding) VaultVerified() bool {
 	return b.VaultVerifiedAt != nil && (b.VaultConnectionChangedAt == nil || b.VaultVerifiedAt.After(*b.VaultConnectionChangedAt))
+}
+
+// AwaitingFirst reports whether it has had no client secret yet: it was
+// created with a new one (NewBinding.StartFresh), and no rotation has
+// written one to its Key Vault secret. Only a repair of a Broken binding
+// otherwise leaves one with no current client secret, and only inside the
+// transaction that adopts or records another.
+func (b Binding) AwaitingFirst() bool {
+	return b.Current == nil && b.BrokenAt == nil
 }
 
 // Overrides are the binding's own values; nil takes its Team's default,
@@ -719,8 +739,13 @@ const (
 // NewBinding is what creating a Rotation binding takes.
 type NewBinding struct {
 	Settings
+	// StartFresh starts it with a new client secret, which its first
+	// rotation creates, rather than with one of the app registration's.
+	// ClientSecretID and AdoptCurrentValue must then be unset.
+	StartFresh bool
 	// ClientSecretID is the client secret to start from: Lookout's ID for
-	// one of the app registration's client secrets.
+	// one of the app registration's client secrets. Without StartFresh,
+	// it's required.
 	ClientSecretID uuid.UUID
 	// AdoptCurrentValue is the opt-out from rotating on creation: the
 	// vault already holds the selected client secret's value, so it
@@ -731,8 +756,31 @@ type NewBinding struct {
 	Note string
 }
 
+// checkStart checks that what n starts with adds up.
+func (n NewBinding) checkStart() error {
+	switch {
+	case n.StartFresh && n.ClientSecretID != uuid.Nil:
+		return fmt.Errorf("%w: a binding that starts with a new client secret has no client secret to start from", ErrInvalidStart)
+	case n.StartFresh && n.AdoptCurrentValue:
+		return fmt.Errorf("%w: a new client secret has no value in the vault to adopt", ErrInvalidStart)
+	case !n.StartFresh && n.ClientSecretID == uuid.Nil:
+		return fmt.Errorf("%w: no client secret to start from", ErrInvalidStart)
+	}
+	return nil
+}
+
+// startedFrom is what the binding's created audit entry says it started
+// with.
+func (n NewBinding) startedFrom() string {
+	if n.StartFresh {
+		return "new"
+	}
+	return "existing"
+}
+
 // Create creates a Rotation binding on one of the Organization's app
-// registrations, from one of its client secrets. The Account must be a Team
+// registrations, from one of its client secrets, or with a new one
+// (StartFresh). The Account must be a Team
 // owner of the claiming Team or an Organization admin. The app registration
 // must be claimed, not a connection's, exist in Entra, and be writable in
 // its Entra tenant's write mode. The overrides must resolve against the
@@ -745,7 +793,14 @@ type NewBinding struct {
 // those before calling any vault, and again under the lock. Unless the vault
 // already holds the current value, a rotation is queued in the same
 // transaction (ADR-0006).
+//
+// One that starts fresh is saved with no current client secret, and its
+// rotation creates the first: Create never calls Entra. Until that rotation
+// succeeds, it awaits its first client secret (Binding.AwaitingFirst).
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, n NewBinding) (Binding, error) {
+	if err := n.checkStart(); err != nil {
+		return Binding{}, err
+	}
 	c, err := n.clean(s.suffixes)
 	if err != nil {
 		return Binding{}, err
@@ -793,12 +848,16 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
 		}
-		secret, err := q.GetClientSecretByID(ctx, dbq.GetClientSecretByIDParams{AppRegistrationID: app.ID, ID: n.ClientSecretID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrClientSecretNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read the client secret: %w", err)
+		var secret *dbq.ClientSecret
+		if !n.StartFresh {
+			got, err := q.GetClientSecretByID(ctx, dbq.GetClientSecretByIDParams{AppRegistrationID: app.ID, ID: n.ClientSecretID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrClientSecretNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("read the client secret: %w", err)
+			}
+			secret = &got
 		}
 		if err := extraaddress.CheckBindingAdditions(ctx, q, m, c.recipients); err != nil {
 			return err
@@ -817,19 +876,21 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("create the Rotation binding: %w", err)
 		}
-		err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
-			BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
-		})
-		if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
-			return ErrAlreadyManaged
-		}
-		if err != nil {
-			return fmt.Errorf("track the client secret: %w", err)
-		}
-		// The binding manages it now, so its own exemption ends.
-		ended, err := exemptions.EndForBinding(ctx, q, m.OrgID, app.ID, secret.KeyID)
-		if err != nil {
-			return err
+		var ended map[string]any
+		if secret != nil {
+			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
+				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
+			})
+			if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
+				return ErrAlreadyManaged
+			}
+			if err != nil {
+				return fmt.Errorf("track the client secret: %w", err)
+			}
+			// The binding manages it now, so its own exemption ends.
+			if ended, err = exemptions.EndForBinding(ctx, q, m.OrgID, app.ID, secret.KeyID); err != nil {
+				return err
+			}
 		}
 		if note != "" {
 			if _, err := q.InsertNote(ctx, dbq.InsertNoteParams{
@@ -839,9 +900,12 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 			}
 		}
 		d := bindingDetails(app, created)
-		d["clientSecretKeyId"] = secret.KeyID.String()
-		if secret.DisplayName != nil {
-			d["clientSecret"] = *secret.DisplayName
+		d["startedFrom"] = n.startedFrom()
+		if secret != nil {
+			d["clientSecretKeyId"] = secret.KeyID.String()
+			if secret.DisplayName != nil {
+				d["clientSecret"] = *secret.DisplayName
+			}
 		}
 		d["adopted"] = n.AdoptCurrentValue
 		if ended != nil {
@@ -873,7 +937,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		return Binding{}, err
 	}
 	s.log.InfoContext(ctx, "created a Rotation binding", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
-		"binding_id", created.ID, "adopted", n.AdoptCurrentValue)
+		"binding_id", created.ID, "started_from", n.startedFrom(), "adopted", n.AdoptCurrentValue)
 	return s.Get(ctx, m, appRegistrationID, created.ID)
 }
 

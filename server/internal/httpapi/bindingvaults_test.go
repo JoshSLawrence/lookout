@@ -213,7 +213,7 @@ func TestCreateBindingOnVault(t *testing.T) {
 	}
 
 	// The refusal comes after everything else that says who may ask.
-	wantError(t, o.createBinding(o.dana, o.hr, "", api.CreateRotationBindingRequest{ClientSecretId: uuid.New(), RegisteredVaultId: &theirs}),
+	wantError(t, o.createBinding(o.dana, o.hr, "", api.CreateRotationBindingRequest{ClientSecretId: new(uuid.New()), RegisteredVaultId: &theirs}),
 		http.StatusForbidden, "forbidden")
 	wantError(t, o.createBinding(o.avery, o.export, "export", named(v.Id)), http.StatusConflict, "not_claimed")
 }

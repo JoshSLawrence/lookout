@@ -412,7 +412,7 @@ func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
 	})
 	flow("bind another Team's app registration", false, func() {
 		wantRefused(t, o.createBinding(o.dana, o.hr, "hr-portal", api.CreateRotationBindingRequest{
-			ClientSecretId: o.detail(o.hr.Id).AppRegistration.ClientSecrets[0].Id,
+			ClientSecretId: new(o.detail(o.hr.Id).AppRegistration.ClientSecrets[0].Id),
 		}))
 	})
 	flow("claim without Entra ownership, then bind", false, func() {
@@ -571,7 +571,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	// current one.
 	h.allowUnregisteredVaults(o.avery, "contoso")
 	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
-		ClientSecretId: secretID(t, o.hr, "hr-portal"), VaultUri: new(testVault), KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
+		ClientSecretId: new(secretID(t, o.hr, "hr-portal")), VaultUri: new(testVault), KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	for name, target := range map[string]struct{ objectID, keyID uuid.UUID }{

@@ -186,6 +186,11 @@ function BindingView({
         pills={
           <>
             <BindingStatePills binding={b} />
+            {b.awaitingFirstClientSecret && (
+              <Pill tone="outline" className="shrink-0">
+                No client secret yet
+              </Pill>
+            )}
             {lastRotationFailed(b) && (
               <Pill tone="warning" dot className="shrink-0">
                 Last rotation failed
@@ -258,6 +263,17 @@ function BindingView({
           {blocked && b.state !== "paused" && (
             <Callout className="mb-3">
               <p>{blocked}</p>
+            </Callout>
+          )}
+          {b.awaitingFirstClientSecret && !b.rotation && (
+            <Callout className="mb-3">
+              <p>
+                This Rotation binding has no client secret yet. Nothing is in the vault from it.
+                {b.lastError &&
+                  (canManage
+                    ? " Force a rotation once the cause below is fixed."
+                    : " Its Team owners and Organization admins can force a rotation once the cause is fixed.")}
+              </p>
             </Callout>
           )}
           <BindingProblems binding={b} />
@@ -459,12 +475,21 @@ function ClientSecretsSection({
     <Section title="Client secrets of this binding">
       <div ref={root}>
         {secrets.length === 0 ? (
-          <EmptyState icon={KeyRound} title="No current client secret">
-            {b.state === "broken"
-              ? canManage
-                ? "Repair the binding to give it one."
-                : "Its Team owners and Organization admins can repair the binding to give it one."
-              : undefined}
+          <EmptyState
+            icon={KeyRound}
+            title={
+              b.awaitingFirstClientSecret ? "No client secret yet" : "No current client secret"
+            }
+          >
+            {b.awaitingFirstClientSecret
+              ? b.lastError && !b.rotation
+                ? "Its first rotation failed. Lookout tries again."
+                : "Its first client secret is on its way."
+              : b.state === "broken"
+                ? canManage
+                  ? "Repair the binding to give it one."
+                  : "Its Team owners and Organization admins can repair the binding to give it one."
+                : undefined}
           </EmptyState>
         ) : (
           <Table head={columns} label={`Client secrets of ${b.keyVaultSecretName}`}>

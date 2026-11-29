@@ -150,7 +150,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await page.getByRole("button", { name: "Create a Rotation binding" }).click();
     const form = page.getByRole("form", { name: "Create a Rotation binding" });
     await form.getByLabel("Vault URI").fill(`https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`);
-    await form.getByLabel(/This vault already holds the current value/).check();
+    await form.getByLabel(/This vault already holds its value/).check();
     const field = form.getByRole("textbox", { name: "Extra addresses" });
     await field.fill(`${vendor}@tailspin.example`);
     await form.getByRole("button", { name: "Create" }).click();

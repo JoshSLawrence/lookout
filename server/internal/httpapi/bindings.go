@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -30,9 +31,18 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 		return nil, err
 	}
 	b := req.Body
+	if b.StartFrom != nil && !b.StartFrom.Valid() {
+		// Never taken for existing, nor for new: either might do what the
+		// client didn't mean.
+		return apiError{status: http.StatusBadRequest, code: "invalid_start",
+			message: "startFrom must be existing, to start from one of the app registration's client secrets, or new, to start with a new one. Check it against openapi.yaml."}, nil
+	}
 	n := bindings.NewBinding{
-		Settings:       settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
-		ClientSecretID: b.ClientSecretId,
+		Settings:   settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
+		StartFresh: b.StartFrom != nil && *b.StartFrom == api.New,
+	}
+	if b.ClientSecretId != nil {
+		n.ClientSecretID = *b.ClientSecretId
 	}
 	if b.AdoptCurrentValue != nil {
 		n.AdoptCurrentValue = *b.AdoptCurrentValue
@@ -262,25 +272,26 @@ func bindingNotes(list []notes.Note) map[uuid.UUID]notes.Note {
 
 func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note) api.RotationBinding {
 	out := api.RotationBinding{
-		Id:                      b.ID,
-		AppRegistrationId:       b.AppRegistrationID,
-		VaultUri:                b.VaultUri,
-		KeyVaultSecretName:      b.KeyVaultSecretName,
-		Overrides:               overridesJSON(b.Overrides()),
-		ExtraRecipients:         b.ExtraRecipients,
-		State:                   api.BindingState(b.State),
-		FailingSince:            b.FailingSince,
-		BrokenAt:                b.BrokenAt,
-		PausedAt:                b.PausedAt,
-		ConsecutiveFailures:     int(b.ConsecutiveFailures),
-		LastError:               b.LastError,
-		LastAttemptAt:           b.LastAttemptAt,
-		LastRotatedAt:           b.LastRotatedAt,
-		RotationQueued:          b.RotationRequestedAt != nil,
-		SupersededClientSecrets: make([]api.ManagedClientSecret, len(b.Superseded)),
-		Note:                    noteJSON(notesByBinding[b.ID]),
-		CreatedAt:               b.CreatedAt,
-		UpdatedAt:               b.UpdatedAt,
+		Id:                        b.ID,
+		AppRegistrationId:         b.AppRegistrationID,
+		VaultUri:                  b.VaultUri,
+		KeyVaultSecretName:        b.KeyVaultSecretName,
+		Overrides:                 overridesJSON(b.Overrides()),
+		ExtraRecipients:           b.ExtraRecipients,
+		State:                     api.BindingState(b.State),
+		FailingSince:              b.FailingSince,
+		BrokenAt:                  b.BrokenAt,
+		PausedAt:                  b.PausedAt,
+		ConsecutiveFailures:       int(b.ConsecutiveFailures),
+		LastError:                 b.LastError,
+		LastAttemptAt:             b.LastAttemptAt,
+		LastRotatedAt:             b.LastRotatedAt,
+		RotationQueued:            b.RotationRequestedAt != nil,
+		SupersededClientSecrets:   make([]api.ManagedClientSecret, len(b.Superseded)),
+		Note:                      noteJSON(notesByBinding[b.ID]),
+		CreatedAt:                 b.CreatedAt,
+		UpdatedAt:                 b.UpdatedAt,
+		AwaitingFirstClientSecret: b.AwaitingFirst(),
 	}
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}
@@ -431,6 +442,10 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 	case errors.Is(err, bindings.ErrInvalidExtraRecipients):
 		return apiError{status: http.StatusBadRequest, code: "invalid_extra_recipients", message: fmt.Sprintf(
 			"The extra addresses can't be saved: %v. Enter one email address for each.", err)}, nil
+	case errors.Is(err, bindings.ErrInvalidStart):
+		return apiError{status: http.StatusBadRequest, code: "invalid_start", message: fmt.Sprintf(
+			"The Rotation binding can't start like this: %v. Send startFrom new, with no clientSecretId or adoptCurrentValue, to start with a new client secret, "+
+				"or a clientSecretId to start from one of the app registration's.", strings.TrimPrefix(err.Error(), bindings.ErrInvalidStart.Error()+": "))}, nil
 	case errors.Is(err, bindings.ErrInvalidNote):
 		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
 	case errors.Is(err, tenancy.ErrForbidden):

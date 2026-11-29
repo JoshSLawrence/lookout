@@ -779,6 +779,36 @@ describe("the vaults and connections an audit sentence names", () => {
       2,
     ],
     [
+      "a Rotation binding created with a new client secret, on a Registered vault",
+      entry({
+        action: "rotation_binding.created",
+        details: {
+          ...binding,
+          startedFrom: "new",
+          adopted: false,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+        },
+      }),
+      `Bound ${A} to the Key Vault secret ${B} in ${V}, starting with a new client secret`,
+      3,
+    ],
+    [
+      "a Rotation binding created with a new client secret, on an unregistered vault",
+      entry({
+        action: "rotation_binding.created",
+        details: { ...binding, startedFrom: "new", adopted: false },
+      }),
+      `Bound ${A} to the Key Vault secret ${B}, starting with a new client secret`,
+      2,
+    ],
+    [
+      "a Rotation binding's first client secret written",
+      entry({ action: "rotation_binding.rotated", details: { ...binding, first: true } }),
+      `Created ${A}’s first client secret for ${B} and wrote it to Key Vault`,
+      2,
+    ],
+    [
       "a Rotation binding moved to another Registered vault",
       entry({
         action: "rotation_binding.updated",

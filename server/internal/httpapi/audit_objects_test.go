@@ -239,7 +239,7 @@ func TestAuditPageObjectsLeaveOutWhatTheReaderIsNotSent(t *testing.T) {
 	vault := decode[api.RegisteredVault](t, res).Id
 	path := appPath(f.appID)
 	res = h.call(f.avery, http.MethodPost, path+"/bindings", api.CreateRotationBindingRequest{
-		ClientSecretId: app.ClientSecrets[1].Id, RegisteredVaultId: &vault, KeyVaultSecretName: "payroll-api-production",
+		ClientSecretId: new(app.ClientSecrets[1].Id), RegisteredVaultId: &vault, KeyVaultSecretName: "payroll-api-production",
 	})
 	wantStatus(t, res, http.StatusCreated)
 	// Billing takes the app registration over, so Payments' binding is a

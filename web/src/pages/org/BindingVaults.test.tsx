@@ -101,6 +101,7 @@ const unregistered: RotationBinding = {
   rotationQueued: false,
   rotation: null,
   currentClientSecret: null,
+  awaitingFirstClientSecret: false,
   supersededClientSecrets: [],
   note: emptyNote,
   warning: null,
@@ -306,7 +307,7 @@ describe("choosing a new Rotation binding's vault", () => {
   it("is only a vault URI with nothing shared", async () => {
     open(detail(), []);
     const form = await openCreate();
-    expect(within(form).queryByRole("radiogroup")).toBeNull();
+    expect(within(form).queryByRole("radiogroup", { name: "Key Vault" })).toBeNull();
     expect(uriField(form)).toHaveValue("");
   });
 
@@ -323,8 +324,9 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
     expect(option(form, /Payments production/)).toBeInTheDocument();
-    // The button that had focus has gone.
-    expect(within(form).getByLabelText("Client secret")).toHaveFocus();
+    // The button that had focus has gone. The first field is the choice of
+    // client secret.
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toHaveFocus();
   });
 
   it("loads the list as it opens, however fresh the page's copy is", async () => {
@@ -377,9 +379,9 @@ describe("choosing a new Rotation binding's vault", () => {
     const form = await openCreate();
     expect(option(form, /Vault 9/)).toBeChecked();
     // Only as far as it takes: row 9 ends at 600.
-    expect(within(form).getByRole("radiogroup").scrollTop).toBe(600 - 288);
+    expect(within(form).getByRole("radiogroup", { name: "Key Vault" }).scrollTop).toBe(600 - 288);
     // offsetTop is from the nearest positioned ancestor, so that's the list.
-    expect(within(form).getByRole("radiogroup")).toHaveClass("relative");
+    expect(within(form).getByRole("radiogroup", { name: "Key Vault" })).toHaveClass("relative");
     for (const spy of layout) spy.mockRestore();
   });
 
@@ -398,7 +400,7 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(option(form, another));
     expect(uriField(form)).toHaveFocus();
     // As a screen reader chooses, with no pointer or key of its own.
-    const secret = within(form).getByLabelText("Client secret");
+    const secret = within(form).getByLabelText("The client secret to start from");
     secret.focus();
     fireEvent.click(option(form, /Payments production/));
     fireEvent.click(option(form, another));
@@ -434,7 +436,7 @@ describe("choosing a new Rotation binding's vault", () => {
     open(detail(), [production]);
     const form = await openCreate();
     await waitFor(() => {
-      expect(within(form).getByLabelText("Client secret")).toHaveFocus();
+      expect(within(form).getByRole("radio", { name: "An existing client secret" })).toHaveFocus();
     });
   });
 
@@ -707,7 +709,7 @@ describe("where the Organization allows only Registered vaults", () => {
       "Contoso only allows new Rotation bindings to Registered vaults. Ask an Organization admin to register your vault, or to share one with Payments.",
     );
     expect(within(form).queryByRole("link")).toBeNull();
-    expect(within(form).queryByRole("radiogroup")).toBeNull();
+    expect(within(form).queryByRole("radiogroup", { name: "Key Vault" })).toBeNull();
     expect(within(form).queryByLabelText("Vault URI")).toBeNull();
     expect(within(form).getByLabelText("Key Vault secret name")).toBeDisabled();
     expect(within(form).getByRole("button", { name: "Create and rotate" })).toBeDisabled();

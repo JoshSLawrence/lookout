@@ -719,6 +719,18 @@ function CurrentExpiry({
   compact?: boolean;
 }) {
   const current = currentIsGone(b) ? null : b.currentClientSecret;
+  if (b.awaitingFirstClientSecret) {
+    return (
+      <>
+        <Pill tone="outline">None yet</Pill>
+        {!compact && (
+          <span className="mt-1 block text-xs text-fg-3">
+            {b.lastError ? "Its first rotation failed" : "Its first client secret is on its way"}
+          </span>
+        )}
+      </>
+    );
+  }
   if (!current) {
     return (
       <>

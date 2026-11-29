@@ -1085,6 +1085,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			return fmt.Errorf("record the rotation: %w", err)
 		}
 		forced := cur.RotationRequestedAt != nil && (interruptedAt == nil || !cur.RotationRequestedAt.After(*interruptedAt))
+		// A binding created with a new client secret has none until now
+		// (Binding.AwaitingFirst).
+		first := cur.CurrentKeyID == nil && cur.BrokenAt == nil
 		d := map[string]any{
 			"appRegistrationId": cur.AppRegistrationID.String(), "appRegistration": cur.AppRegistrationName,
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
@@ -1107,6 +1110,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			// A rotation of a Broken binding repairs it.
 			d["repaired"] = true
 		}
+		if first {
+			d["first"] = true
+		}
 		if cur.TeamName != nil {
 			d["team"] = *cur.TeamName
 		}
@@ -1120,7 +1126,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		data := notify.RotatedData{
 			OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 			VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, NewKeyID: secret.KeyID.String(),
-			Forced: forced, AppRegistrationURL: r.appRegistrationURL(cur), RotationBindingURL: r.bindingURL(cur),
+			Forced: forced, First: first, AppRegistrationURL: r.appRegistrationURL(cur), RotationBindingURL: r.bindingURL(cur),
 		}
 		if secret.End != nil {
 			data.ExpiresAt = *secret.End

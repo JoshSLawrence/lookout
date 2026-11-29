@@ -404,7 +404,7 @@ func createBindingOn(shared bool) requestBuilder {
 	return func(tg target) opRequest {
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
-			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), RegisteredVaultId: new(tg.o.vaultFor(shared)),
+			ClientSecretId: new(secretID(tg.o.s.h.t, app, "first")), RegisteredVaultId: new(tg.o.vaultFor(shared)),
 			KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
 		})
 	}
@@ -514,7 +514,7 @@ func (o *matrixOrg) freshBinding() (api.AppRegistration, api.RotationBinding) {
 	h.t.Helper()
 	app := o.freshClaimedApp()
 	res := h.call(o.admin, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/bindings"), api.CreateRotationBindingRequest{
-		ClientSecretId: secretID(h.t, app, "first"), VaultUri: new("https://" + o.slug + "-matrix.vault.azure.net/"),
+		ClientSecretId: new(secretID(h.t, app, "first")), VaultUri: new("https://" + o.slug + "-matrix.vault.azure.net/"),
 		KeyVaultSecretName: strings.ReplaceAll(strings.ToLower(app.DisplayName), " ", "-"),
 	})
 	wantStatus(h.t, res, http.StatusCreated)
@@ -1065,7 +1065,7 @@ var requestBuilders = map[string]requestBuilder{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings": func(tg target) opRequest {
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
-			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), VaultUri: new(tg.o.vaultURI), KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
+			ClientSecretId: new(secretID(tg.o.s.h.t, app, "first")), VaultUri: new(tg.o.vaultURI), KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
 		})
 	},
 	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {

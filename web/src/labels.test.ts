@@ -238,6 +238,26 @@ describe("exemption labels", () => {
     ).toBe(
       "Bound Billing API to the Key Vault secret billing, ending its client secret’s exemption",
     );
+    // A binding that started with a new client secret, and its first rotation.
+    expect(
+      describeAuditEntry(
+        entry("rotation_binding.created", {
+          appRegistration: "Billing API",
+          keyVaultSecretName: "billing",
+          startedFrom: "new",
+          adopted: false,
+        }),
+      ),
+    ).toBe("Bound Billing API to the Key Vault secret billing, starting with a new client secret");
+    expect(
+      describeAuditEntry(
+        entry("rotation_binding.rotated", {
+          appRegistration: "Billing API",
+          keyVaultSecretName: "billing",
+          first: true,
+        }),
+      ),
+    ).toBe("Created Billing API’s first client secret for billing and wrote it to Key Vault");
     expect(
       describeAuditEntry(
         entry("rotation_binding.repaired", {

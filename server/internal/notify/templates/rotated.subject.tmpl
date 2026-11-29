@@ -1,1 +1,1 @@
-Rotated: {{.AppRegistrationName}} → {{.KeyVaultSecretName}}
+{{if .First}}First client secret{{else}}Rotated{{end}}: {{.AppRegistrationName}} → {{.KeyVaultSecretName}}

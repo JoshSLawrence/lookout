@@ -155,6 +155,7 @@ const binding: RotationBinding = {
     cleanupQueued: false,
     cleanupError: null,
   },
+  awaitingFirstClientSecret: false,
   supersededClientSecrets: [superseded],
   note: emptyNote,
   warning: null,
@@ -438,9 +439,7 @@ describe("creating a Rotation binding", () => {
       within(form).getByLabelText("Vault URI"),
       "https://contoso-payments.vault.azure.net/",
     );
-    await userEvent.click(
-      within(form).getByLabelText(/This vault already holds the current value/),
-    );
+    await userEvent.click(within(form).getByLabelText(/This vault already holds its value/));
     await userEvent.click(within(form).getByRole("button", { name: "Create" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(
       "vault firewall/public access blocks Lookout",
@@ -455,6 +454,190 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     expect(await screen.findByText(/connection can’t create client secrets/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+  });
+});
+
+describe("creating a Rotation binding with a new client secret", () => {
+  /** A binding created with a new client secret, before its first rotation. */
+  const fresh: RotationBinding = {
+    ...binding,
+    lastRotatedAt: null,
+    rotationQueued: true,
+    currentClientSecret: null,
+    awaitingFirstClientSecret: true,
+    supersededClientSecrets: [],
+  };
+
+  it("offers a new client secret beside the existing ones, and sends no client secret with it", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding(fresh, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    const choice = within(form).getByRole("radiogroup", { name: "Client secret" });
+
+    // An existing one to start, as there's an unmanaged one: the select and
+    // the adopt checkbox are in its row.
+    const existingRow = within(choice).getByRole("radio", { name: "An existing client secret" });
+    const newRow = within(choice).getByRole("radio", { name: "A new client secret" });
+    expect(existingRow).toBeChecked();
+    expect(existingRow).toBeEnabled();
+    expect(within(choice).getByLabelText("The client secret to start from")).toHaveValue(secretId);
+    expect(within(choice).getByLabelText(/This vault already holds its value/)).not.toBeChecked();
+    expect(within(form).getByRole("button", { name: "Create and rotate" })).toBeInTheDocument();
+
+    // A new one: nothing to choose or adopt, and nothing rotated.
+    await userEvent.click(newRow);
+    expect(newRow).toBeChecked();
+    expect(within(choice).queryByLabelText("The client secret to start from")).toBeNull();
+    expect(within(form).queryByLabelText(/already holds/)).toBeNull();
+    expect(existingRow).toHaveAccessibleDescription("One of its 1 unmanaged client secret.");
+    expect(newRow).toHaveAccessibleDescription(
+      "Lookout creates a client secret and writes its value to the vault. The client secrets on the app registration now aren’t changed, and stay unmanaged.",
+    );
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Created contoso-payroll-api-client-secret. Lookout is creating its first client secret; its page says when the value is in the vault.",
+    );
+    expect(sent).toEqual([
+      {
+        vaultUri: "https://contoso-payments.vault.azure.net/",
+        keyVaultSecretName: "contoso-payroll-api-client-secret",
+        overrides: {},
+        extraRecipients: [],
+        startFrom: "new",
+        adoptCurrentValue: false,
+      },
+    ]);
+  });
+
+  it("starts with a new client secret when there's no unmanaged one to bind", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({ appRegistration: { ...app, clientSecrets: [{ ...payrollProd, managed: true }] } }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    const existing = within(form).getByRole("radio", { name: "An existing client secret" });
+    expect(existing).toBeDisabled();
+    expect(existing).toHaveAccessibleDescription(
+      "This app registration has no unmanaged client secret.",
+    );
+    expect(within(form).getByRole("radio", { name: "A new client secret" })).toBeChecked();
+    expect(form).not.toHaveTextContent("Every client secret already belongs");
+    expect(within(form).getByRole("button", { name: "Create" })).toBeInTheDocument();
+  });
+
+  it("sends a new client secret, as it shows, once the last unmanaged one is bound while it's open", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding(fresh, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: unknown) => sent.push(b));
+      }),
+    );
+    const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toBeChecked();
+
+    // Someone else binds payroll-prod, and the page reloads behind the dialog.
+    server.use(
+      handlers.appRegistration(
+        detail({ appRegistration: { ...app, clientSecrets: [{ ...payrollProd, managed: true }] } }),
+      ),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
+    await waitFor(() => {
+      expect(within(form).getByRole("radio", { name: "A new client secret" })).toBeChecked();
+    });
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toBeDisabled();
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+    await screen.findByRole("status");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ startFrom: "new", adoptCurrentValue: false });
+    expect(sent[0]).not.toHaveProperty("clientSecretId");
+  });
+
+  it("says when it overwrites a Key Vault secret Lookout didn't write", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBindingOverExisting(fresh, (b) => sent.push(b)),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    await userEvent.click(within(form).getByRole("radio", { name: "A new client secret" }));
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+    expect(
+      await within(form).findByText(
+        "The Key Vault secret contoso-payroll-api-client-secret already exists in this vault, and Lookout didn’t write it. Lookout overwrites it once the new client secret is ready, about 10 minutes after creating it, and again at every rotation, so whatever reads it now will get that instead.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(within(form).getByLabelText("Overwrite the existing Key Vault secret"));
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Created");
+    expect(sent[1]).toMatchObject({ overwriteExisting: true, startFrom: "new" });
+    expect(sent[1]).not.toHaveProperty("clientSecretId");
+  });
+
+  it("shows a binding awaiting its first client secret in its row and on its page", async () => {
+    useOrg();
+    const row = await showRow([fresh]);
+    expect(row).toHaveTextContent("None yet");
+    expect(row).toHaveTextContent("Its first client secret is on its way");
+    expect(row).not.toHaveTextContent("No current client secret");
+  });
+
+  it("says on its page that a first rotation that failed left nothing in the vault", async () => {
+    useOrg();
+    const failed: RotationBinding = {
+      ...fresh,
+      consecutiveFailures: 1,
+      lastAttemptAt: "2026-11-16T10:14:00Z",
+      lastError:
+        "Microsoft Graph didn't create the client secret. Lookout tries again. Graph said: 400 Request_BadRequest: <b>2</b> is the limit.",
+    };
+    const main = await showPage(failed);
+    expect(main.querySelector("header")).toHaveTextContent("No client secret yet");
+    expect(main).toHaveTextContent(
+      "This Rotation binding has no client secret yet. Nothing is in the vault from it. Force a rotation once the cause below is fixed.",
+    );
+    // Graph's words, as text.
+    expect(main).toHaveTextContent(
+      "Last rotation failed: Microsoft Graph didn't create the client secret. Lookout tries again. Graph said: 400 Request_BadRequest: <b>2</b> is the limit.",
+    );
+    expect(main).toHaveTextContent("Its first rotation failed. Lookout tries again.");
   });
 });
 
@@ -476,9 +659,7 @@ describe("binding an existing Key Vault secret", () => {
       within(form).getByLabelText("Vault URI"),
       "https://contoso-payments.vault.azure.net/",
     );
-    await userEvent.click(
-      within(form).getByLabelText(/This vault already holds the current value/),
-    );
+    await userEvent.click(within(form).getByLabelText(/This vault already holds its value/));
     expect(form).toHaveTextContent("write permission is verified only at the first rotation");
     await userEvent.click(within(form).getByRole("button", { name: "Create" }));
 
