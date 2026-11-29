@@ -51,10 +51,11 @@ var ObjectIDKeys = map[string]string{
 }
 
 // NotObjectIDKeys are the keys in an entry's details that end in "Id" but
-// don't hold the ID of an object with a page, so a page's objects don't
-// resolve them, and why. Every details key ending in "Id" is in
-// ObjectIDKeys or here, as the audit completeness tests check, so a new
-// one is placed on purpose.
+// that a page's objects don't resolve, because they don't hold the ID of an
+// object with a page, or hold one that no sentence links yet, and why.
+// Every details key ending in "Id" is in ObjectIDKeys or here, as package
+// httpapi's tests check of every entry they write, so a new one is placed
+// on purpose.
 var NotObjectIDKeys = map[string]string{
 	"keyId":             "a client secret's key ID in Entra: no page",
 	"clientSecretKeyId": "a client secret's key ID in Entra: no page",

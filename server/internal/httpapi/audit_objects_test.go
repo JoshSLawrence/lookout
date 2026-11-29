@@ -185,10 +185,13 @@ func TestAuditPageObjectsStayInTheOrganization(t *testing.T) {
 	}
 }
 
-// What a reader isn't sent of an entry, by TeamDetails and AdminDetails,
-// isn't among a page's objects either: a former Team's Rotation binding's
-// Registered vault, and the connection that reaches it. An Organization
-// admin, who is sent both, is offered the vault.
+// End to end, a member isn't sent what TeamDetails and AdminDetails keep
+// from them, a former Team's Rotation binding's Registered vault and the
+// connection that reaches it, and isn't offered the vault, whose page is
+// Organization admins'. An Organization admin is sent both, and offered the
+// vault. For a member, the kind filter alone would keep the vault out of the
+// objects; that they're resolved only from what's sent is
+// TestPageObjectsResolveOnlyWhatIsSent's.
 func TestAuditPageObjectsLeaveOutWhatTheReaderIsNotSent(t *testing.T) {
 	parallel(t)
 	f := newActivityFixture(t)

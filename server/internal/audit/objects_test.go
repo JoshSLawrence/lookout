@@ -318,3 +318,42 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 		})
 	}
 }
+
+// A page's objects come from its entries as they're sent: a detail left out
+// for the reader is never resolved, even of a kind they may open. Here an
+// Organization admin's filter leaves out what only a Team's members see
+// (TeamDetailsSeenBy), which no real reader has, so that only the order of
+// the two keeps the vault out.
+func TestPageObjectsResolveOnlyWhatIsSent(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	org := uuid.New()
+	insertOrganization(t, d.Owner, org, "contoso")
+	rows := newObjectRows(1)
+	insertObjectRows(t, d.Owner, org, rows)
+	vault := rows.vaults[0]
+	if err := audit.Record(ctx, dbq.New(d.Owner), audit.Entry{
+		Organization: &org, Actor: audit.System(), Action: audit.BindingCreated,
+		TargetType: audit.TargetRotationBinding, TargetID: rows.bindings[0].String(),
+		Related: audit.ForAppRegistration(rows.apps[0], rows.tenants[0], &rows.teams[0]),
+		Details: map[string]any{"registeredVaultId": vault.String(), "registeredVault": "Vault 1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offered := func(f audit.Filter) bool {
+		t.Helper()
+		f.Action, f.AdminDetails = audit.BindingCreated, true
+		p, err := audit.ListOrganization(ctx, d.App, org, f, 0, audit.MaxPageSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(p.Objects, audit.Object{Type: audit.TargetKeyVault, ID: vault.String()})
+	}
+	if !offered(audit.Filter{}) {
+		t.Fatal("the binding's Registered vault isn't offered when it's sent")
+	}
+	// A viewer on another Team isn't sent the vault, so isn't offered it.
+	if offered(audit.Filter{TeamDetailsSeenBy: &audit.Viewer{Account: rows.members[0], Teams: []uuid.UUID{uuid.New()}}}) {
+		t.Error("the binding's Registered vault is offered though its ID was left out of the entry")
+	}
+}
