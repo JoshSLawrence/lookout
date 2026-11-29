@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Lookout">
-  <!-- The Lookout mark, "tower in the firs": the tower between two firs
-       above the water, against a pale low sun, with its reflection below.
-       Tidewater's, which the app icons and the emails keep in every colour
-       scheme. Hand-authored. It's web/public/favicon.svg's drawing at 2x,
-       with no extra detail: the mark is the same at every size.
-       web/src/components/marks/TidewaterMark.tsx inlines it in the page:
-       change all three together. -->
+  <!-- The Lookout mark, "ridge behind ridge": the fire-lookout tower
+       against a pale low sun, on the nearer of two ridges, in Tidewater's
+       light colours, which the app icons, the emails and the README keep in
+       every colour scheme. Hand-authored. It's web/public/favicon.svg's
+       drawing at 2x, with no extra detail: the mark is the same at every
+       size. web/src/components/marks/RidgeMark.tsx draws it in the page:
+       change them together (marks.test.tsx checks they agree). -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#0e5f7d"/>
@@ -18,20 +18,19 @@
   <g clip-path="url(#tile)">
     <g transform="scale(2)">
       <rect width="32" height="32" fill="url(#sky)"/>
-      <circle cx="16" cy="17" r="8.5" fill="#fbe7ae"/>
+      <circle cx="12" cy="15" r="8" fill="#fbe7ae"/>
+      <!-- The far ridge -->
+      <path d="M0 21 C6 19 12 21 18 20 C24 19 28 16 32 15 V32 H0 Z" fill="#0b2226" opacity="0.35"/>
       <g fill="#0b2226">
-        <!-- The two firs -->
-        <path d="M3.5 11 L6.5 18 H5.5 L8 26 H-1 L1.5 18 H0.5 Z M28.5 11 L31.5 18 H30.5 L33 26 H24 L26.5 18 H25.5 Z"/>
-        <!-- Roof, cab, deck and legs -->
-        <path d="M16 4 L24 10 H8 Z"/>
-        <rect x="10" y="10" width="12" height="6"/>
-        <rect x="8" y="16" width="16" height="2"/>
-        <path d="M10 18 H12 L11 26 H9 Z M20 18 H22 L23 26 H21 Z"/>
+        <!-- Roof, cab, deck and legs, and the near ridge -->
+        <path d="M12 4 L20 10 H4 Z"/>
+        <rect x="6" y="10" width="12" height="6"/>
+        <rect x="4" y="16" width="16" height="2"/>
+        <path d="M6 18 H8 L7 27 H5 Z M16 18 H18 L19 27 H17 Z"/>
+        <path d="M0 27 C8 25 14 26 20 27 C26 28 30 27 32 26 V32 H0 Z"/>
       </g>
-      <!-- The water, the window band and the sun's reflection -->
-      <rect y="26" width="32" height="6" fill="#0e5f7d"/>
-      <rect x="12" y="12" width="8" height="2" fill="#fbe7ae"/>
-      <rect x="11" y="28" width="10" height="2" rx="1" fill="#fbe7ae"/>
+      <!-- The window band -->
+      <rect x="8" y="12" width="8" height="2" fill="#fbe7ae"/>
     </g>
   </g>
 </svg>

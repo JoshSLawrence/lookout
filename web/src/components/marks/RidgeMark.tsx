@@ -1,14 +1,16 @@
 /**
- * Evergreen's mark, "ridge behind ridge": the tower against a pale low sun,
- * on the nearer of two ridges; the far one is the mark's ink at 35%. One
- * drawing on a 32-unit grid, the same at every size: web/public/
- * favicon-evergreen.svg draws it too, so keep the two in step
- * (marks.test.tsx checks they agree). It's coloured by the --mark-* tokens,
- * with a faint edge, --mark-edge, that keeps the tile's rounded outline
- * where its dark ground meets a dark surface (direction.md §7). `id` makes
- * its gradient's and clip's ids its own.
+ * The Lookout mark, "ridge behind ridge": the fire-lookout tower against a
+ * pale low sun, on the nearer of two ridges; the far one is the mark's ink
+ * at 35%. Lookout has one mark, at every size and in every colour scheme:
+ * a scheme changes only its --mark-* tokens. One drawing on a 32-unit grid:
+ * web/public/favicon.svg and each scheme's favicon draw it too, with the
+ * scheme's light values written in, and assets/icon.svg at 2x, so keep them
+ * in step (marks.test.tsx checks they agree). It has a faint edge,
+ * --mark-edge, that keeps the tile's rounded outline where its dark ground
+ * meets a dark surface (direction.md §7). `id` makes its gradient's and
+ * clip's ids its own.
  */
-export function EvergreenMark({ id }: { id: string }) {
+export function RidgeMark({ id }: { id: string }) {
   const sky = `${id}-sky`;
   const tile = `${id}-tile`;
   return (

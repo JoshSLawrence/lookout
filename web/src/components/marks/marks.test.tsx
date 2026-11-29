@@ -6,12 +6,13 @@ import { describe, expect, it } from "vitest";
 
 import { defaultPalette, palettes } from "../../palettes";
 import { blocksOf } from "../../test/cssTokens";
-import { marks } from ".";
+import { RidgeMark } from "./RidgeMark";
 
-// Each colour scheme's mark is drawn twice: in the page, by its drawing
-// here, coloured by the --mark-* tokens, and in the browser's tab, by its
-// favicon, with the scheme's light values written in. The two must agree,
-// shape for shape.
+// Lookout has one mark, which each colour scheme colours. It's drawn in the
+// page by RidgeMark, coloured by the --mark-* tokens; in the browser's tab
+// by each scheme's favicon, with the scheme's light values written in; and
+// at 2x by assets/icon.svg, for the app icons, the email and the README, in
+// Tidewater's. They must all agree, shape for shape.
 
 const geometry = ["cx", "cy", "r", "x", "y", "width", "height", "rx", "d", "opacity"];
 
@@ -26,10 +27,43 @@ function shapes(root: Element, fillOf: (el: Element) => string) {
   }));
 }
 
+/** Its shapes inside the tile: those of shapes(), less the clip and the edge. */
+function tileShapes(root: Element, fillOf: (el: Element) => string) {
+  const inside = [...root.querySelectorAll("circle, rect, path")].map(
+    (el) => !el.closest("clipPath") && !el.matches(".edge, .stroke-mark-edge"),
+  );
+  return shapes(root, fillOf).filter((_, i) => inside[i]);
+}
+
+/** Parses an SVG file. */
+function svgFile(path: string) {
+  return new DOMParser().parseFromString(readFileSync(path, "utf8"), "image/svg+xml")
+    .documentElement;
+}
+
+/** Rendered by each test, as the page is emptied after each. */
+const drawn = () =>
+  render(
+    <svg>
+      <RidgeMark id="mark" />
+    </svg>,
+  ).container;
+
 /** The nearest fill on the element or an ancestor, as the favicon writes it. */
 function faviconFill(el: Element) {
   const fill = el.closest("[fill]")?.getAttribute("fill") ?? "";
   return fill.startsWith("url(") ? "the sky" : fill.toLowerCase();
+}
+
+/** The drawing's fill: a fill-mark-* class on it or an ancestor, as `token` gives its value. */
+function drawingFillIn(token: (name: string) => string) {
+  return (el: Element) => {
+    const fill = el.getAttribute("fill");
+    if (fill?.startsWith("url(")) return "the sky";
+    const classed = el.closest("[class*='fill-mark-']");
+    const name = /fill-mark-([\w-]+)/.exec(classed?.getAttribute("class") ?? "")?.[1];
+    return name ? token(name) : (fill ?? "");
+  };
 }
 
 describe.each(palettes)("$name's mark", ({ id, favicon }) => {
@@ -37,34 +71,10 @@ describe.each(palettes)("$name's mark", ({ id, favicon }) => {
   const dark = blocksOf(id, defaultPalette).darkPreferred;
   const token = (name: string) => light[`--mark-${name}`] ?? `no --mark-${name}`;
 
-  /** The drawing's fill: a fill-mark-* class on it or an ancestor, as its light value. */
-  function drawingFill(el: Element) {
-    const fill = el.getAttribute("fill");
-    if (fill?.startsWith("url(")) return "the sky";
-    const classed = el.closest("[class*='fill-mark-']");
-    const name = /fill-mark-([\w-]+)/.exec(classed?.getAttribute("class") ?? "")?.[1];
-    return name ? token(name) : (fill ?? "");
-  }
+  const drawingFill = drawingFillIn(token);
+  const icon = svgFile(join(import.meta.dirname, "../../../public", favicon));
 
-  const Drawing = marks[id];
-  // Rendered by each test, as the page is emptied after each.
-  const drawn = () =>
-    render(
-      <svg>
-        <Drawing id="mark" />
-      </svg>,
-    ).container;
-  const icon = new DOMParser().parseFromString(
-    readFileSync(join(import.meta.dirname, "../../../public", favicon), "utf8"),
-    "image/svg+xml",
-  ).documentElement;
-
-  it("has a drawing", () => {
-    expect(Drawing).toBeTypeOf("function");
-    expect(drawn().querySelectorAll("path, rect, circle").length).toBeGreaterThan(3);
-  });
-
-  it("has a favicon of the same shapes, in its light colours", () => {
+  it("has a favicon of the mark's shapes, in its light colours", () => {
     expect(shapes(icon, faviconFill)).toEqual(shapes(drawn(), drawingFill));
   });
 
@@ -90,5 +100,21 @@ describe.each(palettes)("$name's mark", ({ id, favicon }) => {
         `@media \\(prefers-color-scheme: dark\\) \\{ \\.edge \\{ stroke-opacity: ${String(Number(alpha))}; \\} \\}`,
       ),
     );
+  });
+});
+
+describe("assets/icon.svg", () => {
+  const light = blocksOf(defaultPalette, defaultPalette).light;
+  const token = (name: string) => light[`--mark-${name}`] ?? `no --mark-${name}`;
+  const icon = svgFile(join(import.meta.dirname, "../../../../assets/icon.svg"));
+
+  it("is the mark at 2x, in the default scheme's light colours", () => {
+    expect(icon.getAttribute("viewBox")).toBe("0 0 64 64");
+    expect(icon.querySelector("clipPath rect")?.getAttribute("rx")).toBe("14");
+    expect(icon.querySelector("[clip-path] > g")?.getAttribute("transform")).toBe("scale(2)");
+    expect(tileShapes(icon, faviconFill)).toEqual(tileShapes(drawn(), drawingFillIn(token)));
+    expect(
+      [...icon.querySelectorAll("stop")].map((s) => s.getAttribute("stop-color")?.toLowerCase()),
+    ).toEqual([token("sky-1"), token("sky-2")]);
   });
 });
