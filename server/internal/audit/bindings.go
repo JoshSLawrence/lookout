@@ -88,7 +88,10 @@ const (
 	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
 	// TeamRotationDefaultsChanged is a Team owner, or an Organization admin,
 	// changing a Team's defaults for its Rotation bindings: details.from and
-	// details.to are the Team's own values before and after.
+	// details.to are the Team's own values before and after. With
+	// details.reason vault_registered, it's an Organization admin
+	// registering the vault at the Team's default vault URI, which made the
+	// default that Registered vault.
 	TeamRotationDefaultsChanged Action = "team.rotation_defaults_changed"
 	// TeamRotationDefaultsCleared is a change elsewhere clearing part of a
 	// Team's defaults: details.reason says which. organization_lock is an

@@ -374,6 +374,18 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe("Changed the Payments Team’s defaults: Key Vault Locked to kv-legacy.vault.azure.net");
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          reason: "vault_registered",
+          from: { ...none, vault: { vaultUri: "https://kv-payments-prod.vault.azure.net/" } },
+          to: { ...none, vault },
+        }),
+      ),
+    ).toBe(
+      "Registering Payments production changed the Payments Team’s defaults: Key Vault kv-payments-prod.vault.azure.net → Payments production",
+    );
     const cleared = (reason: string) =>
       describeAuditEntry(
         entry("team.rotation_defaults_cleared", {

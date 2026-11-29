@@ -287,8 +287,27 @@ func TestTeamDefaultVaultURIFollowsTheVaults(t *testing.T) {
 	wantStatus(t, o.setTeamVault(o.avery, o.payments.Id, byURI(otherVault), true), http.StatusOK)
 
 	// Registered at testVault, shared with Operations only.
-	o.paymentsVault(selectedTeams(o.ops.Id))
-	wantTeamVault(t, "Operations, which it's shared with", o.teamDefaults(o.dana, o.ops.Id).Vault, "Payments production", "")
+	opsBefore := h.teamDefaultsVersion(o.ops.Id)
+	registered := o.paymentsVault(selectedTeams(o.ops.Id))
+	ops := o.teamDefaults(o.dana, o.ops.Id)
+	wantTeamVault(t, "Operations, which it's shared with", ops.Vault, "Payments production", "")
+	// That changed Operations' defaults, so it's audited in its Activity,
+	// and the Organization admin who registered it changed them last.
+	if ops.UpdatedBy == nil || ops.UpdatedBy.Id != o.avery.accountID || ops.Version != opsBefore+1 {
+		t.Errorf("Operations' defaults were last changed by %+v, at version %d", ops.UpdatedBy, ops.Version)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'team.rotation_defaults_changed' AND team_id = $1
+		AND acting_role = 'organization_admin' AND actor_account_id = $2 AND details->>'reason' = 'vault_registered'
+		AND details->'from'->'vault' = jsonb_build_object('vaultUri', $3::text)
+		AND details->'to'->'vault' = jsonb_build_object('registeredVaultId', $4::text, 'name', 'Payments production', 'vaultUri', $3::text)`,
+		o.ops.Id, o.avery.accountID, testVault, registered.Id); n != 1 {
+		t.Errorf("%d entries record the registered vault taking over Operations' default", n)
+	}
+	res := h.get(o.dana.Client, teamPath("contoso", o.ops.Id)+"/activity")
+	wantStatus(t, res, http.StatusOK)
+	if !activityHas(t, res, "team.rotation_defaults_changed") {
+		t.Error("Operations' Activity doesn't show the change")
+	}
 	wantTeamVault(t, "Payments, at another URI", o.teamDefaults(o.blake, o.payments.Id).Vault, "", otherVault)
 
 	// Registered at otherVault, shared with nobody.

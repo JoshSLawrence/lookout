@@ -1098,7 +1098,10 @@ function describeTeamDefaultsChange(d: Record<string, unknown>): string {
   } else if (vaultWasLocked && !vaultIsLocked) {
     changed.push("Key Vault unlocked");
   }
-  const said = `Changed the ${text(d, "team")} Team’s defaults`;
+  const said =
+    d.reason === "vault_registered"
+      ? `Registering ${vaultName(to.vault)} changed the ${text(d, "team")} Team’s defaults`
+      : `Changed the ${text(d, "team")} Team’s defaults`;
   const withChanges = changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
   return cleared > 0

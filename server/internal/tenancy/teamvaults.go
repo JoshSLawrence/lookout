@@ -29,6 +29,11 @@ const (
 	ClearedByUnregisteredNotAllowed = "unregistered_vaults_not_allowed"
 )
 
+// ChangedByVaultRegistered is the reason a team.rotation_defaults_changed
+// entry gives when registering a vault made the Team's default Key Vault,
+// its vault URI, that Registered vault.
+const ChangedByVaultRegistered = "vault_registered"
+
 // TeamDefaultVaultOf is a Team whose default Key Vault a Registered vault
 // is, and whether the Team Locks it.
 type TeamDefaultVaultOf struct {
@@ -61,7 +66,8 @@ func TeamDefaultsOfVault(ctx context.Context, q *dbq.Queries, orgID, vaultID uui
 // longer allows unregistered vaults, or that's been registered as a vault
 // not shared with the Team. A vault URI registered as one that is shared
 // becomes that Registered vault: a binding created there would be on it.
-// Each one cleared is audited, in the Team's Activity, with what it was.
+// Each one cleared is audited, in the Team's Activity, with what it was, and
+// each one changed with the Team's defaults before and after.
 //
 // The foreign key from team_rotation_defaults to registered_vaults has no
 // ON DELETE action, as SET NULL would leave a Lock holding nothing, so
@@ -92,10 +98,8 @@ func KeepTeamDefaultVaults(ctx context.Context, q *dbq.Queries, m Membership, re
 		case r.RegisteredVaultID != nil:
 			continue
 		case r.UriVaultID != nil && r.UriVaultShared:
-			if _, err := q.SetTeamDefaultRegisteredVault(ctx, dbq.SetTeamDefaultRegisteredVaultParams{
-				OrganizationID: m.OrgID, TeamID: r.TeamID, RegisteredVaultID: r.UriVaultID, UpdatedBy: &m.AccountID,
-			}); err != nil {
-				return fmt.Errorf("make the Team's default Key Vault the Registered vault at its URI: %w", err)
+			if err := registerTeamDefaultVault(ctx, q, m, r.TeamID, *r.UriVaultID); err != nil {
+				return err
 			}
 			continue
 		case r.UriVaultID != nil:
@@ -125,4 +129,36 @@ func KeepTeamDefaultVaults(ctx context.Context, q *dbq.Queries, m Membership, re
 		}
 	}
 	return nil
+}
+
+// registerTeamDefaultVault makes a Team's default Key Vault, a vault URI,
+// the Registered vault now registered there, and audits it as a change to
+// the Team's defaults, before and after, so its Activity says who changed
+// them last.
+func registerTeamDefaultVault(ctx context.Context, q *dbq.Queries, m Membership, teamID, vaultID uuid.UUID) error {
+	read := func() (dbq.GetTeamRotationDefaultsRow, error) {
+		r, err := q.GetTeamRotationDefaults(ctx, dbq.GetTeamRotationDefaultsParams{OrganizationID: m.OrgID, TeamID: teamID})
+		if err != nil {
+			return r, fmt.Errorf("read the Team's defaults: %w", err)
+		}
+		return r, nil
+	}
+	before, err := read()
+	if err != nil {
+		return err
+	}
+	if _, err := q.SetTeamDefaultRegisteredVault(ctx, dbq.SetTeamDefaultRegisteredVaultParams{
+		OrganizationID: m.OrgID, TeamID: teamID, RegisteredVaultID: &vaultID, UpdatedBy: &m.AccountID,
+	}); err != nil {
+		return fmt.Errorf("make the Team's default Key Vault the Registered vault at its URI: %w", err)
+	}
+	after, err := read()
+	if err != nil {
+		return err
+	}
+	return recordTeam(ctx, q, m.OrgID, m.actor(), audit.TeamRotationDefaultsChanged, teamID, map[string]any{
+		"teamId": teamID.String(), "team": after.TeamName, "reason": ChangedByVaultRegistered,
+		"from": teamValuesJSON(teamDefaultsOf(before), teamVaultOf(before), before.VaultLocked),
+		"to":   teamValuesJSON(teamDefaultsOf(after), teamVaultOf(after), after.VaultLocked),
+	})
 }
