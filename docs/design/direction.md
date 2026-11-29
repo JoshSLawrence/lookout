@@ -337,7 +337,7 @@ The browser's Back and Forward return a person to exactly where they were, insid
 
 - **What you're reading** is the tab, the sub-view, the filters, the search and the sort: anything that shows different records or a different panel. It's in the URL, as search parameters the route checks, so a link can open it too.
   - **A tab a person chooses opens a history entry**, routed or local, so Back returns to the tab before. The first tab has no parameter: `/teams/<id>` is Members, and opening a page on it opens one entry, not two.
-  - **A tab the page opens by itself, not one a person chose, changes the entry it's on**: the Invitations tab once an Invitation is sent, the first tab in place of one the person can't see, Rotation bindings once a `?binding=` link is read.
+  - **A tab the page opens by itself, not one a person chose, changes the entry it's on**: the Invitations tab once an Invitation is sent, the first tab in place of one the person can't see, or one there isn't, Rotation bindings once a `?binding=` link is read.
   - **Anything else changes the entry it's on**: a filter, a toggle such as Your Teams, a search, a sort. Back leaves the list as a whole, rather than undoing one filter at a time.
   - A tab's own filters, such as its Activity's, are in the URL only while that tab is open, and stay with that tab's entry when another opens.
 - **How you left it**, the scroll position and the expanded rows, is kept with the history entry, not the URL: Back and Forward restore it, a copied link doesn't carry it.
