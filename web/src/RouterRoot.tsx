@@ -94,7 +94,14 @@ function follow({ left, top }: { left: number; top: number }): () => void {
   const there = () => Math.abs(window.scrollY - top) < 1;
   // Without a layout, as in tests, nothing grows.
   if (there() || typeof ResizeObserver === "undefined") return () => undefined;
-  const height = () => document.documentElement.scrollHeight;
+  const root = document.documentElement;
+  // The browser keeps what's in view where it is as the page grows above it
+  // (scroll anchoring), which moves the window by part of what the page
+  // grew. While this follows, it doesn't, so the page moves the window by
+  // itself only by cutting it short.
+  const anchoring = root.style.overflowAnchor;
+  root.style.overflowAnchor = "none";
+  const height = () => root.scrollHeight;
   // Where this last put the window, which the page may have cut short, and
   // how tall the page was then.
   let put = window.scrollY;
@@ -106,15 +113,21 @@ function follow({ left, top }: { left: number; top: number }): () => void {
     if (there()) stop();
   };
   const observer = new ResizeObserver(reach);
-  // The window moved from where this put it: by the person, unless the page
-  // changed height, which moves it too, such as by cutting it short.
+  // The window moved from where this put it. The page moves it by itself
+  // only by cutting it short, so the window is at the page's new end. Any
+  // other move is the person's, by the scrollbar, find in page or assistive
+  // tech, and stops this, even when the page grew at the same moment.
   const moved = () => {
-    if (Math.abs(window.scrollY - put) < 1) return;
-    if (height() !== tall) reach();
+    const y = window.scrollY;
+    if (Math.abs(y - put) < 1) return;
+    const now = height();
+    const clamped = now < tall && Math.abs(y - (now - root.clientHeight)) < 1;
+    if (clamped) reach();
     else stop();
   };
   const timer = setTimeout(stop, FOLLOW_MS);
   function stop() {
+    root.style.overflowAnchor = anchoring;
     observer.disconnect();
     clearTimeout(timer);
     window.removeEventListener("scroll", moved);

@@ -1258,6 +1258,63 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
+  test("the master list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    const short = await scrollY(page);
+    expect(short).toBeGreaterThan(20);
+    // The page grows below the window as it's moved, in one go, as a click
+    // in the scrollbar's track might land as a list grows.
+    const moved = await page.evaluate(
+      (to) =>
+        new Promise<number>((resolve) => {
+          const more = document.createElement("div");
+          more.style.height = "40px";
+          document.querySelector("main")?.append(more);
+          window.addEventListener(
+            "scroll",
+            () => {
+              resolve(window.scrollY);
+            },
+            { once: true },
+          );
+          window.scrollTo(0, to);
+        }),
+      short - 20,
+    );
+    expect(moved).toBe(short - 20);
+    release();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+    expect(await scrollY(page)).toBe(moved);
+    expect(moved).toBeLessThan(y);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
   test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
     page,
   }) => {
