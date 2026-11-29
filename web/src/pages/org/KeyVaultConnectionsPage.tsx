@@ -21,7 +21,7 @@ import {
   TestResult,
   UsedBy,
 } from "../../components/KeyVaultConnections";
-import { useConnectionTest, useReload } from "../../keyVaultConnections";
+import { sortConnections, useConnectionTest, useReload } from "../../keyVaultConnections";
 import { PageAction } from "../../components/TabbedPage";
 import { HealthPill, HealthSummary } from "../../components/VaultHealth";
 import {
@@ -132,7 +132,8 @@ interface RowTest {
 }
 
 /**
- * The Key Vault connections, a row each: its name, a link to its page, over
+ * The Key Vault connections, a row each, those failing or retrying first:
+ * its name, a link to its page, over
  * its client ID; how it's doing; its client secret's expiry over its
  * self-rotation; how many vaults use it; and its menu.
  */
@@ -197,7 +198,7 @@ function ConnectionTable({
         {connections === undefined ? (
           <SkeletonRows columns={columns.length} />
         ) : (
-          connections.map((c) => (
+          sortConnections(connections).map((c) => (
             <ConnectionRow
               key={c.id}
               orgSlug={orgSlug}
