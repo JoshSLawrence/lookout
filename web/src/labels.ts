@@ -1394,8 +1394,8 @@ function describeAppDefaultRemoved(e: AuditEntry): AuditSentence {
 }
 
 /**
- * A Team's default Key Vault as the audit log records it, by its name, or
- * its host: "none" if it has none.
+ * A Team's default Key Vault as the audit log records it, by vaultName,
+ * with its ID where it's a Registered vault.
  */
 function vaultOf(v: unknown): AuditName | string {
   const r = record(v);
@@ -1403,7 +1403,8 @@ function vaultOf(v: unknown): AuditName | string {
 }
 
 /**
- * A Team's default Key Vault's name, as vaultOf names it, without its ID.
+ * A Team's default Key Vault's name as the audit log records it, by its
+ * name, or its host: "none" if it has none.
  */
 function vaultName(v: unknown): string {
   if (!v || typeof v !== "object") return "none";
