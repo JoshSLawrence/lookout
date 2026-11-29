@@ -109,6 +109,17 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
   });
   expect(added.status()).toBe(201);
   const writer = (await added.json()) as { id: string };
+  const addedSpare = await page.request.post(`${api}/key-vault-connections`, {
+    headers,
+    data: {
+      displayName: "Spare writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(addedSpare.status()).toBe(201);
+  const spare = (await addedSpare.json()) as { id: string };
   const host = `kv-a-${org.suffix}`.slice(0, 24).replace(/-$/, "");
   const registered = await page.request.post(`${api}/key-vaults`, {
     headers,
@@ -120,7 +131,18 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
     },
   });
   expect(registered.status()).toBe(201);
-  const vault = (await registered.json()) as { id: string };
+  const vault = (await registered.json()) as { id: string; version: number };
+  // Moved to Spare writer and back, so one entry names three objects.
+  for (const [version, id] of [
+    [vault.version, spare.id],
+    [vault.version + 1, writer.id],
+  ] as const) {
+    const moved = await page.request.patch(`${api}/key-vaults/${vault.id}`, {
+      headers,
+      data: { version, connection: { kind: "key_vault", id } },
+    });
+    expect(moved.status()).toBe(200);
+  }
   const mail = await page.request.put(`${api}/mail-connection`, {
     headers,
     data: {
@@ -153,6 +175,24 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
     await expect(
       page.getByRole("heading", { level: 1, name: "Payments production" }),
     ).toBeVisible();
+  });
+
+  await test.step("a sentence with three links fits a phone", async () => {
+    await page.goto(audit);
+    const moved = page.getByRole("row").filter({
+      hasText:
+        /from the Key Vault connection Spare writer to the Key Vault connection Vault writer/,
+    });
+    await expect(moved.getByRole("link")).toHaveText([
+      "Payments production",
+      "Spare writer",
+      "Vault writer",
+    ]);
+    await page.setViewportSize({ width: 320, height: 720 });
+    await expect(moved.getByRole("link")).toHaveCount(3);
+    // The table scrolls inside its card; the page doesn't.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 1280, height: 720 });
   });
 
   await test.step("the Mail connection opens the Email page", async () => {
