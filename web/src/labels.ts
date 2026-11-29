@@ -608,9 +608,9 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "platform_operator.config_revoked":
       return "Revoked a Platform operator role that deployment config no longer grants";
     case "member.role_changed":
-      return `Changed ${text(d, "displayName")} from ${roleName(text(d, "from"))} to ${roleName(text(d, "to"))}`;
+      return s`Changed ${target(e, text(d, "displayName"))} from ${roleName(text(d, "from"))} to ${roleName(text(d, "to"))}`;
     case "member.removed":
-      return `Removed ${text(d, "displayName")} from the Organization`;
+      return s`Removed ${target(e, text(d, "displayName"))} from the Organization`;
     case "invitation.sent":
       return `Invited ${text(d, "email")}`;
     case "invitation.resent":
@@ -679,29 +679,29 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Deleted the Team ${target(e, text(d, "team"))}`;
     case "team.member_added":
       return text(d, "via") === "membership_request"
-        ? s`Added ${text(d, "displayName")} to ${team(e)} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
-        : s`Added ${text(d, "displayName")} to ${team(e)} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
+        ? s`Added ${member(d)} to ${team(e)} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
+        : s`Added ${member(d)} to ${team(e)} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
     case "membership_request.submitted":
       return s`Asked to join ${team(e)}`;
     case "membership_request.approved":
       return d.automatic === true
-        ? s`Approved ${text(d, "displayName")}’s request to join ${team(e)} automatically: they were added to it`
-        : s`Approved ${text(d, "displayName")}’s request to join ${team(e)}`;
+        ? s`Approved ${member(d)}’s request to join ${team(e)} automatically: they were added to it`
+        : s`Approved ${member(d)}’s request to join ${team(e)}`;
     case "membership_request.denied":
-      return s`Denied ${text(d, "displayName")}’s request to join ${team(e)}`;
+      return s`Denied ${member(d)}’s request to join ${team(e)}`;
     case "membership_request.cancelled":
       return d.automatic === true
-        ? s`Cancelled ${text(d, "displayName")}’s request to join ${team(e)} automatically`
+        ? s`Cancelled ${member(d)}’s request to join ${team(e)} automatically`
         : s`Cancelled their request to join ${team(e)}`;
     case "team.member_role_changed":
-      return s`Changed ${text(d, "displayName")} in ${team(e)} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
+      return s`Changed ${member(d)} in ${team(e)} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
     case "team.member_removed":
       if (d.left === true) return s`Left the Team ${team(e)}`;
       return d.removedFromOrganization === true
-        ? s`Removed ${text(d, "displayName")} from ${team(e)}, with the Organization`
-        : s`Removed ${text(d, "displayName")} from ${team(e)}`;
+        ? s`Removed ${member(d)} from ${team(e)}, with the Organization`
+        : s`Removed ${member(d)} from ${team(e)}`;
     case "team.ownership_transferred":
-      return s`Transferred Team ownership of ${team(e)} from ${name(d, "from")} to ${name(d, "to")}`;
+      return s`Transferred Team ownership of ${team(e)} from ${member(record(d.from))} to ${member(record(d.to))}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
     case "organization_defaults.app_registration_defaults_removed": {
@@ -1555,17 +1555,18 @@ function teamRoleName(role: string): string {
   return role === "owner" || role === "member" ? teamRoleLabel[role] : role;
 }
 
-/** The displayName of the Account in details[key]. */
-function name(details: Record<string, unknown>, key: string): string {
-  const v = details[key];
-  return typeof v === "object" && v !== null
-    ? text(v as Record<string, unknown>, "displayName")
-    : "";
+/**
+ * The member an entry's details, or a part of them, name: by their
+ * displayName, and their accountId.
+ */
+function member(details: Record<string, unknown>): AuditName | string {
+  return named("account", text(details, "accountId"), text(details, "displayName"));
 }
 
-function replacing(details: Record<string, unknown>): string {
-  const who = name(details, "replacing");
-  return who ? `, in place of ${who}` : "";
+/** The member a Team member took the place of, if one did. */
+function replacing(details: Record<string, unknown>): AuditSentence {
+  const who = record(details.replacing);
+  return text(who, "displayName") ? s`, in place of ${member(who)}` : [];
 }
 
 /** Whether Lookout can rotate the app registration's client secrets, and why not. */

@@ -139,6 +139,18 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
   await expect(teamActivity.getByRole("row", { name: /Released Contoso HR Portal/ })).toBeVisible();
   await danaContext.close();
+
+  // Avery, an Organization admin, may open a member's page, and opens
+  // Dana's from the audit log.
+  await orgTab(page, "Audit log").click();
+  const addedHere = page.getByRole("row", { name: new RegExp(`Added Dana Invitee to ${team}`) });
+  await expect(addedHere.getByRole("link", { name: `${team}, Team` })).toHaveAttribute(
+    "href",
+    new URL(teamURL).pathname,
+  );
+  await addedHere.getByRole("link", { name: "Dana Invitee, member" }).click();
+  await expect(page).toHaveURL(/\/members\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { name: "Dana Invitee", level: 1 })).toBeVisible();
 });
 
 test("a link opens a Team's Activity filtered, as a Team digest's count does", async ({ page }) => {

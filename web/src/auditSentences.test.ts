@@ -509,3 +509,113 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
     expect(describeAuditEntry(e)).toBe("Rotated Payroll API’s client secret into payroll");
   });
 });
+
+describe("the members an audit sentence names", () => {
+  const sam = { accountId: "m1", displayName: "Sam Lee" };
+  const robin = { accountId: "m2", displayName: "Robin Diaz" };
+  const S = "[Sam Lee](account m1)";
+  const R = "[Robin Diaz](account m2)";
+  const teamEntry = (action: string, details: Record<string, unknown>) =>
+    entry({
+      action,
+      target: { type: "account", id: sam.accountId },
+      appRegistrationId: null,
+      details: { team: "Payments", ...details },
+    });
+
+  it.each<[string, AuditEntry, string, number]>([
+    [
+      "a role changed",
+      entry({
+        action: "member.role_changed",
+        target: { type: "account", id: "m1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { displayName: "Sam Lee", from: "member", to: "admin" },
+      }),
+      `Changed ${S} from Member to Organization admin`,
+      1,
+    ],
+    [
+      "a member removed, who is gone",
+      entry({
+        action: "member.removed",
+        target: { type: "account", id: "m1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { displayName: "Sam Lee" },
+      }),
+      `Removed ${S} from the Organization`,
+      1,
+    ],
+    [
+      "a Team member added in another's place",
+      teamEntry("team.member_added", { ...sam, role: "owner", replacing: robin }),
+      `Added ${S} to ${T} as Team owner, in place of ${R}`,
+      3,
+    ],
+    [
+      "a Team member added by a Membership request",
+      teamEntry("team.member_added", { ...sam, role: "member", via: "membership_request" }),
+      `Added ${S} to ${T} as Team member, by approving their Membership request`,
+      2,
+    ],
+    [
+      "a Team member's role changed",
+      teamEntry("team.member_role_changed", { ...sam, from: "member", to: "owner" }),
+      `Changed ${S} in ${T} from Team member to Team owner`,
+      2,
+    ],
+    [
+      "a Team member removed with the Organization",
+      teamEntry("team.member_removed", { ...sam, removedFromOrganization: true }),
+      `Removed ${S} from ${T}, with the Organization`,
+      2,
+    ],
+    [
+      "Team ownership transferred",
+      teamEntry("team.ownership_transferred", { from: robin, to: sam }),
+      `Transferred Team ownership of ${T} from ${R} to ${S}`,
+      3,
+    ],
+    [
+      "a Membership request approved",
+      teamEntry("membership_request.approved", { ...sam, automatic: true }),
+      `Approved ${S}’s request to join ${T} automatically: they were added to it`,
+      2,
+    ],
+    [
+      "a Membership request denied",
+      teamEntry("membership_request.denied", sam),
+      `Denied ${S}’s request to join ${T}`,
+      2,
+    ],
+    [
+      "a Membership request Lookout cancelled",
+      teamEntry("membership_request.cancelled", { ...sam, automatic: true }),
+      `Cancelled ${S}’s request to join ${T} automatically`,
+      2,
+    ],
+    [
+      "a Membership request its requester cancelled, who isn't named",
+      teamEntry("membership_request.cancelled", sam),
+      `Cancelled their request to join ${T}`,
+      1,
+    ],
+  ])("names them in %s", (_, e, want, n) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBe(n);
+  });
+
+  it("names a member plain in an entry that holds no ID for them", () => {
+    expect(
+      marked(
+        teamEntry("team.member_added", {
+          displayName: "Sam Lee",
+          role: "owner",
+          replacing: { displayName: "Robin Diaz" },
+        }),
+      ),
+    ).toBe(`Added Sam Lee to ${T} as Team owner, in place of Robin Diaz`);
+  });
+});

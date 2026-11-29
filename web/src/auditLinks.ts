@@ -83,6 +83,8 @@ export function auditNamePage(
       };
     case "team":
       return { to: "/o/$orgSlug/teams/$teamId", params: { orgSlug, teamId: name.id } };
+    case "account":
+      return { to: "/o/$orgSlug/members/$accountId", params: { orgSlug, accountId: name.id } };
     case "entra_tenant":
       return connectionPage(orgSlug, "entra", name.id);
     case "key_vault_connection":

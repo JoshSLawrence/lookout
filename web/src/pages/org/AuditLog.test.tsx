@@ -479,6 +479,106 @@ describe("the audit log's links to connections and vaults", () => {
   });
 });
 
+describe("the audit log's links to members, Teams, app registrations and bindings", () => {
+  const sam = { accountId: "99999999-0000-4000-8000-000000000001", displayName: "Sam Lee" };
+  const robin = { accountId: "99999999-0000-4000-8000-000000000002", displayName: "Robin Diaz" };
+  const appId = "c1c1c1c1-0000-4000-8000-000000000001";
+  const admin = { actingRole: "organization_admin", appRegistrationId: null } as const;
+  const entries: AuditEntry[] = [
+    entry({
+      ...admin,
+      id: "30",
+      action: "team.member_added",
+      target: { type: "account", id: sam.accountId },
+      details: { team: "Payments", ...sam, role: "owner", replacing: robin },
+    }),
+    entry({
+      ...admin,
+      id: "31",
+      action: "team.ownership_transferred",
+      target: { type: "team", id: payments.id },
+      details: { team: "Payments", from: robin, to: sam },
+    }),
+    entry({
+      ...admin,
+      id: "32",
+      action: "app_registration.claimed",
+      target: { type: "app_registration", id: appId },
+      appRegistrationId: appId,
+      details: { appRegistration: "Payroll API", team: "Payments", method: "organization_admin" },
+    }),
+    // Robin has left the Organization since.
+    entry({
+      ...admin,
+      id: "33",
+      action: "member.removed",
+      teamId: null,
+      target: { type: "account", id: robin.accountId },
+      details: { displayName: "Robin Diaz" },
+    }),
+  ];
+  const objects: AuditObject[] = [
+    { type: "account", id: sam.accountId },
+    { type: "team", id: payments.id },
+    { type: "app_registration", id: appId },
+  ];
+
+  it("links each that the API says the reader may open, three at most in a sentence", async () => {
+    useAudit([
+      {
+        entries,
+        nextCursor: null,
+        objects: [...objects, { type: "account", id: robin.accountId }],
+      },
+    ]);
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Transferred Team ownership/ });
+    const links = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .queryAllByRole("link")
+          .map((l) => [l.getAttribute("aria-label"), l.getAttribute("href")]),
+      );
+    const samPage = `/o/contoso/members/${sam.accountId}`;
+    const robinPage = `/o/contoso/members/${robin.accountId}`;
+    const team = `/o/contoso/teams/${payments.id}`;
+    expect(links).toEqual([
+      [
+        ["Sam Lee, member", samPage],
+        ["Payments, Team", team],
+        ["Robin Diaz, member", robinPage],
+      ],
+      [
+        ["Payments, Team", team],
+        ["Robin Diaz, member", robinPage],
+        ["Sam Lee, member", samPage],
+      ],
+      [
+        ["Payroll API, app registration", `/o/contoso/app-registrations/${appId}`],
+        ["Payments, Team", team],
+      ],
+      [["Robin Diaz, member", robinPage]],
+    ]);
+  });
+
+  it("names a member who's gone plain", async () => {
+    useAudit([{ entries, nextCursor: null, objects }]);
+    renderApp("/o/contoso/audit");
+    const row = await screen.findByRole("row", {
+      name: /Removed Robin Diaz from the Organization/,
+    });
+    expect(within(row).queryAllByRole("link")).toEqual([]);
+    const added = screen.getByRole("row", { name: /Added Sam Lee/ });
+    expect(
+      within(added)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Sam Lee", "Payments"]);
+  });
+});
+
 describe("exporting the Organization audit log", () => {
   /** Catches the file the page hands the browser to save. */
   function catchSaves() {
