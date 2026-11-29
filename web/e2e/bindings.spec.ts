@@ -190,10 +190,10 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
     /Forced a rotation of Contoso HR Portal/,
     /Asked Lookout to write contoso-hr-portal-client-secret to Key Vault without waiting/,
   ]) {
-    await expect(page.getByRole("row", { name: entry })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: entry })).toBeVisible();
   }
   await expect(
-    page.getByRole("row", { name: /Rotated Contoso HR Portal’s client secret/ }),
+    page.getByRole("row").filter({ hasText: /Rotated Contoso HR Portal’s client secret/ }),
   ).toHaveCount(2);
 });
 
@@ -468,7 +468,7 @@ test("force the cleanup of a superseded client secret, typing the app registrati
     /Forced the cleanup of the superseded client secret hr-portal of Contoso HR Portal/,
     /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
   ]) {
-    await expect(page.getByRole("row", { name: entry })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: entry })).toBeVisible();
   }
 });
 
@@ -523,8 +523,9 @@ test("clean up a superseded client secret from the Client secrets table", async 
 
   await orgTab(page, "Audit log").click();
   await expect(
-    page.getByRole("row", {
-      name: /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
+    page.getByRole("row").filter({
+      hasText:
+        /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
     }),
   ).toBeVisible();
 });

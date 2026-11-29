@@ -514,9 +514,14 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		case err != nil:
 			return fmt.Errorf("register the vault: %w", err)
 		}
-		if err := record(ctx, q, m, audit.KeyVaultRegistered, row, audit.ForEntraTenant(checked.TenantID), map[string]any{
+		details := map[string]any{
 			"connection": checked.DisplayName, "connectionKind": string(checked.Kind), "clientId": checked.ClientID.String(),
-		}); err != nil {
+		}
+		// An Entra connection is the entry's Entra tenant already.
+		if keyVaultConnection != nil {
+			details["keyVaultConnectionId"] = keyVaultConnection.String()
+		}
+		if err := record(ctx, q, m, audit.KeyVaultRegistered, row, audit.ForEntraTenant(checked.TenantID), details); err != nil {
 			return err
 		}
 		shares, err := diffShares(ctx, q, m, row.ID, r.Sharing)
@@ -654,6 +659,10 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 					"connection":     map[string]any{"from": old.Connection.DisplayName, "to": checked.DisplayName},
 					"connectionKind": map[string]any{"from": string(old.Connection.Kind), "to": string(checked.Kind)},
 					"clientId":       map[string]any{"from": old.Connection.ClientID.String(), "to": checked.ClientID.String()},
+					// Each connection's ID by its kind, null on the side that
+					// isn't that kind.
+					"keyVaultConnectionId": connectionIDChange(old.Connection.Ref, checked.Ref, vaultcreds.KindKeyVault),
+					"entraTenantId":        connectionIDChange(old.Connection.Ref, checked.Ref, vaultcreds.KindEntra),
 				},
 			}); err != nil {
 				return err
@@ -775,6 +784,20 @@ func recordTeams(ctx context.Context, q *dbq.Queries, m tenancy.Membership, acti
 		}
 	}
 	return nil
+}
+
+// connectionIDChange is a change from one connection to another, as an
+// audit entry's details record the IDs of those of one kind: each side's
+// ID if it's of that kind, and null if it isn't. An Entra connection's ID
+// is its Entra tenant's.
+func connectionIDChange(from, to vaultcreds.Ref, kind vaultcreds.Kind) map[string]any {
+	id := func(r vaultcreds.Ref) any {
+		if r.Kind != kind {
+			return nil
+		}
+		return r.ID.String()
+	}
+	return map[string]any{"from": id(from), "to": id(to)}
 }
 
 // record audits a change to v, adding its name and vault URI to details.

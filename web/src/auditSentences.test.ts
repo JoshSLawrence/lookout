@@ -1,0 +1,925 @@
+import { describe, expect, it } from "vitest";
+
+import type { AuditEntry } from "./api/client";
+import { OpenableObjects, maxLinks, sentenceLinks } from "./auditLinks";
+import { auditSentence, describeAuditEntry } from "./labels";
+
+// The IDs an entry holds, short so that a sentence's marks read easily.
+const appId = "a1";
+const teamId = "t1";
+const bindingId = "b1";
+
+function entry(over: Partial<AuditEntry> & Pick<AuditEntry, "action" | "details">): AuditEntry {
+  return {
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    actor: { type: "system", account: null },
+    actingRole: "system",
+    target: { type: "rotation_binding", id: bindingId },
+    organizationId: null,
+    appRegistrationId: appId,
+    teamId,
+    entraTenantId: null,
+    ...over,
+  };
+}
+
+/**
+ * The entry's sentence, with each object it names by ID in brackets, then
+ * its kind and ID: "Claimed [Payroll API](app_registration a1) for
+ * [Payments](team t1)". A Rotation binding's ID follows its app
+ * registration's, as its page does.
+ */
+function marked(e: AuditEntry): string {
+  return auditSentence(e)
+    .map((p) => {
+      if (typeof p === "string") return p;
+      const id = p.appRegistrationId === undefined ? p.id : `${p.appRegistrationId}/${p.id}`;
+      return `[${p.name}](${p.type} ${id})`;
+    })
+    .join("");
+}
+
+/** How many of the entry's names link, where the reader may open them all. */
+function links(e: AuditEntry): number {
+  const sentence = auditSentence(e);
+  const all = new OpenableObjects([
+    {
+      objects: sentence.flatMap((p) => (typeof p === "string" ? [] : [{ type: p.type, id: p.id }])),
+    },
+  ]);
+  return sentenceLinks(sentence, "contoso", all).filter((l) => l !== undefined).length;
+}
+
+const app = "Payroll API";
+const binding = { appRegistration: app, appRegistrationId: appId, keyVaultSecretName: "payroll" };
+const A = `[${app}](app_registration ${appId})`;
+const B = `[payroll](rotation_binding ${appId}/${bindingId})`;
+const T = `[Payments](team ${teamId})`;
+
+describe("the app registrations, Rotation bindings and Teams an audit sentence names", () => {
+  it.each<[string, AuditEntry, string]>([
+    [
+      "a claim",
+      entry({
+        action: "app_registration.claimed",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app, team: "Payments", method: "entra_owner" },
+      }),
+      `Claimed ${A} for ${T}, as one of its Entra owners`,
+    ],
+    [
+      "a release, with a reason",
+      entry({
+        action: "app_registration.released",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app, team: "Payments", reason: "moved to Identity" },
+      }),
+      `Released ${A} from ${T}: moved to Identity`,
+    ],
+    [
+      "a claim request, by its Team's ID in its details where the entry has none",
+      entry({
+        action: "claim_request.approved",
+        target: { type: "claim_request", id: "r1" },
+        teamId: null,
+        details: { appRegistration: app, team: "Payments", teamId },
+      }),
+      `Approved ${T}’s claim request for ${A}`,
+    ],
+    [
+      "a claim request submitted",
+      entry({
+        action: "claim_request.submitted",
+        target: { type: "claim_request", id: "r1" },
+        details: { appRegistration: app, team: "Payments", teamId },
+      }),
+      `Requested ${A} for ${T}`,
+    ],
+    [
+      "a claim request Lookout denied",
+      entry({
+        action: "claim_request.denied",
+        target: { type: "claim_request", id: "r1" },
+        details: { appRegistration: app, team: "Payments", teamId, automatic: true },
+      }),
+      `Denied ${T}’s claim request for ${A} automatically`,
+    ],
+    [
+      "a claim request cancelled",
+      entry({
+        action: "claim_request.cancelled",
+        target: { type: "claim_request", id: "r1" },
+        details: { appRegistration: app, team: "Payments", teamId },
+      }),
+      `Cancelled ${T}’s claim request for ${A}`,
+    ],
+    [
+      "an exemption of an app registration",
+      entry({
+        action: "exemption.set",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app, appRegistrationId: appId, reason: "Legacy" },
+      }),
+      `Exempted ${A} from management: “Legacy”`,
+    ],
+    [
+      "an exemption of a client secret, which has no page",
+      entry({
+        action: "exemption.removed",
+        target: { type: "client_secret", id: "s1" },
+        details: {
+          appRegistration: app,
+          appRegistrationId: appId,
+          scope: "client_secret",
+          clientSecret: "ci",
+        },
+      }),
+      `Removed the exemption of the client secret ci of ${A}`,
+    ],
+    [
+      "a change to an exemption",
+      entry({
+        action: "exemption.changed",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          from: { reason: "Legacy", expiryWarnings: true },
+          to: { reason: "Vendor", expiryWarnings: false },
+        },
+      }),
+      `Changed the reason ${A} is exempt to “Vendor”, and turned off expiry warnings`,
+    ],
+    [
+      "a change to an exemption's expiry warnings alone",
+      entry({
+        action: "exemption.changed",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          from: { reason: "Legacy", expiryWarnings: false },
+          to: { reason: "Legacy", expiryWarnings: true },
+        },
+      }),
+      `Turned on expiry warnings for ${A}`,
+    ],
+    [
+      "an app registration dropped, which is gone",
+      entry({
+        action: "app_registration.dropped",
+        target: { type: "app_registration", id: appId },
+        details: { displayName: app },
+      }),
+      `Dropped ${A}, 30 days after it was deleted in Entra`,
+    ],
+    [
+      "a Note on an app registration",
+      entry({
+        action: "note.edited",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app },
+      }),
+      `Edited the Note on ${A}`,
+    ],
+    [
+      "a Note on a Rotation binding, by the binding's ID in its details",
+      entry({
+        action: "note.edited",
+        target: { type: "note", id: "n1" },
+        details: { ...binding, bindingId },
+      }),
+      `Edited the Note on the Rotation binding ${B} of ${A}`,
+    ],
+    [
+      "a Note on a client secret, which has no page",
+      entry({
+        action: "note.edited",
+        target: { type: "note", id: "n1" },
+        details: { appRegistration: app, clientSecret: "ci", clientSecretId: "s1" },
+      }),
+      `Edited the Note on the client secret ci of ${A}`,
+    ],
+    [
+      "a Rotation binding created",
+      entry({ action: "rotation_binding.created", details: { ...binding, adopted: true } }),
+      `Bound ${A} to the Key Vault secret ${B}, adopting its current client secret`,
+    ],
+    [
+      "a Rotation binding changed",
+      entry({ action: "rotation_binding.updated", details: binding }),
+      `Changed the Rotation binding ${B} of ${A}`,
+    ],
+    [
+      "an extra address added to a Rotation binding",
+      entry({
+        action: "rotation_binding.extra_address_added",
+        details: { ...binding, address: "ops@contoso.example" },
+      }),
+      `Added ops@contoso.example to the Rotation binding ${B} of ${A}`,
+    ],
+    [
+      "a rotation",
+      entry({ action: "rotation_binding.rotated", details: binding }),
+      `Rotated ${A}’s client secret into ${B}`,
+    ],
+    [
+      "a rotation forced",
+      entry({ action: "rotation_binding.rotation_forced", details: binding }),
+      `Forced a rotation of ${A} into ${B}`,
+    ],
+    [
+      "a rotation that failed",
+      entry({ action: "rotation_binding.rotation_failed", details: { ...binding, failing: true } }),
+      `Rotation of ${A} into ${B} failed; the binding is failing`,
+    ],
+    [
+      "a rotation that failed, ending with what Graph said",
+      entry({
+        action: "rotation_binding.rotation_failed",
+        details: { ...binding, graphStatus: 403, graphCode: "Authorization_RequestDenied" },
+      }),
+      `Rotation of ${A} into ${B} failed. Graph said: 403 Authorization_RequestDenied`,
+    ],
+    [
+      "a rotation refused, whose other app registration is Entra's ID, not a name",
+      entry({
+        action: "rotation_binding.rotation_refused",
+        details: { ...binding, keyVaultSecretAppId: "1b2c" },
+      }),
+      `Refused to rotate ${A} into ${B}: its latest version is app 1b2c’s client secret; the binding is failing`,
+    ],
+    [
+      "a write without waiting",
+      entry({ action: "rotation_binding.write_now_requested", details: binding }),
+      `Asked Lookout to write ${B} to Key Vault without waiting`,
+    ],
+    [
+      "a Broken binding",
+      entry({ action: "rotation_binding.broken", details: binding }),
+      `The Rotation binding ${B} of ${A} is broken: its current client secret is gone from Entra`,
+    ],
+    [
+      "a binding recovered",
+      entry({ action: "rotation_binding.recovered", details: binding }),
+      `The Rotation binding ${B} of ${A} is no longer broken: its current client secret is in Entra`,
+    ],
+    [
+      "a binding repaired",
+      entry({
+        action: "rotation_binding.repaired",
+        details: { ...binding, clientSecret: "ci" },
+      }),
+      `Repaired the Rotation binding ${B} of ${A}, adopting ci as current`,
+    ],
+    [
+      "a binding paused",
+      entry({ action: "rotation_binding.paused", details: binding }),
+      `Paused the Rotation binding ${B}: ${A} was deleted in Entra`,
+    ],
+    [
+      "a binding resumed",
+      entry({ action: "rotation_binding.resumed", details: binding }),
+      `Resumed the Rotation binding ${B}: ${A} was restored in Entra`,
+    ],
+    [
+      "a cleanup forced, of a client secret, which has no page",
+      entry({
+        action: "rotation_binding.cleanup_forced",
+        details: { ...binding, clientSecret: "lookout-1" },
+      }),
+      `Forced the cleanup of the superseded client secret lookout-1 of ${A}`,
+    ],
+    [
+      "a cleanup",
+      entry({
+        action: "rotation_binding.cleaned_up",
+        details: { ...binding, clientSecret: "lookout-1", forced: true },
+      }),
+      `Deleted the superseded client secret lookout-1 of ${A} from Entra, as forced`,
+    ],
+    [
+      "a cleanup that failed",
+      entry({
+        action: "rotation_binding.cleanup_failed",
+        details: { ...binding, clientSecret: "lookout-1" },
+      }),
+      `Couldn’t delete the superseded client secret lookout-1 of ${A} from Entra`,
+    ],
+    [
+      "an orphan deleted",
+      entry({
+        action: "client_secret.orphan_deleted",
+        target: { type: "client_secret", id: "s1" },
+        details: { appRegistration: app, clientSecret: "old" },
+      }),
+      `Deleted the orphaned client secret old of ${A} from Entra`,
+    ],
+    [
+      "an orphan reported",
+      entry({
+        action: "client_secret.orphan_reported",
+        target: { type: "client_secret", id: "s1" },
+        details: { appRegistration: app, keyId: "k1" },
+      }),
+      `Found the orphaned client secret k1 on ${A}, and left it in Entra`,
+    ],
+    [
+      "orphans Lookout couldn't tell apart",
+      entry({
+        action: "client_secret.orphan_ambiguous",
+        target: { type: "client_secret", id: "s1" },
+        details: { appRegistration: app, clientSecret: "old" },
+      }),
+      `Found several client secrets named old on ${A}, so couldn’t tell which Lookout created, and left them all`,
+    ],
+    [
+      "an app registration default changed",
+      entry({
+        action: "app_registration.rotation_default_changed",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app, cleared: true },
+      }),
+      `Cleared the app registration default of ${A}`,
+    ],
+    [
+      "an app registration default removed, whose vault became its Team's",
+      entry({
+        action: "app_registration.rotation_default_removed",
+        target: { type: "app_registration", id: appId },
+        details: { appRegistration: app, team: "Payments", vaultBecameTeamDefault: true },
+      }),
+      `Removed the app registration default of ${A} on upgrade. Its vault became the ${T} Team’s default Key Vault.`,
+    ],
+    [
+      "overrides a Team's Lock cleared, by the Team in its details, and not the list",
+      entry({
+        action: "app_registration.overrides_cleared",
+        target: { type: "app_registration", id: appId },
+        teamId: "t0",
+        details: {
+          appRegistration: app,
+          lockedBy: "team",
+          team: "Payments",
+          teamId,
+          cleared: [
+            {
+              kind: "rotation_binding",
+              appRegistration: app,
+              keyVaultSecretName: "payroll",
+              field: "lifetimeDays",
+              old: 90,
+            },
+          ],
+        },
+      }),
+      `Locking the ${T} Team’s defaults cleared overrides on ${A}: Lifetime 90 days on the Rotation binding payroll of Payroll API`,
+    ],
+    [
+      "a Team created",
+      entry({
+        action: "team.created",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments" },
+      }),
+      `Created the Team ${T}`,
+    ],
+    [
+      "a Team deleted, which is gone",
+      entry({
+        action: "team.deleted",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments" },
+      }),
+      `Deleted the Team ${T}`,
+    ],
+    [
+      "a Team's digest",
+      entry({
+        action: "team.digest_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments", to: { cadence: "off" } },
+      }),
+      `Set the Team digest of ${T} to off`,
+    ],
+    [
+      "a Team's digest sent now",
+      entry({
+        action: "team.digest_sent",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments", to: "self" },
+      }),
+      `Sent the Team digest of ${T} now, to themselves`,
+    ],
+    [
+      "a Team's email turned off",
+      entry({
+        action: "team.email_opt_out_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments", group: "digest", receiving: false },
+      }),
+      `Turned off the Team digest from ${T}`,
+    ],
+    [
+      "an extra address of a Team's",
+      entry({
+        action: "team.extra_address_removed",
+        target: { type: "extra_address", id: "x1" },
+        appRegistrationId: null,
+        details: { team: "Payments", address: "ops@contoso.example" },
+      }),
+      `Removed ops@contoso.example from the email of ${T}`,
+    ],
+    [
+      "a Team's defaults",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments", from: { lifetimeDays: 90 }, to: { lifetimeDays: 30 } },
+      }),
+      `Changed the ${T} Team’s defaults: Lifetime 90 days → 30 days`,
+    ],
+    [
+      "a Team's defaults an Organization Lock cleared",
+      entry({
+        action: "team.rotation_defaults_cleared",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          reason: "organization_lock",
+          cleared: [{ field: "lifetimeDays", old: 30 }],
+        },
+      }),
+      `Locking the Organization defaults cleared the ${T} Team’s defaults: Lifetime, 30 days`,
+    ],
+    [
+      "a Membership request",
+      entry({
+        action: "membership_request.submitted",
+        target: { type: "membership_request", id: "r1" },
+        appRegistrationId: null,
+        details: { team: "Payments" },
+      }),
+      `Asked to join ${T}`,
+    ],
+    [
+      "a member leaving a Team",
+      entry({
+        action: "team.member_removed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: { team: "Payments", left: true },
+      }),
+      `Left the Team ${T}`,
+    ],
+    [
+      "a Registered vault shared with a Team",
+      entry({
+        action: "key_vault.shared",
+        target: { type: "key_vault", id: "v1" },
+        appRegistrationId: null,
+        details: { name: "Payments prod", team: "Payments" },
+      }),
+      `Shared the Registered vault [Payments prod](key_vault v1) with ${T}`,
+    ],
+    [
+      "a Registered vault shared with All Teams, which isn't a Team",
+      entry({
+        action: "key_vault.unshared",
+        target: { type: "key_vault", id: "v1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { name: "Payments prod", allTeams: true },
+      }),
+      `Stopped sharing the Registered vault [Payments prod](key_vault v1) with All Teams`,
+    ],
+  ])("names them in %s", (_, e, want) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBeLessThanOrEqual(maxLinks);
+  });
+
+  it("names an object plain where the entry holds no ID for it, as older entries don't", () => {
+    const e = entry({
+      action: "rotation_binding.rotated",
+      appRegistrationId: null,
+      teamId: null,
+      target: { type: "rotation_binding", id: bindingId },
+      details: { appRegistration: app, keyVaultSecretName: "payroll" },
+    });
+    // A binding's page is under its app registration's, so it needs that ID too.
+    expect(marked(e)).toBe("Rotated Payroll API’s client secret into payroll");
+    expect(describeAuditEntry(e)).toBe("Rotated Payroll API’s client secret into payroll");
+  });
+});
+
+describe("the members an audit sentence names", () => {
+  const sam = { accountId: "m1", displayName: "Sam Lee" };
+  const robin = { accountId: "m2", displayName: "Robin Diaz" };
+  const S = "[Sam Lee](account m1)";
+  const R = "[Robin Diaz](account m2)";
+  const teamEntry = (action: string, details: Record<string, unknown>) =>
+    entry({
+      action,
+      target: { type: "account", id: sam.accountId },
+      appRegistrationId: null,
+      details: { team: "Payments", ...details },
+    });
+
+  it.each<[string, AuditEntry, string, number]>([
+    [
+      "a role changed",
+      entry({
+        action: "member.role_changed",
+        target: { type: "account", id: "m1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { displayName: "Sam Lee", from: "member", to: "admin" },
+      }),
+      `Changed ${S} from Member to Organization admin`,
+      1,
+    ],
+    [
+      "a member removed, who is gone",
+      entry({
+        action: "member.removed",
+        target: { type: "account", id: "m1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { displayName: "Sam Lee" },
+      }),
+      `Removed ${S} from the Organization`,
+      1,
+    ],
+    [
+      "a Team member added in another's place",
+      teamEntry("team.member_added", { ...sam, role: "owner", replacing: robin }),
+      `Added ${S} to ${T} as Team owner, in place of ${R}`,
+      3,
+    ],
+    [
+      "a Team member added by a Membership request",
+      teamEntry("team.member_added", { ...sam, role: "member", via: "membership_request" }),
+      `Added ${S} to ${T} as Team member, by approving their Membership request`,
+      2,
+    ],
+    [
+      "a Team member's role changed",
+      teamEntry("team.member_role_changed", { ...sam, from: "member", to: "owner" }),
+      `Changed ${S} in ${T} from Team member to Team owner`,
+      2,
+    ],
+    [
+      "a Team member removed with the Organization",
+      teamEntry("team.member_removed", { ...sam, removedFromOrganization: true }),
+      `Removed ${S} from ${T}, with the Organization`,
+      2,
+    ],
+    [
+      "Team ownership transferred",
+      teamEntry("team.ownership_transferred", { from: robin, to: sam }),
+      `Transferred Team ownership of ${T} from ${R} to ${S}`,
+      3,
+    ],
+    [
+      "a Membership request approved",
+      teamEntry("membership_request.approved", { ...sam, automatic: true }),
+      `Approved ${S}’s request to join ${T} automatically: they were added to it`,
+      2,
+    ],
+    [
+      "a Membership request denied",
+      teamEntry("membership_request.denied", sam),
+      `Denied ${S}’s request to join ${T}`,
+      2,
+    ],
+    [
+      "a Membership request Lookout cancelled",
+      teamEntry("membership_request.cancelled", { ...sam, automatic: true }),
+      `Cancelled ${S}’s request to join ${T} automatically`,
+      2,
+    ],
+    [
+      "a Membership request its requester cancelled, who isn't named",
+      teamEntry("membership_request.cancelled", sam),
+      `Cancelled their request to join ${T}`,
+      1,
+    ],
+  ])("names them in %s", (_, e, want, n) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBe(n);
+  });
+
+  it("names a member plain in an entry that holds no ID for them", () => {
+    expect(
+      marked(
+        teamEntry("team.member_added", {
+          displayName: "Sam Lee",
+          role: "owner",
+          replacing: { displayName: "Robin Diaz" },
+        }),
+      ),
+    ).toBe(`Added Sam Lee to ${T} as Team owner, in place of Robin Diaz`);
+  });
+});
+
+describe("the vaults and connections an audit sentence names", () => {
+  const V = "[Payments prod](key_vault v1)";
+  const W = "[Payments dev](key_vault v2)";
+  const KV = "[Vault writer](key_vault_connection k1)";
+  const E = "[Contoso](entra_tenant e1)";
+  const vaultEntry = (action: string, details: Record<string, unknown>, over = {}) =>
+    entry({
+      action,
+      target: { type: "key_vault", id: "v1" },
+      appRegistrationId: null,
+      teamId: null,
+      entraTenantId: "e1",
+      details: {
+        name: "Payments prod",
+        vaultUri: "https://contoso-payments.vault.azure.net/",
+        ...details,
+      },
+      ...over,
+    });
+
+  it.each<[string, AuditEntry, string, number]>([
+    [
+      "a vault registered with a Key Vault connection",
+      vaultEntry("key_vault.registered", {
+        connection: "Vault writer",
+        connectionKind: "key_vault",
+        keyVaultConnectionId: "k1",
+      }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with the Key Vault connection ${KV}`,
+      2,
+    ],
+    [
+      "a vault registered with an Entra connection, the entry's Entra tenant",
+      vaultEntry("key_vault.registered", { connection: "Contoso", connectionKind: "entra" }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with ${E}’s Entra connection`,
+      2,
+    ],
+    [
+      "a vault registered with a Key Vault connection before its ID was recorded",
+      vaultEntry("key_vault.registered", {
+        connection: "Vault writer",
+        connectionKind: "key_vault",
+      }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with the Key Vault connection Vault writer`,
+      1,
+    ],
+    [
+      "a vault's connection changed from an Entra connection to a Key Vault connection",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Contoso", to: "Vault writer" },
+            connectionKind: { from: "entra", to: "key_vault" },
+            keyVaultConnectionId: { from: null, to: "k1" },
+            entraTenantId: { from: "e1", to: null },
+          },
+        },
+        { entraTenantId: "e9" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from ${E}’s Entra connection to the Key Vault connection ${KV}`,
+      3,
+    ],
+    [
+      "a vault's connection changed between two Entra connections",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Contoso", to: "Fabrikam" },
+            connectionKind: { from: "entra", to: "entra" },
+            keyVaultConnectionId: { from: null, to: null },
+            entraTenantId: { from: "e1", to: "e2" },
+          },
+        },
+        { entraTenantId: "e2" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from ${E}’s Entra connection to [Fabrikam](entra_tenant e2)’s`,
+      3,
+    ],
+    [
+      "a vault's connection changed before their IDs were recorded, but for the new one's Entra tenant",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Vault writer", to: "Contoso" },
+            connectionKind: { from: "key_vault", to: "entra" },
+          },
+        },
+        { entraTenantId: "e1" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from the Key Vault connection Vault writer to ${E}’s Entra connection`,
+      2,
+    ],
+    [
+      "the setting for unregistered vaults, naming one connection once",
+      entry({
+        action: "key_vault_settings.updated",
+        target: { type: "organization", id: "o1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {
+          from: {
+            unregisteredVaults: "allowed",
+            connection: "Vault writer",
+            entraTenantId: "e1",
+            keyVaultConnectionId: "k1",
+          },
+          to: {
+            unregisteredVaults: "registered_only",
+            connection: "Vault writer",
+            entraTenantId: "e1",
+            keyVaultConnectionId: "k1",
+          },
+        },
+      }),
+      `Changed what new Rotation bindings may use from any vault URI, with the Key Vault connection ${KV} to Registered vaults only (keeping the Key Vault connection ${KV} for others)`,
+      1,
+    ],
+    [
+      "the setting for unregistered vaults, from an Entra connection to none",
+      entry({
+        action: "key_vault_settings.updated",
+        target: { type: "organization", id: "o1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {
+          from: { unregisteredVaults: "allowed", connection: "Contoso", entraTenantId: "e1" },
+          to: { unregisteredVaults: "allowed", connection: null, entraTenantId: null },
+        },
+      }),
+      `Changed what new Rotation bindings may use from any vault URI, with ${E}’s Entra connection to any vault URI, with the app registration’s own Entra tenant’s connection`,
+      1,
+    ],
+    [
+      "a Rotation binding created on a Registered vault",
+      entry({
+        action: "rotation_binding.created",
+        details: { ...binding, registeredVaultId: "v1", registeredVault: "Payments prod" },
+      }),
+      `Bound ${A} to the Key Vault secret ${B} in ${V}`,
+      3,
+    ],
+    [
+      "a Rotation binding created on an unregistered vault, or one its reader may not know",
+      entry({ action: "rotation_binding.created", details: binding }),
+      `Bound ${A} to the Key Vault secret ${B}`,
+      2,
+    ],
+    [
+      "a Rotation binding moved to another Registered vault",
+      entry({
+        action: "rotation_binding.updated",
+        details: {
+          ...binding,
+          from: {
+            vaultUri: "https://a.vault.azure.net/",
+            registeredVaultId: "v2",
+            registeredVault: "Payments dev",
+          },
+          to: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+        },
+      }),
+      `Changed the Rotation binding ${B} of ${A}, moving it to ${V}`,
+      3,
+    ],
+    [
+      "a Rotation binding changed on the same vault",
+      entry({
+        action: "rotation_binding.updated",
+        details: {
+          ...binding,
+          from: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+          to: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+        },
+      }),
+      `Changed the Rotation binding ${B} of ${A}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault changed",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          from: {
+            vault: {
+              vaultUri: "https://a.vault.azure.net/",
+              registeredVaultId: "v2",
+              name: "Payments dev",
+            },
+          },
+          to: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+            vaultLocked: true,
+          },
+        },
+      }),
+      `Changed the ${T} Team’s defaults: Key Vault ${W} → ${V}, Locked`,
+      3,
+    ],
+    [
+      "a Team's default Key Vault, a vault URI, that registering it made the Registered vault",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          reason: "vault_registered",
+          from: { vault: { vaultUri: "https://contoso-payments.vault.azure.net/" } },
+          to: {
+            vault: {
+              vaultUri: "https://contoso-payments.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+          },
+        },
+      }),
+      `Registering ${V} changed the ${T} Team’s defaults: Key Vault contoso-payments.vault.azure.net → ${V}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault Locked",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          from: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+          },
+          to: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+            vaultLocked: true,
+          },
+        },
+      }),
+      `Changed the ${T} Team’s defaults: Key Vault Locked to ${V}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault cleared by unsharing it",
+      entry({
+        action: "team.rotation_defaults_cleared",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          reason: "vault_unshared",
+          clearedVault: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            name: "Payments prod",
+          },
+          vaultLocked: true,
+        },
+      }),
+      `Unsharing ${V} cleared the ${T} Team’s default Key Vault, and its Lock`,
+      2,
+    ],
+  ])("names them in %s", (_, e, want, n) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBe(n);
+  });
+});

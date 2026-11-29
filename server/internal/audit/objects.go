@@ -74,9 +74,10 @@ var NotObjectIDKeys = map[string]string{
 	"membershipRequestId": "a Membership request: no page",
 	// A binding's vault's connection, for Organization admins only
 	// (AdminDetails): a Key Vault connection's ID or an Entra tenant's, as
-	// vaultConnectionKind says, so no one kind. The slice that links
-	// connections reads it with its kind.
-	"vaultConnectionId":            "a connection of either kind, as vaultConnectionKind says",
+	// vaultConnectionKind says, so no one kind. No sentence names it: a
+	// binding's entry names its Registered vault, which links to its
+	// connection (#294, D3).
+	"vaultConnectionId":            "a connection of either kind, as vaultConnectionKind says, which no sentence names",
 	"vaultConnectionEntraTenantId": "the Entra tenant of a binding's vault's connection, which no sentence names",
 	// What Graph said of a failed rotation (GraphDetails), for a support
 	// case with Microsoft.

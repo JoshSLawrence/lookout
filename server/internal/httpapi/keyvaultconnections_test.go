@@ -2,11 +2,13 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1023,6 +1025,76 @@ func TestKeyVaultConnectionReachesAVault(t *testing.T) {
 			}
 			h.keyVault.FailVault(vault.Name, "")
 		})
+	}
+}
+
+// TestVaultConnectionIDsAudited covers the IDs of the connections that
+// registering a vault and changing its connection record, by kind, so the
+// audit log can link them (#294): a Key Vault connection's in
+// keyVaultConnectionId, and an Entra connection's as its Entra tenant.
+func TestVaultConnectionIDsAudited(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	c, d := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Second writer", o.contoso, uuid.New(), "second")
+	details := func(after int64, want audit.Action) map[string]any {
+		t.Helper()
+		entries := h.auditEntriesAfter(after)
+		if !slices.Equal(actions(entries), []audit.Action{want}) {
+			t.Fatalf("audited %v, want %s", actions(entries), want)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(entries[0].details, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	last := h.lastAuditID()
+	res := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
+		Name: "Payments production", VaultUri: testVault, Connection: *keyVaultRef(c.Id), Sharing: selectedTeams(),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	v := decode[api.RegisteredVault](t, res)
+	if got := details(last, audit.KeyVaultRegistered); got["keyVaultConnectionId"] != c.Id.String() || got["connectionKind"] != "key_vault" {
+		t.Errorf("registered with a Key Vault connection: %v", got)
+	}
+
+	ids := func(changes any) (kv, entra any) {
+		t.Helper()
+		m, _ := changes.(map[string]any)
+		return m["keyVaultConnectionId"], m["entraTenantId"]
+	}
+	pair := func(from, to any) map[string]any { return map[string]any{"from": from, "to": to} }
+	for _, step := range []struct {
+		to        *api.VaultConnectionRef
+		kv, entra map[string]any
+	}{
+		{entraRef(o.contoso), pair(c.Id.String(), nil), pair(nil, o.contoso.String())},
+		{keyVaultRef(d.Id), pair(nil, d.Id.String()), pair(o.contoso.String(), nil)},
+		{keyVaultRef(c.Id), pair(d.Id.String(), c.Id.String()), pair(nil, nil)},
+	} {
+		last := h.lastAuditID()
+		wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: step.to}), http.StatusOK)
+		kv, entra := ids(details(last, audit.KeyVaultConnectionChanged)["changes"])
+		if !reflect.DeepEqual(kv, step.kv) || !reflect.DeepEqual(entra, step.entra) {
+			t.Errorf("changed to %v: keyVaultConnectionId %v, entraTenantId %v; want %v and %v", *step.to, kv, entra, step.kv, step.entra)
+		}
+	}
+
+	// An Entra connection is the entry's Entra tenant, with no Key Vault
+	// connection's ID.
+	last = h.lastAuditID()
+	res = h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
+		Name: "Other", VaultUri: otherVault, Connection: *entraRef(o.contoso), Sharing: selectedTeams(),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	got := details(last, audit.KeyVaultRegistered)
+	if _, ok := got["keyVaultConnectionId"]; ok {
+		t.Errorf("registered with an Entra connection: %v", got)
+	}
+	if e := h.auditEntriesAfter(last)[0]; e.tenant == nil || *e.tenant != o.contoso {
+		t.Errorf("registered with an Entra connection, related to Entra tenant %v", e.tenant)
 	}
 }
 

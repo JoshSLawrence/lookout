@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { axeInBothThemes } from "./axe";
+import { createOrganization, csrf, orgTab, signIn, unique } from "./helpers";
 
 test("an Organization admin filters the audit log, and the filters stay in the URL", async ({
   page,
@@ -86,4 +88,120 @@ test("an Organization admin downloads the filtered audit log, and the download i
   await expect(
     page.getByRole("row", { name: /Exported the audit log as CSV, filtered: 1 entry/ }),
   ).toBeVisible();
+});
+
+test("an Organization admin opens a Key Vault connection, a Registered vault and the Mail connection from the audit log", async ({
+  page,
+}) => {
+  const org = unique("E2E Audit links");
+  const api = `/api/v1/orgs/${org.slug}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const added = await page.request.post(`${api}/key-vault-connections`, {
+    headers,
+    data: {
+      displayName: "Vault writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(added.status()).toBe(201);
+  const writer = (await added.json()) as { id: string };
+  const addedSpare = await page.request.post(`${api}/key-vault-connections`, {
+    headers,
+    data: {
+      displayName: "Spare writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(addedSpare.status()).toBe(201);
+  const spare = (await addedSpare.json()) as { id: string };
+  const host = `kv-a-${org.suffix}`.slice(0, 24).replace(/-$/, "");
+  const registered = await page.request.post(`${api}/key-vaults`, {
+    headers,
+    data: {
+      name: "Payments production",
+      vaultUri: `https://${host}.vault.azure.net/`,
+      connection: { kind: "key_vault", id: writer.id },
+      sharing: { allTeams: true },
+    },
+  });
+  expect(registered.status()).toBe(201);
+  const vault = (await registered.json()) as { id: string; version: number };
+  // Moved to Spare writer and back, so one entry names three objects.
+  for (const [version, id] of [
+    [vault.version, spare.id],
+    [vault.version + 1, writer.id],
+  ] as const) {
+    const moved = await page.request.patch(`${api}/key-vaults/${vault.id}`, {
+      headers,
+      data: { version, connection: { kind: "key_vault", id } },
+    });
+    expect(moved.status()).toBe(200);
+  }
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok()).toBe(true);
+
+  const audit = `/o/${org.slug}/audit`;
+  const registeredRow = page.getByRole("row", { name: /Registered the vault Payments production/ });
+
+  await test.step("registering a vault links the vault and the connection that reaches it", async () => {
+    await page.goto(audit);
+    await expect(registeredRow.getByRole("link")).toHaveCount(2);
+    expect(await axeInBothThemes(page)).toEqual([]);
+    await registeredRow.getByRole("link", { name: "Vault writer, Key Vault connection" }).click();
+    await expect(page).toHaveURL(new RegExp(`/key-vaults/connections/${writer.id}$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Vault writer" })).toBeVisible();
+  });
+
+  await test.step("the vault's name opens its page", async () => {
+    await page.goto(audit);
+    await registeredRow
+      .getByRole("link", { name: "Payments production, Registered vault" })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/key-vaults/${vault.id}$`));
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Payments production" }),
+    ).toBeVisible();
+  });
+
+  await test.step("a sentence with three links fits a phone", async () => {
+    await page.goto(audit);
+    const moved = page.getByRole("row").filter({
+      hasText:
+        /from the Key Vault connection Spare writer to the Key Vault connection Vault writer/,
+    });
+    await expect(moved.getByRole("link")).toHaveText([
+      "Payments production",
+      "Spare writer",
+      "Vault writer",
+    ]);
+    await page.setViewportSize({ width: 320, height: 720 });
+    await expect(moved.getByRole("link")).toHaveCount(3);
+    // The table scrolls inside its card; the page doesn't.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  await test.step("the Mail connection opens the Email page", async () => {
+    await page.goto(audit);
+    await page
+      .getByRole("row", { name: /Set up the Mail connection/ })
+      .getByRole("link", { name: "Mail connection", exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/email$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Email" })).toBeVisible();
+  });
 });
