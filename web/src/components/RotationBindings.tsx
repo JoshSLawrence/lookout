@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { ArrowRight, Ellipsis, KeyRound, Pencil, RotateCw, Wrench } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
@@ -16,6 +16,7 @@ import {
   registeredVaultsQuery,
   teamKeyVaultsQuery,
 } from "../api/queries";
+import { validateAppRegistrationSearch } from "../appRegistrationSearch";
 import {
   attentionCount,
   currentIsGone,
@@ -28,6 +29,7 @@ import { vaultHost } from "../keyVaults";
 import { plural } from "../labels";
 import type { TenantPolicy } from "../rotationPolicy";
 import { useRotationNews } from "../useRotationNews";
+import { useReplaceSearch } from "../useUrlSearch";
 import { useWidth } from "../useWidth";
 import { ExpiryPill } from "./AppRegistrationParts";
 import {
@@ -296,22 +298,33 @@ function useOnFailingVault(orgSlug: string, bindings: RotationBinding[], isAdmin
 
 /**
  * The bindings to show: all of them or, filtered, those that need attention,
- * with the one a link named. One that did when the filter went on stays until
- * it goes off, as its menu or dialog may be open when a reload says it's well.
+ * with the one a link named. The filter lives in the page's URL with its
+ * tab, as ?needsAttention=true, so Back returns to it. One that needed
+ * attention when the filter went on, or when the page opened filtered,
+ * stays until it goes off, as its menu or dialog may be open when a reload
+ * says it's well.
  */
 function useFilter(bindings: RotationBinding[], markedId: string | undefined) {
+  const filtering =
+    validateAppRegistrationSearch(useSearch({ strict: false })).needsAttention === true;
+  const replaceSearch = useReplaceSearch();
   const [kept, setKept] = useState<ReadonlySet<string> | null>(null);
+  const current = filtering
+    ? (kept ?? new Set(bindings.filter(needsAttention).map((b) => b.id)))
+    : null;
   // Those that come to need attention meanwhile are kept as well.
-  const added = kept && bindings.filter((b) => needsAttention(b) && !kept.has(b.id));
-  if (kept && added && added.length > 0) {
-    setKept(new Set([...kept, ...added.map((b) => b.id)]));
-  }
-  const filtering = kept !== null;
+  const added = current ? bindings.filter((b) => needsAttention(b) && !current.has(b.id)) : [];
+  const next =
+    current && added.length > 0 ? new Set([...current, ...added.map((b) => b.id)]) : current;
+  if (next !== kept) setKept(next);
   return {
     filtering,
-    shown: kept ? bindings.filter((b) => kept.has(b.id) || b.id === markedId) : bindings,
+    shown: next ? bindings.filter((b) => next.has(b.id) || b.id === markedId) : bindings,
     filter: (on: boolean) => {
-      setKept(on ? new Set(bindings.filter(needsAttention).map((b) => b.id)) : null);
+      // It changes the entry it's on, and leaves the page where it is.
+      if (on !== filtering) {
+        void replaceSearch(on ? { needsAttention: true } : {}, { keepScroll: true });
+      }
     },
   };
 }

@@ -339,11 +339,11 @@ The browser's Back and Forward return a person to exactly where they were, insid
   - **A tab a person chooses opens a history entry**, routed or local, so Back returns to the tab before. The first tab has no parameter: `/teams/<id>` is Members, and opening a page on it opens one entry, not two.
   - **A tab the page opens by itself, not one a person chose, changes the entry it's on**: the Invitations tab once an Invitation is sent, the first tab in place of one the person can't see, or one there isn't, Rotation bindings once a `?binding=` link is read.
   - **Anything else changes the entry it's on**: a filter, a toggle such as Your Teams, a search, a sort. Back leaves the list as a whole, rather than undoing one filter at a time.
-  - A tab's own filters, such as its Activity's, are in the URL only while that tab is open, and stay with that tab's entry when another opens.
+  - A tab's own filters, such as its Activity's, the Members search or Rotation bindings' "needs attention", are in the URL only while that tab is open, and stay with that tab's entry when another opens. Filters that are the page's rather than one tab's, such as Requests' Kind and Team, stay as each tab opens.
 - **How you left it**, the scroll position and the expanded rows, is kept with the history entry, not the URL: Back and Forward restore it, a copied link doesn't carry it.
 - **What you were doing is never restored**: an open dialog or menu, unsaved input, a request sent, a toast or a line such as "Saved", a link's one-time instruction (`?binding=`, an email's stop link), sign-in and its redirects. If restoring it could change data, or make a person think data changed, it isn't restored. A page reads such an instruction once, then takes it out of the URL by changing the entry it's on; a redirect, such as an old address's, does the same, so it neither adds an entry nor takes one away.
 
-The test: is it a tab a person chose? It opens an entry. Otherwise it changes the one it's on. Not every page keeps all of this yet; #300 lists what's left. The known exception is Requests: its tabs open entries but it writes the first one as `?tab=decide`, and its filters carry across tabs, as it handles its tabs itself rather than through `useUrlTab`; slice 3 of #300 moves it onto the hook. `web/e2e/history.spec.ts` checks each page with the browser's own Back and Forward.
+The test: is it a tab a person chose? It opens an entry. Otherwise it changes the one it's on. A local tab opens through `useUrlTab` (`keep` is the search that's the page's, as Requests' filters are), and anything else changes the URL through `useReplaceSearch`, which changes the entry it's on. `web/e2e/history.spec.ts` checks each page with the browser's own Back and Forward.
 
 ### Callouts
 

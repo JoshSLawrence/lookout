@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, type EntraTenant, type SignInApproval } from "./api/client";
+import { activitySearch } from "./activitySearch";
 import { testEntraConnection } from "./api/queries";
+import type { AuditFilters } from "./auditFilters";
 import { useToast, type PillTone } from "./components/ui";
 import { formatLag } from "./labels";
 import { rankedByName } from "./rankedByName";
@@ -14,17 +16,39 @@ export type EntraTenantTab = (typeof entraTenantTabs)[number];
 
 /**
  * An Entra tenant page's search: the open tab, such as ?tab=details, unless
- * it's Connection, the default. So /o/<slug>/entra-tenants/<tenant ID> opens
- * its Entra connection.
+ * it's Connection, the default, so /o/<slug>/entra-tenants/<tenant ID> opens
+ * its Entra connection; and with the Activity tab, its filters, named as the
+ * audit log's are.
  */
-export interface EntraTenantSearch {
+export interface EntraTenantSearch extends AuditFilters {
   tab?: Exclude<EntraTenantTab, "connection">;
 }
 
-/** Keeps a known tab from a URL's search. */
+/** Keeps a known tab, and the Activity's filters with its tab, from a URL's search. */
 export function validateEntraTenantSearch(search: Record<string, unknown>): EntraTenantSearch {
   const tab = entraTenantTabs.find((t) => t === search.tab);
-  return tab === undefined || tab === "connection" ? {} : { tab };
+  if (tab === undefined || tab === "connection") return {};
+  return tab === "activity" ? { tab, ...entraTenantActivityFilters(search) } : { tab };
+}
+
+/**
+ * The Activity's filters in an Entra tenant page's search. It offers the
+ * Team and the app registration, and fixes the Entra tenant.
+ */
+export function entraTenantActivityFilters(search: Record<string, unknown>): AuditFilters {
+  return activitySearch(search, ["teamId", "appRegistrationId"]);
+}
+
+/**
+ * The Entra tenants page's search: ?cantSync=true shows only those that
+ * can't sync.
+ */
+export interface EntraTenantsSearch {
+  cantSync?: true;
+}
+
+export function validateEntraTenantsSearch(search: Record<string, unknown>): EntraTenantsSearch {
+  return search.cantSync === true || search.cantSync === "true" ? { cantSync: true } : {};
 }
 
 /**

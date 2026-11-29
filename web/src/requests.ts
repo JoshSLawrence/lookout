@@ -24,10 +24,13 @@ export const requestKindPlural: Record<RequestKind, string> = {
 
 export type RequestsTab = "decide" | "yours" | "decided";
 
-/** The Requests view's tab and filters, as they live in the URL. */
+/**
+ * The Requests view's tab and filters, as they live in the URL. The
+ * filters are the page's, not one tab's: they stay as each tab opens.
+ */
 export interface RequestsSearch {
-  /** To decide when unset. */
-  tab?: RequestsTab;
+  /** To decide, the first tab, when unset. */
+  tab?: Exclude<RequestsTab, "decide">;
   /** Both kinds when unset. */
   kind?: RequestKind;
   /** Only Requests about this Team. */
@@ -35,7 +38,9 @@ export interface RequestsSearch {
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const tabs = new Set<unknown>(["decide", "yours", "decided"]);
+// To decide, the first, has no parameter: an older link's ?tab=decide is
+// dropped, which opens it.
+const tabs = new Set<unknown>(["yours", "decided"]);
 const kinds = new Set<unknown>(["claim", "membership"]);
 
 /**
@@ -45,7 +50,7 @@ const kinds = new Set<unknown>(["claim", "membership"]);
  */
 export function validateRequestsSearch(search: Record<string, unknown>): RequestsSearch {
   const out: RequestsSearch = {};
-  if (tabs.has(search.tab)) out.tab = search.tab as RequestsTab;
+  if (tabs.has(search.tab)) out.tab = search.tab as Exclude<RequestsTab, "decide">;
   if (kinds.has(search.kind)) out.kind = search.kind as RequestKind;
   if (typeof search.teamId === "string" && uuidPattern.test(search.teamId)) {
     out.teamId = search.teamId.toLowerCase();

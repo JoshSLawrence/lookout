@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 
 import {
@@ -11,6 +12,7 @@ import {
 } from "../api/queries";
 import { auditRangeError, isFiltered, toAuditQuery, type AuditFilters } from "../auditFilters";
 import { activityObject } from "../auditLinks";
+import { useUrlActivityFilters } from "../useUrlSearch";
 import { AuditFilterBar, type FilterOption } from "./AuditFilterBar";
 import { AuditTable } from "./AuditTable";
 import { Card, ErrorAlert } from "./ui";
@@ -27,36 +29,38 @@ interface ActivityFilterOptions {
   appRegistrationEntraTenantId?: string;
 }
 
-/** An Activity's filters, kept by its page, such as in the URL. */
-interface ControlledFilters {
-  filters: AuditFilters;
-  onFiltersChange: (filters: AuditFilters) => void;
-}
-
 /**
- * An Activity: the part of the audit log related to one Team or one app
- * registration, or about one Key Vault connection, newest first, with the audit log's filters less the ones it
- * fixes. Its filters live here, unless its page keeps them, as the Team
- * page does in its URL (controlled). Its page puts it in a Card or a
- * Section.
+ * An Activity: the part of the audit log related to one Team, one app
+ * registration or one Entra tenant, or about one Key Vault connection,
+ * newest first, with the audit log's filters less the ones it fixes. Its
+ * filters live in its page's URL with its Activity tab, as
+ * ?tab=activity&group=…, which its page reads and passes as filters: so Back
+ * returns to them, and a link can open them. Its page puts it in a Card or
+ * a tab.
  */
 export function ActivityLog({
   orgSlug,
   label,
   of,
   options,
-  controlled,
+  filters,
 }: {
   orgSlug: string;
   /** The table's name, such as Activity of Payments. */
   label: string;
   of: ActivityOf;
   options: ActivityFilterOptions;
-  controlled?: ControlledFilters;
+  /** Its filters, as its page's URL has them while its tab is open. */
+  filters: AuditFilters;
 }) {
-  const [own, setOwn] = useState<AuditFilters>({});
-  const filters = controlled?.filters ?? own;
-  const setFilters = controlled?.onFiltersChange ?? setOwn;
+  const setFilters = useUrlActivityFilters();
+  // While another tab is open, the URL has none of its filters, as they
+  // stay with the Activity's entry: it keeps those it had, and what it
+  // loaded with them, so Back to it asks for nothing again.
+  const open = useSearch({ strict: false }).tab === "activity";
+  const [kept, setKept] = useState(filters);
+  if (open && JSON.stringify(kept) !== JSON.stringify(filters)) setKept(filters);
+  const shown = open ? filters : kept;
   // The filter's options. Each one that doesn't load just isn't offered.
   const actions = useQuery(auditActionsQuery(orgSlug));
   // The Actor filter lists every member, which only Organization admins
@@ -67,9 +71,9 @@ export function ActivityLog({
     ...members.data.map((m) => ({ value: m.account.id, label: m.account.displayName })),
     { value: "system", label: "Lookout (system)" },
   ];
-  const rangeError = auditRangeError(filters);
+  const rangeError = auditRangeError(shown);
   const activity = useInfiniteQuery({
-    ...activityQuery(orgSlug, of, toAuditQuery(filters)),
+    ...activityQuery(orgSlug, of, toAuditQuery(shown)),
     enabled: rangeError === null,
   });
 
@@ -78,7 +82,7 @@ export function ActivityLog({
       <AuditFilterBar
         label={`Filter the ${label}`}
         orgSlug={orgSlug}
-        filters={filters}
+        filters={shown}
         onChange={setFilters}
         actionGroups={actions.data ?? []}
         actors={actors}
@@ -92,7 +96,7 @@ export function ActivityLog({
           // The API says which the reader may open.
           orgSlug={orgSlug}
           own={activityObject(of)}
-          filtered={isFiltered(filters)}
+          filtered={isFiltered(shown)}
           onClearFilters={() => {
             setFilters({});
           }}
@@ -112,11 +116,11 @@ export function TeamActivity({
   orgSlug,
   team,
   filters,
-  onFiltersChange,
 }: {
   orgSlug: string;
   team: { id: string; name: string };
-} & ControlledFilters) {
+  filters: AuditFilters;
+}) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   return (
     <Card>
@@ -133,7 +137,7 @@ export function TeamActivity({
           appRegistrations: true,
           appRegistrationTeamId: team.id,
         }}
-        controlled={{ filters, onFiltersChange }}
+        filters={filters}
       />
     </Card>
   );

@@ -14,7 +14,12 @@ import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
 import { validateAppRegistrationSearch, type AppRegistrationSearch } from "./appRegistrationSearch";
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
-import { validateEntraTenantSearch, type EntraTenantSearch } from "./entraTenants";
+import {
+  validateEntraTenantSearch,
+  validateEntraTenantsSearch,
+  type EntraTenantSearch,
+  type EntraTenantsSearch,
+} from "./entraTenants";
 import { AppShell } from "./components/AppShell";
 import {
   AppRegistrationCrumb,
@@ -264,10 +269,14 @@ const invitationsRoute = createRoute({
   },
 });
 
+// The Entra tenants. Its "can't sync" filter lives in the URL, so Back
+// returns to it.
 const entraTenantsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/entra-tenants",
   staticData: { crumb: "Entra tenants" },
+  validateSearch: (search: Record<string, unknown>): EntraTenantsSearch =>
+    validateEntraTenantsSearch(search),
   component: EntraTenantsPage,
 });
 

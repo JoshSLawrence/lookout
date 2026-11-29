@@ -30,12 +30,16 @@ type UrlTab = TabOf<RouteById<RouteTree, RouteIds<RouteTree>>["types"]["fullSear
  * by itself rather than one a person chose, such as once a link's one-time
  * instruction is read: it changes the entry it's on.
  *
+ * keep is the search that's the page's rather than one tab's, such as
+ * filters that apply to every tab: it stays as each tab opens.
+ *
  * A tab shows as soon as it's opened, before the URL has followed, so what
  * opens one can focus something in it at once.
  */
 export function useUrlTab<Tab extends UrlTab, First extends string>(
   inUrl: Tab | undefined,
   first: First,
+  keep: Record<string, unknown> = {},
 ) {
   const navigate = useNavigate();
   const fromUrl: Tab | First = inUrl ?? first;
@@ -48,7 +52,7 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
     navigate({
       to: ".",
       // Every tab but the first is one the route's search takes.
-      search: next === first ? {} : { tab: next as Tab },
+      search: { ...(next === first ? {} : { tab: next as Tab }), ...keep },
       replace,
       // A tab is a part of the page, which stays where it is.
       resetScroll: false,

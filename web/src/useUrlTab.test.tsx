@@ -179,3 +179,67 @@ describe("useUrlTab", () => {
     expect(screen.getByRole("status")).toHaveTextContent("details");
   });
 });
+
+/** A page whose kind filter is its own, not one tab's: it stays as each tab opens. */
+function FilteredPage() {
+  const raw: Record<string, unknown> = useSearch({ strict: false });
+  const search = validatePageSearch(raw);
+  const kind = typeof raw.kind === "string" ? raw.kind : undefined;
+  const [tab, openTab] = useUrlTab(search.tab, "members", { kind });
+  return (
+    <>
+      <p role="status">{tab}</p>
+      {(["members", "details"] as const).map((t) => (
+        <button
+          key={t}
+          type="button"
+          onClick={() => {
+            openTab(t);
+          }}
+        >
+          {t}
+        </button>
+      ))}
+    </>
+  );
+}
+
+describe("useUrlTab, with search to keep", () => {
+  function renderFiltered(entries: string[]) {
+    const root = createRootRoute();
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      validateSearch: (search: Record<string, unknown>) => ({
+        ...validatePageSearch(search),
+        ...(typeof search.kind === "string" ? { kind: search.kind } : {}),
+      }),
+      component: FilteredPage,
+    });
+    const history = createMemoryHistory({ initialEntries: entries });
+    const router = createRouter({ routeTree: root.addChildren([page]), history });
+    render(<RouterProvider router={router} />);
+    return { history };
+  }
+
+  it("keeps it as each tab opens, the first with no tab", async () => {
+    const { history } = renderFiltered(["/?kind=claim"]);
+    expect(await shown()).toHaveTextContent("members");
+    await press("details");
+    await waitFor(() => {
+      expect(history.location.search).toBe("?tab=details&kind=claim");
+    });
+    await press("members");
+    await waitFor(() => {
+      expect(history.location.search).toBe("?kind=claim");
+    });
+  });
+
+  it("keeps it when a ?tab= names none", async () => {
+    const { history } = renderFiltered(["/elsewhere", "/?tab=nope&kind=claim"]);
+    expect(await shown()).toHaveTextContent("members");
+    await waitFor(() => {
+      expect(history.location.search).toBe("?kind=claim");
+    });
+  });
+});

@@ -178,4 +178,8 @@ describe("validateRequestsSearch", () => {
       {},
     );
   });
+
+  it("drops To decide, the first tab, which has no parameter", () => {
+    expect(validateRequestsSearch({ tab: "decide", kind: "claim" })).toEqual({ kind: "claim" });
+  });
 });

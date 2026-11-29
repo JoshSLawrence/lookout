@@ -82,7 +82,6 @@ import {
   type Column,
   cx,
 } from "../../components/ui";
-import { type AuditFilters } from "../../auditFilters";
 import { teamRoleLabel } from "../../labels";
 import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { useUrlTab } from "../../useUrlTab";
@@ -133,15 +132,6 @@ export function TeamPage() {
   const search = validateTeamSearch(useSearch({ strict: false }));
   const [tab, openTab] = useUrlTab(search.tab, "members");
   const filters = activityFilters(search);
-  const navigate = useNavigate();
-  const setFilters = (next: AuditFilters) => {
-    void navigate({
-      to: "/o/$orgSlug/teams/$teamId",
-      params: { orgSlug, teamId },
-      search: validateTeamSearch({ ...next, tab: "activity" }),
-      replace: true,
-    });
-  };
   // A panel loads once it's first opened, then keeps its state.
   const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members", tab]));
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
@@ -371,7 +361,6 @@ export function TeamPage() {
                         orgSlug={orgSlug}
                         team={{ id: teamId, name: t.name }}
                         filters={filters}
-                        onFiltersChange={setFilters}
                       />,
                     ),
                   },

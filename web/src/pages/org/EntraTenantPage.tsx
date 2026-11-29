@@ -49,6 +49,7 @@ import {
   syncWords,
   useCopyAdminConsentLink,
   useTestConnection,
+  entraTenantActivityFilters,
   validateEntraTenantSearch,
   type EntraTenantTab,
 } from "../../entraTenants";
@@ -133,7 +134,7 @@ function EntraTenantView({
   /** Why it can't be reloaded: what's shown is what last loaded. */
   error: Error | null;
 }) {
-  const { tab, openTab } = useOpenTab();
+  const { tab, openTab, activityFilters } = useOpenTab();
   // These load once they're first opened, and then stay, as every panel does.
   const [opened, setOpened] = useState<ReadonlySet<EntraTenantTab>>(() => new Set([tab]));
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
@@ -188,6 +189,7 @@ function EntraTenantView({
               appRegistrations: true,
               appRegistrationEntraTenantId: t.tenantId,
             }}
+            filters={activityFilters}
           />
         </>
       ),
@@ -290,11 +292,15 @@ function EntraTenantView({
   );
 }
 
-/** The open tab, which lives in the URL. */
+/** The open tab, and its Activity's filters, which live in the URL. */
 function useOpenTab() {
   const search = validateEntraTenantSearch(useSearch({ strict: false }));
   const [tab, openTab] = useUrlTab(search.tab, "connection");
-  return { tab, openTab } as const;
+  return {
+    tab,
+    openTab,
+    activityFilters: entraTenantActivityFilters(search as Record<string, unknown>),
+  } as const;
 }
 
 /** The header's ⋯: what's done once in a while. */

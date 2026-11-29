@@ -6,6 +6,7 @@ import {
   allowUnregisteredVaults,
   createOrganization,
   csrf,
+  entraTenantFleet,
   fakeContoso,
   inviteMallory,
   orgTab,
@@ -719,4 +720,266 @@ test("a link to a tab there isn't, or one someone can't see, opens the first tab
     }
     await mallory.context().close();
   });
+});
+
+/** Opens the Activity tab, filters it to group, and checks it comes back with the tab. */
+async function activityFiltersComeBack(
+  page: Page,
+  { path, name, first, group }: { path: string; name: string; first: string; group: string },
+) {
+  await expect(heading(page, name)).toBeVisible();
+  await expect(page).toHaveURL(at(path));
+  await expectTab(page, first);
+  await openTab(page, "Activity");
+  await expect(page).toHaveURL(at(path, "?tab=activity"));
+  const action = page
+    .getByRole("search", { name: `Filter the Activity of ${name}` })
+    .getByRole("combobox", { name: "Action" });
+  const status = page.getByRole("tabpanel").getByRole("status");
+  const filtered = at(path, `?tab=activity&group=${group}`);
+  // A filter changes the entry it's on, and opens none.
+  await action.selectOption(`group:${group}`);
+  await expect(page).toHaveURL(filtered);
+  await expect(status).toHaveText(/^\d+ entr(y|ies) · matching these filters$/);
+  const matching = (await status.textContent()) ?? "";
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, filtered);
+  await expectTab(page, "Activity");
+  await expect(action).toHaveValue(`group:${group}`);
+  await expect(status).toHaveText(matching);
+
+  // Another tab leaves the filters behind, with the entry they're in.
+  await openTab(page, "Details");
+  await expect(page).toHaveURL(at(path, "?tab=details"));
+  await back(page, filtered);
+  await expect(action).toHaveValue(`group:${group}`);
+  await back(page, at(path));
+  await expectTab(page, first);
+}
+
+test.describe("an Activity's filters change the entry they're on, and come back with its tab", () => {
+  test("an app registration's", async ({ page }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await page.goto(payroll.path);
+    await activityFiltersComeBack(page, {
+      path: payroll.path,
+      name: "Contoso Payroll API",
+      first: "Rotation bindings",
+      group: "claims",
+    });
+    await back(page, at(p.o));
+  });
+
+  test("an Entra tenant's", async ({ page }) => {
+    const p = await setUp(page, { tenant: true });
+    const tenant = p.tenant;
+    if (!tenant) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await page.goto(tenant.path);
+    await activityFiltersComeBack(page, {
+      path: tenant.path,
+      name: "Contoso",
+      first: "Connection",
+      group: "connections",
+    });
+    await back(page, at(p.o));
+  });
+
+  test("a Key Vault connection's", async ({ page }) => {
+    const p = await setUp(page);
+    const res = await page.request.post(`${p.api}/key-vault-connections`, {
+      headers: await csrf(page),
+      data: {
+        displayName: "Vault writer",
+        tenantId: randomUUID(),
+        clientId: randomUUID(),
+        clientSecret: "a-fake-secret",
+      },
+    });
+    expect(res.status()).toBe(201);
+    const path = `${p.o}/key-vaults/connections/${((await res.json()) as { id: string }).id}`;
+    await openOverview(page, p.org);
+    await page.goto(path);
+    await activityFiltersComeBack(page, {
+      path,
+      name: "Vault writer",
+      first: "Connection",
+      group: "connections",
+    });
+    await back(page, at(p.o));
+  });
+});
+
+test("the Members page's search changes the entry it's on, and comes back with its tab", async ({
+  page,
+}) => {
+  const p = await setUp(page);
+  const members = `${p.o}/members`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Members").click();
+  await expect(page).toHaveURL(at(members));
+  const search = page.getByRole("searchbox", { name: "Search members" });
+  const status = page.getByRole("tabpanel").getByRole("status");
+  // The list follows as it's typed, and the URL once typing pauses.
+  await search.fill("AVERY");
+  await expect(status).toHaveText("1 of 1 member · “AVERY”");
+  await expect(page).toHaveURL(at(members, "?q=AVERY"));
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(members, "?q=AVERY"));
+  await expect(search).toHaveValue("AVERY");
+  await expect(status).toHaveText("1 of 1 member · “AVERY”");
+
+  // Invitations leaves the search behind, with the entry it's in.
+  await openTab(page, "Invitations");
+  await expect(page).toHaveURL(at(members, "?tab=invitations"));
+  await back(page, at(members, "?q=AVERY"));
+  await expect(search).toHaveValue("AVERY");
+  // Clearing it changes the entry too.
+  await search.fill("");
+  await expect(page).toHaveURL(at(members));
+  await expect(status).toHaveText("1 member");
+  await back(page, at(p.o));
+});
+
+test("an app registration's “needs attention” filter changes the entry it's on, and comes back with it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  const payroll = p.tenant?.payroll;
+  const secret = payroll?.clientSecrets[0];
+  if (!payroll || !secret) throw new Error("No client secret to bind");
+  await allowUnregisteredVaults(page, p.org.slug);
+  const bound = await page.request.post(`${p.api}/app-registrations/${payroll.id}/bindings`, {
+    headers: await csrf(page),
+    data: {
+      clientSecretId: secret.id,
+      vaultUri: `https://kv-h-${p.org.suffix}.vault.azure.net/`.replace(/-+\./, "."),
+      keyVaultSecretName: "contoso-payroll",
+      adoptCurrentValue: true,
+    },
+  });
+  expect(bound.status()).toBe(201);
+  // And a paused one beside it, which the fake can't make, so the page is
+  // told of it.
+  await page.route(
+    (url) => url.pathname === `${p.api}/app-registrations/${payroll.id}`,
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { bindings: Record<string, unknown>[] };
+      const [real] = body.bindings;
+      if (real) {
+        body.bindings = [
+          real,
+          {
+            ...real,
+            id: "00000000-0000-4000-8000-000000000001",
+            keyVaultSecretName: "contoso-payroll-paused",
+            state: "paused",
+            pausedAt: new Date().toISOString(),
+          },
+        ];
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+
+  await openOverview(page, p.org);
+  await page.goto(payroll.path);
+  await expect(page.getByText("1 Rotation binding needs attention.")).toBeVisible();
+  const status = page.getByRole("status").filter({ hasText: /Rotation bindings?/ });
+  await expect(status).toHaveText("2 Rotation bindings · 1 needs attention");
+  await page.getByRole("button", { name: "Show only those" }).click();
+  await expect(page).toHaveURL(at(payroll.path, "?needsAttention=true"));
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(payroll.path, "?needsAttention=true"));
+  await expectTab(page, "Rotation bindings");
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+  await expect(page.getByRole("button", { name: "Show all" })).toBeVisible();
+
+  // Another tab leaves it behind, with the entry it's in.
+  await openTab(page, "Details");
+  await expect(page).toHaveURL(at(payroll.path, "?tab=details"));
+  await back(page, at(payroll.path, "?needsAttention=true"));
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+  // The filter opened no entry.
+  await back(page, at(p.o));
+});
+
+test("the Entra tenants page's “can't sync” filter changes the entry it's on, and comes back with it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  // Three Entra tenants, one of which can't sync, which the fake can't make.
+  await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      entraTenants: Parameters<typeof entraTenantFleet>[0][];
+    };
+    const [real] = body.entraTenants;
+    if (real) body.entraTenants = entraTenantFleet(real, 3);
+    await route.fulfill({ response, json: body });
+  });
+  const tenants = `${p.o}/entra-tenants`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Entra tenants").click();
+  const status = page.getByRole("status").filter({ hasText: /Entra tenants?/ });
+  await expect(status).toHaveText("3 Entra tenants · 1 can’t sync");
+  await page.getByRole("button", { name: "Show only those" }).click();
+  await expect(page).toHaveURL(at(tenants, "?cantSync=true"));
+  await expect(status).toHaveText("1 of 3 Entra tenants · 1 can’t sync");
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(tenants, "?cantSync=true"));
+  await expect(status).toHaveText("1 of 3 Entra tenants · 1 can’t sync");
+  await page.getByRole("button", { name: "Show all" }).click();
+  await expect(page).toHaveURL(at(tenants));
+  await expect(status).toHaveText("3 Entra tenants · 1 can’t sync");
+  // Neither opened an entry.
+  await back(page, at(p.o));
+});
+
+test("the Requests page's filters stay as its tabs open, and To decide has no parameter", async ({
+  page,
+}) => {
+  const p = await setUp(page);
+  const requests = `${p.o}/requests`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Requests").click();
+  await expect(page).toHaveURL(at(requests));
+  const claims = page
+    .getByRole("group", { name: "Kind" })
+    .getByRole("button", { name: "Claim requests" });
+  await claims.click();
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+
+  // The filters are the page's, not a tab's.
+  await openTab(page, "Yours");
+  await expect(page).toHaveURL(at(requests, "?tab=yours&kind=claim"));
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await openTab(page, "To decide");
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await back(page, at(requests, "?tab=yours&kind=claim"));
+  await expectTab(page, "Yours");
+  await back(page, at(requests, "?kind=claim"));
+  await expectTab(page, "To decide");
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await back(page, at(p.o));
+
+  // An older link to To decide, ?tab=decide, opens it in place of its entry.
+  await page.goto(`${requests}?tab=decide&kind=claim`);
+  await expectTab(page, "To decide");
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+  await back(page, at(p.o));
 });

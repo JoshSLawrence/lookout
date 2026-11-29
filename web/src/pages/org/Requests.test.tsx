@@ -471,7 +471,7 @@ describe("the Team page", () => {
     expect(await screen.findByText(/2 people are asking to join\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review them in Requests" })).toHaveAttribute(
       "href",
-      `/o/contoso/requests?tab=decide&kind=membership&teamId=${payments.id}`,
+      `/o/contoso/requests?kind=membership&teamId=${payments.id}`,
     );
   });
 });

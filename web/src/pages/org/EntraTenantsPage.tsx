@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { ArrowRight, Building2, Ellipsis, Pencil, Plug, Plus, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useEffectEvent, type ReactNode } from "react";
 
@@ -46,8 +46,10 @@ import {
   sortTenants,
   syncState,
   useTestConnection,
+  validateEntraTenantsSearch,
 } from "../../entraTenants";
 import { formatLag } from "../../labels";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
 import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
@@ -134,22 +136,30 @@ export function EntraTenantsPage() {
 }
 
 /**
- * The tenants to show: all of them or, filtered, those that can't sync. One
- * that couldn't when the filter went on stays until it goes off, as its
- * menu or dialog may be open when a reload says it syncs again.
+ * The tenants to show: all of them or, filtered, those that can't sync. The
+ * filter lives in the URL, as ?cantSync=true, so Back returns to it. One
+ * that couldn't when the filter went on, or when the page opened filtered,
+ * stays until it goes off, as its menu or dialog may be open when a reload
+ * says it syncs again.
  */
 function useFilter(tenants: EntraTenant[]) {
+  const filtering = validateEntraTenantsSearch(useSearch({ strict: false })).cantSync === true;
+  const replaceSearch = useReplaceSearch();
   const [kept, setKept] = useState<ReadonlySet<string> | null>(null);
-  // Those that come to fail meanwhile are kept as well.
-  const added = kept && tenants.filter((t) => cantSync(t) && !kept.has(t.tenantId));
-  if (kept && added && added.length > 0) {
-    setKept(new Set([...kept, ...added.map((t) => t.tenantId)]));
-  }
+  const current = filtering
+    ? (kept ?? new Set(tenants.filter(cantSync).map((t) => t.tenantId)))
+    : null;
+  // Those that come to fail meanwhile, or once they've loaded, are kept as well.
+  const added = current ? tenants.filter((t) => cantSync(t) && !current.has(t.tenantId)) : [];
+  const next =
+    current && added.length > 0 ? new Set([...current, ...added.map((t) => t.tenantId)]) : current;
+  if (next !== kept) setKept(next);
   return {
-    filtering: kept !== null,
-    shown: kept ? tenants.filter((t) => kept.has(t.tenantId)) : tenants,
+    filtering,
+    shown: next ? tenants.filter((t) => next.has(t.tenantId)) : tenants,
     filter: (on: boolean) => {
-      setKept(on ? new Set(tenants.filter(cantSync).map((t) => t.tenantId)) : null);
+      // It changes the entry it's on, and leaves the page where it is.
+      if (on !== filtering) void replaceSearch(on ? { cantSync: true } : {}, { keepScroll: true });
     },
   };
 }

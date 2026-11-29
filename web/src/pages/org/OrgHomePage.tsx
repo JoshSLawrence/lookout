@@ -876,7 +876,7 @@ function ToDecide({
     <Link
       to="/o/$orgSlug/requests"
       params={{ orgSlug }}
-      search={{ tab: "decide", kind: "membership", teamId: team.id }}
+      search={{ kind: "membership", teamId: team.id }}
       className={cx("font-medium", dataLinkStyles)}
       // Out of the table, such as in a list of links, the number alone
       // says nothing. The name starts with it, as it shows.
