@@ -1,6 +1,8 @@
 package audit_test
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
 )
@@ -35,16 +38,26 @@ const (
 // few, each changed and rotated now and then.
 const perfKeyVaultConnections = 5
 
+// perfRegisteredVaults is how many Registered vaults the Organization has,
+// whose bindings, one for each app registration, write to them.
+const perfRegisteredVaults = 100
+
 // perfObjects are the IDs the seeded entries relate to, and the Key Vault
 // connections some target.
 type perfObjects struct {
 	accounts, teams, apps []uuid.UUID
 	tenants               [2]uuid.UUID
 	kvConnections         []uuid.UUID
+	// bindings are the app registrations' Rotation bindings, one each, in
+	// the same order, which entries about an app registration name in
+	// their details.
+	bindings, vaults []uuid.UUID
 }
 
-// seedPerfAuditLog writes n entries to org's audit log, spread evenly over
-// the year before end. Rotation and cleanup, which the worker writes for
+// seedPerfAuditLog makes the Organization org, with the objects its entries
+// name as rows, so the objects of a page are found among an Organization's
+// worth, and writes n entries to its audit log, spread evenly over the year
+// before end. Rotation and cleanup, which the worker writes for
 // every Rotation binding, outnumber the rest, as they would. Half are the
 // system's, and the rest spread over perfAccounts Accounts; most relate to
 // one of perfAppRegistrations app registrations, in one of two Entra
@@ -65,6 +78,17 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	for range perfKeyVaultConnections {
 		o.kvConnections = append(o.kvConnections, uuid.New())
 	}
+	for range perfAppRegistrations {
+		o.bindings = append(o.bindings, uuid.New())
+	}
+	for range perfRegisteredVaults {
+		o.vaults = append(o.vaults, uuid.New())
+	}
+	insertOrganization(t, pool, org, "perf-"+org.String()[:8])
+	insertObjectRows(t, pool, org, objectRows{
+		members: o.accounts, teams: o.teams, tenants: o.tenants[:], apps: o.apps, bindings: o.bindings,
+		kvConnections: o.kvConnections, vaults: o.vaults, mail: true,
+	})
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
 	var actions []string
@@ -80,13 +104,14 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	}
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
-			created_at, app_registration_id, entra_tenant_id, team_id)
+			created_at, app_registration_id, entra_tenant_id, team_id, details)
 		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action,
 			CASE WHEN i % 200 = 7 THEN @kv_target::text ELSE 'perf' END,
 			CASE WHEN i % 200 = 7 THEN ((@kv_connections::uuid[])[1 + (i / 200) % @kv_count::integer])::text ELSE i::text END,
 			@end::timestamptz - interval '1 year' + (i * interval '1 year' / @n::integer),
 			app, CASE WHEN app IS NOT NULL THEN (@tenants::uuid[])[1 + app_n % 2] END,
-			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END
+			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END,
+			CASE WHEN app IS NOT NULL THEN jsonb_build_object('bindingId', (@bindings::uuid[])[1 + app_n]) ELSE '{}' END
 		FROM generate_series(1, @n::integer) AS i
 		CROSS JOIN LATERAL (SELECT
 			CASE WHEN i % 2 = 0 THEN NULL ELSE (@accounts::uuid[])[1 + (i / 2) % @account_count::integer] END AS actor,
@@ -96,7 +121,7 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 		pgx.NamedArgs{
 			"org": org, "end": end, "n": n, "tenants": o.tenants[:], "teams": o.teams, "team_count": len(o.teams),
 			"accounts": o.accounts, "account_count": len(o.accounts), "actions": actions, "action_count": len(actions),
-			"apps": o.apps, "app_count": len(o.apps),
+			"apps": o.apps, "app_count": len(o.apps), "bindings": o.bindings,
 			"kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
 		})
 	if err != nil {
@@ -118,12 +143,14 @@ func TestAuditLogPerformance(t *testing.T) {
 	org, neighbour := uuid.New(), uuid.New()
 	end := time.Now()
 	o := seedPerfAuditLog(t, pool, org, end, perfEntries)
-	seedPerfAuditLog(t, pool, neighbour, end, 2*perfEntries)
+	theirs := seedPerfAuditLog(t, pool, neighbour, end, 2*perfEntries)
 	// Fresh statistics and a visibility map, as autovacuum keeps them. Only
 	// the owner role may vacuum the table.
-	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE audit_entries`); err != nil {
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE audit_entries, app_registrations, rotation_bindings, teams,
+		organization_members, entra_tenants, key_vault_connections, registered_vaults, mail_connections`); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("the objects a page names", func(t *testing.T) { checkObjectsPerformance(t, pool, org, o, theirs) })
 
 	lastWeek, lastMonth := end.AddDate(0, 0, -7), end.AddDate(0, -1, 0)
 	monthAgo, elevenMonthsAgo := end.AddDate(0, -1, 0), end.AddDate(0, -11, 0)
@@ -249,4 +276,97 @@ func explain(t *testing.T, pool *pgxpool.Pool, query string, args pgx.NamedArgs)
 		t.Fatalf("explain: %v", err)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// queryCapture keeps the last query a pool ran, and its arguments.
+type queryCapture struct {
+	sql  string
+	args []any
+}
+
+func (c *queryCapture) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	c.sql, c.args = d.SQL, d.Args
+	return ctx
+}
+
+func (c *queryCapture) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// checkObjectsPerformance checks the lookup of a page's objects, for a
+// full page naming a full page of each kind, half of them ours and half
+// the neighbour's: it takes no longer than perfBudget, reads the large
+// tables, the app registrations and Rotation bindings, by their indexes,
+// and has an index for every one of its eight lookups, which Postgres uses
+// once it must, rather than reading a table, as it may choose to for a
+// small one.
+func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ours, theirs perfObjects) {
+	ctx := t.Context()
+	page := func(a, b []uuid.UUID) []uuid.UUID {
+		n := min(audit.MaxPageSize/2, len(a), len(b))
+		return append(slices.Clone(a[:n]), b[:n]...)
+	}
+	params := dbq.ListAuditObjectsParams{
+		OrganizationID:        org,
+		AppRegistrationIds:    page(ours.apps, theirs.apps),
+		RotationBindingIds:    page(ours.bindings, theirs.bindings),
+		TeamIds:               page(ours.teams, theirs.teams),
+		AccountIds:            page(ours.accounts, theirs.accounts),
+		EntraTenantIds:        page(ours.tenants[:], theirs.tenants[:]),
+		KeyVaultConnectionIds: page(ours.kvConnections, theirs.kvConnections),
+		KeyVaultIds:           page(ours.vaults, theirs.vaults),
+		MailConnection:        true,
+	}
+	cfg := pool.Config().Copy()
+	capture := &queryCapture{}
+	cfg.ConnConfig.Tracer = capture
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(traced.Close)
+	var rows []dbq.ListAuditObjectsRow
+	elapsed := bestOf(3, func() {
+		if rows, err = dbq.New(traced).ListAuditObjects(ctx, params); err != nil {
+			t.Fatal(err)
+		}
+	})
+	traced.Close()
+	t.Logf("%d of the objects named, in %s", len(rows), elapsed)
+	perftest.CheckBudget(t, "the objects", elapsed, perfBudget)
+	// Ours, and none of the neighbour's.
+	if want := len(params.AppRegistrationIds)/2 + len(params.RotationBindingIds)/2 + len(params.TeamIds)/2 +
+		len(params.AccountIds)/2 + len(params.EntraTenantIds)/2 + len(params.KeyVaultConnectionIds)/2 +
+		len(params.KeyVaultIds)/2 + 1; len(rows) != want {
+		t.Errorf("%d objects, want our %d", len(rows), want)
+	}
+
+	explainObjects := func(t *testing.T, seqScanOff bool) string {
+		t.Helper()
+		var plan []string
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if seqScanOff {
+				if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+					return err
+				}
+			}
+			r, err := tx.Query(ctx, "EXPLAIN "+capture.sql, capture.args...)
+			if err != nil {
+				return err
+			}
+			plan, err = pgx.CollectRows(r, pgx.RowTo[string])
+			return err
+		})
+		if err != nil {
+			t.Fatalf("explain: %v\n%s", err, capture.sql)
+		}
+		return strings.Join(plan, "\n")
+	}
+	plan := explainObjects(t, false)
+	for _, table := range []string{"app_registrations", "rotation_bindings"} {
+		if strings.Contains(plan, "Seq Scan on "+table) {
+			t.Errorf("the objects' lookup reads all of %s:\n%s", table, plan)
+		}
+	}
+	if plan := explainObjects(t, true); strings.Contains(plan, "Seq Scan") {
+		t.Errorf("a lookup of the objects has no index to use:\n%s", plan)
+	}
 }
