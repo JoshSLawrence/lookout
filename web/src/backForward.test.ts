@@ -22,32 +22,87 @@ function componentFiles(dir: string): string[] {
   });
 }
 
-/** The prop that opens a tab, on each component that shows tabs. */
-const opens: Record<string, string> = { Tabs: "onValueChange", TabbedPage: "onOpen" };
+/** The props that show and open a tab, on each component that shows tabs. */
+const props: Record<string, { shown: string; opens: string }> = {
+  Tabs: { shown: "value", opens: "onValueChange" },
+  TabbedPage: { shown: "open", opens: "onOpen" },
+};
+
+/** A set of tabs in a file: where it is, and the source of the props that show and open its tab. */
+interface TabSet {
+  at: string;
+  shown?: string;
+  opens?: string;
+  /** Whether what it shows comes from the tab in the URL, which useUrlTab gives. */
+  fromUrl: boolean;
+}
 
 /**
- * Each place a file opens a tab of its own: the source of the handler it
- * gives Tabs or a TabbedPage, with where it is.
+ * The names a file gives the tab in the URL: what it takes from useUrlTab,
+ * or from a useOpenTab of its own that takes it from useUrlTab.
  */
-function tabHandlers(name: string, text: string): { at: string; handler: string }[] {
+function urlTabNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const ownUseOpenTab = /function useOpenTab\([^)]*\)[^{]*\{[^]*?\buseUrlTab\(/.test(source.text);
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer) &&
+      ts.isIdentifier(node.initializer.expression)
+    ) {
+      const called = node.initializer.expression.text;
+      if (called === "useUrlTab" || (called === "useOpenTab" && ownUseOpenTab)) {
+        const [first] = ts.isArrayBindingPattern(node.name) ? node.name.elements : [];
+        if (first && ts.isBindingElement(first) && ts.isIdentifier(first.name)) {
+          names.add(first.name.text);
+        }
+        if (ts.isObjectBindingPattern(node.name)) {
+          for (const element of node.name.elements) {
+            const key = element.propertyName ?? element.name;
+            if (ts.isIdentifier(key) && key.text === "tab" && ts.isIdentifier(element.name)) {
+              names.add(element.name.text);
+            }
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
+}
+
+/** Whether an expression reads any of names. */
+function reads(node: ts.Node, names: Set<string>): boolean {
+  if (ts.isIdentifier(node) && names.has(node.text)) return true;
+  return ts.forEachChild(node, (child) => reads(child, names) || undefined) ?? false;
+}
+
+/** Each set of tabs in a file: Tabs, or a TabbedPage, with what shows and opens its tab. */
+function tabSets(name: string, text: string): TabSet[] {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const found: { at: string; handler: string }[] = [];
+  const fromUrl = urlTabNames(source);
+  const found: TabSet[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const prop = opens[node.tagName.getText(source)];
-      for (const attribute of node.attributes.properties) {
-        if (
-          prop !== undefined &&
-          ts.isJsxAttribute(attribute) &&
-          attribute.name.getText(source) === prop &&
-          attribute.initializer
-        ) {
-          const line = source.getLineAndCharacterOfPosition(attribute.getStart(source)).line + 1;
-          found.push({
-            at: `${name}:${String(line)}`,
-            handler: attribute.initializer.getText(source),
-          });
+      const wanted = props[node.tagName.getText(source)];
+      if (wanted) {
+        const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+        const set: TabSet = { at: `${name}:${String(line)}`, fromUrl: false };
+        for (const attribute of node.attributes.properties) {
+          if (!ts.isJsxAttribute(attribute) || !attribute.initializer) continue;
+          const prop = attribute.name.getText(source);
+          if (prop === wanted.opens) set.opens = attribute.initializer.getText(source);
+          if (prop === wanted.shown) {
+            set.shown = attribute.initializer.getText(source);
+            set.fromUrl = reads(attribute.initializer, fromUrl);
+          }
         }
+        // A TabbedPage with no open tab of its own has routed tabs, links
+        // that open entries as any link does.
+        const routed = wanted === props.TabbedPage && set.shown === undefined;
+        if (!routed) found.push(set);
       }
     }
     ts.forEachChild(node, visit);
@@ -56,12 +111,22 @@ function tabHandlers(name: string, text: string): { at: string; handler: string 
   return found;
 }
 
+/**
+ * Whether a set of tabs keeps its tab in the URL: it shows the URL's tab,
+ * from useUrlTab, and opens one with useUrlTab's openTab. A handler that
+ * opens the tab with openTab and keeps something in the page's state too
+ * passes: that's beyond what this reads.
+ */
+function inUrl(set: TabSet): boolean {
+  return set.fromUrl && set.opens !== undefined && /\bopenTab\b/.test(set.opens);
+}
+
 describe("a page's own tabs", () => {
   const files = componentFiles(src).filter((f) => !f.endsWith("TabbedPage.tsx"));
-  const handlers = files.flatMap((f) => tabHandlers(relative(src, f), readFileSync(f, "utf8")));
+  const sets = files.flatMap((f) => tabSets(relative(src, f), readFileSync(f, "utf8")));
 
   it("are found, so the check below checks something", () => {
-    const pages = new Set(handlers.map((h) => h.at.replace(/:\d+$/, "")));
+    const pages = new Set(sets.map((t) => t.at.replace(/:\d+$/, "")));
     expect([...pages].sort()).toEqual(
       expect.arrayContaining([
         "pages/org/AppRegistrationPage.tsx",
@@ -74,19 +139,29 @@ describe("a page's own tabs", () => {
     );
   });
 
-  it.each(handlers.map((h) => [h.at, h.handler]))(
-    "%s opens them through useUrlTab's openTab, which keeps them in the URL",
-    (_, handler) => {
-      expect(handler).toMatch(/\bopenTab\b/);
+  it.each(sets.map((t) => [t.at, t]))(
+    "%s shows the tab in the URL, and opens one with useUrlTab's openTab",
+    (_, set) => {
+      expect(inUrl(set)).toBe(true);
     },
   );
 
-  it("finds each set of tabs in a file, so a second kept in a page's state fails", () => {
+  it("fails tabs kept in a page's state, opened or not", () => {
     const page = `
-      <Tabs value={tab} onValueChange={(v) => { openTab(v); }} tabs={[]} />
-      <Tabs value={view} onValueChange={setView} tabs={[]} />
-      <Dialog onOpen={() => undefined} />`;
-    const found = tabHandlers("page.tsx", page).map((h) => /\bopenTab\b/.test(h.handler));
-    expect(found).toEqual([true, false]);
+      function Page() {
+        const [tab, openTab] = useUrlTab(search.tab, "members");
+        const [view, setView] = useState("list");
+        return (
+          <>
+            <Tabs value={tab} onValueChange={(v) => { openTab(v); }} tabs={[]} />
+            <Tabs value={view} onValueChange={setView} tabs={[]} />
+            <Tabs defaultValue="list" tabs={[]} />
+            <Tabs value={view} onValueChange={(v) => { openTab(v); }} tabs={[]} />
+            <TabbedPage title="Email" tabs={<Link to="/" />}><Outlet /></TabbedPage>
+            <Dialog onOpen={() => undefined} />
+          </>
+        );
+      }`;
+    expect(tabSets("page.tsx", page).map(inUrl)).toEqual([true, false, false, false]);
   });
 });
