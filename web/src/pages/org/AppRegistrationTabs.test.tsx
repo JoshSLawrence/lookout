@@ -1455,7 +1455,7 @@ describe("exemptions", () => {
     });
     await userEvent.click(within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }));
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "Lookout will say nothing when its exempt client secrets expire. Those a Rotation binding has, and those whose own exemption keeps expiry warnings, still get them.",
+      "Lookout will say nothing when its exempt client secrets expire. No Expiry warning or Expired email, and they aren’t counted on the Overview or in a digest. Client secrets with a Rotation binding aren’t affected, and one whose own exemption keeps expiry warnings still gets them.",
     );
   });
 

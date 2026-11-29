@@ -224,6 +224,11 @@ func TestMasterListPerformance(t *testing.T) {
 		"Managed": true, "Partially managed": true, "has exempt client secrets": true,
 		"has client secrets without expiry warnings": true,
 	}
+	// The index each filter that starts from a small table must read it by.
+	startsFrom := map[string]string{
+		"has client secrets without expiry warnings": "exemptions_without_warnings_idx",
+		"no client secrets without expiry warnings":  "exemptions_without_warnings_idx",
+	}
 	for _, tc := range []struct {
 		name string
 		o    entra.ListOptions
@@ -260,6 +265,7 @@ func TestMasterListPerformance(t *testing.T) {
 		}}}, false},
 		{"has exempt client secrets", entra.ListOptions{Filter: entra.Filter{HasExemptClientSecrets: &yes}}, false},
 		{"has client secrets without expiry warnings", entra.ListOptions{Filter: entra.Filter{HasClientSecretsWithoutExpiryWarnings: &yes}}, false},
+		{"no client secrets without expiry warnings", entra.ListOptions{Filter: entra.Filter{HasClientSecretsWithoutExpiryWarnings: &no}}, true},
 		{"Managed or Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
 			entra.ManagementManaged, entra.ManagementPartiallyManaged,
 		}}}, false},
@@ -316,6 +322,11 @@ func TestMasterListPerformance(t *testing.T) {
 			}
 			if tc.byName && (strings.Contains(plan, "Seq Scan on app_registrations") || !strings.Contains(plan, "app_registrations_list_idx")) {
 				t.Errorf("the page query doesn't walk app_registrations_list_idx:\n%s", plan)
+			}
+			// A filter that starts from a small table reads it through its
+			// own index, rather than every row of it.
+			if index := startsFrom[tc.name]; index != "" && !strings.Contains(plan, index) {
+				t.Errorf("the page query doesn't read %s:\n%s", index, plan)
 			}
 		})
 	}

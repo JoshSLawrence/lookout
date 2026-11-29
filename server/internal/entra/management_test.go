@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -313,7 +314,7 @@ func TestManagementAgrees(t *testing.T) {
 			exemptions := []string{""}
 			apps := []uuid.UUID{uuid.Nil, all}
 			if claimed {
-				exemptions = []string{"", "its own", "its app registration's", "both"}
+				exemptions = []string{"", "its own", "its app registration's", "both", "both, its own off", "both off"}
 				// One with no client secrets, and one with one of each,
 				// exempt as a whole.
 				none, _ := s.app(org, tenant, appID(), kind.deleted, claim)
@@ -352,17 +353,21 @@ func TestManagementAgrees(t *testing.T) {
 										}
 										key := uuid.New()
 										s.clientSecret(app, key, end.at)
-										own := exemption == "its own" || exemption == "both"
-										whole := exemption == "its app registration's" || exemption == "both"
-										// Expiry warnings: its own turns them off; its app
-										// registration's keeps them, unless both have one,
-										// when the app registration's turns them off and
-										// its own, which holds, keeps them.
+										own := exemption == "its own" || strings.HasPrefix(exemption, "both")
+										whole := exemption == "its app registration's" || strings.HasPrefix(exemption, "both")
+										// Expiry warnings, each way round: its own alone
+										// turns them off, its app registration's alone
+										// keeps them; with both, its own, which holds,
+										// keeps them over its app registration's off, or
+										// turns them off over its app registration's on,
+										// or both turn them off.
+										ownWarns := exemption == "both"
+										wholeWarns := exemption == "its app registration's" || exemption == "both, its own off"
 										if own {
-											s.exempt(org, app, team, &key, whole)
+											s.exempt(org, app, team, &key, ownWarns)
 										}
 										if whole {
-											s.exempt(org, app, team, nil, !own)
+											s.exempt(org, app, team, nil, wholeWarns)
 										}
 										if role != "" {
 											s.bound(s.binding(org, app), app, key, role, end.at)
@@ -568,8 +573,14 @@ func TestManagementAgrees(t *testing.T) {
 	if got := list(entra.Filter{HasClientSecretsWithoutExpiryWarnings: &yes}); !slices.Equal(ids(got), sortIDs(silenced)) {
 		t.Errorf("hasClientSecretsWithoutExpiryWarnings keeps %d, but %d have a client secret without them", len(got), len(silenced))
 	}
-	if got := list(entra.Filter{HasClientSecretsWithoutExpiryWarnings: &no}); len(got)+len(silenced) != len(everything) {
-		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d, want %d", len(got), len(everything)-len(silenced))
+	var warned []uuid.UUID
+	for id := range everything {
+		if !slices.Contains(silenced, id) {
+			warned = append(warned, id)
+		}
+	}
+	if got := list(entra.Filter{HasClientSecretsWithoutExpiryWarnings: &no}); !slices.Equal(ids(got), sortIDs(warned)) {
+		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d, but %d have no client secret without them", len(got), len(warned))
 	}
 	hasUnmanaged := list(entra.Filter{HasUnmanagedClientSecrets: &yes})
 	for _, id := range withUnmanaged {

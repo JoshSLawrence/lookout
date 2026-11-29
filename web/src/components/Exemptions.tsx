@@ -179,10 +179,9 @@ export function ExemptDialog({
                   "Lookout will say nothing when its exempt client secrets expire."
                 )}
               </strong>{" "}
-              {!secret &&
-                "Those a Rotation binding has, and those whose own exemption keeps expiry warnings, still get them. "}
-              No Expiry warning or Expired email, and it isn’t counted on the Overview or in a
-              digest.
+              {secret
+                ? "No Expiry warning or Expired email, and it isn’t counted on the Overview or in a digest."
+                : "No Expiry warning or Expired email, and they aren’t counted on the Overview or in a digest. Client secrets with a Rotation binding aren’t affected, and one whose own exemption keeps expiry warnings still gets them."}
             </p>
           </Callout>
         )}

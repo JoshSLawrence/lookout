@@ -14,6 +14,7 @@
 -- The lifecycle scheduler still records each offset as it passes while
 -- warnings are off, with no event, so turning them on again fires only
 -- what comes next.
+
 -- An Organization's exemptions that turn expiry warnings off, for the
 -- master list's filter of the client secrets they cover, which starts
 -- from them.
