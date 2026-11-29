@@ -54,9 +54,17 @@ function Sentence({
     if (link === undefined) return part.name;
     linked.add(key);
     return (
-      <Link key={key} {...link} className={dataLinkStyles}>
+      // Its kind is in its name, after the words it shows, rather than in
+      // hidden text, which Chromium sets apart with a space ("Vault writer ,
+      // Key Vault connection") and places outside the table's scroll
+      // container, widening a phone's page.
+      <Link
+        key={key}
+        {...link}
+        className={dataLinkStyles}
+        aria-label={`${part.name}, ${auditObjectKind[part.type]}`}
+      >
         {part.name}
-        <span className="sr-only">, {auditObjectKind[part.type]}</span>
       </Link>
     );
   });

@@ -383,13 +383,6 @@ describe("the audit log's links to connections and vaults", () => {
     { type: "mail_connection", id: contoso.id },
   ];
 
-  /** A link's visible words, without the kind a screen reader hears after them. */
-  function visibleText(el: Element): string | null {
-    const copy = el.cloneNode(true) as Element;
-    for (const hidden of copy.querySelectorAll("a .sr-only")) hidden.remove();
-    return copy.textContent;
-  }
-
   /** Each entry's sentence, and the links in it, as text and where each goes. */
   async function sentences() {
     await screen.findByRole("row", { name: /Registered the Entra tenant/ });
@@ -399,10 +392,10 @@ describe("the audit log's links to connections and vaults", () => {
       .map((row) => {
         const what = within(row).getAllByRole("cell")[2];
         return [
-          what && visibleText(what),
+          what?.textContent,
           within(row)
             .queryAllByRole("link")
-            .map((l) => [visibleText(l), l.getAttribute("href")]),
+            .map((l) => [l.textContent, l.getAttribute("href")]),
         ];
       });
   }
@@ -447,21 +440,14 @@ describe("the audit log's links to connections and vaults", () => {
     ]);
     // A screen reader hears each link's kind after its name.
     const table = screen.getByRole("table");
-    expect(
-      within(table).getAllByRole("link", { name: "Payments prod, Registered vault" }),
-    ).toHaveLength(1);
-    expect(
-      within(table)
-        .getAllByRole("link")
-        .map((l) => l.textContent),
-    ).toEqual([
-      "Contoso workforce, Entra tenant",
-      "Contoso workforce, Entra tenant",
-      "Vault writer, Key Vault connection",
-      "Vault writer, Key Vault connection",
-      "Payments prod, Registered vault",
-      "Mail connection, Mail connection",
-    ]);
+    for (const [name, count] of [
+      ["Contoso workforce, Entra tenant", 2],
+      ["Vault writer, Key Vault connection", 2],
+      ["Payments prod, Registered vault", 1],
+      ["Mail connection, Mail connection", 1],
+    ] as const) {
+      expect(within(table).getAllByRole("link", { name })).toHaveLength(count);
+    }
   });
 
   it("links nothing the API doesn't say the reader may open", async () => {
