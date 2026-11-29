@@ -1345,13 +1345,16 @@ test.describe("what a person was doing is never restored", () => {
   test("a dialog open on Back is gone on Forward, and did nothing", async ({ page }) => {
     const p = await setUp(page);
     await openOverview(page, p.org);
-    await page.goto(p.team);
+    // Inside the app, so Back and Forward stay in the page, with all it remembers.
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments" }).click();
     await expect(heading(page, "Payments")).toBeVisible();
     await page.getByRole("button", { name: "Delete Team…" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete the Payments Team?" });
     await dialog.getByRole("textbox", { name: "Team name" }).fill("Payments");
 
-    await back(page, at(p.o));
+    await back(page, at(`${p.o}/teams`));
+    await expect(heading(page, "Teams")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await forward(page, at(p.team));
     await expect(heading(page, "Payments")).toBeVisible();
@@ -1395,7 +1398,11 @@ test.describe("what a person was doing is never restored", () => {
 
     await test.step("left with its question open", async () => {
       await openOverview(page, p.org);
-      await page.goto(link);
+      // Followed inside the app, as a link in it would be, so Back and
+      // Forward stay in the page, with all it remembers.
+      await page.evaluate((to) => {
+        window.history.pushState(null, "", to);
+      }, link);
       await expect(dialog).toBeVisible();
       // Once read, it leaves the URL in place of its entry.
       await expect(page).toHaveURL(at(notifications));
