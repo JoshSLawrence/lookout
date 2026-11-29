@@ -83,6 +83,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -823,6 +824,11 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("track the client secret: %w", err)
 		}
+		// The binding manages it now, so its own exemption ends.
+		ended, err := exemptions.EndForBinding(ctx, q, m.OrgID, app.ID, secret.KeyID)
+		if err != nil {
+			return err
+		}
 		if note != "" {
 			if _, err := q.InsertNote(ctx, dbq.InsertNoteParams{
 				OrganizationID: m.OrgID, AppRegistrationID: app.ID, BindingID: &created.ID, Body: note, UpdatedBy: &m.AccountID,
@@ -836,6 +842,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 			d["clientSecret"] = *secret.DisplayName
 		}
 		d["adopted"] = n.AdoptCurrentValue
+		if ended != nil {
+			d["exemptionEnded"] = ended
+		}
 		if vault.registered != nil {
 			d["registeredVaultId"], d["registeredVault"] = vault.registered.ID.String(), vault.registered.Name
 		}

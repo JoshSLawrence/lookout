@@ -208,6 +208,7 @@ type ClientSecretView struct {
 	Managed           *bool
 	Superseded        bool
 	Orphaned          *bool
+	Exempt            *bool
 }
 
 type ConnectionPreviousClientSecret struct {
@@ -324,6 +325,20 @@ type EntraTenant struct {
 	WriteInsufficientSince       *time.Time
 	SyncMode                     string
 	SyncModeChangedAt            *time.Time
+}
+
+type Exemption struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             *uuid.UUID
+	TeamID            uuid.UUID
+	Reason            string
+	ExpiryWarnings    bool
+	CreatedBy         *uuid.UUID
+	CreatedAt         time.Time
+	UpdatedBy         *uuid.UUID
+	UpdatedAt         time.Time
 }
 
 type Invitation struct {

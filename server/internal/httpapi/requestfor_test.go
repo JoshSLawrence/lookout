@@ -492,6 +492,21 @@ func (o *matrixOrg) freshClaimedApp() api.AppRegistration {
 	return app
 }
 
+// freshExemptApp is a fresh app registration that team claims, exempt as
+// a whole, with its first client secret exempt by itself too, which it
+// returns.
+func (o *matrixOrg) freshExemptApp() (api.AppRegistration, uuid.UUID) {
+	h := o.s.h
+	h.t.Helper()
+	app := o.freshClaimedApp()
+	secret := secretID(h.t, app, "first")
+	wantStatus(h.t, h.call(o.admin, http.MethodPut, o.path("/app-registrations/"+app.Id.String()+"/exemption"),
+		api.SetExemptionRequest{Reason: "Retiring it"}), http.StatusOK)
+	wantStatus(h.t, h.call(o.admin, http.MethodPut, o.path("/app-registrations/"+app.Id.String()+"/client-secrets/"+secret.String()+"/exemption"),
+		api.SetExemptionRequest{Reason: "Rotated by hand"}), http.StatusOK)
+	return app, secret
+}
+
 // freshBinding is a Rotation binding of the first client secret of a fresh
 // claimed app registration, not yet rotated.
 func (o *matrixOrg) freshBinding() (api.AppRegistration, api.RotationBinding) {
@@ -1026,6 +1041,22 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release": func(tg target) opRequest {
 		return tg.at(http.MethodPost, appPathOf(tg.o.freshClaimedApp())+"/release", nil)
+	},
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
+		return tg.at(http.MethodPut, appPathOf(tg.o.freshClaimedApp())+"/exemption", api.SetExemptionRequest{Reason: "Rotated by the vendor's portal"})
+	},
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
+		app, _ := tg.o.freshExemptApp()
+		return tg.at(http.MethodDelete, appPathOf(app)+"/exemption", nil)
+	},
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": func(tg target) opRequest {
+		app := tg.o.freshClaimedApp()
+		return tg.at(http.MethodPut, appPathOf(app)+"/client-secrets/"+secretID(tg.o.s.h.t, app, "first").String()+"/exemption",
+			api.SetExemptionRequest{Reason: "Pasted into the vendor's portal"})
+	},
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": func(tg target) opRequest {
+		app, secret := tg.o.freshExemptApp()
+		return tg.at(http.MethodDelete, appPathOf(app)+"/client-secrets/"+secret.String()+"/exemption", nil)
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": func(tg target) opRequest {
 		return tg.at(http.MethodPost, appPathOf(tg.o.freshApp())+"/claim-requests",

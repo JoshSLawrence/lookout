@@ -11,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -197,8 +198,16 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 				return fmt.Errorf("repair the Rotation binding: %w", err)
 			}
 		}
+		// The binding manages it now, so its own exemption ends.
+		ended, err := exemptions.EndForBinding(ctx, q, m.OrgID, app.ID, secret.KeyID)
+		if err != nil {
+			return err
+		}
 		d := bindingDetails(app, b)
 		d["method"] = "adopt"
+		if ended != nil {
+			d["exemptionEnded"] = ended
+		}
 		d["clientSecretKeyId"] = secret.KeyID.String()
 		if secret.DisplayName != nil {
 			d["clientSecret"] = *secret.DisplayName

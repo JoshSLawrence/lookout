@@ -304,10 +304,15 @@ WHERE id = @id;
 --     compares as the master list's filters do.
 --   - Superseded client secrets: those a Rotation binding has replaced that
 --     are still in Entra and haven't expired, so still work.
+--   - Exempt client secrets: the active ones above that an exemption is in
+--     force on (client_secret_view's exempt), which aren't unmanaged.
 --   - App registrations: all of them, as the master list counts them, those
 --     that aren't managed, those Partially managed (entra.ManagementOf: a
 --     Team claims them, and one of the active client secrets above on them
---     is unmanaged), and those with each kind of client secret above.
+--     is unmanaged), those Exempt (a Team claims them, none is unmanaged,
+--     they have no Rotation binding, and they have an exemption of their
+--     own or an exempt client secret above), and those with each kind of
+--     client secret above.
 --   - Rotation bindings, and those Broken, failing and paused, as
 --     ListDigestAttention counts them, and the app registrations with any
 --     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
@@ -326,7 +331,7 @@ WHERE id = @id;
 -- in one pass. TestSummaryMatchesViews holds it to:
 --   - app_registration_view's managed, is_mail_connection and
 --     is_key_vault_connection;
---   - client_secret_view's managed;
+--   - client_secret_view's managed and exempt;
 --   - attention_client_secret_view and
 --     attention_orphaned_client_secret_view, which
 --     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
@@ -340,7 +345,11 @@ WITH apps AS (
             SELECT mc.client_id FROM mail_connections mc WHERE mc.organization_id = @organization_id
             UNION ALL
             SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = @organization_id
-        )) AS in_entra
+        )) AS in_entra,
+        a.id IN (SELECT b.app_registration_id FROM rotation_bindings b WHERE b.organization_id = @organization_id) AS bound,
+        a.id IN (
+            SELECT x.app_registration_id FROM exemptions x WHERE x.organization_id = @organization_id AND x.key_id IS NULL
+        ) AS whole_exempt
     FROM app_registration_view a
     WHERE a.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
@@ -353,12 +362,26 @@ WITH apps AS (
             SELECT p.app_registration_id, p.key_id FROM rotation_pending_client_secrets p
         ))::boolean AS managed,
         coalesce(m.role = 'superseded', false)::boolean AS replaced,
-        (o.key_id IS NOT NULL)::boolean AS found_orphaned
+        (o.key_id IS NOT NULL)::boolean AS found_orphaned,
+        (x.id IS NOT NULL OR a.whole_exempt)::boolean AS has_exemption
     FROM client_secrets s
     JOIN apps a ON a.id = s.app_registration_id
     LEFT JOIN binding_client_secrets m ON m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
     LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = s.app_registration_id AND o.key_id = s.key_id
+    LEFT JOIN exemptions x ON x.app_registration_id = s.app_registration_id AND x.key_id = s.key_id
     WHERE a.in_entra
+), covered AS (
+    -- Each client secret, and whether it's exempt, as client_secret_view
+    -- says: an exemption is in force on it, and it's neither managed,
+    -- superseded nor orphaned.
+    SELECT s.*, (s.has_exemption AND NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned)::boolean AS exempt
+    FROM secrets s
+), working AS (
+    -- The active client secrets that count towards an app registration's
+    -- status, unmanaged or exempt.
+    SELECT c.app_registration_id, c.exempt
+    FROM covered c
+    WHERE NOT c.superseded AND NOT c.managed AND (c.end_at IS NULL OR c.end_at > sqlc.arg(now)::timestamptz)
 ), attention AS (
     SELECT s.app_registration_id, s.end_at <= sqlc.arg(now)::timestamptz AS expired
     FROM secrets s
@@ -393,18 +416,20 @@ SELECT
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets
         WHERE NOT superseded AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS active,
-    (SELECT count(*) FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM working WHERE NOT exempt)::integer AS unmanaged_active,
+    (SELECT count(*) FROM working WHERE exempt)::integer AS exempt_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
     (SELECT count(*) FROM apps WHERE claimed AND id IN (
-        SELECT app_registration_id FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz)
+        SELECT app_registration_id FROM working WHERE NOT exempt
     ))::integer AS partially_managed_app_registrations,
-    (SELECT count(DISTINCT app_registration_id) FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS with_unmanaged_active,
+    (SELECT count(DISTINCT app_registration_id) FROM working WHERE NOT exempt)::integer AS with_unmanaged_active,
+    (SELECT count(*) FROM apps WHERE claimed AND NOT bound
+        AND id NOT IN (SELECT app_registration_id FROM working WHERE NOT exempt)
+        AND (whole_exempt OR id IN (SELECT app_registration_id FROM working WHERE exempt))
+    )::integer AS exempt_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,

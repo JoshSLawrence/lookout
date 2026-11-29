@@ -62,6 +62,8 @@ const payroll: AppRegistration = {
   managed: false,
   management: "unmanaged",
   unmanagedClientSecrets: 0,
+  exemptClientSecrets: 0,
+  exemption: null,
   isMailConnection: false,
   isKeyVaultConnection: false,
   selfRotation: null,
@@ -82,6 +84,7 @@ const payroll: AppRegistration = {
       managed: false,
       superseded: false,
       orphaned: false,
+      exemption: null,
     },
     {
       id: "a1a1a1a1-0000-4000-8000-000000000002",
@@ -93,6 +96,7 @@ const payroll: AppRegistration = {
       managed: false,
       superseded: false,
       orphaned: false,
+      exemption: null,
     },
   ],
   certificates: [
@@ -130,6 +134,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     claimRequests: [],
     bindings: [],
     canManageBindings: false,
+    canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
@@ -174,6 +179,8 @@ function claimedWith(rotationBindings: AppRegistration["rotationBindings"]): App
     managed: true,
     management: "managed",
     unmanagedClientSecrets: 0,
+    exemptClientSecrets: 0,
+    exemption: null,
     deletedInEntraAt: null,
     rotationBindings,
   };
@@ -233,9 +240,9 @@ describe("the master list", () => {
     const { unmount } = renderApp("/o/contoso/app-registrations?managed=true");
     const chip = await screen.findByRole("combobox", { name: "Management" });
     // Partially managed is managed too, so that's what managed=true keeps.
-    expect(chip).toHaveDisplayValue("Managed or Partially managed");
+    expect(chip).toHaveDisplayValue("Managed, Partially managed or Exempt");
     expect(
-      screen.getByRole("button", { name: "Remove filter: Managed or Partially managed" }),
+      screen.getByRole("button", { name: "Remove filter: Managed, Partially managed or Exempt" }),
     ).toBeInTheDocument();
     expect(
       within(chip)
@@ -245,8 +252,9 @@ describe("the master list", () => {
       "Any management",
       "Managed",
       "Partially managed",
+      "Exempt",
       "Unmanaged",
-      "Managed or Partially managed",
+      "Managed, Partially managed or Exempt",
     ]);
 
     await userEvent.selectOptions(chip, "partially_managed");
@@ -258,7 +266,7 @@ describe("the master list", () => {
       screen.getByRole("button", { name: "Remove filter: Partially managed" }),
     ).toBeInTheDocument();
     // The odd one out is gone once it isn't what's chosen.
-    expect(within(chip).getAllByRole("option")).toHaveLength(4);
+    expect(within(chip).getAllByRole("option")).toHaveLength(5);
 
     await userEvent.selectOptions(chip, "any");
     await waitFor(() => {
@@ -322,6 +330,8 @@ describe("the master list", () => {
             displayName: "Invoice Worker",
             management: "managed",
             unmanagedClientSecrets: 0,
+            exemptClientSecrets: 0,
+            exemption: null,
           },
         ],
         nextCursor: null,
@@ -1057,7 +1067,9 @@ describe("the master list", () => {
     if (!prod || !old) throw new Error("payroll needs two client secrets");
     server.use(
       handlers.appRegistrations({
-        appRegistrations: [{ ...payroll, clientSecrets: [prod, { ...old, orphaned: true }] }],
+        appRegistrations: [
+          { ...payroll, clientSecrets: [prod, { ...old, orphaned: true, exemption: null }] },
+        ],
         nextCursor: null,
         total: 1,
       }),
@@ -1114,7 +1126,12 @@ describe("an app registration", () => {
             ...payroll,
             clientSecrets: [
               prod,
-              { ...old, displayName: "Lookout: payroll 2026-11-01", orphaned: true },
+              {
+                ...old,
+                displayName: "Lookout: payroll 2026-11-01",
+                orphaned: true,
+                exemption: null,
+              },
             ],
           },
         }),

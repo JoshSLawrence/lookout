@@ -39,8 +39,8 @@ describe("validateMasterListSearch", () => {
       validateMasterListSearch({
         management: ["unmanaged", "exempt", "managed", "unmanaged", 1, "Managed"],
       }),
-    ).toEqual({ management: ["managed", "unmanaged"] });
-    for (const v of ["exempt", "", [], ["Managed"], true, 1]) {
+    ).toEqual({ management: ["managed", "exempt", "unmanaged"] });
+    for (const v of ["ignored", "", [], ["Managed"], true, 1]) {
       expect(validateMasterListSearch({ management: v })).toEqual({});
     }
   });

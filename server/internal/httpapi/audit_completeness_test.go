@@ -221,6 +221,10 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)":         writes(actsAsMember, audit.MembershipRequestCancelled),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                            writes(actsAsTeamManager, audit.ExemptionSet),
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                         writes(actsAsTeamManager, audit.ExemptionRemoved),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption":            writes(actsAsTeamManager, audit.ExemptionSet),
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption":         writes(actsAsTeamManager, audit.ExemptionRemoved),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings (an unregistered vault)":                    writes(actsAsTeamManager, audit.BindingCreated),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings (a vault shared with the Team)":             writes(actsAsTeamManager, audit.BindingCreated),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a new Key Vault secret name)":   writes(actsAsTeamManager, audit.BindingUpdated),
@@ -262,6 +266,8 @@ var auditRules = map[string]auditRule{
 // asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
 	audit.InvitationAccepted: "auditExtras",
+	// The role matrix sets each exemption afresh; changing one needs one.
+	audit.ExemptionChanged: "TestExemptions",
 	// The role matrix's bindings have no extra addresses.
 	audit.BindingExtraAddressAdded: "TestBindingExtraAddressGuardrails",
 	audit.InvitationDeclined:       "auditExtras",

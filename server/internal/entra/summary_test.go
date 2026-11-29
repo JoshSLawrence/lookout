@@ -33,12 +33,14 @@ import (
 const summaryFromViews = `
 WITH apps AS (
     SELECT a.id, a.entra_tenant_id, a.managed, a.team_id IS NOT NULL AS claimed,
-        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra,
+        EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id) AS bound,
+        EXISTS (SELECT 1 FROM exemptions x WHERE x.app_registration_id = a.id AND x.key_id IS NULL) AS whole_exempt
     FROM app_registration_view a
     WHERE a.organization_id = @organization_id
       AND (@team_id::uuid IS NULL OR a.team_id = @team_id::uuid)
 ), secrets AS (
-    SELECT s.app_registration_id, s.managed, s.end_at
+    SELECT s.app_registration_id, s.managed, s.exempt, s.end_at
     FROM client_secret_view s
     JOIN apps a ON a.id = s.app_registration_id
     WHERE a.in_entra AND NOT s.superseded
@@ -84,17 +86,25 @@ SELECT
     (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets WHERE end_at IS NULL OR end_at > @now::timestamptz)::integer AS active,
-    (SELECT count(*) FROM secrets WHERE NOT managed AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM secrets WHERE NOT managed AND NOT exempt AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM secrets WHERE exempt AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS exempt_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
     (SELECT count(*) FROM apps a WHERE a.claimed AND EXISTS (
         SELECT 1 FROM secrets s
-        WHERE s.app_registration_id = a.id AND NOT s.managed AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
+        WHERE s.app_registration_id = a.id AND NOT s.managed AND NOT s.exempt AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
     ))::integer AS partially_managed_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM secrets
-        WHERE NOT managed AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS with_unmanaged_active,
+        WHERE NOT managed AND NOT exempt AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS with_unmanaged_active,
+    (SELECT count(*) FROM apps a WHERE a.claimed AND NOT a.bound AND NOT EXISTS (
+        SELECT 1 FROM secrets s
+        WHERE s.app_registration_id = a.id AND NOT s.managed AND NOT s.exempt AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
+    ) AND (a.whole_exempt OR EXISTS (
+        SELECT 1 FROM secrets s
+        WHERE s.app_registration_id = a.id AND s.exempt AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
+    )))::integer AS exempt_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
@@ -283,6 +293,13 @@ func (s *summarySeed) orphan(org, app, key uuid.UUID) {
 	s.add(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, app, org, key)
 }
 
+// exempt exempts the client secret key, or the whole app registration if
+// key is nil, under team's claim.
+func (s *summarySeed) exempt(org, app, team uuid.UUID, key *uuid.UUID, expiryWarnings bool) {
+	s.add(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings)
+		VALUES ($1, $2, $3, $4, 'Rotated by hand', $5)`, org, app, key, team, expiryWarnings)
+}
+
 // setSuperseded sets the client secret's flag, whatever the triggers that
 // keep it think of it.
 func (s *summarySeed) setSuperseded(app, key uuid.UUID, superseded bool) {
@@ -292,8 +309,9 @@ func (s *summarySeed) setSuperseded(app, key uuid.UUID, superseded bool) {
 // TestSummaryMatchesViews: GetAppRegistrationSummary restates what the views
 // define, so that Postgres plans it well, and must keep their meaning: every
 // column is what summaryFromViews counts through the views. It's what fails
-// if what those views say is managed, superseded, in Entra, a connection's
-// app registration or in need of attention changes and the summary doesn't.
+// if what those views say is managed, exempt, superseded, in Entra, a
+// connection's app registration or in need of attention changes and the
+// summary doesn't.
 // Neither reads client_secret_view's orphaned:
 // TestAttentionViewsMatchClientSecretView holds the attention views to it.
 func TestSummaryMatchesViews(t *testing.T) {
@@ -349,28 +367,36 @@ func TestSummaryMatchesViews(t *testing.T) {
 								{"at the horizon", &c.until},
 								{"just past the horizon", new(c.until.Add(time.Microsecond))},
 							} {
-								team := s.team(org)
-								appID := app.appID
-								if appID == uuid.Nil {
-									appID = uuid.New()
+								for _, exemption := range []string{"", "its own", "its app registration's"} {
+									team := s.team(org)
+									appID := app.appID
+									if appID == uuid.Nil {
+										appID = uuid.New()
+									}
+									id, _ := s.app(org, tenant, appID, app.deleted, &team)
+									key := uuid.New()
+									s.clientSecret(id, key, end.at)
+									switch exemption {
+									case "its own":
+										s.exempt(org, id, team, &key, true)
+									case "its app registration's":
+										s.exempt(org, id, team, nil, true)
+									}
+									if role != "" {
+										s.bound(s.binding(org, id), id, key, role, end.at)
+									}
+									// Nothing stops two bindings having the
+									// same one pending.
+									for range pending {
+										s.pending(s.binding(org, id), id, key)
+									}
+									if orphaned {
+										s.orphan(org, id, key)
+									}
+									s.setSuperseded(id, key, superseded)
+									scopes = append(scopes, scope{fmt.Sprintf("%s, exemption %q: role %q, pending %d, orphaned %t, superseded %t, expires %s",
+										app.what, exemption, role, pending, orphaned, superseded, end.what), team})
 								}
-								id, _ := s.app(org, tenant, appID, app.deleted, &team)
-								key := uuid.New()
-								s.clientSecret(id, key, end.at)
-								if role != "" {
-									s.bound(s.binding(org, id), id, key, role, end.at)
-								}
-								// Nothing stops two bindings having the
-								// same one pending.
-								for range pending {
-									s.pending(s.binding(org, id), id, key)
-								}
-								if orphaned {
-									s.orphan(org, id, key)
-								}
-								s.setSuperseded(id, key, superseded)
-								scopes = append(scopes, scope{fmt.Sprintf("%s: role %q, pending %d, orphaned %t, superseded %t, expires %s",
-									app.what, role, pending, orphaned, superseded, end.what), team})
 							}
 						}
 					}
@@ -385,7 +411,7 @@ func TestSummaryMatchesViews(t *testing.T) {
 		c.compare(t, "the Organization", org, nil)
 		c.compare(t, "the other Organization", other, nil)
 		c.compare(t, "another Organization's Team", other, &scopes[0].team)
-		if len(scopes) != 5*3*3*2*2*5 {
+		if len(scopes) != 5*3*3*2*2*5*3 {
 			t.Errorf("compared %d kinds", len(scopes))
 		}
 	})
@@ -513,6 +539,11 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 				appID = clientID()
 			}
 			app, objectID := s.app(o.id, tenant.id, appID, d.in(6), team)
+			// Exempt as a whole, under the claim, keeping expiry warnings
+			// or not.
+			if team != nil && d.in(4) {
+				s.exempt(o.id, app, *team, nil, d.in(2))
+			}
 			var bindings []uuid.UUID
 			for range pick(d, 0, 0, 1, 1, 2) {
 				bindings = append(bindings, s.binding(o.id, app))
@@ -545,6 +576,11 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 				// Gone from Entra, or not mirrored yet, one time in six.
 				if !d.in(6) {
 					s.clientSecret(app, key, at)
+					// Exempt by itself, under the claim, which a binding or
+					// an orphan below may outlast.
+					if team != nil && d.in(3) {
+						s.exempt(o.id, app, *team, &key, d.in(2))
+					}
 				}
 				if len(bindings) > 0 && d.in(2) {
 					b := pick(d, bindings...)

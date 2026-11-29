@@ -1,4 +1,4 @@
-import type { SubscriptionEventKind, SubscriptionRule } from "./api/client";
+import type { Management, SubscriptionEventKind, SubscriptionRule } from "./api/client";
 import type { MasterListSearch } from "./pages/org/masterListSearch";
 
 /** The event kinds a Subscription can choose, in the order the UI lists them. */
@@ -193,6 +193,9 @@ export function defaultEventKinds(managed: boolean | undefined): SubscriptionEve
  * unmapped, for the page to explain. The sort is no filter, so it's left
  * out.
  */
+/** The management statuses of app registrations a Team claims. */
+const claimedStatuses: readonly Management[] = ["managed", "partially_managed", "exempt"];
+
 export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   const out: SubscriptionDraft = { subscribe: true };
   const unmapped: UnmappedFilter[] = [];
@@ -214,15 +217,16 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   }
   // To a Subscription, a managed app registration is one a Team claims: it
   // never matches a connection's, which the list's Managed keeps too.
-  // Unmanaged is unclaimed, and Managed or Partially managed together are
-  // claimed; anything else depends on client secrets right now.
+  // Unmanaged is unclaimed, and Managed, Partially managed and Exempt
+  // together are claimed; anything else depends on client secrets and
+  // exemptions right now.
   let managed = s.managed;
   if (managed === undefined && s.management !== undefined) {
     const ms = new Set(s.management);
-    const claimed = ms.has("managed") || ms.has("partially_managed");
+    const claimed = claimedStatuses.filter((m) => ms.has(m)).length;
     if (!ms.has("unmanaged")) managed = true;
-    else if (!claimed) managed = false;
-    if (claimed && !(ms.has("managed") && ms.has("partially_managed"))) unmapped.push("management");
+    else if (claimed === 0) managed = false;
+    if (claimed > 0 && claimed < claimedStatuses.length) unmapped.push("management");
   } else if (s.management !== undefined) {
     unmapped.push("management");
   }

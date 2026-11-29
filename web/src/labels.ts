@@ -895,6 +895,7 @@ export function canBeClaimed(app: AppRegistration): boolean {
 export const managementLabel: Record<Management, string> = {
   managed: "Managed",
   partially_managed: "Partially managed",
+  exempt: "Exempt",
   unmanaged: "Unmanaged",
 };
 

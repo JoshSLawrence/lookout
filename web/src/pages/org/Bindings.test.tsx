@@ -68,6 +68,7 @@ const payrollProd: ClientSecret = {
   managed: false,
   superseded: false,
   orphaned: false,
+  exemption: null,
 };
 
 const app: AppRegistration = {
@@ -90,6 +91,8 @@ const app: AppRegistration = {
   managed: true,
   management: "managed",
   unmanagedClientSecrets: 0,
+  exemptClientSecrets: 0,
+  exemption: null,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -168,6 +171,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     claimRequests: [],
     bindings: [],
     canManageBindings: true,
+    canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
@@ -841,6 +845,7 @@ describe("the Client secrets table", () => {
         managed: true,
         superseded: false,
         orphaned: false,
+        exemption: null,
       },
       { ...payrollProd, managed: true, superseded: true },
       {
@@ -1092,6 +1097,7 @@ describe("a Broken binding", () => {
     managed: false,
     superseded: false,
     orphaned: false,
+    exemption: null,
   };
 
   it("says so, and repairs it by adopting another client secret", async () => {

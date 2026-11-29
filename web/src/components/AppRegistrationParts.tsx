@@ -34,12 +34,13 @@ export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
 
 /**
  * Each management status's Pill tone: Managed in green, Partially managed
- * in a green outline, quieter and still on the managed side, and Unmanaged
- * in grey (D3).
+ * in a green outline, quieter and still on the managed side (D3), Exempt in
+ * a plain outline, a decision rather than a status, and Unmanaged in grey.
  */
 const managementTone: Record<Management, PillTone> = {
   managed: "success",
   partially_managed: "success-outline",
+  exempt: "outline",
   unmanaged: "neutral",
 };
 

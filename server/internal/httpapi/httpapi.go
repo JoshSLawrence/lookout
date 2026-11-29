@@ -22,6 +22,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
@@ -78,6 +79,9 @@ type Server struct {
 	KeyVaultConnections *kvconn.Service
 	// Notes reads and edits Notes on app registrations and client secrets.
 	Notes *notes.Service
+	// Exemptions sets and removes exemptions on app registrations and
+	// client secrets.
+	Exemptions *exemptions.Service
 	// Claims manages claims, claim requests and releases.
 	Claims *claims.Service
 	// Bindings manages Rotation bindings.

@@ -48,6 +48,8 @@ const app: AppRegistration = {
   managed: false,
   management: "unmanaged",
   unmanagedClientSecrets: 0,
+  exemptClientSecrets: 0,
+  exemption: null,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -67,6 +69,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     claimRequests: [],
     bindings: [],
     canManageBindings: false,
+    canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
@@ -252,8 +255,9 @@ describe("claiming an app registration", () => {
     const claimed = { ...app, teamId: payments.id, teamName: "Payments" };
     server.use(
       handlers.appRegistration(detail({ appRegistration: claimed })),
-      handlers.releaseAppRegistration({ appRegistration: detail(), deletedBindings: [] }, (r) =>
-        released.push(r.url),
+      handlers.releaseAppRegistration(
+        { appRegistration: detail(), deletedBindings: [], endedExemptions: 0 },
+        (r) => released.push(r.url),
       ),
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);

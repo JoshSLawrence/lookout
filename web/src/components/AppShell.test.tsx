@@ -87,6 +87,8 @@ const payrollApi: AppRegistrationDetail = {
     managed: false,
     management: "unmanaged",
     unmanagedClientSecrets: 0,
+    exemptClientSecrets: 0,
+    exemption: null,
     deletedInEntraAt: null,
     lastSyncedAt: "2026-11-15T12:00:00Z",
     refreshedAt: null,
@@ -102,6 +104,7 @@ const payrollApi: AppRegistrationDetail = {
   claimRequests: [],
   bindings: [],
   canManageBindings: false,
+  canExempt: false,
   rotationPropagationWaitSeconds: 600,
   canSeeActivity: false,
 };

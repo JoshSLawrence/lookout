@@ -295,3 +295,15 @@ func (e apiError) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) err
 	return e.visit(w)
 }
 func (e apiError) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}

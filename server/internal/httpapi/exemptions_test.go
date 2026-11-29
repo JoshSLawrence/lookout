@@ -1,0 +1,381 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+)
+
+// Exemptions (#339). TestRoleMatrix covers who may set and remove them,
+// TestOrganizationIsolation that nobody reaches another Organization's,
+// and TestEveryChangeIsAudited that each change writes its entry.
+
+func exemptionPath(appID uuid.UUID) string { return appPath(appID) + "/exemption" }
+
+func clientSecretExemptionPath(appID, secretID uuid.UUID) string {
+	return appPath(appID) + "/client-secrets/" + secretID.String() + "/exemption"
+}
+
+func (o *bindingsOrg) exempt(b *browser, appID uuid.UUID, secret *uuid.UUID, reason string) *response {
+	o.h.t.Helper()
+	path := exemptionPath(appID)
+	if secret != nil {
+		path = clientSecretExemptionPath(appID, *secret)
+	}
+	return o.h.call(b, http.MethodPut, path, api.SetExemptionRequest{Reason: reason})
+}
+
+func (o *bindingsOrg) unexempt(b *browser, appID uuid.UUID, secret *uuid.UUID) *response {
+	o.h.t.Helper()
+	path := exemptionPath(appID)
+	if secret != nil {
+		path = clientSecretExemptionPath(appID, *secret)
+	}
+	return o.h.call(b, http.MethodDelete, path, nil)
+}
+
+// clientSecretNamed is the app registration's client secret called name.
+func clientSecretNamed(t *testing.T, app api.AppRegistration, name string) api.ClientSecret {
+	t.Helper()
+	for _, s := range app.ClientSecrets {
+		if s.DisplayName != nil && *s.DisplayName == name {
+			return s
+		}
+	}
+	t.Fatalf("%s has no client secret %q", app.DisplayName, name)
+	return api.ClientSecret{}
+}
+
+// auditDetails decodes an entry's details.
+func auditDetails(t *testing.T, e auditEntry) map[string]any {
+	t.Helper()
+	var d map[string]any
+	if err := json.Unmarshal(e.details, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// TestExemptions covers a Team owner exempting client secrets, and a whole
+// app registration, with a reason: what the app registration then reads
+// (D2), how a whole-app exemption covers client secrets added later, editing
+// and removing them, and what the audit log records.
+func TestExemptions(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	ci, next := secretID(t, o.build, "ci"), secretID(t, o.build, "ci-next")
+
+	if d := h.appRegistration(o.blake, "contoso", o.build.Id); !d.CanExempt || d.AppRegistration.Management != api.ManagementPartiallyManaged {
+		t.Fatalf("before: canExempt %t, %s", d.CanExempt, d.AppRegistration.Management)
+	}
+	// D4: a Team member of the claiming Team can't, nor see that they may.
+	if d := h.appRegistration(o.dana, "contoso", o.build.Id); d.CanExempt {
+		t.Error("a Team member may exempt")
+	}
+	wantError(t, o.exempt(o.dana, o.build.Id, &ci, "Rotated by hand"), http.StatusForbidden, "forbidden")
+
+	// One client secret: the other is still unmanaged.
+	last := h.lastAuditID()
+	res := o.exempt(o.blake, o.build.Id, &ci, "  Pasted into the vendor's portal  ")
+	wantStatus(t, res, http.StatusOK)
+	x := decode[api.Exemption](t, res)
+	if x.Reason != "Pasted into the vendor's portal" || !x.ExpiryWarnings || x.SetBy == nil || x.SetBy.Id != o.blake.accountID ||
+		time.Since(x.SetAt) > time.Minute {
+		t.Errorf("saved %+v", x)
+	}
+	d := o.detail(o.build.Id)
+	a := d.AppRegistration
+	if a.Management != api.ManagementPartiallyManaged || a.UnmanagedClientSecrets != 1 || a.ExemptClientSecrets != 1 || a.Exemption != nil {
+		t.Errorf("with one exempt: %s, %d unmanaged, %d exempt, own exemption %+v", a.Management, a.UnmanagedClientSecrets, a.ExemptClientSecrets, a.Exemption)
+	}
+	if e := clientSecretNamed(t, a, "ci").Exemption; e == nil || e.Inherited || e.Reason != "Pasted into the vendor's portal" || e.SetBy == nil {
+		t.Errorf("ci's exemption: %+v", e)
+	}
+	if e := clientSecretNamed(t, a, "ci-next").Exemption; e != nil {
+		t.Errorf("ci-next is exempt: %+v", e)
+	}
+	entries := h.auditEntriesAfter(last)
+	if len(entries) != 1 || entries[0].action != string(audit.ExemptionSet) || entries[0].targetType != audit.TargetClientSecret ||
+		entries[0].targetID != ci.String() || entries[0].role != string(audit.RoleTeamOwner) ||
+		entries[0].app == nil || *entries[0].app != o.build.Id || entries[0].team == nil || *entries[0].team != o.payments.Id ||
+		entries[0].tenant == nil || *entries[0].tenant != o.contoso {
+		t.Fatalf("audit: %v", entries)
+	}
+	if got := auditDetails(t, entries[0]); got["scope"] != "client_secret" || got["clientSecret"] != "ci" ||
+		got["clientSecretKeyId"] != keyOf(t, o.build, "ci").String() || got["reason"] != "Pasted into the vendor's portal" ||
+		got["expiryWarnings"] != true || got["team"] != "Payments" {
+		t.Errorf("details: %v", got)
+	}
+
+	// D2: every client secret exempt, and nothing bound, is Exempt.
+	wantStatus(t, o.exempt(o.avery, o.build.Id, &next, "Retiring it"), http.StatusOK)
+	if a := o.detail(o.build.Id).AppRegistration; a.Management != api.ManagementExempt || a.UnmanagedClientSecrets != 0 || a.ExemptClientSecrets != 2 {
+		t.Errorf("with both exempt: %s, %d unmanaged, %d exempt", a.Management, a.UnmanagedClientSecrets, a.ExemptClientSecrets)
+	}
+	listed := findApp(h.appRegistrations(o.blake, "contoso", "management=exempt"), "Contoso Build Pipeline")
+	if listed == nil || listed.ExemptClientSecrets != 2 || clientSecretNamed(t, *listed, "ci").Exemption == nil {
+		t.Errorf("management=exempt lists %+v", listed)
+	}
+	if findApp(h.appRegistrations(o.blake, "contoso", "hasUnmanagedClientSecrets=true"), "Contoso Build Pipeline") != nil {
+		t.Error("hasUnmanagedClientSecrets keeps an app registration whose client secrets are all exempt")
+	}
+	if findApp(h.appRegistrations(o.blake, "contoso", "hasExemptClientSecrets=true"), "Contoso Build Pipeline") == nil {
+		t.Error("hasExemptClientSecrets leaves it out")
+	}
+	sum := decode[api.AppRegistrationSummary](t, h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/app-registration-summary?teamId="+o.payments.Id.String(), nil))
+	if sum.AppRegistrations.Exempt != 1 || sum.ClientSecrets.ExemptActive != 2 {
+		t.Errorf("the Team's summary: %d Exempt, %d exempt client secrets", sum.AppRegistrations.Exempt, sum.ClientSecrets.ExemptActive)
+	}
+
+	// Editing the reason is a change, audited with what it was; saving the
+	// same again is none.
+	last = h.lastAuditID()
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by the vendor"), http.StatusOK)
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by the vendor"), http.StatusOK)
+	entries = h.auditEntriesAfter(last)
+	if len(entries) != 1 || entries[0].action != string(audit.ExemptionChanged) {
+		t.Fatalf("audit: %v", entries)
+	}
+	got := auditDetails(t, entries[0])
+	from, _ := got["from"].(map[string]any)
+	to, _ := got["to"].(map[string]any)
+	if from["reason"] != "Pasted into the vendor's portal" || to["reason"] != "Rotated by the vendor" {
+		t.Errorf("details: %v", got)
+	}
+
+	// Removing one: Partially managed again.
+	last = h.lastAuditID()
+	wantStatus(t, o.unexempt(o.blake, o.build.Id, &next), http.StatusNoContent)
+	if a := o.detail(o.build.Id).AppRegistration; a.Management != api.ManagementPartiallyManaged || a.UnmanagedClientSecrets != 1 {
+		t.Errorf("after removing one: %s, %d unmanaged", a.Management, a.UnmanagedClientSecrets)
+	}
+	if entries := h.auditEntriesAfter(last); len(entries) != 1 || entries[0].action != string(audit.ExemptionRemoved) ||
+		auditDetails(t, entries[0])["reason"] != "Retiring it" {
+		t.Errorf("audit: %v", entries)
+	}
+	wantError(t, o.unexempt(o.blake, o.build.Id, &next), http.StatusNotFound, "not_exempt")
+
+	// The whole app registration: it covers ci-next, and one added later.
+	// ci keeps its own, which is the one in force on it.
+	res = o.exempt(o.blake, o.build.Id, nil, "A pipeline outside Lookout rotates these")
+	wantStatus(t, res, http.StatusOK)
+	h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: "ci-later", Lifetime: 30 * 24 * time.Hour})
+	h.sync(o.contoso)
+	a = o.detail(o.build.Id).AppRegistration
+	if a.Management != api.ManagementExempt || a.ExemptClientSecrets != 3 || a.Exemption == nil ||
+		a.Exemption.Reason != "A pipeline outside Lookout rotates these" {
+		t.Errorf("exempt as a whole: %s, %d exempt, %+v", a.Management, a.ExemptClientSecrets, a.Exemption)
+	}
+	for name, want := range map[string]struct {
+		inherited bool
+		reason    string
+	}{
+		"ci":       {false, "Rotated by the vendor"},
+		"ci-next":  {true, "A pipeline outside Lookout rotates these"},
+		"ci-later": {true, "A pipeline outside Lookout rotates these"},
+	} {
+		if e := clientSecretNamed(t, a, name).Exemption; e == nil || e.Inherited != want.inherited || e.Reason != want.reason {
+			t.Errorf("%s's exemption: %+v, want inherited %t, %q", name, e, want.inherited, want.reason)
+		}
+	}
+	// A client secret covered by the app registration's has none of its
+	// own to remove.
+	wantError(t, o.unexempt(o.blake, o.build.Id, &next), http.StatusNotFound, "not_exempt")
+
+	// Removing the app registration's leaves ci's own.
+	wantStatus(t, o.unexempt(o.avery, o.build.Id, nil), http.StatusNoContent)
+	a = o.detail(o.build.Id).AppRegistration
+	if a.Management != api.ManagementPartiallyManaged || a.UnmanagedClientSecrets != 2 || a.ExemptClientSecrets != 1 || a.Exemption != nil {
+		t.Errorf("after removing the whole: %s, %d unmanaged, %d exempt, %+v", a.Management, a.UnmanagedClientSecrets, a.ExemptClientSecrets, a.Exemption)
+	}
+	wantError(t, o.unexempt(o.blake, o.build.Id, nil), http.StatusNotFound, "not_exempt")
+}
+
+// TestExemptionRefusals covers what can't be exempt: an unclaimed app
+// registration (D8), a connection's, a managed or orphaned client secret,
+// another app registration's client secret, and a reason that's empty or
+// too long.
+func TestExemptionRefusals(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+
+	// D8: no Team claims Data Export, so nobody may exempt it.
+	export := secretID(t, o.export, "export")
+	wantError(t, o.exempt(o.avery, o.export.Id, nil, "Unused"), http.StatusConflict, "not_claimed")
+	wantError(t, o.exempt(o.avery, o.export.Id, &export, "Unused"), http.StatusConflict, "not_claimed")
+	if d := h.appRegistration(o.avery, "contoso", o.export.Id); d.CanExempt {
+		t.Error("an unclaimed app registration may be exempt")
+	}
+	// A connection's is Lookout's own.
+	wantError(t, o.exempt(o.avery, o.conn.Id, nil, "Unused"), http.StatusConflict, "connection_app_registration")
+	if d := h.appRegistration(o.avery, "contoso", o.conn.Id); d.CanExempt {
+		t.Error("a connection's app registration may be exempt")
+	}
+
+	// A bound client secret is managed.
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	hr := secretID(t, o.hr, "hr-portal")
+	wantError(t, o.exempt(o.blake, o.hr.Id, &hr, "Rotated by hand"), http.StatusConflict, "client_secret_managed")
+
+	// An orphaned one isn't exempt even under the app registration's
+	// exemption: it stays unmanaged.
+	ci := secretID(t, o.build, "ci")
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`,
+		o.build.Id, o.orgID, keyOf(t, o.build, "ci"))
+	wantError(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by hand"), http.StatusConflict, "client_secret_orphaned")
+	wantStatus(t, o.exempt(o.blake, o.build.Id, nil, "Rotated by hand"), http.StatusOK)
+	a := o.detail(o.build.Id).AppRegistration
+	if a.Management != api.ManagementPartiallyManaged || a.UnmanagedClientSecrets != 1 || clientSecretNamed(t, a, "ci").Exemption != nil {
+		t.Errorf("with an orphan, exempt as a whole: %s, %d unmanaged, ci %+v", a.Management, a.UnmanagedClientSecrets, clientSecretNamed(t, a, "ci").Exemption)
+	}
+
+	// Another app registration's client secret isn't this one's.
+	wantError(t, o.exempt(o.blake, o.build.Id, &hr, "Rotated by hand"), http.StatusNotFound, "not_found")
+
+	// A reason is required, and short: sent as openapi.yaml forbids, to
+	// see the server refuse it too.
+	next := secretID(t, o.build, "ci-next")
+	loose := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	blake := loose.signedIn("member")
+	for _, reason := range []string{"", " \t ", strings.Repeat("é", 501)} {
+		wantError(t, loose.call(blake, http.MethodPut, clientSecretExemptionPath(o.build.Id, next), api.SetExemptionRequest{Reason: reason}),
+			http.StatusBadRequest, "bad_request")
+	}
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &next, strings.Repeat("é", 500)), http.StatusOK)
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'exemption.%'`); n != 2 {
+		t.Errorf("%d exemption entries, want the two that saved", n)
+	}
+}
+
+// TestReleaseEndsExemptions covers D9: releasing an app registration, or
+// deleting the Team that claims it, ends its exemptions, and the release's
+// audit entry lists them.
+func TestReleaseEndsExemptions(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	ci := secretID(t, o.build, "ci")
+	wantStatus(t, o.exempt(o.blake, o.build.Id, nil, "Retiring it"), http.StatusOK)
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by hand"), http.StatusOK)
+
+	last := h.lastAuditID()
+	res := h.release(o.blake, o.build.Id)
+	wantStatus(t, res, http.StatusOK)
+	if r := decode[api.ReleaseResult](t, res); r.EndedExemptions != 2 || r.AppRegistration.AppRegistration.Exemption != nil ||
+		r.AppRegistration.AppRegistration.Management != api.ManagementUnmanaged {
+		t.Errorf("released: %d ended, %+v", r.EndedExemptions, r.AppRegistration.AppRegistration.Exemption)
+	}
+	entries := h.auditEntriesAfter(last)
+	if len(entries) != 1 || entries[0].action != string(audit.AppRegistrationReleased) {
+		t.Fatalf("audit: %v", entries)
+	}
+	ended, _ := auditDetails(t, entries[0])["exemptionsEnded"].([]any)
+	var scopes []string
+	for _, e := range ended {
+		m, _ := e.(map[string]any)
+		scopes = append(scopes, m["scope"].(string)+": "+m["reason"].(string))
+	}
+	slices.Sort(scopes)
+	if !slices.Equal(scopes, []string{"app_registration: Retiring it", "client_secret: Rotated by hand"}) {
+		t.Errorf("exemptionsEnded: %v", ended)
+	}
+	if n := h.count(`SELECT count(*) FROM exemptions`); n != 0 {
+		t.Errorf("%d exemptions are left", n)
+	}
+	// Claimed again, it isn't exempt.
+	wantStatus(t, h.claim(o.blake, o.build.Id, o.payments.Id), http.StatusOK)
+	if a := o.detail(o.build.Id).AppRegistration; a.Management != api.ManagementPartiallyManaged || a.ExemptClientSecrets != 0 {
+		t.Errorf("claimed again: %s, %d exempt", a.Management, a.ExemptClientSecrets)
+	}
+
+	// Deleting the Team releases what it claims, ending the exemptions.
+	wantStatus(t, h.claim(o.avery, o.export.Id, o.ops.Id), http.StatusOK)
+	wantStatus(t, o.exempt(o.dana, o.export.Id, nil, "Retiring it"), http.StatusOK)
+	last = h.lastAuditID()
+	wantStatus(t, h.call(o.dana, http.MethodPost, "/api/v1/orgs/contoso/teams/"+o.ops.Id.String()+"/delete",
+		api.DeleteTeamRequest{ConfirmName: "Operations"}), http.StatusNoContent)
+	found := false
+	for _, e := range h.auditEntriesAfter(last) {
+		if e.action == string(audit.AppRegistrationReleased) {
+			ended, _ := auditDetails(t, e)["exemptionsEnded"].([]any)
+			found = len(ended) == 1
+		}
+	}
+	if !found {
+		t.Error("deleting the Team didn't record the exemption it ended")
+	}
+	if n := h.count(`SELECT count(*) FROM exemptions`); n != 0 {
+		t.Errorf("%d exemptions are left", n)
+	}
+}
+
+// TestBindingEndsExemption covers a Rotation binding that starts from an
+// exempt client secret, or is repaired with one: it ends that client
+// secret's own exemption, and records it, and the app registration's
+// stays for the rest.
+func TestBindingEndsExemption(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	ci, next := secretID(t, o.build, "ci"), secretID(t, o.build, "ci-next")
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by hand"), http.StatusOK)
+	wantStatus(t, o.exempt(o.blake, o.build.Id, nil, "A pipeline rotates the rest"), http.StatusOK)
+
+	last := h.lastAuditID()
+	res := o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	var created auditEntry
+	for _, e := range h.auditEntriesAfter(last) {
+		if e.action == string(audit.BindingCreated) {
+			created = e
+		}
+	}
+	if ended, _ := auditDetails(t, created)["exemptionEnded"].(map[string]any); ended["reason"] != "Rotated by hand" {
+		t.Errorf("binding.created: %s", created.details)
+	}
+	// Bindings and the app registration's exemption together: Managed.
+	a := o.detail(o.build.Id).AppRegistration
+	if a.Management != api.ManagementManaged || a.ExemptClientSecrets != 1 || a.Exemption == nil ||
+		clientSecretNamed(t, a, "ci").Exemption != nil || clientSecretNamed(t, a, "ci-next").Exemption == nil {
+		t.Errorf("with a binding: %s, %d exempt", a.Management, a.ExemptClientSecrets)
+	}
+	if n := h.count(`SELECT count(*) FROM exemptions WHERE key_id IS NOT NULL`); n != 0 {
+		t.Errorf("%d client secrets' exemptions are left", n)
+	}
+
+	// Broken, then repaired with ci-next, which has its own exemption.
+	wantStatus(t, o.unexempt(o.blake, o.build.Id, nil), http.StatusNoContent)
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &next, "Kept for the old pipeline"), http.StatusOK)
+	o.breakBinding(o.build, o.binding(o.build.Id, b.Id))
+	if got := o.binding(o.build.Id, b.Id); got.State != api.Broken {
+		t.Fatalf("binding %s", got.State)
+	}
+	last = h.lastAuditID()
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.build.Id, b.Id)+"/repair", api.RepairRotationBindingRequest{ClientSecretId: next}), http.StatusOK)
+	var repaired auditEntry
+	for _, e := range h.auditEntriesAfter(last) {
+		if e.action == string(audit.BindingRepaired) {
+			repaired = e
+		}
+	}
+	if ended, _ := auditDetails(t, repaired)["exemptionEnded"].(map[string]any); ended["reason"] != "Kept for the old pipeline" {
+		t.Errorf("binding.repaired: %s", repaired.details)
+	}
+	if n := h.count(`SELECT count(*) FROM exemptions`); n != 0 {
+		t.Errorf("%d exemptions are left", n)
+	}
+}

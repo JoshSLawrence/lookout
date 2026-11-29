@@ -157,9 +157,10 @@ var BindingRoutes = map[string]bool{
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that claim and release app registrations and submit and cancel claim
-// requests. Any Organization member may reach them, because Team owners
-// needn't be Organization admins: package claims authorizes each one,
+// that claim and release app registrations, submit and cancel claim
+// requests, and set and remove exemptions. Any Organization member may
+// reach them, because Team owners needn't be Organization admins: package
+// claims, or package exemptions, authorizes each one,
 // reading the Account's Organization role and Team role inside the
 // transaction that makes the change, under the Organization's lock.
 // Approving and denying claim requests stay with Organization admins.
@@ -168,6 +169,12 @@ var ClaimRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":        true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": true,
 	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
+	// Exemptions are made under a claim, by the claiming Team's owners
+	// (package exemptions).
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                    true,
+	"DELETE " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                 true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption":    true,
+	"DELETE " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": true,
 }
 
 // MembershipRequestRoutes are the Organization-scoped routes, as ServeMux

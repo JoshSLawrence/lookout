@@ -115,7 +115,9 @@ func (s *Server) ReleaseAppRegistration(ctx context.Context, req api.ReleaseAppR
 	if err != nil {
 		return failure(err, appRegistrationNotFound)
 	}
-	out := api.ReleaseResult{AppRegistration: d, DeletedBindings: make([]api.ReleasedBinding, len(released.Bindings))}
+	out := api.ReleaseResult{
+		AppRegistration: d, DeletedBindings: make([]api.ReleasedBinding, len(released.Bindings)), EndedExemptions: released.ExemptionsEnded,
+	}
 	for i, b := range released.Bindings {
 		out.DeletedBindings[i] = api.ReleasedBinding{Id: b.ID, VaultUri: b.VaultURI, KeyVaultSecretName: b.KeyVaultSecretName}
 	}

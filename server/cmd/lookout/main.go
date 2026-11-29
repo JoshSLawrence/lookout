@@ -37,6 +37,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
@@ -261,6 +262,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		MailConnections:     conns,
 		Notifications:       notify.NewService(pool, deliverer, conns),
 		Notes:               notes.New(pool, log),
+		Exemptions:          exemptions.New(pool, log),
 		Claims:              claimsSvc,
 		Bindings:            bindingsSvc,
 		KeyVaults:           checks.Vaults,
