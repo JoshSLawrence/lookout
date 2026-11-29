@@ -746,7 +746,9 @@ FOR UPDATE;
 -- superseded or pending. in_entra is whether it was in Entra when Lookout
 -- last saw it: the mirror has it, so it was there at the last sync that
 -- read the app registration (even one deleted in Entra since: a Paused
--- binding's). A Broken binding's current one isn't. A pending one is also
+-- binding's). The current one is also in Entra until the binding is
+-- Broken: a sync can miss it for a while, as Graph's reads lag its writes,
+-- and Broken is what says it's gone, after BrokenGrace. A pending one is also
 -- in Entra until a sync shows otherwise: a rotation records its client
 -- secret in the mirror only once it succeeds, so one it left is there
 -- unless the Entra tenant's latest sync started more than grace_secs after
@@ -754,8 +756,10 @@ FOR UPDATE;
 -- writes, so a sync that started sooner proves nothing, as for Broken
 -- (BrokenGrace). While a sync runs, or after one failed, it's still
 -- counted.
-SELECT m.role, m.key_id, m.end_at, s.display_name, (s.key_id IS NOT NULL)::boolean AS in_entra
+SELECT m.role, m.key_id, m.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra
 FROM binding_client_secrets m
+JOIN rotation_bindings b ON b.id = m.binding_id
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
 WHERE m.binding_id = @binding_id
 UNION ALL

@@ -39,6 +39,22 @@ func (o *bindingsOrg) deletedEntry(last int64) (auditEntry, map[string]any) {
 	return entries[0], auditDetails(o.h.t, entries[0])
 }
 
+// wantDeleted checks a delete succeeded, and returns what it says it left.
+func (o *bindingsOrg) wantDeleted(res *response) api.DeletedRotationBinding {
+	o.h.t.Helper()
+	wantStatus(o.h.t, res, http.StatusOK)
+	return decode[api.DeletedRotationBinding](o.h.t, res)
+}
+
+// wantAgrees checks that what a delete answered agrees with its audit
+// entry's details, d: how many client secrets it left in Entra.
+func wantAgrees(t *testing.T, left api.DeletedRotationBinding, d map[string]any) {
+	t.Helper()
+	if n := keptInEntra(t, d); left.LeftInEntra != n {
+		t.Errorf("the delete answered %d left in Entra, its audit entry %d", left.LeftInEntra, n)
+	}
+}
+
 // keptKeys are the key IDs in one of the lists of a deleted entry's
 // details.kept, and fails the test if it's missing.
 func keptKeys(t *testing.T, d map[string]any, role string) []string {
@@ -98,8 +114,7 @@ func TestDeleteBinding(t *testing.T) {
 	// another Team.
 	wantError(t, o.deleteBinding(o.dana, o.hr.Id, b.Id), http.StatusForbidden, "forbidden")
 	last := h.lastAuditID()
-	res := o.deleteBinding(o.blake, o.hr.Id, b.Id)
-	wantStatus(t, res, http.StatusNoContent)
+	left := o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 
 	wantError(t, h.call(o.blake, http.MethodGet, bindingPath(o.hr.Id, b.Id), nil), http.StatusNotFound, "binding_not_found")
 	wantError(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNotFound, "binding_not_found")
@@ -131,6 +146,10 @@ func TestDeleteBinding(t *testing.T) {
 
 	// One entry, in the Rotation group, naming what it left and its settings.
 	e, details := o.deletedEntry(last)
+	wantAgrees(t, left, details)
+	if left.LeftInEntra != 2 || left.Exempt {
+		t.Errorf("the delete answered %+v", left)
+	}
 	if e.role != string(audit.RoleTeamOwner) || e.targetType != audit.TargetRotationBinding || e.targetID != b.Id.String() ||
 		e.app == nil || *e.app != o.hr.Id || e.team == nil || *e.team != o.payments.Id {
 		t.Errorf("the entry: %s", e)
@@ -201,6 +220,17 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 			o.h.sync(o.contoso)
 		}},
 		{name: "no client secret yet", state: api.Active, fresh: true, kept: 0},
+		// A sync that misses its current client secret, as one reading a
+		// replica that lags Graph's write may, takes it out of the mirror,
+		// but the binding isn't Broken until BrokenGrace has passed: it's
+		// still in Entra, as the dialog says.
+		{name: "current missing from the mirror, not Broken", state: api.Active, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
+			o.h.graph.RemoveClientSecret(o.contoso, o.hr.ObjectId, b.CurrentClientSecret.KeyId)
+			o.h.sync(o.contoso)
+			if n := o.h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, b.CurrentClientSecret.KeyId); n != 0 {
+				o.h.t.Fatal("the mirror still has the current client secret")
+			}
+		}},
 		{name: "Read-only", state: api.Active, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
 			wantError(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
@@ -232,8 +262,9 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 			}
 			added := h.graph.PasswordsAdded(o.contoso)
 			last := h.lastAuditID()
-			wantStatus(t, o.deleteBinding(by, o.hr.Id, b.Id), http.StatusNoContent)
+			left := o.wantDeleted(o.deleteBinding(by, o.hr.Id, b.Id))
 			e, d := o.deletedEntry(last)
+			wantAgrees(t, left, d)
 			if e.role != string(role) || d["state"] != string(tc.state) {
 				t.Errorf("the entry: %s", e)
 			}
@@ -303,8 +334,9 @@ func TestDeleteBindingWaitsForARotation(t *testing.T) {
 		t.Errorf("once interrupted, %d interrupted client secrets, want 1", got)
 	}
 	last := h.lastAuditID()
-	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+	answer := o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 	_, d := o.deletedEntry(last)
+	wantAgrees(t, answer, d)
 	if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{left.KeyID.String()}) || keptInEntra(t, d) != 3 {
 		t.Errorf("kept.pending = %v, want %s; %d in Entra, want 3", got, left.KeyID, keptInEntra(t, d))
 	}
@@ -336,8 +368,9 @@ func TestDeleteBindingWhileARotationWaits(t *testing.T) {
 	}
 	b := o.binding()
 	last := h.lastAuditID()
-	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, o.b.Id), http.StatusNoContent)
+	left := o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, o.b.Id))
 	_, d := o.deletedEntry(last)
+	wantAgrees(t, left, d)
 	if got := keptKeys(t, d, "current"); !slices.Equal(got, []string{b.CurrentClientSecret.KeyId.String()}) {
 		t.Errorf("kept.current = %v", got)
 	}
@@ -380,7 +413,7 @@ func TestDeleteBindingRacesARotation(t *testing.T) {
 		if got := o.binding(o.hr.Id, b.Id); len(got.SupersededClientSecrets) != 2 {
 			t.Errorf("after the rotation: %d superseded", len(got.SupersededClientSecrets))
 		}
-		wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+		o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 	})
 	t.Run("the delete first", func(t *testing.T) {
 		parallel(t)
@@ -419,7 +452,7 @@ func TestDeleteBindingRacesARotation(t *testing.T) {
 			}
 		})
 		added := h.graph.PasswordsAdded(o.contoso)
-		wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+		o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 		if !hook.ran.Load() {
 			t.Fatal("the delete never locked the binding")
 		}
@@ -455,7 +488,7 @@ func TestDeleteBindingCancelsItsJobs(t *testing.T) {
 		t.Fatalf("%d of its jobs queued, want a rotation and a cleanup", n)
 	}
 
-	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+	o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 	if n := h.count(queued, b.Id); n != 0 {
 		t.Errorf("%d of the deleted binding's jobs are still queued", n)
 	}
@@ -491,7 +524,7 @@ func TestDeleteBindingAndExemptions(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 
-	wantStatus(t, o.deleteBinding(o.blake, o.build.Id, b.Id), http.StatusNoContent)
+	o.wantDeleted(o.deleteBinding(o.blake, o.build.Id, b.Id))
 	a := o.detail(o.build.Id).AppRegistration
 	if clientSecretNamed(t, a, "ci").Exemption != nil || h.count(`SELECT count(*) FROM exemptions`) != 0 {
 		t.Error("the exemption the binding ended was restored")
@@ -510,8 +543,12 @@ func TestDeleteBindingAndExemptions(t *testing.T) {
 		t.Fatalf("with a binding of ci: %s", a.Management)
 	}
 	last := h.lastAuditID()
-	wantStatus(t, o.deleteBinding(o.blake, o.build.Id, b.Id), http.StatusNoContent)
-	o.deletedEntry(last)
+	answer := o.wantDeleted(o.deleteBinding(o.blake, o.build.Id, b.Id))
+	_, d := o.deletedEntry(last)
+	wantAgrees(t, answer, d)
+	if !answer.Exempt || answer.LeftInEntra != 1 {
+		t.Errorf("the delete answered %+v, want 1 left, exempt", answer)
+	}
 	a = o.detail(o.build.Id).AppRegistration
 	got := clientSecretNamed(t, a, "ci").Exemption
 	if got == nil || !got.Inherited || got.ExpiryWarnings || a.Exemption == nil || a.Management != api.ManagementExempt {
@@ -540,7 +577,7 @@ func TestDeleteBindingUpdatesTheCounts(t *testing.T) {
 		t.Fatalf("before: Partially managed %v, %d with superseded", partially(), superseded())
 	}
 
-	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, sc.binding.Id), http.StatusNoContent)
+	o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, sc.binding.Id))
 	after := sc.summary(o.blake, "")
 	if after.ClientSecrets.Superseded != before.ClientSecrets.Superseded-1 ||
 		after.AppRegistrations.PartiallyManaged != before.AppRegistrations.PartiallyManaged+1 ||
@@ -584,9 +621,10 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 		// started and succeeded are when the Entra tenant's latest sync
 		// started and its last successful one ended, in seconds after the
 		// client secret was created, unless sync runs a real sync after
-		// the grace.
+		// the grace. mirrored puts it in Lookout's mirror, as a sync that
+		// found it would.
 		started, succeeded int
-		sync               bool
+		sync, mirrored     bool
 		inEntra            bool
 	}{
 		{name: "the latest sync started before it", started: -60, succeeded: -50, inEntra: true},
@@ -594,6 +632,7 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 		{name: "a sync after the grace is running or failed", started: grace + 60, succeeded: -50, inEntra: true},
 		{name: "a sync after the grace succeeded", started: grace + 60, succeeded: grace + 70, inEntra: false},
 		{name: "a real sync after the grace didn't find it", sync: true, inEntra: false},
+		{name: "mirrored, after a sync after the grace succeeded", mirrored: true, started: grace + 60, succeeded: grace + 70, inEntra: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parallel(t)
@@ -601,7 +640,7 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 			h := o.h
 			b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
 			// Created an hour ago, by a rotation whose lease has since run
-			// out, and never in the mirror.
+			// out, and in the mirror only if mirrored.
 			key := uuid.New()
 			h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_lease_secs = $2,
 				rotation_started_at = now() - interval '1 hour' WHERE id = $1`, b.Id, bindings.LeaseSecs(0))
@@ -616,8 +655,12 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 					last_sync_succeeded_at = now() - interval '1 hour' + make_interval(secs => $3)
 					WHERE tenant_id = $1`, o.contoso, tc.started, tc.succeeded)
 			}
-			if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, key); n != 0 {
-				t.Fatalf("the mirror has the pending client secret")
+			if tc.mirrored {
+				h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)
+					VALUES ($1, $2, 'Lookout: contoso-hr-portal-client-secret', now() + interval '90 days')`, o.hr.Id, key)
+			}
+			if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, key); (n != 0) != tc.mirrored {
+				t.Fatalf("the mirror has the pending client secret %d times, want it mirrored: %v", n, tc.mirrored)
 			}
 			want := 0
 			if tc.inEntra {
@@ -627,8 +670,9 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 				t.Errorf("%d interrupted client secrets, want %d", got, want)
 			}
 			last := h.lastAuditID()
-			wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+			left := o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
 			_, d := o.deletedEntry(last)
+			wantAgrees(t, left, d)
 			if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{key.String()}) {
 				t.Errorf("kept.pending = %v, want %s", got, key)
 			}

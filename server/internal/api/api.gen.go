@@ -2443,6 +2443,18 @@ type DeleteTeamRequest struct {
 	ConfirmName string `json:"confirmName"`
 }
 
+// DeletedRotationBinding What deleting a Rotation binding left, as its audit entry records it.
+type DeletedRotationBinding struct {
+	// Exempt Whether the app registration has an exemption of its own, which
+	// covers those client secrets: they're Exempt, not Unmanaged.
+	Exempt bool `json:"exempt"`
+
+	// LeftInEntra How many of the client secrets it tracked are in Entra, as far as
+	// Lookout knows, and stay there: those its audit entry's `kept`
+	// lists say `inEntra` of.
+	LeftInEntra int `json:"leftInEntra"`
+}
+
 // DigestAudience Who a digest sent now goes to: `recipients`, everyone the scheduled
 // digest goes to, or `self`, only the signed-in Account.
 type DigestAudience string
@@ -13325,12 +13337,18 @@ type DeleteRotationBindingResponseObject interface {
 	VisitDeleteRotationBindingResponse(w http.ResponseWriter) error
 }
 
-type DeleteRotationBinding204Response struct {
-}
+type DeleteRotationBinding200JSONResponse DeletedRotationBinding
 
-func (response DeleteRotationBinding204Response) VisitDeleteRotationBindingResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
+func (response DeleteRotationBinding200JSONResponse) VisitDeleteRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type DeleteRotationBinding400JSONResponse struct{ BadRequestJSONResponse }

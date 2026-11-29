@@ -115,10 +115,11 @@ func (s *Server) DeleteRotationBinding(ctx context.Context, req api.DeleteRotati
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.Bindings.Delete(ctx, m, req.AppRegistrationId, req.BindingId)
+	deleted, err := s.Bindings.Delete(ctx, m, req.AppRegistrationId, req.BindingId)
 	switch {
 	case err == nil:
-		return api.DeleteRotationBinding204Response{}, nil
+		// As the audit entry counts them, so the two agree.
+		return api.DeleteRotationBinding200JSONResponse{LeftInEntra: deleted.Kept.InEntra(), Exempt: deleted.Exempt}, nil
 	case errors.Is(err, bindings.ErrBindingBusy):
 		return apiError{status: http.StatusConflict, code: "rotation_in_progress", message: "Lookout is rotating this Rotation binding's client secret, " +
 			"or cleaning up its superseded ones, right now, so nothing was deleted. Try again once it's done. A rotation can take several minutes, " +

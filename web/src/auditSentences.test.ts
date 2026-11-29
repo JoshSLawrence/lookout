@@ -1324,6 +1324,9 @@ describe("the client secrets a deleted Rotation binding left", () => {
       id: "k2",
       name: "2 client secrets",
       appRegistrationId: appId,
+      // Words for them, heard with the app registration's name.
+      words: true,
+      about: [app],
       anyOf: ["k2", "k3"],
     });
   });

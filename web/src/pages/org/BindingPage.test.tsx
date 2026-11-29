@@ -908,7 +908,7 @@ describe("deleting a binding", () => {
 
     let deleted = 0;
     server.use(
-      handlers.deleteRotationBinding((_, p) => {
+      handlers.deleteRotationBinding({ leftInEntra: 2, exempt: false }, (_, p) => {
         expect(p.bindingId).toBe(healthy.id);
         deleted++;
       }),
@@ -983,6 +983,59 @@ describe("deleting a binding", () => {
     expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
       "Its value may be the one in the Key Vault secret.",
     );
+  });
+
+  it("says what the server left in its toast, not what the page last loaded", async () => {
+    await open(healthy);
+    server.use(handlers.deleteRotationBinding({ leftInEntra: 1, exempt: true }));
+    await userEvent.click(confirm());
+    expect(
+      await screen.findByText("Its client secret stays in Entra, exempt."),
+    ).toBeInTheDocument();
+  });
+
+  it("counts a current client secret a sync missed as in Entra until the binding is Broken", async () => {
+    const d = await open(
+      {
+        ...healthy,
+        currentClientSecret: { ...currentSecret, clientSecretId: null },
+        supersededClientSecrets: [],
+      },
+      {
+        appRegistration: {
+          ...app,
+          exemption: {
+            reason: "A pipeline",
+            expiryWarnings: true,
+            setBy: null,
+            setAt: "2026-11-01T00:00:00Z",
+          },
+        },
+      },
+    );
+    expect(term("Current client secret")).toHaveTextContent(/^It stays in Entra\./);
+    expect(d).toHaveTextContent(
+      "Contoso Payroll API is exempt, so this client secret will be Exempt, not Unmanaged.",
+    );
+  });
+
+  it("says a Paused binding's client secrets come back exempt under its app registration's exemption", async () => {
+    const d = await open(
+      { ...healthy, state: "paused", pausedAt: "2026-11-16T11:01:00Z" },
+      {
+        appRegistration: {
+          ...app,
+          deletedInEntraAt: "2026-11-16T11:00:00Z",
+          exemption: {
+            reason: "A pipeline",
+            expiryWarnings: true,
+            setBy: null,
+            setAt: "2026-11-01T00:00:00Z",
+          },
+        },
+      },
+    );
+    expect(d).toHaveTextContent("If it’s restored, its client secrets come back exempt.");
   });
 
   it("says a Broken binding's current client secret is gone already", async () => {

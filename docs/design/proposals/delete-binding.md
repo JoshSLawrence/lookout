@@ -77,7 +77,7 @@ The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 |---|---|
 | **No client secret yet** (a first rotation that never succeeded, #298) | Current client secret: "None. Lookout hasn’t created one for this binding." Key Vault secret: "Lookout never wrote it. If it was there before, it’s as it was." No superseded row |
 | **Broken** | Current client secret: "Already gone from Entra." Key Vault secret: "Keeps its value, which no longer works." |
-| **Paused** | Under the description: "billing-api was deleted in Entra. If it’s restored, its client secrets come back unmanaged." |
+| **Paused** | Under the description: "billing-api was deleted in Entra. If it’s restored, its client secrets come back unmanaged." If billing-api has an exemption of its own, "exempt" instead of "unmanaged" |
 | **An interrupted rotation left one pending** | One more row, "1 client secret from an interrupted rotation": "It stays in Entra and becomes unmanaged. Its value may be the one in the Key Vault secret." |
 | **The app registration has its own exemption** | An info `Callout`: "billing-api is exempt, so these client secrets will be Exempt, not Unmanaged." If that exemption turns expiry warnings off, a warning `Callout` instead, adding: "Its exemption turns expiry warnings off, so Lookout won’t say when they’re about to expire." |
 | **A rotation is in progress** (§6) | A warning `Callout` replaces the rows, and the confirm button is disabled. Waiting: "Lookout is rotating this binding’s client secret, so it can’t be deleted yet. It writes the new one to Key Vault at about 10:26. Delete the binding after that." Otherwise: "…so it can’t be deleted yet. Try again in a minute." |

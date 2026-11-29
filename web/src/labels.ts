@@ -924,8 +924,16 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
+      // Words for them, not a name, heard with the app registration's.
       const secrets =
-        typeof secret === "string" || keyIds.length < 2 ? secret : { ...secret, anyOf: keyIds };
+        typeof secret === "string"
+          ? secret
+          : {
+              ...secret,
+              words: true as const,
+              about: names(app(e)),
+              ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
+            };
       return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${vault ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}` : ""}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":

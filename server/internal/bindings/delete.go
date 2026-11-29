@@ -56,6 +56,16 @@ func (k Kept) InEntra() int {
 	return n
 }
 
+// Deleted is what deleting a binding left.
+type Deleted struct {
+	// Kept are the client secrets it tracked, as its audit entry lists them.
+	Kept Kept
+	// Exempt is whether its app registration has an exemption of its own,
+	// which covers the client secrets it left: they're Exempt, not
+	// Unmanaged.
+	Exempt bool
+}
+
 // queuedStates are the states of a job that hasn't started.
 var queuedStates = []rivertype.JobState{
 	rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable, rivertype.JobStateScheduled,
@@ -80,15 +90,16 @@ var queuedStates = []rivertype.JobState{
 // was only queued finds no binding and does nothing; its jobs that haven't
 // started are cancelled here. One whose lease ran out, interrupted, doesn't
 // stop it: what it left pending is kept, and listed.
-func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Kept, error) {
+func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Deleted, error) {
 	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
 	if err != nil {
-		return Kept{}, err
+		return Deleted{}, err
 	}
 	if app.TeamID == nil {
-		return Kept{}, ErrNotClaimed
+		return Deleted{}, ErrNotClaimed
 	}
 	var kept Kept
+	exempt := false
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		access, app, err := lockClaimed(ctx, q, m, appRegistrationID, *app.TeamID)
 		if err != nil {
@@ -107,6 +118,16 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		b := locked.RotationBinding
 		if kept, err = keptOf(ctx, q, b.ID); err != nil {
 			return err
+		}
+		// Under the Organization's lock, which changing an exemption takes.
+		exemptions, err := q.ListExemptionsOf(ctx, []uuid.UUID{app.ID})
+		if err != nil {
+			return fmt.Errorf("read the app registration's exemption: %w", err)
+		}
+		for _, x := range exemptions {
+			if x.KeyID == nil {
+				exempt = true
+			}
 		}
 		hasNote, err := q.BindingHasNote(ctx, &b.ID)
 		if err != nil {
@@ -149,11 +170,11 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		})
 	})
 	if err != nil {
-		return Kept{}, err
+		return Deleted{}, err
 	}
 	s.log.InfoContext(ctx, "deleted a Rotation binding", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
 		"binding_id", bindingID, "client_secrets_left_in_entra", kept.InEntra())
-	return kept, nil
+	return Deleted{Kept: kept, Exempt: exempt}, nil
 }
 
 // keptOf lists the client secrets binding tracks, as Delete keeps them.

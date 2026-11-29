@@ -934,7 +934,9 @@ function listOf(parts: string[]): string {
 
 /** How many of a binding's client secrets a delete leaves in Entra. */
 function keptInEntra(b: RotationBinding): number {
-  const current = b.currentClientSecret?.clientSecretId != null ? 1 : 0;
+  // The current one is there until the binding is Broken, as the server
+  // counts it: a sync can miss it for a while.
+  const current = b.currentClientSecret !== null && !currentIsGone(b) ? 1 : 0;
   const superseded = b.supersededClientSecrets.filter((s) => s.clientSecretId !== null).length;
   return current + superseded + b.interruptedClientSecrets;
 }
@@ -963,7 +965,7 @@ export function DeleteBindingDialog({
   const exemption = app.exemption;
   const remove = useMutation({
     mutationFn: () => deleteRotationBinding(orgSlug, app.id, b.id),
-    onSuccess: async () => {
+    onSuccess: async (left) => {
       // Everything but the binding itself, which would only say it's gone
       // before the page goes.
       const own = ["orgs", orgSlug, "app-registrations", app.id, "bindings", b.id];
@@ -971,15 +973,17 @@ export function DeleteBindingDialog({
         queryKey: ["orgs", orgSlug, "app-registrations"],
         predicate: (q) => !own.every((part, i) => q.queryKey[i] === part),
       });
-      const how = exemption ? "exempt" : "unmanaged";
+      // What the server kept, as the audit entry records it, which a sync
+      // since the page last loaded may have changed.
+      const how = left.exempt ? "exempt" : "unmanaged";
       toast.show({
         title: `Deleted the Rotation binding ${name}.`,
         description:
-          kept === 0
+          left.leftInEntra === 0
             ? "It left nothing in Entra."
-            : kept === 1
+            : left.leftInEntra === 1
               ? `Its client secret stays in Entra, ${how}.`
-              : `Its ${String(kept)} client secrets stay in Entra, ${how}.`,
+              : `Its ${String(left.leftInEntra)} client secrets stay in Entra, ${how}.`,
       });
       await navigate({
         to: "/o/$orgSlug/app-registrations/$appRegistrationId",
@@ -1127,7 +1131,7 @@ export function DeleteBindingDialog({
             : `Lookout stops rotating ${app.displayName}’s client secret into this Key Vault secret.`}{" "}
           Nothing changes in Entra or Key Vault.
           {b.state === "paused" &&
-            ` ${app.displayName} was deleted in Entra. If it’s restored, its client secrets come back unmanaged.`}
+            ` ${app.displayName} was deleted in Entra. If it’s restored, its client secrets come back ${exemption ? "exempt" : "unmanaged"}.`}
         </>
       }
       footer={

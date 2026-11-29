@@ -2602,7 +2602,8 @@ export interface paths {
          *     Vault secret keeps its value. An exemption the binding ended when
          *     it was created isn't restored. Its rotations queued and not started
          *     are cancelled. The audit entry, `rotation_binding.deleted`, lists
-         *     the client secrets it left and its settings.
+         *     the client secrets it left and its settings, and the answer says
+         *     how many of them are in Entra, as the entry counts them.
          *
          *     While a rotation of the binding is in progress, waiting to write to
          *     Key Vault included, or a cleanup of it, it answers 409
@@ -5906,6 +5907,20 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description What deleting a Rotation binding left, as its audit entry records it. */
+        DeletedRotationBinding: {
+            /**
+             * @description How many of the client secrets it tracked are in Entra, as far as
+             *     Lookout knows, and stay there: those its audit entry's `kept`
+             *     lists say `inEntra` of.
+             */
+            leftInEntra: number;
+            /**
+             * @description Whether the app registration has an exemption of its own, which
+             *     covers those client secrets: they're Exempt, not Unmanaged.
+             */
+            exempt: boolean;
         };
         /**
          * @description A rotation that's in progress. Lookout holds the new client secret's
@@ -9949,12 +9964,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. */
-            204: {
+            /** @description Deleted. What it left. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeletedRotationBinding"];
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
