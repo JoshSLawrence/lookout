@@ -320,6 +320,7 @@ var roleMatrix = []matrixRow{
 		build: moveBindingTo(true), expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault not shared with the Team",
 		build: moveBindingTo(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", variant: "writing at once", build: rotateWritingAtOnce, expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", expect: teamOwners},

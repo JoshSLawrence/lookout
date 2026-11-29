@@ -1,0 +1,542 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+)
+
+// Deleting one Rotation binding (#377). TestRoleMatrix covers who may,
+// TestOrganizationIsolation that nobody reaches another Organization's, and
+// TestEveryChangeIsAudited that it writes its entry.
+
+func (o *bindingsOrg) deleteBinding(b *browser, appID, bindingID uuid.UUID) *response {
+	o.h.t.Helper()
+	return o.h.call(b, http.MethodDelete, bindingPath(appID, bindingID), nil)
+}
+
+// deletedEntry is the one rotation_binding.deleted entry after last, with
+// its details. It fails the test unless there's exactly one, and nothing
+// else was audited.
+func (o *bindingsOrg) deletedEntry(last int64) (auditEntry, map[string]any) {
+	o.h.t.Helper()
+	entries := o.h.auditEntriesAfter(last)
+	if len(entries) != 1 || entries[0].action != string(audit.BindingDeleted) {
+		o.h.t.Fatalf("audited %v, want one %s", entries, audit.BindingDeleted)
+	}
+	return entries[0], auditDetails(o.h.t, entries[0])
+}
+
+// keptKeys are the key IDs in one of the lists of a deleted entry's
+// details.kept, and fails the test if it's missing.
+func keptKeys(t *testing.T, d map[string]any, role string) []string {
+	t.Helper()
+	kept, _ := d["kept"].(map[string]any)
+	list, ok := kept[role].([]any)
+	if !ok {
+		t.Fatalf("details.kept.%s is missing: %v", role, d["kept"])
+	}
+	out := []string{}
+	for _, cs := range list {
+		out = append(out, cs.(map[string]any)["keyId"].(string))
+	}
+	return out
+}
+
+// TestDeleteBinding covers a Team owner deleting an Active binding with a
+// current and a superseded client secret, a Note and an extra address: it's
+// gone, with its Note, and nothing changes in Entra or Key Vault. Both
+// client secrets stay, unmanaged, so the app registration is Partially
+// managed. One audit entry lists them and its settings, and no email goes.
+func TestDeleteBinding(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+		Overrides:       &api.BindingOverrides{LifetimeDays: new(90)},
+	})
+	current, superseded := b.CurrentClientSecret.KeyId, b.SupersededClientSecrets[0].KeyId
+	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id)+"/note", api.SetNoteRequest{Body: "Read by payroll", Version: 0}), http.StatusOK)
+	added, removed := h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso)
+	versions := len(h.keyVault.Versions(vaultURI(t, testVault), b.KeyVaultSecretName))
+	h.deliverAll()
+	mailed := len(h.mail.Sent())
+
+	// A Team member of the claiming Team can't, nor can the owner of
+	// another Team.
+	wantError(t, o.deleteBinding(o.dana, o.hr.Id, b.Id), http.StatusForbidden, "forbidden")
+	last := h.lastAuditID()
+	res := o.deleteBinding(o.blake, o.hr.Id, b.Id)
+	wantStatus(t, res, http.StatusNoContent)
+
+	wantError(t, h.call(o.blake, http.MethodGet, bindingPath(o.hr.Id, b.Id), nil), http.StatusNotFound, "binding_not_found")
+	wantError(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNotFound, "binding_not_found")
+	if n := h.count(`SELECT count(*) FROM notes WHERE binding_id = $1`, b.Id); n != 0 {
+		t.Errorf("%d Notes of the binding are left", n)
+	}
+
+	// Nothing in Entra or Key Vault.
+	if h.graph.PasswordsAdded(o.contoso) != added || h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("deleting the binding changed Entra")
+	}
+	if inEntra := o.inEntra(o.hr.ObjectId); !slices.Contains(inEntra, current) || !slices.Contains(inEntra, superseded) {
+		t.Errorf("in Entra: %v, want %s and %s", inEntra, current, superseded)
+	}
+	if n := len(h.keyVault.Versions(vaultURI(t, testVault), b.KeyVaultSecretName)); n != versions {
+		t.Errorf("the Key Vault secret has %d versions, had %d", n, versions)
+	}
+
+	// Both read unmanaged, not superseded, so it's Partially managed.
+	d := o.detail(o.hr.Id)
+	if len(d.Bindings) != 0 || d.AppRegistration.Management != api.ManagementPartiallyManaged {
+		t.Errorf("after: %d bindings, %s", len(d.Bindings), d.AppRegistration.Management)
+	}
+	for _, s := range d.AppRegistration.ClientSecrets {
+		if s.Managed || s.Superseded || s.Exemption != nil {
+			t.Errorf("client secret %s: managed %v, superseded %v, exempt %v", s.KeyId, s.Managed, s.Superseded, s.Exemption != nil)
+		}
+	}
+
+	// One entry, in the Rotation group, naming what it left and its settings.
+	e, details := o.deletedEntry(last)
+	if e.role != string(audit.RoleTeamOwner) || e.targetType != audit.TargetRotationBinding || e.targetID != b.Id.String() ||
+		e.app == nil || *e.app != o.hr.Id || e.team == nil || *e.team != o.payments.Id {
+		t.Errorf("the entry: %s", e)
+	}
+	if got := keptKeys(t, details, "current"); !slices.Equal(got, []string{current.String()}) {
+		t.Errorf("kept.current = %v", got)
+	}
+	if got := keptKeys(t, details, "superseded"); !slices.Equal(got, []string{superseded.String()}) {
+		t.Errorf("kept.superseded = %v", got)
+	}
+	if got := keptKeys(t, details, "pending"); len(got) != 0 {
+		t.Errorf("kept.pending = %v", got)
+	}
+	settings, _ := details["settings"].(map[string]any)
+	overrides, _ := settings["overrides"].(map[string]any)
+	if recipients, _ := json.Marshal(settings["extraRecipients"]); string(recipients) != `["oncall@contoso.example"]` || overrides["lifetimeDays"] != 90.0 {
+		t.Errorf("details.settings = %v", settings)
+	}
+	for k, want := range map[string]any{
+		"appRegistrationId": o.hr.Id.String(), "appRegistration": o.hr.DisplayName, "team": "Payments",
+		"keyVaultSecretName": b.KeyVaultSecretName, "vaultUri": b.VaultUri, "state": "active",
+		"keyVaultSecretWritten": true, "noteDeleted": true, "registeredVaultId": nil,
+	} {
+		if details[k] != want {
+			t.Errorf("details.%s = %v, want %v", k, details[k], want)
+		}
+	}
+	h.deliverAll()
+	if n := len(h.mail.Sent()); n != mailed {
+		t.Errorf("deleting the binding sent %d emails", n-mailed)
+	}
+}
+
+// TestDeleteBindingInEveryState covers deleting a binding whatever its
+// state, and whatever Lookout may do on its app registration, as a Team
+// owner or an Organization admin: Failing, Broken, Paused, with no client
+// secret yet, and in a Read-only Entra tenant, where editing it is refused.
+func TestDeleteBindingInEveryState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state api.BindingState
+		// set puts the binding in its state.
+		set func(o *bindingsOrg, b api.RotationBinding)
+		// fresh starts the binding with a new client secret, never rotated.
+		fresh bool
+		admin bool
+		// kept is how many client secrets it leaves.
+		kept int
+	}{
+		{name: "failing", state: api.Failing, kept: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
+			o.h.exec(`UPDATE rotation_bindings SET failing_since = now(), consecutive_failures = 5 WHERE id = $1`, b.Id)
+		}},
+		{name: "Broken", state: api.Broken, kept: 2, admin: true, set: func(o *bindingsOrg, b api.RotationBinding) {
+			o.breakBinding(o.hr, b)
+		}},
+		{name: "paused", state: api.Paused, kept: 2, set: func(o *bindingsOrg, _ api.RotationBinding) {
+			o.h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
+			o.h.sync(o.contoso)
+		}},
+		{name: "no client secret yet", state: api.Active, fresh: true, kept: 0},
+		{name: "Read-only", state: api.Active, kept: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
+			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
+			wantError(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
+				api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"}),
+				http.StatusConflict, "no_write_access")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			var b api.RotationBinding
+			if tc.fresh {
+				res := o.createBinding(o.blake, o.hr, "", startFresh())
+				wantStatus(t, res, http.StatusCreated)
+				b = decode[api.RotationBinding](t, res)
+			} else {
+				b = o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+			}
+			if tc.set != nil {
+				tc.set(o, b)
+			}
+			if got := o.binding(o.hr.Id, b.Id); got.State != tc.state {
+				t.Fatalf("the binding is %s, want %s", got.State, tc.state)
+			}
+			by, role := o.blake, audit.RoleTeamOwner
+			if tc.admin {
+				by, role = o.avery, audit.RoleOrganizationAdmin
+			}
+			added := h.graph.PasswordsAdded(o.contoso)
+			last := h.lastAuditID()
+			wantStatus(t, o.deleteBinding(by, o.hr.Id, b.Id), http.StatusNoContent)
+			e, d := o.deletedEntry(last)
+			if e.role != string(role) || d["state"] != string(tc.state) {
+				t.Errorf("the entry: %s", e)
+			}
+			n := len(keptKeys(t, d, "current")) + len(keptKeys(t, d, "superseded")) + len(keptKeys(t, d, "pending"))
+			if n != tc.kept || d["keyVaultSecretWritten"] != !tc.fresh {
+				t.Errorf("kept %d client secrets, want %d; written %v: %v", n, tc.kept, d["keyVaultSecretWritten"], d["kept"])
+			}
+			if len(o.detail(o.hr.Id).Bindings) != 0 {
+				t.Error("the binding is still there")
+			}
+			// Its first rotation, queued, does nothing now.
+			if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeSkipped || err != nil {
+				t.Errorf("rotating the deleted binding: %s, %v", out, err)
+			}
+			if h.graph.PasswordsAdded(o.contoso) != added {
+				t.Error("a client secret was created for the deleted binding")
+			}
+		})
+	}
+}
+
+// TestDeleteBindingWaitsForARotation covers deleting while a rotation or a
+// cleanup holds the binding's lease, a rotation's wait to write included:
+// refused, as releasing is, and nothing changes. A lease that ran out, an
+// interrupted rotation's, doesn't stop it: what that rotation left pending is
+// kept, and listed.
+func TestDeleteBindingWaitsForARotation(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	refused := func(what string) {
+		t.Helper()
+		last := h.lastAuditID()
+		res := o.deleteBinding(o.blake, o.hr.Id, b.Id)
+		wantError(t, res, http.StatusConflict, "rotation_in_progress")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "nothing was deleted") || !strings.Contains(msg, "Try again once it's done") {
+			t.Errorf("%s: message = %s", what, msg)
+		}
+		if len(o.detail(o.hr.Id).Bindings) != 1 || len(h.auditEntriesAfter(last)) != 0 {
+			t.Errorf("%s: a refused delete changed something", what)
+		}
+	}
+
+	// A rotation in progress, with its attempt.
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_lease_secs = $2,
+		rotation_attempt_name = 'Lookout: contoso-hr-portal-client-secret', rotation_attempt_end = now() + interval '90 days' WHERE id = $1`,
+		b.Id, bindings.LeaseSecs(0))
+	refused("a rotation")
+	// A cleanup, which takes the same lease, with no attempt.
+	h.exec(`UPDATE rotation_bindings SET rotation_attempt_name = NULL, rotation_attempt_end = NULL WHERE id = $1`, b.Id)
+	refused("a cleanup")
+
+	// Once the lease ran out, it was interrupted, leaving a client secret
+	// pending: the binding says so, and deleting it keeps it.
+	left := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "Lookout: contoso-hr-portal-client-secret", Lifetime: 90 * 24 * time.Hour})
+	h.sync(o.contoso)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+		SELECT id, app_registration_id, $2, $3, rotation_started_at FROM rotation_bindings WHERE id = $1`, b.Id, left.KeyID, *left.End)
+	if got := o.binding(o.hr.Id, b.Id).InterruptedClientSecrets; got != 0 {
+		t.Errorf("while the lease is held, %d interrupted client secrets", got)
+	}
+	h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $2) WHERE id = $1`,
+		b.Id, int((bindings.LeaseTimeout(0) + time.Minute).Seconds()))
+	if got := o.binding(o.hr.Id, b.Id).InterruptedClientSecrets; got != 1 {
+		t.Errorf("once interrupted, %d interrupted client secrets, want 1", got)
+	}
+	last := h.lastAuditID()
+	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+	_, d := o.deletedEntry(last)
+	if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{left.KeyID.String()}) {
+		t.Errorf("kept.pending = %v, want %s", got, left.KeyID)
+	}
+	if !slices.Contains(o.inEntra(o.hr.ObjectId), left.KeyID) || h.graph.PasswordsRemoved(o.contoso) != 0 {
+		t.Error("the interrupted rotation's client secret was removed")
+	}
+	if s := clientSecretWithKey(t, o.detail(o.hr.Id).AppRegistration, left.KeyID); s.Managed {
+		t.Error("the interrupted rotation's client secret is still managed")
+	}
+}
+
+// TestDeleteBindingWhileARotationWaits covers a delete during a rotation's
+// propagation wait: refused, and the rotation goes on to write. Once it's
+// done, the delete keeps both client secrets.
+func TestDeleteBindingWhileARotationWaits(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	o.during = func(func() bool) bool {
+		if o.binding().Rotation == nil || o.binding().Rotation.WritesAt == nil {
+			t.Error("the rotation isn't waiting to write")
+		}
+		wantError(t, o.deleteBinding(o.blake, o.hr.Id, o.b.Id), http.StatusConflict, "rotation_in_progress")
+		return false
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if o.versions() != 2 {
+		t.Errorf("%d versions: the rotation didn't write", o.versions())
+	}
+	b := o.binding()
+	last := h.lastAuditID()
+	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, o.b.Id), http.StatusNoContent)
+	_, d := o.deletedEntry(last)
+	if got := keptKeys(t, d, "current"); !slices.Equal(got, []string{b.CurrentClientSecret.KeyId.String()}) {
+		t.Errorf("kept.current = %v", got)
+	}
+	if got := keptKeys(t, d, "superseded"); len(got) != 1 {
+		t.Errorf("kept.superseded = %v", got)
+	}
+}
+
+// TestDeleteBindingRacesARotation covers a delete and a rotation starting at
+// once, in both orders. A rotation that locked the binding first takes its
+// lease, so the delete, waiting for the lock, is refused; a delete that
+// locked it first deletes it, so the rotation, waiting for the lock, finds
+// nothing and creates nothing.
+func TestDeleteBindingRacesARotation(t *testing.T) {
+	t.Parallel()
+	t.Run("the rotation first", func(t *testing.T) {
+		parallel(t)
+		o := newBindingsOrg(t)
+		h := o.h
+		b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+		hook := &afterQuery{name: "LockBindingForRotation"}
+		r := newRotators(t, h, hook)
+		process := dbtest.OtherProcess(t, h.pool)
+		deleted := make(chan *response, 1)
+		hook.once(func() {
+			// The rotation holds the binding's lock, and hasn't taken its
+			// lease: the delete waits for it.
+			go func() { deleted <- o.deleteBinding(o.blake, o.hr.Id, b.Id) }()
+			if err := waitForWaiter(t.Context(), process); err != nil {
+				t.Errorf("the delete never waited for the rotation's lock: %v", err)
+			}
+		})
+		h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+		out, err := r.bindings.Rotate(t.Context(), b.Id)
+		r.noDeadlock(t, h, err)
+		if out != bindings.OutcomeRotated || err != nil {
+			t.Fatalf("the rotation: %s, %v", out, err)
+		}
+		wantError(t, <-deleted, http.StatusConflict, "rotation_in_progress")
+		if got := o.binding(o.hr.Id, b.Id); len(got.SupersededClientSecrets) != 2 {
+			t.Errorf("after the rotation: %d superseded", len(got.SupersededClientSecrets))
+		}
+		wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+	})
+	t.Run("the delete first", func(t *testing.T) {
+		parallel(t)
+		// The API's pool, traced, so the rotation starts while the delete
+		// holds the binding's lock.
+		hook := &afterQuery{name: "LockBindingForDelete"}
+		cfg := dbtest.Migrated(t).App.Config()
+		cfg.ConnConfig.Tracer = hook
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o := newBindingsOrgWith(t, harnessOptions{pool: pool})
+		h := o.h
+		res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+		wantStatus(t, res, http.StatusCreated)
+		b := decode[api.RotationBinding](t, res)
+		h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+		process := dbtest.OtherProcess(t, h.pool)
+		// A rotator of its own: the API's pool may have no connection to
+		// spare while the delete holds one.
+		r := newRotators(t, h, nil)
+		type result struct {
+			out bindings.Outcome
+			err error
+		}
+		rotated := make(chan result, 1)
+		hook.once(func() {
+			go func() {
+				out, err := r.bindings.Rotate(t.Context(), b.Id)
+				rotated <- result{out, err}
+			}()
+			if err := waitForWaiter(t.Context(), process); err != nil {
+				t.Errorf("the rotation never waited for the delete's lock: %v", err)
+			}
+		})
+		added := h.graph.PasswordsAdded(o.contoso)
+		wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+		if !hook.ran.Load() {
+			t.Fatal("the delete never locked the binding")
+		}
+		got := <-rotated
+		r.noDeadlock(t, h, got.err)
+		if got.out != bindings.OutcomeSkipped || got.err != nil {
+			t.Errorf("the rotation: %s, %v; want it skipped", got.out, got.err)
+		}
+		if h.graph.PasswordsAdded(o.contoso) != added {
+			t.Error("the rotation created a client secret for the deleted binding")
+		}
+	})
+}
+
+// TestDeleteBindingCancelsItsJobs covers the binding's rotation and cleanup
+// jobs that haven't started: cancelled, so none is left queued, and another
+// binding's stay. Run anyway, as one that has started would, each does
+// nothing.
+func TestDeleteBindingCancelsItsJobs(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	wantStatus(t, h.call(o.blake, http.MethodPost, cleanupPath(o.hr.Id, b.Id, b.SupersededClientSecrets[0].KeyId),
+		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}), http.StatusAccepted)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	other := o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{})
+	wantStatus(t, other, http.StatusCreated)
+	otherID := decode[api.RotationBinding](t, other).Id
+	queued := `SELECT count(*) FROM river_job WHERE args->>'bindingId' = $1::text
+		AND state IN ('available', 'pending', 'retryable', 'scheduled')`
+	if n := h.count(queued, b.Id); n != 2 {
+		t.Fatalf("%d of its jobs queued, want a rotation and a cleanup", n)
+	}
+
+	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+	if n := h.count(queued, b.Id); n != 0 {
+		t.Errorf("%d of the deleted binding's jobs are still queued", n)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE args->>'bindingId' = $1::text AND state = 'cancelled'`, b.Id); n != 2 {
+		t.Errorf("%d of its jobs cancelled, want 2", n)
+	}
+	if n := h.count(queued, otherID); n != 1 {
+		t.Errorf("another binding's rotation: %d queued", n)
+	}
+	added, removed := h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso)
+	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeSkipped || err != nil {
+		t.Errorf("its rotation: %s, %v", out, err)
+	}
+	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || res.Busy || res.Removed != 0 {
+		t.Errorf("its cleanup: %+v, %v", res, err)
+	}
+	if h.graph.PasswordsAdded(o.contoso) != added || h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("the deleted binding's jobs changed Entra")
+	}
+}
+
+// TestDeleteBindingAndExemptions covers the exemptions around a deleted
+// binding. One it ended when it was created, on the client secret it started
+// from, isn't restored. The app registration's own stays, and covers what it
+// left: with no binding left, the app registration is Exempt.
+func TestDeleteBindingAndExemptions(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	ci := secretID(t, o.build, "ci")
+	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by hand"), http.StatusOK)
+	res := o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+
+	wantStatus(t, o.deleteBinding(o.blake, o.build.Id, b.Id), http.StatusNoContent)
+	a := o.detail(o.build.Id).AppRegistration
+	if clientSecretNamed(t, a, "ci").Exemption != nil || h.count(`SELECT count(*) FROM exemptions`) != 0 {
+		t.Error("the exemption the binding ended was restored")
+	}
+	if a.Management != api.ManagementPartiallyManaged {
+		t.Errorf("with ci unmanaged: %s", a.Management)
+	}
+
+	// The app registration's own exemption, with expiry warnings off.
+	wantStatus(t, h.call(o.blake, http.MethodPut, exemptionPath(o.build.Id),
+		api.SetExemptionRequest{Reason: "A pipeline rotates them", ExpiryWarnings: false}), http.StatusOK)
+	res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b = decode[api.RotationBinding](t, res)
+	if a := o.detail(o.build.Id).AppRegistration; clientSecretNamed(t, a, "ci").Exemption != nil || a.Management != api.ManagementManaged {
+		t.Fatalf("with a binding of ci: %s", a.Management)
+	}
+	last := h.lastAuditID()
+	wantStatus(t, o.deleteBinding(o.blake, o.build.Id, b.Id), http.StatusNoContent)
+	o.deletedEntry(last)
+	a = o.detail(o.build.Id).AppRegistration
+	got := clientSecretNamed(t, a, "ci").Exemption
+	if got == nil || !got.Inherited || got.ExpiryWarnings || a.Exemption == nil || a.Management != api.ManagementExempt {
+		t.Errorf("after deleting: %s, ci's exemption %+v", a.Management, got)
+	}
+}
+
+// TestDeleteBindingUpdatesTheCounts covers what the Overview and the master
+// list read once a binding goes, as they're read live: its superseded client
+// secret is no longer superseded, and its app registration is Partially
+// managed.
+func TestDeleteBindingUpdatesTheCounts(t *testing.T) {
+	parallel(t)
+	sc := newSummaryScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	before := sc.summary(o.blake, "")
+	partially := func() []string {
+		var out []string
+		for _, a := range h.appRegistrations(o.blake, "contoso", "management=partially_managed") {
+			out = append(out, a.DisplayName)
+		}
+		return out
+	}
+	superseded := func() int { return len(h.appRegistrations(o.blake, "contoso", "hasSupersededClientSecrets=true")) }
+	if slices.Contains(partially(), o.hr.DisplayName) || superseded() != 1 {
+		t.Fatalf("before: Partially managed %v, %d with superseded", partially(), superseded())
+	}
+
+	wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, sc.binding.Id), http.StatusNoContent)
+	after := sc.summary(o.blake, "")
+	if after.ClientSecrets.Superseded != before.ClientSecrets.Superseded-1 ||
+		after.AppRegistrations.PartiallyManaged != before.AppRegistrations.PartiallyManaged+1 ||
+		after.AppRegistrations.WithSuperseded != before.AppRegistrations.WithSuperseded-1 ||
+		after.RotationBindings.Total != before.RotationBindings.Total-1 {
+		t.Errorf("summary before %+v, after %+v", before, after)
+	}
+	if !slices.Contains(partially(), o.hr.DisplayName) || superseded() != 0 {
+		t.Errorf("after: Partially managed %v, %d with superseded", partially(), superseded())
+	}
+	team := sc.summary(o.blake, "teamId="+o.payments.Id.String())
+	if team.RotationBindings.Total != 0 {
+		t.Errorf("the Team's summary: %+v", team.RotationBindings)
+	}
+}
+
+// clientSecretWithKey is the app registration's client secret with key ID key.
+func clientSecretWithKey(t *testing.T, app api.AppRegistration, key uuid.UUID) api.ClientSecret {
+	t.Helper()
+	for _, s := range app.ClientSecrets {
+		if s.KeyId == key {
+			return s
+		}
+	}
+	t.Fatalf("%s has no client secret %s", app.DisplayName, key)
+	return api.ClientSecret{}
+}

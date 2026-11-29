@@ -4708,6 +4708,53 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "502":
           $ref: "#/components/responses/KeyVaultFailed"
+    delete:
+      operationId: deleteRotationBinding
+      summary: Delete a Rotation binding
+      description: |
+        Deletes one of an app registration's Rotation bindings, with its
+        settings and its Note. Team owners of the claiming Team, and
+        Organization admins, can, in every state: Active, Failing, Broken
+        and Paused, and whatever the Entra tenant's write mode.
+
+        Nothing changes in Entra or Key Vault. Every client secret the
+        binding tracked, its current one, its superseded ones and any an
+        interrupted rotation left pending, stays in Entra and becomes
+        unmanaged, or Exempt if the app registration has an exemption of
+        its own: Lookout no longer cleans up the superseded ones. The Key
+        Vault secret keeps its value. An exemption the binding ended when
+        it was created isn't restored. Its rotations queued and not started
+        are cancelled. The audit entry, `rotation_binding.deleted`, lists
+        the client secrets it left and its settings.
+
+        While a rotation of the binding is in progress, waiting to write to
+        Key Vault included, or a cleanup of it, it answers 409
+        `rotation_in_progress` and deletes nothing: try again once it's
+        done. A rotation that's only queued, or one that was interrupted,
+        doesn't stop it. If the app registration was released, or claimed
+        by another Team, meanwhile, 409 `not_claimed`.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate:
     post:
       operationId: forceRotation
@@ -11054,6 +11101,7 @@ components:
         - currentClientSecret
         - awaitingFirstClientSecret
         - supersededClientSecrets
+        - interruptedClientSecrets
         - note
         - warning
         - createdAt
@@ -11173,6 +11221,14 @@ components:
           description: Newest first.
           items:
             $ref: "#/components/schemas/ManagedClientSecret"
+        interruptedClientSecrets:
+          type: integer
+          minimum: 0
+          description: |
+            How many client secrets an interrupted rotation created in Entra
+            and never recorded as current or superseded. The next rotation
+            sorts them out; deleting the binding leaves them in Entra,
+            unmanaged. 0 while a rotation or cleanup of it is in progress.
         note:
           $ref: "#/components/schemas/Note"
         warning:

@@ -256,6 +256,9 @@ type Binding struct {
 	VaultConnectionChangedAt *time.Time
 	// Rotation is the rotation of it that's in progress, or nil.
 	Rotation *RotationInProgress
+	// Interrupted is how many client secrets an interrupted rotation of it
+	// created in Entra and never recorded, while none is in progress.
+	Interrupted int
 }
 
 // RotationInProgress is a rotation of a binding that's in progress. It says
@@ -501,6 +504,10 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	interrupted, err := q.CountInterruptedClientSecrets(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("count the client secrets interrupted rotations left: %w", err)
+	}
 	for i, r := range rows {
 		b := Binding{RotationBinding: r, Rotation: rotations[r.ID], SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if r.RegisteredVaultID != nil {
@@ -524,6 +531,11 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 		for _, a := range b.ExtraRecipients {
 			if !allowed.Allows(a) {
 				b.BlockedRecipients = append(b.BlockedRecipients, a)
+			}
+		}
+		for _, c := range interrupted {
+			if c.BindingID == r.ID {
+				b.Interrupted = int(c.Pending)
 			}
 		}
 		for _, cs := range secrets {
@@ -1291,6 +1303,22 @@ func (s *Service) checkManageable(ctx context.Context, m tenancy.Membership, app
 // registration, that the same Team still claims it, and that Lookout may
 // rotate it.
 func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
+	access, app, err := lockClaimed(ctx, q, m, appRegistrationID, teamID)
+	if err != nil {
+		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, err
+	}
+	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
+	if err != nil {
+		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
+	}
+	return access, app, Rotatable(app, pol.WriteMode)
+}
+
+// lockClaimed is lockManageable without asking whether Lookout may rotate
+// the app registration: the Organization's lock, then the app
+// registration's, that the Account manages the Team that claims it, and
+// that the same Team still does.
+func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
 	access, err := tenancy.LockTeam(ctx, q, m, teamID)
 	if errors.Is(err, tenancy.ErrTeamNotFound) {
 		// Deleted meanwhile, releasing its claims.
@@ -1315,11 +1343,7 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 	if app.TeamID == nil || *app.TeamID != teamID {
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, ErrNotClaimed
 	}
-	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
-	if err != nil {
-		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
-	}
-	return access, app, Rotatable(app, pol.WriteMode)
+	return access, app, nil
 }
 
 // resolve checks overrides against the defaults of the Team that claims

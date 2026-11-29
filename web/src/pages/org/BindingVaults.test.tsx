@@ -102,6 +102,7 @@ const unregistered: RotationBinding = {
   rotation: null,
   currentClientSecret: null,
   awaitingFirstClientSecret: false,
+  interruptedClientSecrets: 0,
   supersededClientSecrets: [],
   note: emptyNote,
   warning: null,

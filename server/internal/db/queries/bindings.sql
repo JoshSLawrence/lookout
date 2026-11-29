@@ -724,3 +724,52 @@ RETURNING b.id, c.key_id;
 -- The Entra connection of the Entra tenant, sealed, for the worker.
 SELECT tenant_id, client_id, client_secret_key_version, client_secret_ciphertext
 FROM entra_tenants WHERE tenant_id = @tenant_id;
+
+-- Deleting one binding (#377).
+
+-- name: LockBindingForDelete :one
+-- Locks one of an app registration's bindings for deleting it, so no
+-- rotation or cleanup can take its lease meanwhile, and says whether one
+-- holds it now: a lease younger than its own length, by the database's
+-- clock, as LockBindingsForRelease says it.
+SELECT sqlc.embed(b),
+    (b.rotation_started_at IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))::boolean AS lease_active
+FROM rotation_bindings b
+WHERE b.organization_id = @organization_id AND b.app_registration_id = @app_registration_id AND b.id = @id
+FOR UPDATE;
+
+-- name: ListClientSecretsOfBinding :many
+-- Every client secret a binding tracks, with Lookout's mirror of each if it
+-- has it: its current one, its superseded ones, oldest first, and those a
+-- rotation created and didn't record, oldest first. role is current,
+-- superseded or pending.
+SELECT m.role, m.key_id, m.end_at, s.display_name
+FROM binding_client_secrets m
+LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
+WHERE m.binding_id = @binding_id
+UNION ALL
+SELECT 'pending'::text, p.key_id, p.end_at, s.display_name
+FROM rotation_pending_client_secrets p
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+WHERE p.binding_id = @binding_id
+ORDER BY 1, 2;
+
+-- name: BindingHasNote :one
+SELECT EXISTS (SELECT 1 FROM notes WHERE binding_id = @binding_id)::boolean;
+
+-- name: DeleteBinding :execrows
+-- Deletes a binding, with the client secrets it tracks, those a rotation
+-- left pending, and its Note.
+DELETE FROM rotation_bindings WHERE id = @id;
+
+-- name: CountInterruptedClientSecrets :many
+-- How many client secrets an interrupted rotation of each binding left
+-- pending: created in Entra and not recorded as current, while no rotation
+-- or cleanup holds the binding's lease. One that's rotating has its own.
+SELECT p.binding_id, count(*)::integer AS pending
+FROM rotation_pending_client_secrets p
+JOIN rotation_bindings b ON b.id = p.binding_id
+WHERE p.binding_id = ANY (@binding_ids::uuid[])
+  AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
+GROUP BY p.binding_id;

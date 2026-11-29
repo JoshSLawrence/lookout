@@ -145,6 +145,7 @@ function binding(n: number, name: string, over: Partial<RotationBinding> = {}): 
       cleanupError: null,
     },
     awaitingFirstClientSecret: false,
+    interruptedClientSecrets: 0,
     supersededClientSecrets: [],
     note: emptyNote,
     warning: null,
