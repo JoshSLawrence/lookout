@@ -115,10 +115,10 @@ The test is simple enough to apply without thought: **is it a tab? Push. Otherwi
 
 ### 4.2 How you left it: the history entry
 
-**Scroll position and expanded rows are kept with the history entry**, not in the URL. Back and Forward restore them, and so does a reload. A copied link doesn't carry them: someone else's scroll position isn't part of what you're showing them.
+**Scroll position and expanded rows are kept with the history entry**, not in the URL. Back and Forward restore them, and so does a reload *(not in the end: slice 4 keeps them in memory, as browser storage stays empty, so a reload starts afresh; §8)*. A copied link doesn't carry them: someone else's scroll position isn't part of what you're showing them.
 
-- Scroll: the router's own scroll restoration, which is one option.
-- Expanded rows: the entry's state (`history.state`), which the router already uses for one thing (`HistoryState`, `router.tsx:593`).
+- Scroll: the router's own scroll restoration, which is one option. *(Built instead in memory, by the entry's key, as the router's keeps its positions in session storage; §8.)*
+- Expanded rows: the entry's state (`history.state`), which the router already uses for one thing (`HistoryState`, `router.tsx:593`). *(Built in memory by the entry's key too: the router's history takes a change to `history.state` for a navigation.)*
 
 ### 4.3 What you were doing: never
 
@@ -210,7 +210,7 @@ Order: 1, 2, 3, 4, 5. Slice 1 alone closes the issue as reported. Slices 2 to 4 
 ## 8. Unsure of
 
 - **Scroll, until it's measured.** I read that every return lands at the top from the router's source, not from a browser. Slice 1's first test settles it. If the browser already restores some of it, slice 4 shrinks. *Measured in slice 4: the browser restored it whenever the page's data was cached (§2.2).*
-- **Scroll restoration and lists that load.** The router restores scroll when the page has rendered. A list that isn't in the cache any more renders short at first, so the position may be lost on a return after a few minutes. Slice 4 should test a return after the cache has gone, and may need the list's loaded height held. *Slice 4 found it lost, and turns on the router's scroll restoration, which keeps each entry's place, with `RouterRoot` following the page as it grows until the window gets there, the person moves it, or 15 s pass. A list's "Show more" pages aren't loaded again, so the window gets only as far as the first page reaches.*
+- **Scroll restoration and lists that load.** The router restores scroll when the page has rendered. A list that isn't in the cache any more renders short at first, so the position may be lost on a return after a few minutes. Slice 4 should test a return after the cache has gone, and may need the list's loaded height held. *Slice 4 found it lost. `RouterRoot` keeps each entry's place in memory, and follows the page as it grows until the window gets there, the person moves it, or 15 s pass. A list's "Show more" pages aren't loaded again, so the window gets only as far as the first page reaches. The router's own scroll restoration isn't used: it keeps its positions in session storage, and nothing of ours goes in browser storage (`sign-in.spec.ts` checks it stays empty), so a reload, or a new tab, starts at the top with every row closed, unlike §4.2's first plan.*
 - **Unsaved input in a settings form.** Back leaves the Defaults page and drops what was typed, without asking. That's today's behaviour and I've left it: asking "leave without saving?" changes a flow. It's worth its own issue.
 - **Sign-in after a session ends.** The page goes to `/sign-in`, then to Entra, then back. I didn't trace what Back does from there. It's outside this rule (§4.3) but worth one manual check.
 - **Unit tests that expect a replace.** Some tests of the four pages in slice 2 may assert the history's length. They'd change with the rule, which is a change to the test's meaning, not a weakening: the pull request should say so.

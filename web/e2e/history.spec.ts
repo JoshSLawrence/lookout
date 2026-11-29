@@ -1096,7 +1096,7 @@ test.describe("how a page was left comes back with its entry", () => {
     await expect.poll(() => scrollY(page)).toBe(0);
   });
 
-  test("the master list, once it has gone from the cache: where it was, once it has loaded, and after a reload", async ({
+  test("the master list, once it has gone from the cache: where it was, once it has loaded, and afresh after a reload", async ({
     page,
   }) => {
     const p = await setUp(page, { tenant: true });
@@ -1124,12 +1124,13 @@ test.describe("how a page was left comes back with its entry", () => {
     await expect(open).toHaveAttribute("aria-expanded", "true");
     await expect.poll(() => scrollY(page)).toBe(y);
 
-    // A reload keeps them too.
-    const z = await scrollWindow(page, Math.floor(y / 2));
-    expect(z).toBeGreaterThan(0);
+    // They're kept in memory, not browser storage: a reload starts afresh,
+    // at the top, with every row closed.
     await page.reload();
-    await expect(open).toHaveAttribute("aria-expanded", "true");
-    await expect.poll(() => scrollY(page)).toBe(z);
+    await expect(
+      page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => scrollY(page)).toBe(0);
   });
 
   test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
@@ -1163,6 +1164,54 @@ test.describe("how a page was left comes back with its entry", () => {
     await back(page, at(payroll.path, "?tab=details"));
     await expect.poll(() => scrollY(page)).toBe(y);
   });
+});
+
+test("how a page was left is kept in memory, and nothing goes in browser storage", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  const list = at(`${p.o}/app-registrations`);
+  await moreAppRegistrations(page, p.api, { paged: false });
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const storage = () =>
+    page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }));
+  await openOverview(page, p.org);
+  expect(await storage()).toEqual({ local: 0, session: 0 });
+
+  await orgTab(page, "App registrations").click();
+  await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+  const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+  const y = await scrollWindow(page);
+  expect(y).toBeGreaterThan(0);
+  // To a Team's page and its tabs, and back.
+  await orgTab(page, "Teams").click();
+  await page.getByRole("main").getByRole("link", { name: "Payments" }).click();
+  await expect(heading(page, "Payments")).toBeVisible();
+  await openTab(page, "App registrations");
+  await openTab(page, "Activity");
+
+  await back(page, at(p.team, "?tab=app-registrations"));
+  await back(page, at(p.team));
+  await back(page, at(`${p.o}/teams`));
+  await back(page, list);
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => scrollY(page)).toBe(y);
+  await forward(page, at(`${p.o}/teams`));
+  await forward(page, at(p.team));
+  await forward(page, at(p.team, "?tab=app-registrations"));
+  await back(page, at(p.team));
+  await back(page, at(`${p.o}/teams`));
+  await back(page, list);
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => scrollY(page)).toBe(y);
+  expect(await storage()).toEqual({ local: 0, session: 0 });
+
+  // Leaving the page, as a reload does, writes nothing either.
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  expect(await storage()).toEqual({ local: 0, session: 0 });
 });
 
 test.describe("what a person was doing is never restored", () => {
