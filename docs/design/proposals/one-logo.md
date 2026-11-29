@@ -1,6 +1,6 @@
 # One logo, in every colour scheme
 
-**Status: decided by the owner (2026-11-28): A, plain (§1). The rest is what to build.** It can be built on its own, before any new colour scheme.
+**Status: decided by the owner (2026-11-28): A, plain (§1), and built.** It can be built on its own, before any new colour scheme.
 
 The ridge drawing becomes Lookout's only logo, at every size: the tower against a pale low sun, on the nearer of two ridges. Today it's Evergreen's. Each colour scheme gives it its own colours, the five `--mark-*` tokens, and nothing else. Tidewater's own drawing, the tower in the firs, goes.
 

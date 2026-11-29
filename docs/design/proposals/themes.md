@@ -1,6 +1,6 @@
 # Selectable colour schemes
 
-**Status: accepted by the owner on 2026-11-28, with the decisions in §6, and built.** [`direction.md` §2.5](../direction.md#25-colour-schemes) is the guide to the schemes as they are, and how to add one.
+**Status: accepted by the owner on 2026-11-28, with the decisions in §6, and built.** The logo decision is superseded on 2026-11-28 by [`one-logo.md`](one-logo.md): one ridge mark in every scheme. [`direction.md` §2.5](../direction.md#25-colour-schemes) is the guide to the schemes as they are, and how to add one.
 
 **As built.** Where the build differs from this proposal, the lines below say so, and `direction.md` is right:
 
@@ -83,6 +83,8 @@ Each scheme carries its own logo, and a scheme added later brings one too. Each 
 |---|---|---|
 | Tidewater | Tower in the firs | As shipped: `BrandMark.tsx`, `web/public/favicon.svg`, `assets/icon.svg` |
 | Evergreen | Ridge behind ridge | New, below |
+
+Superseded on 2026-11-28 by [`one-logo.md`](one-logo.md): Lookout now has one mark, ridge behind ridge, in every scheme, and each scheme gives it its own colours.
 
 ### Ridge behind ridge
 
