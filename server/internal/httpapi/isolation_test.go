@@ -498,6 +498,16 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", func(*orgFixture) any {
 		return api.SetTeamRotationDefaultsRequest{Own: api.TeamDefaultValues{RotationThresholdDays: new(21)}}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor can your own Team's default Key Vault be another
+		// Organization's vault, Locked so its bindings would have to use it.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/rotation-defaults",
+			body: api.SetTeamRotationDefaultsRequest{
+				Vault: &api.SetTeamDefaultVault{RegisteredVaultId: &to.vaultID}, VaultLocked: new(true), Version: 1,
+			},
+			want: []int{http.StatusForbidden},
+		}}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", func(*orgFixture) any {

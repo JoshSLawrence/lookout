@@ -355,3 +355,62 @@ func TestRemovingAVaultRacesTeamDefault(t *testing.T) {
 		})
 	}
 }
+
+// TestTeamVaultLockRacesBindingSaves covers a Team owner Locking the
+// Team's default Key Vault while a binding is created on another vault, or
+// moved to one, each waiting for the other's lock. The binding's own check
+// of the Lock, before it takes the Organization's lock, can't see a Lock
+// that commits while it waits, so it checks again under the lock: a Lock
+// first refuses the binding, and nothing is created or moved onto another
+// vault after it. A binding saved first was saved before the Lock, which
+// holds only bindings created or moved after it (D2), so it stays.
+func TestTeamVaultLockRacesBindingSaves(t *testing.T) {
+	t.Parallel()
+	third := "https://contoso-third.vault.azure.net/"
+	for _, c := range []struct {
+		name string
+		save func(o *bindingsOrg, hr api.RotationBinding) *response
+	}{
+		{"a new binding", func(o *bindingsOrg, _ api.RotationBinding) *response {
+			return o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{VaultUri: new(third), AdoptCurrentValue: new(true)})
+		}},
+		{"a move", func(o *bindingsOrg, hr api.RotationBinding) *response {
+			return o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: new(third)})
+		}},
+	} {
+		for _, lockFirst := range []bool{true, false} {
+			t.Run(c.name+map[bool]string{true: ", the Lock first", false: ", the save first"}[lockFirst], func(t *testing.T) {
+				parallel(t)
+				o := newRacingBindingsOrg(t)
+				h := o.h
+				v := o.paymentsVault(selectedTeams(o.payments.Id))
+				res := o.onHR(o.blake, api.CreateRotationBindingRequest{VaultUri: new(otherVault)})
+				wantStatus(t, res, http.StatusCreated)
+				hr := decode[api.RotationBinding](t, res)
+				lock := func() *response { return o.setTeamVault(o.avery, o.payments.Id, byID(v.Id), true) }
+				save := func() *response { return c.save(o, hr) }
+				if lockFirst {
+					locked, saved := o.race(lock, save)
+					wantStatus(t, locked, http.StatusOK)
+					wantError(t, saved, http.StatusConflict, "vault_locked_by_team")
+					if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE vault_uri = $1`, third); n != 0 {
+						t.Errorf("%d bindings on another vault than the Locked one, saved after the Lock", n)
+					}
+					if got := o.hrBinding(); got.VaultUri != otherVault {
+						t.Errorf("hr-portal's binding moved to %s", got.VaultUri)
+					}
+				} else {
+					saved, locked := o.race(save, lock)
+					wantStatus(t, saved, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[c.name == "a new binding"])
+					wantStatus(t, locked, http.StatusOK)
+					if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE vault_uri = $1`, third); n != 1 {
+						t.Errorf("%d bindings saved before the Lock on the other vault, want 1", n)
+					}
+				}
+				if got := o.teamDefaults(o.blake, o.payments.Id); !got.VaultLocked {
+					t.Error("the Team's vault isn't Locked")
+				}
+			})
+		}
+	}
+}
