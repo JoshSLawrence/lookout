@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { useCallback } from "react";
 
 import type { AuditFilters } from "./auditFilters";
 
@@ -18,23 +19,27 @@ type SearchChange = object | ((prev: Record<string, unknown>) => object);
  * changes the entry's history state too, such as to take out what a
  * navigation left for the page once it's read.
  *
- * ESLint allows a navigation that replaces only here and in useUrlTab.
+ * ESLint allows a navigation that replaces only here and in useUrlTab. It's
+ * the same function from render to render, so an effect can depend on it.
  */
 export function useReplaceSearch() {
   const navigate = useNavigate();
   type Options = Parameters<typeof navigate>[0];
-  return (
-    search: SearchChange,
-    { keepScroll = false, state }: { keepScroll?: boolean; state?: Options["state"] } = {},
-  ) =>
-    navigate({
-      to: ".",
-      // The open page's own search, which its route checks.
-      search: search as Options["search"],
-      replace: true,
-      resetScroll: !keepScroll,
-      ...(state === undefined ? {} : { state }),
-    });
+  return useCallback(
+    (
+      search: SearchChange,
+      { keepScroll = false, state }: { keepScroll?: boolean; state?: Options["state"] } = {},
+    ) =>
+      navigate({
+        to: ".",
+        // The open page's own search, which its route checks.
+        search: search as Options["search"],
+        replace: true,
+        resetScroll: !keepScroll,
+        ...(state === undefined ? {} : { state }),
+      }),
+    [navigate],
+  );
 }
 
 /**

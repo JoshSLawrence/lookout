@@ -30,6 +30,10 @@ function restrictClass(regex, message) {
 // opens a history entry, through useUrlTab, and anything else changes the
 // entry it's on, through useReplaceSearch. Only those two navigate in place
 // of an entry, or open a tab, so a page can't take another way by mistake.
+// It reads the code as written, so it doesn't catch everything: navigate
+// under another name, an options object built before the call, or the
+// history itself (router.history.replace). backForward.test.ts checks the
+// pages' tabs another way.
 const navigateCall =
   ":matches(CallExpression[callee.name='navigate'], CallExpression[callee.property.name='navigate'])";
 const historyRules = [
