@@ -1,6 +1,6 @@
 # Delete a single Rotation binding
 
-**Status: proposal, awaiting the owner's decisions (§12).** Spike for #377.
+**Status: approved, with D1 to D9 as recommended, and built in one slice (§11).** Spike for #377. As built, the binding's queued rotation and cleanup jobs are also cancelled when it's deleted, and the binding's API answer counts what an interrupted rotation left pending (`interruptedClientSecrets`), for the dialog's row of them.
 
 **Mockup:** [`delete-binding/mock.html`](delete-binding/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the action in the binding page's header, the confirm dialog, three of the dialog's other states, and the app registration afterwards.
 

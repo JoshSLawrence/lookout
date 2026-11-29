@@ -127,7 +127,7 @@ _Avoid_: History, timeline, feed
 ## Rotation
 
 **Rotation binding**:
-A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and has one current client secret, from its first rotation on: one created with a new client secret has none until Lookout has written the first. Each rotation replaces that current client secret with a new one.
+A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and has one current client secret, from its first rotation on: one created with a new client secret has none until Lookout has written the first. Each rotation replaces that current client secret with a new one. It ends when its app registration is released, or when a Team owner of the claiming Team or an Organization admin deletes it. Either way nothing changes in Entra or Key Vault: the client secrets it managed become unmanaged, and its Key Vault secret keeps its value.
 _Avoid_: Rotation config, policy, rule
 
 **Registered vault**:
@@ -150,7 +150,7 @@ _Avoid_: Raw vault, ad-hoc vault, FQDN
 The client secret that a Rotation binding most recently wrote to its Key Vault secret.
 
 **Superseded client secret**:
-A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one.
+A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted, unless the binding goes first: then it stays, unmanaged. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one.
 _Avoid_: Old secret, previous secret
 
 **Orphaned client secret**:
