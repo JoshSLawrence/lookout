@@ -167,8 +167,8 @@ can send as.
    arrives.
 
 Lookout never shows the client secret again. To replace it, enter a new value
-and select **Save** in the bar. To change anything else, leave the client secret empty, and Lookout
-keeps the stored one.
+and select **Save** in the bar. To change anything else, leave the client
+secret empty, and Lookout keeps the stored one.
 
 The Email page's **Deliveries** tab lists the 100 most recent notification
 emails, whether each was sent, and why any failed. Lookout keeps them for 90 days.
