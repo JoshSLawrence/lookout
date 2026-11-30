@@ -28,11 +28,15 @@ SCALE_SQL_DIR="server/internal/scaledemo"
 use_scale_env() {
   local name state_dir
   SCALE_PROJECT="${LOOKOUT_SCALE_PROJECT:-lookout-scale}"
-  [[ "$SCALE_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] ||
-    die "LOOKOUT_SCALE_PROJECT is '$SCALE_PROJECT', which isn't a Compose project name. Use lowercase letters, digits, '-' and '_', starting with a letter or digit."
+  # Only names no other stack has, so the tasks, which stop and remove
+  # their project, can't be pointed at another stack, such as lookout-demo.
+  [[ "$SCALE_PROJECT" =~ ^lookout-scale([-_][a-z0-9_-]+)?$ ]] ||
+    die "LOOKOUT_SCALE_PROJECT is '$SCALE_PROJECT', but the scale demo's tasks only run Compose projects named lookout-scale or lookout-scale-<name>, so they can never stop or remove another stack. Set it to a name such as lookout-scale-2, in lowercase letters, digits, '-' and '_', or unset it for lookout-scale."
   local web="${LOOKOUT_SCALE_WEB_PORT:-18600}" postgres="${LOOKOUT_SCALE_POSTGRES_PORT:-54600}"
   local mailpit="${LOOKOUT_SCALE_MAILPIT_UI_PORT:-18625}" smtp="${LOOKOUT_SCALE_MAILPIT_SMTP_PORT:-18626}"
-  local subnet="${LOOKOUT_SCALE_SUBNET:-172.16.186.0/24}"
+  # Never a worktree's: they get 172.16.N.0/24 for N from 1 to 254
+  # (use_worktree_ports_and_subnet, in lookout.sh).
+  local subnet="${LOOKOUT_SCALE_SUBNET:-172.16.255.0/24}"
   local value
   for name in LOOKOUT_SCALE_WEB_PORT LOOKOUT_SCALE_POSTGRES_PORT LOOKOUT_SCALE_MAILPIT_UI_PORT LOOKOUT_SCALE_MAILPIT_SMTP_PORT; do
     value="${!name:-}"
@@ -66,10 +70,35 @@ use_scale_env() {
   export LOOKOUT_IMAGE_TAG="$SCALE_PROJECT"
 }
 
-# require_own_scale_project -> die if another checkout started the scale
-# demo's Compose project, so that no task here changes or removes it.
+# require_own_scale_project -> die unless the scale demo's Compose project
+# is this checkout's scale demo, or doesn't exist yet: if another checkout
+# started it, or any of its containers came from Compose files without
+# compose.scale.yaml. use_scale_env's name check is the other guard; both
+# hold before any task stops or removes the project.
 require_own_scale_project() {
-  require_own_compose_project "Run the scale demo's tasks in that checkout, or run another beside it: set LOOKOUT_SCALE_PROJECT to another name, and LOOKOUT_SCALE_WEB_PORT, LOOKOUT_SCALE_POSTGRES_PORT, LOOKOUT_SCALE_MAILPIT_UI_PORT, LOOKOUT_SCALE_MAILPIT_SMTP_PORT and LOOKOUT_SCALE_SUBNET to free ones."
+  local others="set LOOKOUT_SCALE_PROJECT to another lookout-scale-<name>, and LOOKOUT_SCALE_WEB_PORT, LOOKOUT_SCALE_POSTGRES_PORT, LOOKOUT_SCALE_MAILPIT_UI_PORT, LOOKOUT_SCALE_MAILPIT_SMTP_PORT and LOOKOUT_SCALE_SUBNET to free ones"
+  local containers name files
+  require_own_compose_project "Run the scale demo's tasks in that checkout, or run another beside it: $others."
+  # Every container with the project's label, whichever files declared it.
+  containers="$(docker ps --all --filter "label=com.docker.compose.project=$SCALE_PROJECT" \
+    --format '{{.Names}}{{"\t"}}{{.Label "com.docker.compose.project.config_files"}}')" ||
+    die "Couldn't list the Compose project $SCALE_PROJECT's containers (see the error above). Check that Docker is running."
+  while IFS=$'\t' read -r name files; do
+    [[ -n "$name" ]] || continue
+    [[ ",$files," =~ [,/]compose\.scale\.yaml, ]] && continue
+    [[ -n "$files" ]] || files="no Compose files it names"
+    die "The Compose project $SCALE_PROJECT has a container, $name, that Compose started from $files, without compose.scale.yaml, so it isn't a scale demo, and the scale demo's tasks won't change or remove it. To run the scale demo, $others."
+  done <<<"$containers"
+}
+
+# scale_down WHY -> remove the scale demo's containers, network and volume,
+# and its passwords, after checking again that it's this checkout's scale
+# demo. Every task that removes it does so here.
+scale_down() {
+  require_own_scale_project
+  log_step "Removing the scale demo $SCALE_PROJECT$1"
+  run docker compose down --volumes --remove-orphans
+  rm -f "$SCALE_STATE" "$SCALE_STATE.tmp"
 }
 
 # use_scale_secrets -> write the stack's database passwords and master key
@@ -146,7 +175,8 @@ scale_sign_in() {
   page="$(curl --silent --show-error --fail --location --cookie-jar "$jar" --cookie "$jar" "$SCALE_URL/api/v1/auth/login")" ||
     die "Couldn't open the fake sign-in page at $SCALE_URL/api/v1/auth/login (see the error above). Check 'docker compose -p $SCALE_PROJECT logs api'."
   # sed, not ${link//&amp;/&}: in bash 5.2, & there stands for what matched.
-  link="$(printf '%s\n' "$page" | grep "data-identity=\"$key\"" | sed -n 's/.*href="\([^"]*\)".*/\1/p' | sed 's/&amp;/\&/g' | head -n 1)"
+  # One sed, which, unlike grep, doesn't fail when nothing matches.
+  link="$(printf '%s\n' "$page" | sed -n "/data-identity=\"$key\"/{s/.*href=\"\([^\"]*\)\".*/\1/;s/&amp;/\&/g;p;q;}")"
   [[ -n "$link" ]] || die "The fake sign-in page has no identity '$key'. If the fake identities changed (server/internal/auth/fake.go), update mise-tasks/.lib/scale.sh."
   curl --silent --show-error --fail --cookie-jar "$jar" --cookie "$jar" --output /dev/null "$link" ||
     die "Signing in as '$key' failed (see the error above). Check 'docker compose -p $SCALE_PROJECT logs api'."
@@ -236,7 +266,9 @@ scale_check_personas() {
 
 # scale_summary -> say where the scale demo is and how to sign in.
 scale_summary() {
-  local postgres="${LOOKOUT_POSTGRES_PORT:-}" mailpit="${LOOKOUT_MAILPIT_UI_PORT:-}"
+  local postgres="${LOOKOUT_POSTGRES_PORT:-}" mailpit="${LOOKOUT_MAILPIT_UI_PORT:-}" with
+  # The overrides this run had, so the commands below run the same stack.
+  with="$(env | grep -E '^LOOKOUT_SCALE_[A-Z_]+=' | sort | sed 's/$/ /' | tr -d '\n')" || with=""
   cat >&2 <<EOF
 
 ${C_BOLD}The scale demo is on $SCALE_URL${C_RESET} (Compose project $SCALE_PROJECT, fake mode, worker off)
@@ -252,8 +284,9 @@ Mallory and Casey are always turned away, as in any fake-mode stack.
 To switch persona, open $SCALE_URL/api/v1/auth/login.
 
 Mailpit: http://localhost:$mailpit. Postgres: 127.0.0.1:$postgres, passwords in $SCALE_STATE.
-Run 'mise run demo:scale' again to bring its recent activity back to now,
-'mise run demo:scale --reseed' to start over, and
-'mise run demo:scale:down' to remove it.
+Run '${with}mise run demo:scale' again to re-date its syncs and rotations in progress,
+'${with}mise run demo:scale --build' to rebuild it from this checkout, keeping its data,
+'${with}mise run demo:scale --reseed' to start over, and
+'${with}mise run demo:scale:down' to remove it.
 EOF
 }

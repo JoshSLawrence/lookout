@@ -7,7 +7,7 @@
 -- Everything is fake: placeholder names, example domains, random IDs.
 SET client_min_messages = warning;
 BEGIN;
-SELECT setseed(0.4242);
+DO $$ BEGIN PERFORM setseed(0.4242); END $$;
 
 -- --- Helpers ----------------------------------------------------------------
 CREATE TEMP TABLE ctx AS
@@ -296,7 +296,7 @@ ON CONFLICT (team_id, account_id) DO UPDATE SET role = excluded.role;
 
 -- --- Claims -----------------------------------------------------------------------
 -- App registrations in a random order, dealt to the Teams by their quota;
--- about a fifth are left unclaimed. Payments Platform takes Contoso's first.
+-- about 30% are left unclaimed. Payments Platform takes Contoso's first.
 CREATE TEMP TABLE app_order AS
 SELECT a.id, row_number() OVER (ORDER BY (a.entra_tenant_id = c.t_contoso AND a.display_name ILIKE '%pay%') DESC, random()) AS n
 FROM app_registrations a, ctx c

@@ -15,15 +15,14 @@ require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plu
 use_scale_env
 require_own_scale_project
 
-log_step "Removing the scale demo $SCALE_PROJECT"
-run docker compose down --volumes --remove-orphans
 # Only the images it built, which are tagged with its project's name: the
-# others it ran, Postgres's and Mailpit's, other stacks may use.
-images="$(docker compose config --images | grep -E ":${LOOKOUT_IMAGE_TAG}\$" | sort -u)" || images=""
+# others it ran, Postgres's and Mailpit's, other stacks may use. Their names
+# don't depend on its passwords, so even one whose env file is gone has them.
+images="$(COMPOSE_ENV_FILES=/dev/null docker compose config --images | grep -E ":${LOOKOUT_IMAGE_TAG}\$" | sort -u)" || images=""
+scale_down ""
 while IFS= read -r image; do
   if [[ -n "$image" ]] && docker image inspect "$image" >/dev/null 2>&1; then
     run docker image rm "$image" >/dev/null
   fi
 done <<<"$images"
-rm -f "$SCALE_STATE"
 log_ok "Removed the scale demo $SCALE_PROJECT"

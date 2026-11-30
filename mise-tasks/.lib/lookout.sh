@@ -92,6 +92,8 @@ PORTS
     log_info "Using this worktree's ports: web $LOOKOUT_WEB_PORT, Postgres $LOOKOUT_POSTGRES_PORT, API $LOOKOUT_API_PORT, worker $LOOKOUT_WORKER_PORT, Mailpit $LOOKOUT_MAILPIT_UI_PORT and $LOOKOUT_MAILPIT_SMTP_PORT (SMTP)"
   fi
   if [[ -z "${LOOKOUT_COMPOSE_SUBNET:-}" ]]; then
+    # 1 to 254, so 172.16.0.0/24 and 172.16.255.0/24, the scale demo's
+    # (scale.sh), are never a worktree's.
     export LOOKOUT_COMPOSE_SUBNET="172.16.${number}.0/24"
     log_info "Using the Compose subnet ${LOOKOUT_COMPOSE_SUBNET}"
   fi

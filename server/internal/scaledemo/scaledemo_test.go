@@ -115,7 +115,7 @@ func TestSeedApplies(t *testing.T) {
 }
 
 // bootstrap makes what the task's bootstrap makes through the API
-// (bootstrap_scale_demo in mise-tasks/.lib/scale.sh): the Organizations,
+// (scale_bootstrap in mise-tasks/.lib/scale.sh): the Organizations,
 // through the same code, and the Entra tenants, Key Vault connections and
 // Mail connection, whose client secrets here are placeholders, which the
 // seed never decrypts. Keep the two in step.

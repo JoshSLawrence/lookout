@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #MISE description="Start the scale demo: a fake-mode stack with a large fake Organization, on http://localhost:18600, to see how the web UI copes"
+#USAGE flag "--build" help="Rebuild the images from this checkout and restart the stack, so migrations run, keeping its seeded data"
 #USAGE flag "--reseed" help="Remove the stack and its data, then build, start and seed it again"
 set -euo pipefail
 
 # The stack is compose.yaml's with compose.scale.yaml, under its own Compose
 # project, ports and subnet (LOOKOUT_SCALE_* change them), filled by
-# server/internal/scaledemo's SQL. Run again, it brings a seeded stack's
-# recent activity back to now. See "See the UI at scale" in CONTRIBUTING.md.
+# server/internal/scaledemo's SQL. Run again, it re-dates a seeded stack's
+# syncs and rotations in progress to now; --build rebuilds it first. See "See
+# the UI at scale" in CONTRIBUTING.md.
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
@@ -23,31 +25,54 @@ require_cmd jq "Run 'mise install jq'."
 use_scale_env
 require_own_scale_project
 
-if [[ "${usage_reseed:-false}" == true ]]; then
-  log_step "Removing the scale demo $SCALE_PROJECT, to seed it again"
-  run docker compose down --volumes --remove-orphans
-  rm -f "$SCALE_STATE"
-elif scale_has_containers && scale_running && scale_seeded; then
-  log_ok "The scale demo $SCALE_PROJECT is already running and seeded. Run with --reseed to start it over."
-  scale_run_sql refresh.sql
+build="${usage_build:-false}"
+reseed_hint="Run 'mise run demo:scale --reseed' to seed it again from scratch."
+
+# refresh_seeded -> re-date the seeded stack's recent activity, and, after a
+# rebuild, check that the seed still works with the new images.
+refresh_seeded() {
+  local rc=0
+  try rc scale_run_sql refresh.sql
+  [[ "$rc" -eq 0 ]] || die "refresh.sql failed on the seeded data (see the error above): the schema has likely changed under it. $reseed_hint"
+  [[ "$build" != true ]] || scale_check_personas
   scale_summary
-  exit 0
+}
+
+if [[ "${usage_reseed:-false}" == true ]]; then
+  scale_down ", to seed it again"
 elif [[ -s "$SCALE_STATE" ]] && scale_has_volume; then
-  log_step "Starting the scale demo $SCALE_PROJECT, which is seeded already, if it finished"
-  compose_up --no-build
+  rc=0
+  if [[ "$build" == true ]]; then
+    log_step "Rebuilding the scale demo $SCALE_PROJECT from this checkout, keeping its data"
+    try rc compose_up --build
+    [[ "$rc" -eq 0 ]] || die "The rebuilt stack didn't start (see the error above). If migrate failed, the new migrations can't apply to the seeded data: 'docker compose -p $SCALE_PROJECT logs migrate' says why. $reseed_hint"
+  elif scale_running; then
+    log_ok "The scale demo $SCALE_PROJECT is already running. Run with --build to rebuild it from this checkout, or --reseed to start it over."
+  else
+    log_step "Starting the scale demo $SCALE_PROJECT, with the images it had"
+    compose_up --no-build
+  fi
   wait_for_url "$SCALE_URL/api/v1/meta"
   if scale_seeded; then
-    scale_run_sql refresh.sql
-    scale_summary
+    refresh_seeded
     exit 0
   fi
+  # After a rebuild, more likely the new schema than an unfinished seed: keep
+  # the data, as --build promises.
+  [[ "$build" != true ]] || die "The rebuilt scale demo $SCALE_PROJECT doesn't hold a seed this checkout recognises: its migrations may have changed what the seed made, or it never finished seeding. $reseed_hint"
   log_warn "The scale demo $SCALE_PROJECT never finished seeding, so it starts over."
-  run docker compose down --volumes --remove-orphans
-  rm -f "$SCALE_STATE"
+  scale_down ""
+elif scale_running && scale_seeded; then
+  # Seeded, but its passwords are gone. It runs with them, so the refresh,
+  # over the container's socket, works; a rebuild would start it without.
+  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it can't be rebuilt: it would start without them. $reseed_hint"
+  log_ok "The scale demo $SCALE_PROJECT is already running. Run with --reseed to start it over."
+  refresh_seeded
+  exit 0
 elif scale_has_containers || scale_has_volume; then
   # Its passwords are gone, so nothing could connect to its database.
   log_warn "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it starts over."
-  run docker compose down --volumes --remove-orphans
+  scale_down ""
 fi
 
 use_scale_secrets
