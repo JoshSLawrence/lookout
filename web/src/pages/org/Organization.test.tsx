@@ -174,10 +174,8 @@ describe("Organizations", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Make member: Avery Operator" }));
     // It asks first, and says why it was refused in the dialog.
-    const dialog = screen.getByRole("dialog", { name: "Make Avery Operator a member?" });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Make Avery Operator a member" }),
-    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a member?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Make yourself a member" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "must keep at least one Organization admin",
     );
@@ -512,7 +510,7 @@ describe("An Organization role change", () => {
       name: "Make Dana Invitee an Organization admin?",
     });
     expect(dialog).toHaveAccessibleDescription(
-      "As an Organization admin, Dana Invitee can act as a Team owner of any Team in this Organization, and manage its members, Entra tenants, Key Vaults, defaults and mail configuration.",
+      "As an Organization admin, Dana Invitee can manage this Organization’s members, Entra tenants, Key Vaults, defaults and mail configuration, and act as a Team owner of any of its Teams.",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
@@ -547,9 +545,9 @@ describe("An Organization role change", () => {
       trigger: "Make member: Dana Invitee",
       verb: "Make Dana Invitee a member",
       description:
-        "Dana Invitee stays a member of this Organization and keeps their Team roles. They can no longer manage its members, Entra tenants, Key Vaults, defaults or mail configuration.",
+        "Dana Invitee stays a member of this Organization and keeps their Team roles, but is no longer an Organization admin: they can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of every Team.",
       then: "Make Organization admin: Dana Invitee",
-      toast: ["Made Dana Invitee a member.", "They’re no longer an Organization admin."],
+      toast: ["Dana Invitee is no longer an Organization admin."],
     },
   ] as const)(
     "$change with one request once it's confirmed, and says so",
@@ -594,5 +592,26 @@ describe("An Organization role change", () => {
     await settle();
     expect(sent).toEqual([{ role: "admin" }]);
     expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it("asks before making yourself a member, says you can't undo it, then goes to the page's title", async () => {
+    const sent = openMembers("member");
+    const button = await screen.findByRole("button", { name: "Make member: Avery Operator" });
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a member?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You’ll stay a member of this Organization and keep your Team roles, but you’ll no longer be an Organization admin: you can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of every Team, and this page will close. Another Organization admin can make you one again.",
+    );
+    expect(sent).toEqual([]);
+    // Once you're a member, the page is for Organization admins only.
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Make yourself a member" }));
+    expect(await screen.findByText(/Only Organization admins can see/)).toBeInTheDocument();
+    expect(await toasts()).toHaveTextContent("You’re no longer an Organization admin.");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Members" })).toHaveFocus();
+    });
+    await settle();
+    expect(sent).toEqual([{ role: "member" }]);
   });
 });
