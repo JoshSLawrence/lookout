@@ -1,0 +1,166 @@
+// Package search is Lookout's one search, for every list, picker and filter
+// (docs/design/proposals/lists-at-scale.md §5): its matching rules, its
+// ranking, and its close matches, as SQL for a list's query to add.
+//
+// A searched table has a search_text column: its searched fields, folded by
+// search_fold (migration 00069), with a trigram index on it. What was typed is
+// folded by the same function, in the same query, so the two sides are
+// folded alike: case and accents ignored, spaces trimmed and collapsed. Go
+// only splits it into words.
+//
+// A list adds three things to its query: Match in WHERE, Tier first in ORDER
+// BY, unless the person chose a sort, and count(*) OVER () for its total.
+// When nothing matches and CloseMatches allows it, it asks again with
+// CloseMatch instead, for up to CloseMatchLimit rows, which aren't paged or
+// counted.
+//
+// web/src/search.ts has the same rules in the browser, and
+// testdata/search-cases.json, in this package, holds both to them.
+package search
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	// MaxLength is the most characters a search may have, spaces included.
+	MaxLength = 200
+	// CloseMatchMinLength is how many characters, words and the spaces
+	// between them, a search needs before close matches are looked for.
+	CloseMatchMinLength = 4
+	// CloseMatchLimit is the most close matches a list shows.
+	CloseMatchLimit = 20
+)
+
+// ErrTooLong means a search has more than MaxLength characters.
+var ErrTooLong = fmt.Errorf("a search has at most %d characters: shorten it", MaxLength)
+
+// Query is what was typed, split into words.
+type Query struct {
+	words []string
+}
+
+// Parse splits what was typed into words, at any run of white space. A
+// search of only spaces is no search: its Query is empty.
+func Parse(q string) (Query, error) {
+	if utf8.RuneCountInString(q) > MaxLength {
+		return Query{}, ErrTooLong
+	}
+	return Query{words: strings.Fields(q)}, nil
+}
+
+// Terms returns the words of what was typed, as Parse splits them.
+func Terms(q string) ([]string, error) {
+	query, err := Parse(q)
+	return query.Words(), err
+}
+
+// Words returns the query's words, unfolded: SQL folds them.
+func (q Query) Words() []string { return append([]string(nil), q.words...) }
+
+// Empty reports whether there's no search.
+func (q Query) Empty() bool { return len(q.words) == 0 }
+
+// Text returns the query's words with one space between each: what a row's
+// name is compared with, for its tier.
+func (q Query) Text() string { return strings.Join(q.words, " ") }
+
+// CloseMatches reports whether close matches may be looked for, when nothing
+// matches: once CloseMatchMinLength characters were typed (§5.2).
+func (q Query) CloseMatches() bool {
+	return utf8.RuneCountInString(q.Text()) >= CloseMatchMinLength
+}
+
+// Escape returns s with LIKE's wildcards, % and _, and its escape, \,
+// escaped, so that each matches itself.
+func Escape(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// Patterns returns a LIKE pattern for each word, matching a folded text that
+// contains it. Each is to be folded in SQL with search_fold, which leaves the
+// wildcards and their escapes as they are.
+func (q Query) Patterns() []string {
+	patterns := make([]string, len(q.words))
+	for i, w := range q.words {
+		patterns[i] = "%" + Escape(w) + "%"
+	}
+	return patterns
+}
+
+// Match returns a condition that searchText, a search_text column, contains
+// every word: a LIKE for each, which its trigram index serves. It adds the
+// patterns to args as name_0, name_1, and so on. An empty query matches
+// every row.
+func (q Query) Match(searchText, name string, args pgx.NamedArgs) string {
+	if q.Empty() {
+		return "true"
+	}
+	conds := make([]string, len(q.words))
+	for i, p := range q.Patterns() {
+		arg := name + "_" + strconv.Itoa(i)
+		args[arg] = p
+		conds[i] = searchText + " LIKE search_fold(@" + arg + "::text)"
+	}
+	return "(" + strings.Join(conds, " AND ") + ")"
+}
+
+// Tiers, best first (§5.3). A row that matches is in one of them.
+const (
+	// TierExact: the row's name is what was typed.
+	TierExact = 0
+	// TierPrefix: the name starts with it.
+	TierPrefix = 1
+	// TierWordPrefix: a word in the name starts with it, after a space, -,
+	// _, . or /.
+	TierWordPrefix = 2
+	// TierContains: the name contains it elsewhere.
+	TierContains = 3
+	// TierOther: the name doesn't contain it, and the row matched in
+	// another field, or word by word.
+	TierOther = 4
+)
+
+// WordSeparators are what a word in a name starts after, for TierWordPrefix.
+const WordSeparators = " -_./"
+
+// Tier returns an expression of a matching row's tier, from foldedName, the
+// row's name folded by search_fold. It compares the whole of what was typed,
+// its words joined by one space, with the name, and adds it to args as name.
+// It's TierOther for an empty query.
+func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
+	if q.Empty() {
+		return strconv.Itoa(TierOther)
+	}
+	args[name] = Escape(q.Text())
+	e := "search_fold(@" + name + "::text)"
+	var wordStarts []string
+	for _, sep := range WordSeparators {
+		wordStarts = append(wordStarts, foldedName+" LIKE '%"+Escape(string(sep))+"' || "+e+" || '%'")
+	}
+	// Without a wildcard, LIKE is equality, and the escapes are undone.
+	return fmt.Sprintf("CASE WHEN %[1]s LIKE %[2]s THEN %[3]d"+
+		" WHEN %[1]s LIKE %[2]s || '%%' THEN %[4]d"+
+		" WHEN %[5]s THEN %[6]d"+
+		" WHEN %[1]s LIKE '%%' || %[2]s || '%%' THEN %[7]d"+
+		" ELSE %[8]d END",
+		foldedName, e, TierExact, TierPrefix, strings.Join(wordStarts, " OR "), TierWordPrefix, TierContains, TierOther)
+}
+
+// CloseMatch returns a condition that searchText is near what was typed,
+// and an expression of how near, for ordering, nearest first. It adds what
+// was typed to args as name. pg_trgm's word similarity decides it, with its
+// threshold, pg_trgm.word_similarity_threshold (0.6 by default): the
+// condition, <%, is what the trigram index serves.
+func (q Query) CloseMatch(searchText, name string, args pgx.NamedArgs) (cond, nearness string) {
+	args[name] = q.Text()
+	t := "search_fold(@" + name + "::text)"
+	return t + " <% " + searchText, "word_similarity(" + t + ", " + searchText + ")"
+}
