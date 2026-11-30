@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import type { AuditEntry, AuditObject } from "../src/api/client";
+
 import {
   allowUnregisteredVaults,
   createTeam,
@@ -343,6 +345,123 @@ function vaultWriter() {
   };
 }
 
+// The audit entries the audit log and a Team's Activity show: fixed, as the
+// real ones depend on which tests ran before. A sentence with three links
+// and Who as a fourth, a long Key Vault secret name, Lookout, which is never
+// a link, and someone no longer a member, whose name is plain.
+const auditIds = {
+  avery: "a0a0a0a0-0000-4000-8000-000000000001",
+  jordan: "a0a0a0a0-0000-4000-8000-000000000002",
+  sam: "a0a0a0a0-0000-4000-8000-000000000003",
+  vault: "b0b0b0b0-0000-4000-8000-000000000001",
+  writer: "c0c0c0c0-0000-4000-8000-000000000001",
+  spare: "c0c0c0c0-0000-4000-8000-000000000002",
+  app: "d0d0d0d0-0000-4000-8000-000000000001",
+  binding: "e0e0e0e0-0000-4000-8000-000000000001",
+};
+
+/** The audit entries, about teamId, the visual Organization's Payments Team. */
+function auditEntries(teamId: string): { entries: AuditEntry[]; objects: AuditObject[] } {
+  const base = {
+    at: "2026-11-17T09:41:00Z",
+    organizationId: null,
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+  };
+  const avery = {
+    actor: {
+      type: "account" as const,
+      account: { id: auditIds.avery, displayName: "Avery Operator" },
+    },
+    actingRole: "organization_admin" as const,
+  };
+  const lookout = {
+    actor: { type: "system" as const, account: null },
+    actingRole: "system" as const,
+  };
+  const app = { appRegistration: "Contoso Payroll API", appRegistrationId: auditIds.app };
+  const entries: AuditEntry[] = [
+    {
+      ...base,
+      ...avery,
+      id: "6",
+      action: "key_vault.connection_changed",
+      target: { type: "key_vault", id: auditIds.vault },
+      details: {
+        name: "Payments production",
+        vaultUri: "https://contoso-payments.vault.azure.net/",
+        changes: {
+          connection: { from: "Spare writer", to: "Vault writer" },
+          connectionKind: { from: "key_vault", to: "key_vault" },
+          keyVaultConnectionId: { from: auditIds.spare, to: auditIds.writer },
+        },
+      },
+    },
+    {
+      ...base,
+      ...lookout,
+      id: "5",
+      action: "rotation_binding.rotation_failed",
+      target: { type: "rotation_binding", id: auditIds.binding },
+      appRegistrationId: auditIds.app,
+      teamId,
+      details: {
+        ...app,
+        keyVaultSecretName: "contoso-payroll-api-client-secret-production",
+        graphStatus: 403,
+        graphCode: "Authorization_RequestDenied",
+      },
+    },
+    {
+      ...base,
+      ...avery,
+      id: "4",
+      action: "team.member_added",
+      target: { type: "account", id: auditIds.sam },
+      teamId,
+      details: {
+        team: "Payments",
+        accountId: auditIds.sam,
+        displayName: "Sam Lee",
+        role: "member",
+      },
+    },
+    {
+      ...base,
+      actor: { type: "account", account: { id: auditIds.jordan, displayName: "Jordan Blake" } },
+      actingRole: "team_owner",
+      id: "3",
+      action: "app_registration.claimed",
+      target: { type: "app_registration", id: auditIds.app },
+      appRegistrationId: auditIds.app,
+      teamId,
+      details: { ...app, team: "Payments", method: "entra_owner" },
+    },
+    {
+      ...base,
+      ...lookout,
+      id: "2",
+      action: "rotation_binding.rotated",
+      target: { type: "rotation_binding", id: auditIds.binding },
+      appRegistrationId: auditIds.app,
+      teamId,
+      details: { ...app, keyVaultSecretName: "contoso-payroll-api-client-secret-production" },
+    },
+  ];
+  const objects: AuditObject[] = [
+    { type: "account", id: auditIds.avery },
+    { type: "account", id: auditIds.sam },
+    { type: "key_vault", id: auditIds.vault },
+    { type: "key_vault_connection", id: auditIds.writer },
+    { type: "key_vault_connection", id: auditIds.spare },
+    { type: "app_registration", id: auditIds.app },
+    { type: "rotation_binding", id: auditIds.binding },
+    { type: "team", id: teamId },
+  ];
+  return { entries, objects };
+}
+
 let sample: {
   /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
   seededOn: number;
@@ -356,6 +475,7 @@ let sample: {
   entraTenant: string;
   listSyncTenant: string;
   keyVaults: string;
+  audit: string;
 };
 
 /** What these tests fix of an Entra tenant the API answers with. */
@@ -463,6 +583,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       entraTenant: `${base}/entra-tenants/${tenantId}`,
       listSyncTenant: `/o/${listSlug}/entra-tenants/${listTenantId}`,
       keyVaults: `${base}/key-vaults`,
+      audit: `${base}/audit`,
     };
     await page.close();
   });
@@ -912,6 +1033,43 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     test("a Team", async ({ page }) => {
       await compare(page, "team", sample.team, title(page, "Payments"));
+    });
+
+    // Stacked at 390px, as three columns at 1280px (#365).
+    test("the audit log", async ({ page }) => {
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      await page.route(
+        (url) => url.pathname.startsWith("/api/") && url.pathname.endsWith("/audit"),
+        (route) => route.fulfill({ json: { ...auditEntries(teamId), nextCursor: "older" } }),
+      );
+      await compare(page, "audit-log", sample.audit, () =>
+        expect(page.getByRole("status")).toHaveText(
+          "5 entries · the newest, with older ones below",
+        ),
+      );
+    });
+
+    test("a Team's Activity", async ({ page }) => {
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      await page.route(
+        (url) =>
+          url.pathname.startsWith("/api/") && url.pathname.endsWith(`/teams/${teamId}/activity`),
+        (route) => {
+          const { entries, objects } = auditEntries(teamId);
+          return route.fulfill({
+            json: {
+              entries: entries.filter((e) => e.teamId === teamId),
+              objects,
+              nextCursor: null,
+            },
+          });
+        },
+      );
+      await compare(page, "team-activity", `${sample.team}?tab=activity`, () =>
+        expect(page.getByRole("tabpanel", { name: "Activity" }).getByRole("status")).toHaveText(
+          "4 entries",
+        ),
+      );
     });
 
     test("Defaults", async ({ page }) => {
