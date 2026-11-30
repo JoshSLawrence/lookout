@@ -1586,6 +1586,11 @@ func TestCleanUpExpiredCountsAndWords(t *testing.T) {
 			t.Fatalf("failed read %d: %+v, %v", i+1, res, err)
 		}
 	}
+	// Tried again, it says so, and only that.
+	if got, want := why(probe), "Microsoft Graph failed when Lookout read the app registration. Lookout will try again. "+
+		"Graph said: 503 serviceUnavailable: fake: reading the app registration failed"; got != want {
+		t.Errorf("the row says %q, want %q", got, want)
+	}
 	h.graph.FailApplicationReads(o.contoso, obj, false)
 	h.graph.LoseNextRemovePasswordAnswers(o.contoso, 1)
 	h.hooks.beforeRemovePassword = func(uuid.UUID) { h.graph.StaleNextApplicationRead(o.contoso, obj) }
@@ -1707,7 +1712,8 @@ func (h *harness) expiredCounts(key uuid.UUID) expiredCounts {
 // among a decision's unclear answers: Graph says that for a key ID it
 // doesn't know, so an earlier try may have deleted it, and a stale read
 // still list it. Once the unclear tries run out, Lookout records that it
-// may have been deleted, and lets go, rather than call it a failure.
+// may have been deleted, and lets go, rather than call it a failure, even
+// if the last answer wasn't a 400.
 func TestCleanUpExpiredTakesA400AsMaybeDeleted(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -1760,6 +1766,29 @@ func TestCleanUpExpiredTakesA400AsMaybeDeleted(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
 		t.Error("the row is still there")
+	}
+
+	// The same, but the last try is a 503: an earlier 400 is enough.
+	later := o.addExpired(obj, "later", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, later), http.StatusAccepted)
+	h.graph.LoseNextRemovePasswordAnswers(o.contoso, 1)
+	h.hooks.beforeRemovePassword = func(uuid.UUID) { h.graph.StaleApplicationReads(o.contoso, obj, 5) }
+	res, err = h.rotator.CleanUpExpired(t.Context(), o.build.Id)
+	h.hooks.beforeRemovePassword = nil
+	if err != nil || res.Kept != 1 {
+		t.Fatalf("job 1: %+v, %v", res, err)
+	}
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Kept != 1 {
+		t.Fatalf("job 2: %+v, %v", res, err)
+	}
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: unavailable"})
+	last = h.lastAuditID()
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Unconfirmed != 1 || res.Failed != 0 {
+		t.Fatalf("job 3, a 503 after a 400: %+v, %v; want it unconfirmed", res, err)
+	}
+	if entries := h.auditEntriesAfter(last); len(entries) != 1 || !strings.Contains(string(entries[0].details), `"unconfirmed": true`) {
+		t.Errorf("audited %v; want one entry, unconfirmed", entries)
 	}
 }
 
