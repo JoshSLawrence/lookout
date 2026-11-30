@@ -1,4 +1,9 @@
-import { QueryClient, QueryClientProvider, infiniteQueryOptions } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  infiniteQueryOptions,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -43,9 +48,15 @@ let held: (() => void)[] = [];
 let failFirstPage = false;
 /** What /slow's beforeLoad waits on, as an app route's waits on the session. */
 let slowGate: Promise<void> = Promise.resolve();
+/** How many items the list has. */
+let listSize = 60;
 
 function items(filter: string) {
-  return Array.from({ length: 60 }, (_, i) => `${filter} ${String(i + 1).padStart(2, "0")}`);
+  const width = Math.max(2, String(listSize).length);
+  return Array.from(
+    { length: listSize },
+    (_, i) => `${filter} ${String(i + 1).padStart(width, "0")}`,
+  );
 }
 
 async function fetchPage(filter: string, cursor: string, limit: number): Promise<Page> {
@@ -166,7 +177,7 @@ function List() {
   );
 }
 
-function renderList() {
+function renderList({ before }: { before?: (queryClient: QueryClient) => void } = {}) {
   const root = createRootRoute({ component: Outlet });
   const list = createRoute({
     getParentRoute: () => root,
@@ -199,12 +210,33 @@ function renderList() {
   // The app's client keeps the default staleTime, 0.
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   trackQueryClient(queryClient);
+  before?.(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
   return { history, queryClient, router };
+}
+
+/**
+ * Puts the list's first pages of 25 in the cache, as if they'd loaded ago
+ * ms ago.
+ */
+function seed(queryClient: QueryClient, pages: number, ago: number) {
+  const all = items("Item");
+  const data: InfiniteData<Page, string> = { pages: [], pageParams: [] };
+  for (let i = 0; i < pages; i++) {
+    const from = i * 25;
+    const to = Math.min(all.length, from + 25);
+    data.pages.push({
+      items: all.slice(from, to),
+      total: all.length,
+      nextCursor: to < all.length ? String(to) : null,
+    });
+    data.pageParams.push(i === 0 ? "" : String(from));
+  }
+  queryClient.setQueryData(["items", "Item", 25], data, { updatedAt: Date.now() - ago });
 }
 
 /** Waits a little, for what would happen next if anything were going to. */
@@ -223,12 +255,14 @@ beforeEach(() => {
   held = [];
   failFirstPage = false;
   slowGate = Promise.resolve();
+  listSize = 60;
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
 });
 
 afterEach(() => {
   release();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -665,5 +699,22 @@ describe("Rows at a time", () => {
     await waitFor(() => {
       expect(rows()).toHaveLength(50);
     });
+  });
+});
+
+describe("Coming back to a list", () => {
+  it("refetches every page it holds once they're stale: 40 requests for 1,000 rows", async () => {
+    listSize = 1025;
+    renderList({
+      before: (queryClient) => {
+        seed(queryClient, 40, 2 * 60_000);
+      },
+    });
+    await screen.findByRole("link", { name: "Item 0001" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(40);
+    });
+    await settle();
+    expect(asked).toHaveLength(40);
   });
 });
