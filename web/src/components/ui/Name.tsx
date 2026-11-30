@@ -14,9 +14,9 @@ import { cx } from "./styles";
  * `lines` changes the limit, for a name with a rule of its own: a Key Vault
  * secret's name in a bindings table is one line where the table is wide and
  * three where it's narrow. One line doesn't wrap: it's cut where it runs out
- * of room, mid-word, as a wrapped line would be cut at the last whole word. `whole` is for a page's title, which is never
- * cut: the name wraps, and breaks a string with no spaces, but has no limit
- * and no tooltip.
+ * of room, mid-word, where a one-line clamp would cut at the last whole word.
+ * `whole` is for a page's title, which is never cut: the name wraps, and
+ * breaks a string with no spaces, but has no limit and no tooltip.
  *
  * Its children are the name, or one element, such as a link, whose text is
  * the name: `<Name><Link className={dataLinkStyles}>…</Link></Name>`. When
@@ -123,6 +123,29 @@ function holdsOneElement(box: HTMLElement) {
 }
 
 /**
+ * Whether el's text is wider than its content box, to a fraction of a pixel:
+ * the text's own width, from a Range, against the box's width less its
+ * padding and border. scrollWidth and clientWidth are whole pixels, which
+ * can hide an overflow of under one. jsdom has no Range rectangles, so
+ * there it compares those.
+ */
+function widerThan(el: Element): boolean {
+  const range = document.createRange();
+  if (typeof range.getBoundingClientRect !== "function") {
+    return el.scrollWidth > el.clientWidth;
+  }
+  range.selectNodeContents(el);
+  const text = range.getBoundingClientRect().width;
+  const style = getComputedStyle(el);
+  const sides = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] as const;
+  const inner =
+    el.getBoundingClientRect().width -
+    sides.reduce((sum, side) => sum + parseFloat(style[side]), 0);
+  // A layout unit, 1/64px, of slack for rounding.
+  return text > inner + 1 / 64;
+}
+
+/**
  * The name's text while it's cut, which is while what's cut, the box or the
  * one element in it, holds more than it shows; otherwise undefined. It
  * measures again when the box changes size, when the text changes and once
@@ -148,8 +171,10 @@ function useCutTitle(
         setTitle(undefined);
         return;
       }
-      // A pixel of slack: a line's height can round up by a fraction.
-      const more = cut.scrollHeight > cut.clientHeight + 1 || cut.scrollWidth > cut.clientWidth + 1;
+      // Below, a pixel of slack: a line's height can round up by a fraction.
+      // At the side, none: one line cut by a fraction of a pixel still shows
+      // its ellipsis.
+      const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
       setTitle(more ? box.textContent : undefined);
     };
     measure();
