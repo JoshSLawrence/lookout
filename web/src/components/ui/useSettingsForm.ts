@@ -206,6 +206,8 @@ export function useSettingsForm<V extends SettingValues>({
   const lastFocused = useRef<HTMLElement | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const savingNow = useRef(false);
+  // The save under way, which resolves true when nothing is left unsaved.
+  const inFlight = useRef<Promise<boolean> | null>(null);
 
   useEffect(
     () => () => {
@@ -305,7 +307,7 @@ export function useSettingsForm<V extends SettingValues>({
     restoreFocus();
     // Theirs, which the cache may not have yet.
     await Promise.all([
-      part.queryKey && queryClient.invalidateQueries({ queryKey: part.queryKey }),
+      part.queryKey && queryClient.invalidateQueries({ queryKey: part.queryKey, exact: true }),
       latest.current.onSettled?.(),
     ]).catch(() => undefined);
   };
@@ -314,7 +316,7 @@ export function useSettingsForm<V extends SettingValues>({
    * Sends each part that changed, at most four at once, then reloads once.
    * True when nothing is left unsaved.
    */
-  const save = async (): Promise<boolean> => {
+  const send = async (): Promise<boolean> => {
     if (savingNow.current) return false;
     const now = latest.current;
     if (now.count === 0) return true;
@@ -338,7 +340,7 @@ export function useSettingsForm<V extends SettingValues>({
     setOutcome(null);
     // No reload that started before the save may answer after it.
     const cancel = (queryKey: QueryKey | undefined) =>
-      queryKey ? queryClient.cancelQueries({ queryKey }) : Promise.resolve();
+      queryKey ? queryClient.cancelQueries({ queryKey, exact: true }) : Promise.resolve();
     await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
     const results = await settleAtMost(
       todo.map(({ part }) => async () => {
@@ -379,7 +381,7 @@ export function useSettingsForm<V extends SettingValues>({
     const theirs = now.parts.find((p) => p.name === conflict?.part)?.queryKey;
     await Promise.all([
       now.onSettled?.(),
-      theirs && queryClient.invalidateQueries({ queryKey: theirs }),
+      theirs && queryClient.invalidateQueries({ queryKey: theirs, exact: true }),
     ]).catch(() => undefined);
     savingNow.current = false;
     const total = keys.length;
@@ -432,6 +434,23 @@ export function useSettingsForm<V extends SettingValues>({
     return false;
   };
 
+  /** Sends each part that changed: send, one save at a time. */
+  const save = (): Promise<boolean> => {
+    if (inFlight.current) return Promise.resolve(false);
+    const running = send().finally(() => {
+      inFlight.current = null;
+    });
+    inFlight.current = running;
+    return running;
+  };
+
+  /**
+   * The save under way, if one is, which resolves true when nothing is
+   * left unsaved; else null. A way out waits for it, rather than asking
+   * about changes that may be about to save.
+   */
+  const afterSave = useCallback((): Promise<boolean> | null => inFlight.current, []);
+
   /** Why a part didn't save in the last Save, if it didn't. */
   const errorOf = (name: string): Error | null =>
     outcome?.kind === "failed"
@@ -465,6 +484,7 @@ export function useSettingsForm<V extends SettingValues>({
     noteFocus,
     firstInvalid,
     focusLastSetting,
+    afterSave,
   };
 }
 

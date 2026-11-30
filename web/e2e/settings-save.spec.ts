@@ -345,6 +345,138 @@ test.describe("leaving with changes unsaved", () => {
     await expect(handling).toHaveValue("delete");
   });
 
+  /**
+   * Holds each PUT of the Orphan handling until release, then sends it on,
+   * or answers 503 with fail.
+   */
+  async function holdOrphanHandling(page: Page, { fail = false } = {}) {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let puts = 0;
+    await page.route("**/api/v1/orgs/*/orphan-handling", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      puts++;
+      await held;
+      if (fail) {
+        await route.fulfill({
+          status: 503,
+          json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+        });
+        return;
+      }
+      await route.continue();
+    });
+    return {
+      release,
+      get puts() {
+        return puts;
+      },
+    };
+  }
+
+  /** Expects the browser and the page to agree they're on the Overview, one entry before at. */
+  async function expectOnOverview(
+    page: Page,
+    org: { name: string; slug: string },
+    at: number | undefined,
+    entries: number,
+  ) {
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+    await expect(page.getByRole("heading", { level: 1, name: org.name })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Organization defaults" })).toHaveCount(0);
+    expect(await entryIndex(page)).toBe((at ?? 0) - 1);
+    expect(await page.evaluate(() => window.history.length)).toBe(entries);
+  }
+
+  test("a link, then Back, then Discard changes: Back wins, and the URL and the page agree", async ({
+    page,
+  }) => {
+    const { org, path, handling, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    await handling.selectOption("report_only");
+    await orgTab(page, "Teams").click();
+    await expect(leave).toBeVisible();
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expectOnOverview(page, org, at, entries);
+    // Forward is Defaults, as saved, and Back the Overview again.
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(handling).toHaveValue("delete");
+    expect(await entryIndex(page)).toBe(at);
+    await page.goBack();
+    await expectOnOverview(page, org, at, entries);
+  });
+
+  test("a link, then Back while Save and leave saves: it saves, Back wins, and the URL and the page agree", async ({
+    page,
+  }) => {
+    const { org, path, handling, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await orgTab(page, "Teams").click();
+    await leave.getByRole("button", { name: "Save and leave" }).click();
+    await expect.poll(() => put.puts).toBe(1);
+    await page.goBack();
+    put.release();
+    await expectOnOverview(page, org, at, entries);
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(handling).toHaveValue("report_only");
+    expect(await entryIndex(page)).toBe(at);
+  });
+
+  test("Back during a Save waits for it, and goes without asking once everything saved", async ({
+    page,
+  }) => {
+    const { org, form, handling, bar, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await page.goBack();
+    // Nothing asks about changes that are saving.
+    await expect(form).toBeVisible();
+    await expect(leave).toHaveCount(0);
+    put.release();
+    await expectOnOverview(page, org, at, entries);
+    await expect(leave).toHaveCount(0);
+    await page.goForward();
+    await expect(handling).toHaveValue("report_only");
+  });
+
+  test("Back during a Save that fails asks once it has, and Keep editing stays with the change", async ({
+    page,
+  }) => {
+    const { path, handling, bar, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page, { fail: true });
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await page.goBack();
+    await expect(leave).toHaveCount(0);
+    put.release();
+    // It failed, so something is unsaved: now it asks.
+    await expect(leave).toBeVisible();
+    await expect(leave).toContainText("You have 1 unsaved change");
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    expect(await entryIndex(page)).toBe(at);
+    expect(await page.evaluate(() => window.history.length)).toBe(entries);
+    await expect(handling).toHaveValue("report_only");
+    await expect(bar.getByRole("alert")).toContainText("Nothing was saved.");
+  });
+
   test("on a phone, closing the question asked from the drawer gives focus back to the setting", async ({
     page,
   }) => {

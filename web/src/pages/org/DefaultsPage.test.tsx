@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
-import { orgDefaultsQuery } from "../../api/queries";
+import { orgDefaultsQuery, rotationOverridesQuery } from "../../api/queries";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -982,6 +982,34 @@ describe("Organization defaults' one save bar", () => {
       ).toBe(25);
     });
 
+    it("cancels only the parts' own queries, not those their keys begin, such as the overrides", async () => {
+      useDefaults();
+      server.use(handlers.setOrgDefaults());
+      const { queryClient } = renderApp("/o/contoso/defaults");
+      await changeThreshold();
+      const cancelled: unknown[] = [];
+      const cancel = vi.spyOn(queryClient, "cancelQueries").mockImplementation((filters) => {
+        cancelled.push(filters);
+        return Promise.resolve();
+      });
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      cancel.mockRestore();
+      expect(cancelled).toEqual([
+        { queryKey: orgDefaultsQuery("contoso").queryKey, exact: true },
+        { queryKey: orgDefaultsQuery("contoso").queryKey, exact: true },
+      ]);
+      // The overrides' key begins with the defaults'.
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: orgDefaultsQuery("contoso").queryKey })
+          .map((q) => q.queryKey),
+      ).toContainEqual(rotationOverridesQuery("contoso").queryKey);
+    });
+
     it("doesn't let a reload that started during the save put back the old value", async () => {
       let answerPut = () => {};
       const putHeld = new Promise<void>((resolve) => {
@@ -1279,6 +1307,9 @@ describe("Organization defaults' one save bar", () => {
       expect(bar()).not.toBeInTheDocument();
     });
 
+    // jsdom doesn't reproduce the history's relative undo that a second
+    // Back under the question broke (#388): this passes with that bug back.
+    // Only web/e2e/settings-save.spec.ts's "Back twice" tests guard it.
     it("comes back to the form's entry on Keep editing, after Back twice, and asks on the next Back", async () => {
       useDefaults();
       useOverview();

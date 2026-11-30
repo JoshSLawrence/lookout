@@ -25,6 +25,7 @@ type SettingsFormControl = Pick<
   | "noteFocus"
   | "firstInvalid"
   | "focusLastSetting"
+  | "afterSave"
 >;
 
 function needs(n: number) {
@@ -174,7 +175,7 @@ export function SettingsForm({
    * the move through to the entry it's on.
    */
   const wait = useCallback(
-    (through: "history" | "other") =>
+    (through: WayOut) =>
       new Promise<boolean>((resolve) => {
         if (waiting.current.length === 0) {
           formEntry.current = indexOf(router.history.location.state);
@@ -185,36 +186,74 @@ export function SettingsForm({
       }),
     [router],
   );
-  const ask = useCallback(() => wait("other").then((block) => !block), [wait]);
+  const { afterSave } = form;
+  /**
+   * Whether to block a way out: joins the question if it's open, waits for
+   * a save under way and lets the way out through if that saved
+   * everything, and otherwise asks.
+   */
+  const shouldBlock = useCallback(
+    async (through: WayOut): Promise<boolean> => {
+      // One question: a move while it's open, even while Save and leave
+      // saves, waits for its answer, so the two can't race.
+      if (waiting.current.length > 0) return wait(through);
+      // A save under way: if it saves everything, there's nothing to ask.
+      const saving = afterSave();
+      if (saving && (await saving)) return false;
+      if (!dirtyRef.current) return false;
+      return wait(through);
+    },
+    [wait, afterSave],
+  );
+  const ask = useCallback(() => shouldBlock("sign out").then((block) => !block), [shouldBlock]);
 
-  /** Puts the browser back on the form's entry, if a move through the history took it away. */
-  const returnToForm = async () => {
+  /**
+   * Puts the browser back on the form's entry, if a move through the
+   * history took it away. False if it couldn't be sure it got there.
+   */
+  const returnToForm = async (): Promise<boolean> => {
     const target = formEntry.current;
     const now = indexOf(window.history.state);
-    if (target === undefined || now === undefined || now === target) return;
+    if (target === undefined || now === undefined || now === target) return true;
     returning.current = true;
-    await new Promise<void>((resolve) => {
-      const arrived = () => {
-        window.removeEventListener("popstate", arrived);
+    const arrived = await new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        window.removeEventListener("popstate", onPop);
         clearTimeout(timer);
-        resolve();
+        resolve(ok);
+      };
+      const onPop = () => {
+        done(true);
       };
       // In case the browser can't go there, so nothing waits for good.
-      const timer = setTimeout(arrived, 2000);
-      window.addEventListener("popstate", arrived);
+      const timer = setTimeout(() => {
+        done(false);
+      }, 2000);
+      window.addEventListener("popstate", onPop);
       window.history.go(target - now);
     });
     returning.current = false;
+    return arrived;
   };
 
   const answer = async (leave: boolean) => {
     const waiters = waiting.current;
     waiting.current = [];
     setAsking(false);
+    if (leave) {
+      // A link, then Back or Forward under the same question: Back is the
+      // later intent, and the browser is already there, so it goes, and the
+      // link doesn't. Letting both through would push the link's entry on
+      // top of the one Back reached, leaving the URL and the page apart.
+      const historyMoved = waiters.some((w) => w.through === "history");
+      for (const { through, resolve } of waiters) resolve(through === "link" && historyMoved);
+      return;
+    }
     // Staying, the browser comes back first, so every move through the
-    // history then lands on the form's entry.
-    if (!leave) await returnToForm();
-    for (const { through, resolve } of waiters) resolve(!leave && through === "other");
+    // history then lands on the form's entry. If it may not have got
+    // there, nothing moves: the page stays on the form, with the changes.
+    if (!(await returnToForm())) return;
+    for (const { through, resolve } of waiters) resolve(through !== "history");
   };
 
   // A question left open as the form goes, such as on the session ending,
@@ -231,7 +270,9 @@ export function SettingsForm({
   useBlocker({
     shouldBlockFn: useCallback(
       async ({ current, next, action }: { current: Place; next: Place; action: string }) => {
-        if (returning.current || !dirtyRef.current) return false;
+        if (returning.current) return false;
+        // Nothing unsaved, and no save under way that might leave some.
+        if (!dirtyRef.current && !afterSave()) return false;
         // The session ended, or Sign out has already asked.
         if (next.pathname === "/sign-in") return false;
         // A link within the view, such as to one of its cards.
@@ -241,9 +282,9 @@ export function SettingsForm({
         ) {
           return false;
         }
-        return wait(action === "PUSH" || action === "REPLACE" ? "other" : "history");
+        return shouldBlock(action === "PUSH" || action === "REPLACE" ? "link" : "history");
       },
-      [wait],
+      [shouldBlock, afterSave],
     ),
     enableBeforeUnload: dirty,
     disabled: !dirty,
@@ -252,8 +293,8 @@ export function SettingsForm({
   // Sign out ends the session before it navigates, so it asks first.
   const guards = use(LeaveGuardsContext);
   useEffect(
-    () => guards?.add(() => (dirtyRef.current ? ask() : Promise.resolve(true))),
-    [guards, ask],
+    () => guards?.add(() => (dirtyRef.current || afterSave() ? ask() : Promise.resolve(true))),
+    [guards, ask, afterSave],
   );
 
   const announcement = saving
@@ -353,9 +394,12 @@ export function SettingsForm({
 
 /** A way out waiting for the question's answer, which resolves true to block it. */
 interface Waiter {
-  through: "history" | "other";
+  through: WayOut;
   resolve: (block: boolean) => void;
 }
+
+/** How a way out comes: a link (a push), Back or Forward, or Sign out. */
+type WayOut = "link" | "history" | "sign out";
 
 /** A history entry's number, as the router keeps it in its state. */
 function indexOf(state: unknown): number | undefined {
