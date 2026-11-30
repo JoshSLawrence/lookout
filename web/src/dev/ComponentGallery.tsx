@@ -46,6 +46,7 @@ import {
   PageHeader,
   Pill,
   Radio,
+  Row,
   Section,
   Select,
   SeverityCount,
@@ -83,6 +84,7 @@ import type {
   VaultHealth,
 } from "../api/client";
 import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
+import { WhatCell, WhenCell, WhoCell } from "../components/AuditTable";
 import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
@@ -374,7 +376,7 @@ function Tables() {
   return (
     <Section
       title="Table"
-      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, an expander and a foot for totals, under a ListStatus that reports it. An actions column’s heading is always visually hidden."
+      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, an expander and a foot for totals, under a ListStatus that reports it. An actions column’s heading is always visually hidden. A stacked one, for the audit log and each Activity, stacks each row’s cells where it’s narrower than 640px."
     >
       <ListStatus
         count={3}
@@ -442,7 +444,75 @@ function Tables() {
       <Table head={["Name", "Team", { label: "Client secrets", kind: "num" }]} label="Loading">
         <SkeletonRows columns={3} />
       </Table>
+      <p className="mt-4 mb-2 text-sm text-fg-2">
+        Stacked, for the audit log and each Activity: under 640px of its own width, each row’s cells
+        stack and the headings are visually hidden. In a 360px box, then at full width.
+      </p>
+      <div className="max-w-[360px]">
+        <StackedTable label="Example audit log, 360px wide" />
+      </div>
+      <StackedTable label="Example audit log" className="mt-4" />
     </Section>
+  );
+}
+
+const auditRows = [
+  {
+    who: "Avery Operator",
+    role: "Organization admin",
+    outcome: null,
+    what: (
+      <>
+        Moved the Registered vault{" "}
+        <a href="#tables" className={dataLinkStyles}>
+          Payments production
+        </a>{" "}
+        from the Key Vault connection{" "}
+        <a href="#tables" className={dataLinkStyles}>
+          Spare writer
+        </a>{" "}
+        to the Key Vault connection{" "}
+        <a href="#tables" className={dataLinkStyles}>
+          Vault writer
+        </a>
+      </>
+    ),
+  },
+  {
+    who: "Lookout",
+    role: "System",
+    outcome: { tone: "danger" as const, label: "Failed" },
+    what: (
+      <>
+        Couldn’t write the new client secret of Payroll API to its Rotation binding
+        contoso-payroll-api-client-secret-production
+      </>
+    ),
+  },
+];
+
+/** A stacked Table, with the audit log's cells. */
+function StackedTable({ label, className }: { label: string; className?: string }) {
+  return (
+    <Table head={["When", "Who", "What"]} label={label} stack className={className}>
+      {auditRows.map((r) => (
+        <Row key={r.who}>
+          <WhenCell>
+            <Time at="2026-11-23T08:00:00Z" timeZone="Europe/London" />
+          </WhenCell>
+          <WhoCell role={r.role}>
+            {r.who === "Lookout" ? (
+              <span className="font-medium">{r.who}</span>
+            ) : (
+              <a href="#tables" className={cx("font-medium", dataLinkStyles)}>
+                {r.who}
+              </a>
+            )}
+          </WhoCell>
+          <WhatCell outcome={r.outcome}>{r.what}</WhatCell>
+        </Row>
+      ))}
+    </Table>
   );
 }
 

@@ -1,0 +1,68 @@
+import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { AuditEntry, AuditPage } from "../api/client";
+import { AuditTable } from "./AuditTable";
+
+const failed: AuditEntry = {
+  id: "1",
+  at: "2026-11-16T09:46:00Z",
+  actor: { type: "account", account: { id: "a1", displayName: "Avery Operator" } },
+  actingRole: "organization_admin",
+  action: "rotation_binding.rotation_failed",
+  target: { type: "rotation_binding", id: "b1" },
+  organizationId: null,
+  appRegistrationId: "a1",
+  teamId: null,
+  entraTenantId: null,
+  details: { appRegistration: "Payroll API", keyVaultSecretName: "payroll-api" },
+};
+
+/** A query that has loaded one page of entries, with none older. */
+function loaded(entries: AuditEntry[]) {
+  return {
+    data: { pages: [{ entries, nextCursor: null, objects: [] }], pageParams: [""] },
+    error: null,
+    isError: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+  } as unknown as UseInfiniteQueryResult<InfiniteData<AuditPage>>;
+}
+
+describe("AuditTable", () => {
+  // Where it's narrower than 640px, as on a phone, its cells stack
+  // (docs/design/proposals/audit-table-phone.md). jsdom applies no
+  // container query, so e2e checks the layout; this checks the markup
+  // that keeps it a table once its cells are blocks.
+  it("is a stacked Table, whose parts state their roles", () => {
+    render(<AuditTable query={loaded([failed])} />);
+    const table = screen.getByRole("table", { name: "Audit log" });
+    expect(table).toHaveAttribute("role", "table");
+    // The headings stay, hidden from sight only once it stacks.
+    const headings = within(table).getAllByRole("columnheader");
+    expect(headings.map((h) => h.textContent)).toEqual(["When", "Who", "What"]);
+    for (const heading of headings) expect(heading).toHaveAttribute("role", "columnheader");
+    expect(table.querySelector("thead")).toHaveClass("@max-[40rem]:sr-only");
+    const row = within(table).getByRole("row", { name: /Payroll API/ });
+    expect(row).toHaveAttribute("role", "row");
+  });
+
+  it("puts a row's cells in the order When, Who, What", () => {
+    render(<AuditTable query={loaded([failed])} />);
+    const row = screen.getByRole("row", { name: /Payroll API/ });
+    const cells = within(row).getAllByRole("cell");
+    expect(cells).toHaveLength(3);
+    const [when, who, what] = cells as [HTMLElement, HTMLElement, HTMLElement];
+    for (const cell of [when, who, what]) expect(cell).toHaveAttribute("role", "cell");
+    expect(within(when).getByText((_, el) => el?.tagName === "TIME")).toHaveAttribute(
+      "dateTime",
+      failed.at,
+    );
+    // Stacked, the role follows the name after " · ", which a screen
+    // reader doesn't hear.
+    expect(who).toHaveTextContent(/^Avery Operator · Organization admin$/);
+    expect(within(who).getByText("·")).toHaveAttribute("aria-hidden");
+    expect(what).toHaveTextContent(/^Failed.*Payroll API/);
+  });
+});
