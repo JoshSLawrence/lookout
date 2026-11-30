@@ -150,7 +150,7 @@ _Avoid_: Raw vault, ad-hoc vault, FQDN
 The client secret that a Rotation binding most recently wrote to its Key Vault secret.
 
 **Superseded client secret**:
-A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted, unless the binding goes first: then it stays, unmanaged. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one.
+A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted, unless the binding goes first: then it stays, unmanaged. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one. One that an **interrupted rotation** left is superseded too, though it was never current.
 _Avoid_: Old secret, previous secret
 
 **Orphaned client secret**:
@@ -166,6 +166,9 @@ _Avoid_: Stale secret, dead secret
 
 **Rotation**:
 Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
+
+**Interrupted rotation**:
+A rotation that ended without recording what became of the client secret it created: the worker stopped or crashed, or the rotation failed and Lookout couldn't remove that client secret. The client secret stays in Entra. The next rotation records it as current if the Key Vault secret has it and it still works, and otherwise tracks it as superseded: marked as left by an interrupted rotation, unless that rotation found it in the Key Vault secret.
 
 **Propagation wait**:
 How long a rotation holds a new client secret's value in memory before writing it to the binding's Key Vault secret, so that Entra accepts it everywhere by the time an application reads it. A Team owner or Organization admin can skip it for one rotation: **Write now**.

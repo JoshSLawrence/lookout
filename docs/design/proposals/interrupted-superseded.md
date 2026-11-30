@@ -1,6 +1,14 @@
 # Say which superseded client secret an interrupted rotation left
 
-**Status: proposal, awaiting the owner's decisions (§10).** Design for #272. Nothing is built.
+**Status: approved, with D1 to D8 as recommended. Slice 1 is built (§9); slice 2 isn't yet.** Design for #272.
+
+**As built (slice 1):**
+
+- **Migration `00067_binding_client_secret_interrupted.sql`**, not `00066`: #377 took that number for `binding_client_secrets.written`. It adds `interrupted` and its constraint, and backfills by `added_at = superseded_at`, as §5 says.
+- **A tracked one is marked only if the rotation's overwrite-tag check didn't name it.** `findWritten` declines some client secrets that the Key Vault secret's latest version does name: one expired or gone from Entra, one whose version is disabled, one so recent it may still be being removed, and one written before a move to a vault where a copy is. §2's first row assumed those are recorded as current; they're tracked as superseded instead. Lookout found a sign that they reached Key Vault, so the sentence would be false of them, and an application may have read them. They're superseded unmarked, and keep "Works until …; restart apps…". `succeed` gets the tag check's result for this. The backfill can't tell them apart, as nothing recorded what that check found, so any such row from before this ships is marked.
+- **The API field is `interruptedRotation` on `ManagedClientSecret`**, as §5 says. It's the same for everyone who may see the binding: it's fixed when the row is tracked, and no move or change of connection changes it, so it tells an outsider nothing of the vault (ADR-0013).
+- **The sentence is one constant**, `interruptedRotationSentence` in `web/src/bindings.ts`. `InterruptedRotationPill` and `InterruptedRotationLine` in `components/Bindings.tsx` render it on the two pages, for slice 2's master list to reuse.
+- **The backfill was checked against the demo's database**, read-only: 7 superseded client secrets, each one either recorded as current by a Rotated entry or adopted when its binding was created. None has `added_at = superseded_at`, so none is marked. The shortest time one was current was 0.9 seconds, in another transaction. The demo has never tracked an interrupted rotation's client secret, so the data has no row that should be marked.
 
 **Mockup:** [`interrupted-superseded/mock.html`](interrupted-superseded/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control; frame 2 also shows both themes side by side. It shows the binding's page today and as proposed, the same at 390px with two left, the app registration's Client secrets tab, the Clean up dialog, the master list's open row, the two emails, and Activity.
 
@@ -84,7 +92,7 @@ The row beside it, which the rotation really replaced, keeps "Works until …; r
 
 **It can't tell today.** `binding_client_secrets` holds `role`, `end_at`, `added_at`, `superseded_at` and the cleanup columns (`server/internal/db/migrations/00015_rotation_bindings.sql:79`, `00016`). Once `succeed` moves a pending client secret there, nothing says how it arrived, and its `rotation_pending_client_secrets` row is deleted in the same transaction (`rotate.go:1057`). The audit entry doesn't name it either.
 
-**Migration** (next is `00066`):
+**Migration** (next is `00066`; built as `00067`, as #377 took `00066`):
 
 ```sql
 ALTER TABLE binding_client_secrets
