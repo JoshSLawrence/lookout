@@ -104,10 +104,12 @@ func movedSince(row dbq.LockBindingForRotationRow, since time.Time) bool {
 }
 
 // recordSeen records that an overwrite-tag check found state in the binding's
-// Key Vault secret, if its lookout-key-id tag names a client secret that a
-// rotation of the binding left pending: its value reached Key Vault, whatever
-// later checks find, so it's never marked as left with no sign it did (#272).
-// A disabled version counts: its value reached Key Vault all the same.
+// Key Vault secret, if its lookout-key-id tag names a client secret of the
+// binding's: its value reached Key Vault, whatever later checks find (#272).
+// One left pending is never marked as left with no sign it did, and one
+// superseded and marked already, as a stalled worker's late write can put it
+// there, has its mark cleared. A disabled version counts: its value reached
+// Key Vault all the same.
 func (r *Rotator) recordSeen(ctx context.Context, bindingID uuid.UUID, state azure.SecretState) error {
 	key, ok := state.KeyID()
 	if !ok {
@@ -116,7 +118,20 @@ func (r *Rotator) recordSeen(ctx context.Context, bindingID uuid.UUID, state azu
 	if err := r.q.RecordPendingSeenInVault(ctx, dbq.RecordPendingSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
 		return fmt.Errorf("record that the Key Vault secret has a pending client secret: %w", err)
 	}
+	if err := r.q.ClearInterruptedSeenInVault(ctx, dbq.ClearInterruptedSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
+		return fmt.Errorf("record that the Key Vault secret has a superseded client secret: %w", err)
+	}
 	return nil
+}
+
+// sawIn adds the key ID that the lookout-key-id tag in state names, if any, to
+// saw: what a rotation's own checks found, which it goes by whether or not the
+// database recorded it.
+func sawIn(saw []uuid.UUID, state azure.SecretState) []uuid.UUID {
+	if key, ok := state.KeyID(); ok {
+		return append(saw, key)
+	}
+	return saw
 }
 
 // describeGraphRead says why Graph wouldn't let an interrupted rotation's app

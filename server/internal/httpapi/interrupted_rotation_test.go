@@ -1448,6 +1448,63 @@ func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
 	}
 }
 
+// TestLateWriteSeenOnlyByTheSecondCheck covers a stalled worker's late write of
+// the client secret its interrupted rotation left, which lands as the next
+// rotation creates its own, after its first check: the check just before that
+// one's write finds it, though the database won't record it. The rotation
+// goes by what its own checks found, so it doesn't mark it as left with no
+// sign it reached Key Vault.
+func TestLateWriteSeenOnlyByTheSecondCheck(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashWaiting)
+	role := pgx.Identifier{h.db.AppRole}.Sanitize()
+	grant := func(sql string) {
+		t.Helper()
+		if _, err := h.db.Owner.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		o.seed(map[string]string{azure.TagKeyID: key.String()})
+		grant("REVOKE UPDATE ON rotation_pending_client_secrets FROM " + role)
+	}
+	o.next(bindings.OutcomeRotated)
+	grant("GRANT UPDATE ON rotation_pending_client_secrets TO " + role)
+	if h.hooks.afterAddPassword != nil {
+		t.Fatal("the rotation created no client secret")
+	}
+	if !o.supersedes(key) || o.recorded(key) {
+		t.Errorf("superseded %v, recorded %v", o.supersedes(key), o.recorded(key))
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("marked as left by an interrupted rotation: %v", m)
+	}
+}
+
+// TestLateWriteAfterTheMarkClearsIt covers a stalled worker's late write of
+// the client secret its interrupted rotation left, which lands after the next
+// rotation tracked it as superseded and marked it: the check of the rotation
+// after that finds it in the Key Vault secret, and clears the mark, which the
+// binding's answer then says.
+func TestLateWriteAfterTheMarkClearsIt(t *testing.T) {
+	parallel(t)
+	o := newInterruptedOrg(t)
+	if m := o.marked(); !slices.Equal(m, []uuid.UUID{o.left}) {
+		t.Fatalf("marked %v, want %s", m, o.left)
+	}
+	o.seed(map[string]string{azure.TagKeyID: o.left.String()})
+	o.rotate(bindings.OutcomeRotated)
+	if !o.supersedes(o.left) {
+		t.Error("the client secret the interrupted rotation left is no longer superseded")
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("after a check found it in the Key Vault secret, marked %v", m)
+	}
+}
+
 // TestInterruptedRotationOfANeverWrittenBinding covers a binding that no
 // rotation has written yet, whose first rotation died before it wrote. Retried
 // as it was asked for, its client secret is marked as left by an interrupted

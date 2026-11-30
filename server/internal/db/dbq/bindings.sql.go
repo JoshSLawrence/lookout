@@ -109,6 +109,25 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 	return i, err
 }
 
+const clearInterruptedSeenInVault = `-- name: ClearInterruptedSeenInVault :exec
+UPDATE binding_client_secrets SET interrupted = false
+WHERE binding_id = $1 AND key_id = $2 AND interrupted
+`
+
+type ClearInterruptedSeenInVaultParams struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+}
+
+// Clears the mark of a superseded client secret of the binding that a
+// rotation's overwrite-tag check found in its Key Vault secret, as a stalled
+// worker's late write can put it there after another rotation tracked it:
+// its value reached Key Vault after all (#272).
+func (q *Queries) ClearInterruptedSeenInVault(ctx context.Context, arg ClearInterruptedSeenInVaultParams) error {
+	_, err := q.db.Exec(ctx, clearInterruptedSeenInVault, arg.BindingID, arg.KeyID)
+	return err
+}
+
 const clearRecoveredBindings = `-- name: ClearRecoveredBindings :many
 UPDATE rotation_bindings b SET broken_at = NULL, updated_at = now()
 FROM binding_client_secrets c, app_registrations a

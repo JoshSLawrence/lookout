@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -417,6 +418,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	}
 	// Before anything else, so that whatever this rotation does next, a
 	// pending client secret the tag names is known to have reached Key Vault.
+	saw := sawIn(nil, state)
 	if err := r.recordSeen(ctx, row.ID, state); err != nil {
 		if ctx.Err() != nil {
 			return r.stopped(ctx, log, row, lease, err)
@@ -432,7 +434,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	if written != nil {
-		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written)
+		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written, saw)
 		if err != nil || jobCtx.Err() != nil {
 			return out, err
 		}
@@ -559,8 +561,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	again, err := checkVaultSecret(ctx, kv, vault, row)
 	if err == nil {
 		// A late write of a pending one, since the first check. This
-		// rotation has a client secret to deal with now, so a failure only
-		// makes a mark less sure.
+		// rotation has a client secret to deal with now, so it goes on
+		// whether or not this is recorded: its own succeed goes by saw.
+		saw = sawIn(saw, again)
 		if err := r.recordSeen(ctx, row.ID, again); err != nil {
 			log.WarnContext(ctx, "couldn't record that the Key Vault secret has a pending client secret", "error", err)
 		}
@@ -599,7 +602,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		case writeFound:
 			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
 				"key_id", newSecret.KeyID, "error", err)
-			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil)
+			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, saw)
 		case writeUnknown:
 			return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout couldn't read the Key Vault secret's tags to find out, so it left the client secret it had just created "+
 				"(key ID %s) in Entra: a later rotation records it as current, if it's the one in Key Vault, or tracks it as superseded.", newSecret.KeyID), err)
@@ -619,7 +622,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		}
 		return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, message, err)
 	}
-	return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil)
+	return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, saw)
 }
 
 // vaultConnection is the connection the binding's vault is reached with now.
@@ -1038,12 +1041,13 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 //
 // A pending client secret it supersedes is marked as left by an interrupted
 // rotation only if Lookout has no sign its value reached a Key Vault secret
-// (#272): no rotation's overwrite-tag check named it (seen_in_vault, this
-// one's included), though findWritten didn't record it, such as one expired,
-// disabled or too recent; and the binding hasn't moved since the rotation
-// that created it began, as that one wrote, if at all, where no check looks.
+// (#272): no rotation's overwrite-tag check named it (seen_in_vault, or saw,
+// the key IDs this one's checks found, whether or not the database recorded
+// them), though findWritten didn't record it, such as one expired, disabled
+// or too recent; and the binding hasn't moved since the rotation that created
+// it began, as that one wrote, if at all, where no check looks.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
-	how waited, interrupted *left,
+	how waited, interrupted *left, saw []uuid.UUID,
 ) (Outcome, error) {
 	var interruptedAt, interruptedLease *time.Time
 	if interrupted != nil {
@@ -1074,7 +1078,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			if p.KeyID != secret.KeyID {
 				if err := q.TrackSupersededClientSecret(ctx, dbq.TrackSupersededClientSecretParams{
 					BindingID: cur.ID, AppRegistrationID: cur.AppRegistrationID, KeyID: p.KeyID, EndAt: p.EndAt,
-					Interrupted: !p.SeenInVault && !movedSince(cur, leaseBegan(p.CreatedAt, p.LeaseStartedAt)),
+					Interrupted: !p.SeenInVault && !slices.Contains(saw, p.KeyID) && !movedSince(cur, leaseBegan(p.CreatedAt, p.LeaseStartedAt)),
 				}); err != nil {
 					return fmt.Errorf("track an interrupted rotation's client secret: %w", err)
 				}

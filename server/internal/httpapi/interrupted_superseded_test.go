@@ -134,32 +134,24 @@ func TestCleanupOfAnInterruptedRotationsClientSecret(t *testing.T) {
 	}
 }
 
-// TestBindingClientSecretInterruptedMigration covers migration 00067: a
-// superseded client secret inserted already superseded, as only
-// TrackSupersededClientSecret does, is marked as left by an interrupted
-// rotation, and one inserted as current and superseded in a later
-// transaction isn't, nor is a current one. Down, it's gone; up again, it
-// says the same.
+// TestBindingClientSecretInterruptedMigration covers migration 00067. It
+// marks no existing client secret as left by an interrupted rotation, not
+// even one inserted already superseded, as only TrackSupersededClientSecret
+// does: what the checks before it found wasn't kept, so Lookout can't say it
+// found no sign one reached Key Vault. A pending one that exists then counts
+// as seen in the Key Vault secret, as what an older worker saw isn't known,
+// so it's never marked. Down, both columns go; up again, it says the same.
 func TestBindingClientSecretInterruptedMigration(t *testing.T) {
 	parallel(t)
 	o := newInterruptedOrg(t)
 	h := o.h
-	current := o.binding().CurrentClientSecret.KeyId
-	want := func(when string, marked ...uuid.UUID) {
-		t.Helper()
-		if m := o.marked(); !slices.Equal(m, marked) {
-			t.Errorf("%s, marked %v, want %v", when, m, marked)
-		}
-		if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE interrupted AND binding_id = $1`, o.b.Id); n != len(marked) {
-			t.Errorf("%s, %d of the binding's marked in the database, want %d", when, n, len(marked))
-		}
+	if m := o.marked(); !slices.Equal(m, []uuid.UUID{o.left}) {
+		t.Fatalf("as tracked, marked %v, want %s", m, o.left)
 	}
-	want("as tracked", o.left)
 	// Build Pipeline's binding, rotated: what it replaced was current.
 	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{KeyVaultSecretName: "build-ci"})
-	ciReplaced := b.SupersededClientSecrets[0].KeyId
 	tracked := h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: "Lookout: interrupted", Lifetime: 90 * 24 * time.Hour})
-	later := h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: "Lookout: replaced", Lifetime: 90 * 24 * time.Hour})
+	pending := h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: "Lookout: pending", Lifetime: 90 * 24 * time.Hour})
 
 	h.migrateTo(66)
 	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'binding_client_secrets' AND column_name = 'interrupted'`); n != 0 {
@@ -170,33 +162,31 @@ func TestBindingClientSecretInterruptedMigration(t *testing.T) {
 	}
 	// As a worker from before 00067 would leave them: one tracked already
 	// superseded, as an interrupted rotation's is, in one statement, and one
-	// inserted as current a day before it was superseded.
+	// a rotation left pending.
 	h.exec(`INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
 		VALUES ($1, $2, $3, 'superseded', now() + interval '90 days', now())`, b.Id, o.build.Id, tracked.KeyID)
-	h.exec(`INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at)
-		VALUES ($1, $2, $3, 'superseded', now() + interval '90 days', now() - interval '1 day', now())`, b.Id, o.build.Id, later.KeyID)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
+		VALUES ($1, $2, $3, now() + interval '90 days')`, b.Id, o.build.Id, pending.KeyID)
 
-	h.migrateToLatest()
-	h.sync(o.contoso)
-	want("migrated up", o.left)
-	ci := func(when string) {
+	same := func(when string) {
 		t.Helper()
-		b := o.bindingsOrg.binding(o.build.Id, b.Id)
-		m := markedOf(t, b)
-		if !slices.Equal(m, []uuid.UUID{tracked.KeyID}) {
-			t.Errorf("%s, Build Pipeline's binding marks %v, want %s, not %s or %s", when, m, tracked.KeyID, later.KeyID, ciReplaced)
+		if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE interrupted`); n != 0 {
+			t.Errorf("%s, %d client secrets are marked as left by an interrupted rotation, want none", when, n)
+		}
+		if m := o.marked(); len(m) != 0 {
+			t.Errorf("%s, HR Portal's binding marks %v", when, m)
+		}
+		if m := markedOf(t, o.bindingsOrg.binding(o.build.Id, b.Id)); len(m) != 0 {
+			t.Errorf("%s, Build Pipeline's binding marks %v", when, m)
+		}
+		if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE key_id = $1 AND seen_in_vault`, pending.KeyID); n != 1 {
+			t.Errorf("%s, the pending client secret from before 00067 doesn't count as seen in the Key Vault secret", when)
 		}
 	}
-	ci("migrated up")
-	if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE interrupted AND key_id = ANY ($1)`, []uuid.UUID{current, o.replaced, ciReplaced, later.KeyID}); n != 0 {
-		t.Errorf("%d client secrets that were current are marked", n)
-	}
-
+	h.migrateToLatest()
+	h.sync(o.contoso)
+	same("migrated up")
 	h.migrateTo(66)
 	h.migrateToLatest()
-	want("down and up again", o.left)
-	ci("down and up again")
-	if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE interrupted`); n != 2 {
-		t.Errorf("down and up again, %d marked, want 2", n)
-	}
+	same("down and up again")
 }

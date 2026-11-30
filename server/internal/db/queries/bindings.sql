@@ -291,6 +291,14 @@ SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORD
 UPDATE rotation_pending_client_secrets SET seen_in_vault = true
 WHERE binding_id = @binding_id AND key_id = @key_id AND NOT seen_in_vault;
 
+-- name: ClearInterruptedSeenInVault :exec
+-- Clears the mark of a superseded client secret of the binding that a
+-- rotation's overwrite-tag check found in its Key Vault secret, as a stalled
+-- worker's late write can put it there after another rotation tracked it:
+-- its value reached Key Vault after all (#272).
+UPDATE binding_client_secrets SET interrupted = false
+WHERE binding_id = @binding_id AND key_id = @key_id AND interrupted;
+
 -- name: GetPendingClientSecret :one
 -- A client secret that an earlier rotation of the binding left pending, if
 -- it's at least min_age_secs old, by the database's clock.
