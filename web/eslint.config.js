@@ -15,13 +15,24 @@ const rawPaletteClass =
 // anyone not hovering.
 const hoverUnderline = "/\\bhover:underline\\b/";
 
+// A name cut to one line at a fixed or maximum width (docs/design/direction.md,
+// Names): a class string with both max-w-* and truncate, in either order.
+// max-w-full, max-w-none and max-w-0 aren't a width of their own. It reads
+// the code as written, so it doesn't catch the two classes in separate
+// strings, as in cx("max-w-32", "truncate").
+const cutName = "/(?=.*\\bmax-w-(?!(?:full|none|0)\\b))(?=.*(?:^|[\\s:])truncate\\b)/";
+
 // The link colour as a class of its own, outside the link styles.
 const linkColour = "/(?:^|\\s)(?:hover:)?text-link\\b/";
 
-/** Restricts a class, as an esquery regex, in strings and in templates. */
-function restrictClass(regex, message) {
+/**
+ * Restricts a class, as an esquery regex, in strings and in templates, but
+ * not inside an element where (an esquery selector) the class is allowed.
+ */
+function restrictClass(regex, message, allowedIn) {
+  const outside = allowedIn ? `:not(${allowedIn} *)` : "";
   return [`Literal[value=${regex}]`, `TemplateElement[value.raw=${regex}]`].map((selector) => ({
-    selector,
+    selector: `${selector}${outside}`,
     message,
   }));
 }
@@ -94,6 +105,12 @@ const restrictedClasses = [
   ...restrictClass(
     rawPaletteClass,
     "Raw palette class: use a semantic token class, such as bg-surface, text-fg-2 or border-border, from docs/design/direction.md.",
+  ),
+  ...restrictClass(
+    cutName,
+    "A name cut at a fixed or maximum width: wrap it in Name from components/ui, which gives it two lines, then an ellipsis and its tooltip, and give its column the spare width (docs/design/direction.md, Names).",
+    // A select shows one line, its chosen option, and isn't a name's place.
+    "JSXOpeningElement[name.name='select']",
   ),
   ...restrictClass(
     hoverUnderline,

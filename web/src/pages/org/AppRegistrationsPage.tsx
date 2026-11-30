@@ -39,6 +39,7 @@ import {
   Input,
   ListFoot,
   ListStatus,
+  Name,
   PageHeader,
   Pill,
   Select,
@@ -1150,12 +1151,17 @@ function Row({
         </Cell>
         {layout.tenant && (
           <Cell>
-            <TenantName tenant={tenant} className="block max-w-32 truncate" />
+            {/* One line until the list's rows change (ui-review-at-scale.md §5.1). */}
+            <Name lines={1}>
+              <TenantName tenant={tenant} />
+            </Name>
           </Cell>
         )}
         {layout.team && (
           <Cell>
-            <TeamLink orgSlug={orgSlug} app={app} className="block max-w-24 truncate" />
+            <Name lines={1}>
+              <TeamLink orgSlug={orgSlug} app={app} />
+            </Name>
           </Cell>
         )}
         {layout.count && <Cell num>{app.clientSecretCount}</Cell>}

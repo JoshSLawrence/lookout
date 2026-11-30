@@ -32,6 +32,7 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
+  Name,
   PageHeader,
   Pill,
   Section,
@@ -39,7 +40,6 @@ import {
   StatCard,
   StatCardGrid,
   Table,
-  Tooltip,
   buttonStyles,
   cx,
   dataLinkStyles,
@@ -795,18 +795,18 @@ function YourTeamRow({
 
   return (
     <tr>
-      <Cell className="whitespace-nowrap">
-        {/* A long name stays on one line, cut short, with the whole of it
-            in the tooltip and, as the link's text, its accessible name. */}
-        <Tooltip content={team.name}>
+      <Cell>
+        {/* At least as wide as the one line it had, so the table can't
+            squeeze it to a few characters. */}
+        <Name className="min-w-48">
           <Link
             to="/o/$orgSlug/teams/$teamId"
             params={{ orgSlug, teamId: team.id }}
-            className={cx("block max-w-48 truncate font-medium", dataLinkStyles)}
+            className={cx("font-medium", dataLinkStyles)}
           >
             {team.name}
           </Link>
-        </Tooltip>
+        </Name>
       </Cell>
       <Cell>
         {team.myRole && (

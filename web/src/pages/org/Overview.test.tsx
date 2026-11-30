@@ -772,17 +772,18 @@ describe("the Overview", () => {
     ).toHaveTextContent(/^40\+$/);
   });
 
-  it("keeps a long Team name on one line, cut short, with the whole name to read", async () => {
+  it("wraps a long Team name to two lines, then cuts it, as a link to the Team's page", async () => {
+    // The Names rule (docs/design/direction.md §3): two lines, then an
+    // ellipsis, with the whole name a click away on the Team's page.
     const name = "Payments Platform Reliability and Settlement Engineering";
     serve({ org: fabrikam, teams: [{ ...billing, name }] });
     renderApp("/o/fabrikam");
 
     const table = await yourTeamsTable();
     const link = within(table).getByRole("link", { name });
-    expect(link).toHaveClass("truncate");
-    expect(link.closest("td")).toHaveClass("whitespace-nowrap");
-    link.focus();
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(name);
+    expect(link).toHaveAttribute("href", `/o/fabrikam/teams/${billing.id}`);
+    expect(link.parentElement).toHaveClass("line-clamp-2");
+    expect(link.closest("td")).not.toHaveClass("whitespace-nowrap");
   });
 
   it("lists ten Teams, and links the rest", async () => {
