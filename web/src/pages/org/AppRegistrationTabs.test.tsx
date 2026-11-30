@@ -143,6 +143,7 @@ function binding(n: number, name: string, over: Partial<RotationBinding> = {}): 
       supersededAt: null,
       cleanupQueued: false,
       cleanupError: null,
+      interruptedRotation: false,
     },
     awaitingFirstClientSecret: false,
     interruptedClientSecrets: 0,

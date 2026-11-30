@@ -5791,6 +5791,13 @@ export interface components {
             cleanupQueued: boolean;
             /** @description Why its last cleanup failed, and what to do, if it did. */
             cleanupError: string | null;
+            /**
+             * @description Whether an interrupted rotation left it: Lookout tracks it as
+             *     superseded, never recorded it as current, and found no sign that its
+             *     value reached the Key Vault secret. Always false for the current
+             *     client secret.
+             */
+            interruptedRotation: boolean;
         };
         /** @description The Registered vault a Rotation binding writes to. It says nothing of its connection. */
         BindingRegisteredVault: {

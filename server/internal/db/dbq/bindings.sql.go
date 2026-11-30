@@ -109,6 +109,26 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 	return i, err
 }
 
+const clearInterruptedSeenInVault = `-- name: ClearInterruptedSeenInVault :exec
+UPDATE binding_client_secrets SET interrupted = false
+WHERE binding_id = $1 AND key_id = $2 AND interrupted
+`
+
+type ClearInterruptedSeenInVaultParams struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+}
+
+// Clears the mark of a superseded client secret of the binding that was sent
+// to or seen in its Key Vault secret, as RecordPendingSeenInVault records for
+// a pending one: a stalled worker's late write, or a check that finds it,
+// can come after another rotation tracked it. Its value may have reached Key
+// Vault after all (#272).
+func (q *Queries) ClearInterruptedSeenInVault(ctx context.Context, arg ClearInterruptedSeenInVaultParams) error {
+	_, err := q.db.Exec(ctx, clearInterruptedSeenInVault, arg.BindingID, arg.KeyID)
+	return err
+}
+
 const clearRecoveredBindings = `-- name: ClearRecoveredBindings :many
 UPDATE rotation_bindings b SET broken_at = NULL, updated_at = now()
 FROM binding_client_secrets c, app_registrations a
@@ -502,7 +522,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 
 const getBindingClientSecret = `-- name: GetBindingClientSecret :one
 
-SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
+SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written, interrupted FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
 `
 
 type GetBindingClientSecretParams struct {
@@ -527,6 +547,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 		&i.CleanupAttemptedAt,
 		&i.CleanupError,
 		&i.Written,
+		&i.Interrupted,
 	)
 	return i, err
 }
@@ -887,9 +908,10 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 }
 
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, seen_in_vault)
 VALUES ($1, $2, $3, $4::timestamptz,
-    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END)
+    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END,
+    false)
 ON CONFLICT DO NOTHING
 `
 
@@ -906,7 +928,9 @@ type InsertPendingClientSecretParams struct {
 // has just created it, and this records when that lease began. Otherwise
 // it's one a rotation found by its name (findOrphans), whose value went
 // nowhere, and lease_started_at is NULL: the lease it was created under may
-// not be the one there is.
+// not be the one there is. seen_in_vault starts false, as nothing has sent it
+// to Key Vault yet; the column's default, true, is for rows that a worker
+// from before it inserts (#272).
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertPendingClientSecret,
 		arg.BindingID,
@@ -972,7 +996,7 @@ func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, 
 
 const listBindingClientSecretsOf = `-- name: ListBindingClientSecretsOf :many
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written, m.interrupted,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -991,6 +1015,7 @@ type ListBindingClientSecretsOfRow struct {
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
 	Written            bool
+	Interrupted        bool
 	ClientSecretID     *uuid.UUID
 	DisplayName        *string
 	Hint               *string
@@ -1018,6 +1043,7 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 			&i.CleanupAttemptedAt,
 			&i.CleanupError,
 			&i.Written,
+			&i.Interrupted,
 			&i.ClientSecretID,
 			&i.DisplayName,
 			&i.Hint,
@@ -1421,9 +1447,14 @@ func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClient
 }
 
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
-SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at, seen_in_vault FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+FOR UPDATE
 `
 
+// Locked, so that a sighting (RecordPendingSeenInVault) can't commit between
+// this read and what the caller does with it: one that commits first is read,
+// and one that comes after waits, and then finds the row gone, and the
+// client secret tracked, for ClearInterruptedSeenInVault.
 func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]RotationPendingClientSecret, error) {
 	rows, err := q.db.Query(ctx, listPendingClientSecrets, bindingID)
 	if err != nil {
@@ -1440,6 +1471,7 @@ func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.U
 			&i.CreatedAt,
 			&i.AppRegistrationID,
 			&i.LeaseStartedAt,
+			&i.SeenInVault,
 		); err != nil {
 			return nil, err
 		}
@@ -2160,6 +2192,26 @@ func (q *Queries) RecordCleanupFailed(ctx context.Context, arg RecordCleanupFail
 	return err
 }
 
+const recordPendingSeenInVault = `-- name: RecordPendingSeenInVault :exec
+UPDATE rotation_pending_client_secrets SET seen_in_vault = true
+WHERE binding_id = $1 AND key_id = $2 AND NOT seen_in_vault
+`
+
+type RecordPendingSeenInVaultParams struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+}
+
+// Records that a pending client secret of the binding was sent to or seen in
+// its Key Vault secret: the rotation that created it records this before
+// writing it, and a rotation's overwrite-tag checks, and its reads after a
+// write whose answer was lost, record what they find. Its value may have
+// reached Key Vault, so it's never marked as left with no sign it did (#272).
+func (q *Queries) RecordPendingSeenInVault(ctx context.Context, arg RecordPendingSeenInVaultParams) error {
+	_, err := q.db.Exec(ctx, recordPendingSeenInVault, arg.BindingID, arg.KeyID)
+	return err
+}
+
 const recordRotationFailed = `-- name: RecordRotationFailed :one
 UPDATE rotation_bindings SET
     consecutive_failures = consecutive_failures + 1,
@@ -2572,8 +2624,8 @@ func (q *Queries) TakeRotationLease(ctx context.Context, arg TakeRotationLeasePa
 }
 
 const trackSupersededClientSecret = `-- name: TrackSupersededClientSecret :exec
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
-VALUES ($1, $2, $3, 'superseded', $4::timestamptz, now())
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, interrupted)
+VALUES ($1, $2, $3, 'superseded', $4::timestamptz, now(), $5)
 ON CONFLICT DO NOTHING
 `
 
@@ -2582,16 +2634,20 @@ type TrackSupersededClientSecretParams struct {
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
 	EndAt             *time.Time
+	Interrupted       bool
 }
 
 // Tracks a client secret an interrupted rotation left behind as
-// superseded, unless something already tracks it.
+// superseded, unless something already tracks it. interrupted marks it as
+// left by one: it was never current, and Lookout found no sign its value
+// reached the Key Vault secret (#272).
 func (q *Queries) TrackSupersededClientSecret(ctx context.Context, arg TrackSupersededClientSecretParams) error {
 	_, err := q.db.Exec(ctx, trackSupersededClientSecret,
 		arg.BindingID,
 		arg.AppRegistrationID,
 		arg.KeyID,
 		arg.EndAt,
+		arg.Interrupted,
 	)
 	return err
 }

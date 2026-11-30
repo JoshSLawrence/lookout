@@ -400,6 +400,7 @@ func managedJSON(cs bindings.ManagedClientSecret) api.ManagedClientSecret {
 		KeyId: cs.KeyID, ClientSecretId: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
 		CleanupQueued: cs.CleanupRequestedAt != nil, CleanupError: cs.CleanupError,
+		InterruptedRotation: cs.Interrupted,
 	}
 }
 

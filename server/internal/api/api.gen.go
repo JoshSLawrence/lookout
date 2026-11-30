@@ -2969,7 +2969,13 @@ type ManagedClientSecret struct {
 	DisplayName    *string             `json:"displayName"`
 	EndAt          *time.Time          `json:"endAt"`
 	Hint           *string             `json:"hint"`
-	KeyId          openapi_types.UUID  `json:"keyId"`
+
+	// InterruptedRotation Whether an interrupted rotation left it: Lookout tracks it as
+	// superseded, never recorded it as current, and found no sign that its
+	// value reached the Key Vault secret. Always false for the current
+	// client secret.
+	InterruptedRotation bool               `json:"interruptedRotation"`
+	KeyId               openapi_types.UUID `json:"keyId"`
 
 	// SupersededAt When it was superseded. Null for the current client secret.
 	SupersededAt *time.Time `json:"supersededAt"`

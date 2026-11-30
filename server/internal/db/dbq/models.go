@@ -119,6 +119,7 @@ type BindingClientSecret struct {
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
 	Written            bool
+	Interrupted        bool
 }
 
 type BindingPolicyView struct {
@@ -653,6 +654,7 @@ type RotationPendingClientSecret struct {
 	CreatedAt         time.Time
 	AppRegistrationID uuid.UUID
 	LeaseStartedAt    *time.Time
+	SeenInVault       bool
 }
 
 type SelfRotatedClientView struct {

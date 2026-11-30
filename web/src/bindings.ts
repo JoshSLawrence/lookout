@@ -143,6 +143,14 @@ export function expiredUnmanagedCount(secrets: Pick<ClientSecret, "managed" | "e
   ).length;
 }
 
+/**
+ * What's said of a superseded client secret that an interrupted rotation left
+ * (interruptedRotation), the same wherever it shows. It says what Lookout
+ * found, never that it's safe to delete: a late write can't be ruled out.
+ */
+export const interruptedRotationSentence =
+  "Left by an interrupted rotation: Lookout found no sign it reached Key Vault.";
+
 /** How a managed client secret is named: its display name, or its key ID. */
 export function secretName(s: ManagedClientSecret): string {
   return s.displayName ?? s.keyId;

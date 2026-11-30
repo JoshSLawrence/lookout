@@ -49,6 +49,8 @@ type waitingOrg struct {
 	outlast bool
 	// failPolls makes polls fail, as they do while the database is away.
 	failPolls bool
+	// revoked are the tables withoutUpdate took UPDATE on.
+	revoked []string
 	// stopping is closed once the context of the wait in progress ends.
 	stopping <-chan struct{}
 	// vaultSecrets are the client secrets of the connections the rotator
@@ -471,9 +473,16 @@ func TestInterruptedWaitThatCannotRemove(t *testing.T) {
 	o.untold()
 	o.h.graph.FailNextRemovePasswords(o.contoso, 0)
 	o.during = nil
+	old := o.binding().CurrentClientSecret.KeyId
 	o.rotate(bindings.OutcomeRotated)
 	if n := len(o.binding().SupersededClientSecrets); n != 2 || o.leftover() != 0 {
 		t.Errorf("%d superseded client secrets, want the old current one and the one left in Entra; %d left over", n, o.leftover())
+	}
+	// The one left in Entra is marked as left by an interrupted rotation: it
+	// was interrupted in its wait, before it was sent to Key Vault. The one it
+	// replaced was current, so it isn't.
+	if m := markedOf(t, o.binding()); len(m) != 1 || m[0] == old {
+		t.Errorf("marked as left by an interrupted rotation: %v, of %v; %s was current", m, keysOf(o.binding().SupersededClientSecrets), old)
 	}
 }
 
