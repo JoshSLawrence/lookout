@@ -118,6 +118,8 @@ const healthy: RotationBinding = {
   currentClientSecret: currentSecret,
   awaitingFirstClientSecret: false,
   interruptedClientSecrets: 0,
+  pendingClientSecrets: 0,
+  keyVaultSecretWritten: true,
   supersededClientSecrets: [supersededSecret],
   note: emptyNote,
   warning: null,
@@ -1038,6 +1040,52 @@ describe("deleting a binding", () => {
     expect(d).toHaveTextContent("If it’s restored, its client secrets come back exempt.");
   });
 
+  it("says Lookout has no record of writing a Key Vault secret it moved to and hasn't written", async () => {
+    const d = await open({ ...healthy, keyVaultSecretWritten: false });
+    expect(term("Key Vault secret")).toHaveTextContent(
+      "Keeps whatever it holds. Lookout has no record of writing to it.",
+    );
+    expect(d).not.toHaveTextContent("To rotate it again later");
+  });
+
+  it("can't say whose value a Key Vault secret holds after an interrupted rotation", async () => {
+    // One still in Entra, which has a row of its own, and one a sync proved
+    // gone, which doesn't: either may have been written.
+    for (const interrupted of [1, 0]) {
+      const d = await open({
+        ...healthy,
+        pendingClientSecrets: 1,
+        interruptedClientSecrets: interrupted,
+      });
+      expect(term("Key Vault secret")).toHaveTextContent(
+        "Keeps whatever it holds. A rotation was interrupted, so Lookout can’t say which client secret’s value that is, or whether it still works.",
+      );
+      expect(term("Key Vault secret")).not.toHaveTextContent("works until");
+      expect(d).not.toHaveTextContent("To rotate it again later");
+      expect(Boolean(term("1 client secret from an interrupted rotation"))).toBe(interrupted === 1);
+      await userEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+      cleanupDom();
+    }
+  });
+
+  it("says a Paused binding's Key Vault secret works only if its app registration is restored", async () => {
+    const d = await open(
+      { ...healthy, state: "paused", pausedAt: "2026-11-16T11:01:00Z" },
+      { appRegistration: { ...app, deletedInEntraAt: "2026-11-16T11:00:00Z" } },
+    );
+    expect(term("Key Vault secret")).toHaveTextContent(
+      "Keeps its value, which works only if Contoso Payroll API is restored in Entra.",
+    );
+    expect(d).not.toHaveTextContent("To rotate it again later");
+  });
+
+  it("names several client secrets an interrupted rotation left", async () => {
+    await open({ ...healthy, interruptedClientSecrets: 2, pendingClientSecrets: 2 });
+    expect(term("2 client secrets from an interrupted rotation")).toHaveTextContent(
+      "They stay in Entra and become unmanaged. A rotation may have written one of their values to a Key Vault secret.",
+    );
+  });
+
   it("says a Broken binding's current client secret is gone already", async () => {
     await open({
       ...healthy,
@@ -1052,6 +1100,8 @@ describe("deleting a binding", () => {
     });
     expect(term("Current client secret")).toHaveTextContent("Already gone from Entra.");
     expect(term("Key Vault secret")).toHaveTextContent("Keeps its value, which no longer works.");
+    // Its client secret can't be chosen for a new binding: it's gone.
+    expect(dialog()).not.toHaveTextContent("To rotate it again later");
   });
 
   it("is there when nothing else is: paused, or where Lookout can't write", async () => {

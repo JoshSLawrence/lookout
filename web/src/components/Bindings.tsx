@@ -997,6 +997,9 @@ export function DeleteBindingDialog({
   });
   const rotating = b.rotation !== null;
   const first = b.awaitingFirstClientSecret;
+  // Whether Lookout has no record of writing the Key Vault secret, in its
+  // vault and name.
+  const noRecord = first || !b.keyVaultSecretWritten;
   const gone = currentIsGone(b);
   const current = b.currentClientSecret;
   const stays = exemption ? "stays in Entra" : "stays in Entra and becomes unmanaged";
@@ -1081,13 +1084,18 @@ export function DeleteBindingDialog({
       : []),
     {
       term: "Key Vault secret",
-      // No rotation of it has been recorded, which is all Lookout knows: one
-      // that was interrupted may have written, here or, before a move,
-      // elsewhere.
-      detail: first ? (
+      // Only what Lookout knows. With no recorded write to it, in its vault
+      // and name, it knows nothing of the value: a rotation interrupted may
+      // have written, here or, before a move, elsewhere. With one a rotation
+      // left pending, it can't say whose value it is.
+      detail: noRecord ? (
         "Keeps whatever it holds. Lookout has no record of writing to it."
+      ) : b.pendingClientSecrets > 0 ? (
+        "Keeps whatever it holds. A rotation was interrupted, so Lookout can’t say which client secret’s value that is, or whether it still works."
       ) : gone ? (
         "Keeps its value, which no longer works."
+      ) : b.state === "paused" ? (
+        `Keeps its value, which works only if ${app.displayName} is restored in Entra.`
       ) : current?.endAt ? (
         <>
           Keeps its value. Whatever reads it works until <Time at={current.endAt} />.
@@ -1176,7 +1184,9 @@ export function DeleteBindingDialog({
               </Callout>
             )}
             <DefinitionList items={items} />
-            {!first && (
+            {/* Only where the vault is known to hold the current client
+                secret's value, and that client secret can be chosen. */}
+            {!noRecord && !gone && b.pendingClientSecrets === 0 && b.state !== "paused" && (
               <p className="text-xs text-fg-3">
                 To rotate it again later, create a Rotation binding from the same client secret and
                 tick “This vault already holds its value”.

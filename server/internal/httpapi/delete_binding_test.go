@@ -253,8 +253,13 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 			if tc.set != nil {
 				tc.set(o, b)
 			}
-			if got := o.binding(o.hr.Id, b.Id); got.State != tc.state {
+			got := o.binding(o.hr.Id, b.Id)
+			if got.State != tc.state {
 				t.Fatalf("the binding is %s, want %s", got.State, tc.state)
+			}
+			// As its audit entry records it, below.
+			if got.KeyVaultSecretWritten != !tc.fresh || got.PendingClientSecrets != 0 {
+				t.Errorf("the binding says written %v, %d pending", got.KeyVaultSecretWritten, got.PendingClientSecrets)
 			}
 			by, role := o.blake, audit.RoleTeamOwner
 			if tc.admin {
@@ -666,8 +671,10 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 			if tc.inEntra {
 				want = 1
 			}
-			if got := o.binding(o.hr.Id, b.Id).InterruptedClientSecrets; got != want {
-				t.Errorf("%d interrupted client secrets, want %d", got, want)
+			// Every pending one, gone or not, may have been written somewhere.
+			if got := o.binding(o.hr.Id, b.Id); got.InterruptedClientSecrets != want || got.PendingClientSecrets != 1 || !got.KeyVaultSecretWritten {
+				t.Errorf("%d interrupted client secrets, want %d; %d pending, want 1; written %v",
+					got.InterruptedClientSecrets, want, got.PendingClientSecrets, got.KeyVaultSecretWritten)
 			}
 			last := h.lastAuditID()
 			left := o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))

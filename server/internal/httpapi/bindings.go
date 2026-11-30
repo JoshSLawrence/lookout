@@ -318,6 +318,9 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		UpdatedAt:                 b.UpdatedAt,
 		AwaitingFirstClientSecret: b.AwaitingFirst(),
 		InterruptedClientSecrets:  b.Interrupted,
+		PendingClientSecrets:      b.Pending,
+		// As the audit entry of its deletion records it.
+		KeyVaultSecretWritten: b.VaultVerifiedAt != nil,
 	}
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}

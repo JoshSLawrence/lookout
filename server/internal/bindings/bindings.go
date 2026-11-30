@@ -260,6 +260,10 @@ type Binding struct {
 	// left pending, never recorded, that are in Entra as far as Lookout
 	// knows (CountInterruptedClientSecrets), while none is in progress.
 	Interrupted int
+	// Pending is how many client secrets rotations of it left pending, never
+	// recorded: every one, whether or not it's still in Entra, and whatever
+	// holds the lease. Any may have been written to a Key Vault secret.
+	Pending int
 }
 
 // RotationInProgress is a rotation of a binding that's in progress. It says
@@ -538,7 +542,7 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 		}
 		for _, c := range interrupted {
 			if c.BindingID == r.ID {
-				b.Interrupted = int(c.Pending)
+				b.Interrupted, b.Pending = int(c.Interrupted), int(c.Pending)
 			}
 		}
 		for _, cs := range secrets {

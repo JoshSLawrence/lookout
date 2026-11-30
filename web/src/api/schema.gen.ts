@@ -5892,6 +5892,23 @@ export interface components {
              *     while a rotation or cleanup of it is in progress.
              */
             interruptedClientSecrets: number;
+            /**
+             * @description How many client secrets rotations of it left pending, never
+             *     recorded as current or superseded: every one, whether or not it's
+             *     still in Entra, and including a rotation in progress's own. Any
+             *     may have been written to a Key Vault secret, so while there are
+             *     any, Lookout can't say which client secret's value the Key Vault
+             *     secret holds.
+             */
+            pendingClientSecrets: number;
+            /**
+             * @description Whether a recorded rotation wrote its Key Vault secret, in its
+             *     current vault and name, since it was created or last moved. False
+             *     says only that none is recorded: an interrupted rotation may have
+             *     written, there or, before a move, elsewhere. The audit entry of
+             *     its deletion records the same.
+             */
+            keyVaultSecretWritten: boolean;
             note: components["schemas"]["Note"];
             /**
              * @description Set until a rotation has written to the binding's current vault

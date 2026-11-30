@@ -923,12 +923,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       // shows it; otherwise the vault is only named, as an interrupted one
       // may have written there, or, before a move, to another.
       const vault = text(d, "registeredVault");
-      const vaultName = named("key_vault", text(d, "registeredVaultId"), vault);
-      const where = !vault
-        ? []
-        : d.keyVaultSecretWritten === true
-          ? s`, which wrote to ${vaultName}`
-          : s` in ${vaultName}`;
+      const where =
+        vault && d.keyVaultSecretWritten === true
+          ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}`
+          : inVault(d);
       if (tracked.length === 0) {
         return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}: the binding had no client secret yet`;
       }

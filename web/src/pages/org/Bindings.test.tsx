@@ -157,6 +157,8 @@ const binding: RotationBinding = {
   },
   awaitingFirstClientSecret: false,
   interruptedClientSecrets: 0,
+  pendingClientSecrets: 0,
+  keyVaultSecretWritten: true,
   supersededClientSecrets: [superseded],
   note: emptyNote,
   warning: null,

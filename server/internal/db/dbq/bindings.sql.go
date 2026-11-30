@@ -213,37 +213,42 @@ func (q *Queries) CountBindingsOf(ctx context.Context, arg CountBindingsOfParams
 }
 
 const countInterruptedClientSecrets = `-- name: CountInterruptedClientSecrets :many
-SELECT p.binding_id, count(*)::integer AS pending
+SELECT p.binding_id,
+    (count(*) FILTER (WHERE NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
+        AND (s.key_id IS NOT NULL OR NOT coalesce(
+            t.last_sync_started_at > p.created_at + make_interval(secs => $1::integer)
+            AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))))::integer AS interrupted,
+    count(*)::integer AS pending
 FROM rotation_pending_client_secrets p
 JOIN rotation_bindings b ON b.id = p.binding_id
 JOIN app_registrations a ON a.id = p.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
-WHERE p.binding_id = ANY ($1::uuid[])
-  AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
-  AND (s.key_id IS NOT NULL OR NOT coalesce(
-      t.last_sync_started_at > p.created_at + make_interval(secs => $2::integer)
-      AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))
+WHERE p.binding_id = ANY ($2::uuid[])
 GROUP BY p.binding_id
 `
 
 type CountInterruptedClientSecretsParams struct {
-	BindingIds []uuid.UUID
 	GraceSecs  int32
+	BindingIds []uuid.UUID
 }
 
 type CountInterruptedClientSecretsRow struct {
-	BindingID uuid.UUID
-	Pending   int32
+	BindingID   uuid.UUID
+	Interrupted int32
+	Pending     int32
 }
 
-// How many client secrets an interrupted rotation of each binding left
-// pending, not recorded as current, while no rotation or cleanup holds the
-// binding's lease (one that's rotating has its own), and that are in Entra
-// as ListClientSecretsOfBinding's in_entra says it, so what deleting the
+// For each binding with any, how many client secrets rotations left pending,
+// not recorded as current: pending is all of them, whether or not they're
+// still in Entra, and whatever holds the lease, as any may have been
+// written to a Key Vault secret; interrupted is those an interrupted
+// rotation left, while no rotation or cleanup holds the binding's lease
+// (one that's rotating has its own), that are in Entra as
+// ListClientSecretsOfBinding's in_entra says it, so what deleting the
 // binding says it leaves agrees.
 func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, arg CountInterruptedClientSecretsParams) ([]CountInterruptedClientSecretsRow, error) {
-	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, arg.BindingIds, arg.GraceSecs)
+	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, arg.GraceSecs, arg.BindingIds)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +256,7 @@ func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, arg CountIn
 	var items []CountInterruptedClientSecretsRow
 	for rows.Next() {
 		var i CountInterruptedClientSecretsRow
-		if err := rows.Scan(&i.BindingID, &i.Pending); err != nil {
+		if err := rows.Scan(&i.BindingID, &i.Interrupted, &i.Pending); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

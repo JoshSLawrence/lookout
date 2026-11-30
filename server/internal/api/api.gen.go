@@ -3954,9 +3954,16 @@ type RotationBinding struct {
 	InterruptedClientSecrets int `json:"interruptedClientSecrets"`
 
 	// InvalidReason Why its values no longer meet its Team's defaults, the Organization defaults or the Entra tenant's policy, if they don't.
-	InvalidReason      *string    `json:"invalidReason"`
-	KeyVaultSecretName string     `json:"keyVaultSecretName"`
-	LastAttemptAt      *time.Time `json:"lastAttemptAt"`
+	InvalidReason      *string `json:"invalidReason"`
+	KeyVaultSecretName string  `json:"keyVaultSecretName"`
+
+	// KeyVaultSecretWritten Whether a recorded rotation wrote its Key Vault secret, in its
+	// current vault and name, since it was created or last moved. False
+	// says only that none is recorded: an interrupted rotation may have
+	// written, there or, before a move, elsewhere. The audit entry of
+	// its deletion records the same.
+	KeyVaultSecretWritten bool       `json:"keyVaultSecretWritten"`
+	LastAttemptAt         *time.Time `json:"lastAttemptAt"`
 
 	// LastError Why the last rotation failed, and what to do. Null once one
 	// succeeds. If Microsoft Graph refused a call the rotation made,
@@ -3982,6 +3989,14 @@ type RotationBinding struct {
 
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
 	PausedAt *time.Time `json:"pausedAt"`
+
+	// PendingClientSecrets How many client secrets rotations of it left pending, never
+	// recorded as current or superseded: every one, whether or not it's
+	// still in Entra, and including a rotation in progress's own. Any
+	// may have been written to a Key Vault secret, so while there are
+	// any, Lookout can't say which client secret's value the Key Vault
+	// secret holds.
+	PendingClientSecrets int `json:"pendingClientSecrets"`
 
 	// RegisteredVault The Registered vault it writes to. Null for an unregistered
 	// vault, and null also when you may not see it: only Team members

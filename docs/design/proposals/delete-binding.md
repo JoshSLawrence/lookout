@@ -71,15 +71,18 @@ Title **Delete the Rotation binding**, with the Key Vault secret name under it a
 >
 > To rotate it again later, create a Rotation binding from the same client secret and tick “This vault already holds its value”.
 
+The Key Vault secret row and that last line say only what Lookout knows. "Keeps its value. Whatever reads it works until …" needs a recorded write to the Key Vault secret, in its vault and name, since the binding was created or last moved (`keyVaultSecretWritten`), and no client secret a rotation left pending (`pendingClientSecrets`, gone from Entra or not), any of which may have been written to it. The last line shows only then too, and not for a Broken or Paused binding, whose client secret can't be chosen.
+
 The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 
 | The binding | What the dialog says instead |
 |---|---|
 | **No client secret yet** (a first rotation that never succeeded, #298) | Current client secret: "None. Lookout hasn’t recorded one for this binding." Key Vault secret: "Keeps whatever it holds. Lookout has no record of writing to it." No superseded row |
 | **No client secret yet, and its first rotation was interrupted** | Current client secret: "None. Its first rotation was interrupted before Lookout recorded one." Key Vault secret: as above. With the row below for the interrupted rotation's client secret |
-| **Broken** | Current client secret: "Already gone from Entra." Key Vault secret: "Keeps its value, which no longer works." |
-| **Paused** | Under the description: "billing-api was deleted in Entra. If it’s restored, its client secrets come back unmanaged." If billing-api has an exemption of its own, "exempt" instead of "unmanaged" |
-| **An interrupted rotation left one pending** | One more row, "1 client secret from an interrupted rotation": "It stays in Entra and becomes unmanaged. The rotation may have written its value to a Key Vault secret." It names no vault: before a move, the rotation wrote to another. With several, "They stay in Entra and become unmanaged. A rotation may have written one of their values to a Key Vault secret." |
+| **Not written since it was created or moved** (no recorded write, `keyVaultSecretWritten` false) | Key Vault secret: "Keeps whatever it holds. Lookout has no record of writing to it." No last line |
+| **Broken** | Current client secret: "Already gone from Entra." Key Vault secret: "Keeps its value, which no longer works." No last line |
+| **Paused** | Under the description: "billing-api was deleted in Entra. If it’s restored, its client secrets come back unmanaged." If billing-api has an exemption of its own, "exempt" instead of "unmanaged". Key Vault secret: "Keeps its value, which works only if billing-api is restored in Entra." No last line |
+| **An interrupted rotation left one pending** | One more row, "1 client secret from an interrupted rotation": "It stays in Entra and becomes unmanaged. The rotation may have written its value to a Key Vault secret." It names no vault: before a move, the rotation may have written to another. With several, "They stay in Entra and become unmanaged. A rotation may have written one of their values to a Key Vault secret." Whenever a rotation left one pending, in Entra or since gone, the Key Vault secret row says "Keeps whatever it holds. A rotation was interrupted, so Lookout can’t say which client secret’s value that is, or whether it still works." No last line |
 | **The app registration has its own exemption** | An info `Callout`: "billing-api is exempt, so these client secrets will be Exempt, not Unmanaged." If that exemption turns expiry warnings off, a warning `Callout` instead, adding: "Its exemption turns expiry warnings off, so Lookout won’t say when they’re about to expire." |
 | **A rotation is in progress** (§6) | A warning `Callout` replaces the rows, and the confirm button is disabled. Waiting: "Lookout is rotating this binding’s client secret, so it can’t be deleted yet. It writes the new one to Key Vault at about 10:26. Delete the binding after that." Otherwise: "…so it can’t be deleted yet. Try again in a minute." |
 
@@ -100,12 +103,12 @@ The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 
 **Each kind, under A:**
 
-- **Current.** Kept, unmanaged. An application may be using it, and the Key Vault secret holds its value. It now expires with nothing to replace it. Lookout says so three times: in the dialog, in an Expiry warning before it expires, and as an Expired client secret after.
+- **Current.** Kept, unmanaged. An application may be using it, and the Key Vault secret holds its value, if a recorded rotation wrote it there and none was interrupted since (§4). It now expires with nothing to replace it. Lookout says so three times: in the dialog, in an Expiry warning before it expires, and as an Expired client secret after.
 - **Superseded.** Kept, unmanaged. They stop reading "Superseded", so until each expires it counts as an unmanaged client secret that still works (`countsTowardsManagement`, `server/internal/entra/management.go:64`).
 - **Pending, from an interrupted rotation.** Kept, unmanaged, as release leaves it. Its value may or may not have reached Key Vault. Keeping both it and the current one is the only safe choice.
 - **A client secret whose attempt never resolved.** The orphan sweep still finds it by its name, and deletes or reports it by the Organization's Orphan handling. Nothing changes.
 
-**The Key Vault secret is left untouched.** Lookout never deletes or disables a Key Vault secret, and whatever reads it keeps working until the client secret expires. Its `lookout-app-id` tag stays, so a later binding of the same app registration to the same name is allowed without the overwrite question, and another app registration's is refused, as today (`checkOwner`, `server/internal/bindings/bindings.go:1361`). The name is free for another binding in the Organization at once.
+**The Key Vault secret is left untouched.** Lookout never deletes or disables a Key Vault secret, and whatever reads it keeps working until the client secret whose value it holds expires, while its app registration is in Entra. The dialog says until when only where Lookout knows which client secret that is (§4). Its `lookout-app-id` tag stays, so a later binding of the same app registration to the same name is allowed without the overwrite question, and another app registration's is refused, as today (`checkOwner`, `server/internal/bindings/bindings.go:1361`). The name is free for another binding in the Organization at once.
 
 **Exemptions (#339).**
 
