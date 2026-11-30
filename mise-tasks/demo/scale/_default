@@ -70,7 +70,9 @@ elif scale_running && scale_seeded; then
   refresh_seeded
   exit 0
 elif scale_has_containers || scale_has_volume; then
-  # Its passwords are gone, so nothing could connect to its database.
+  # Its passwords are gone, so nothing could connect to its database: it can
+  # only start over, which --build promises not to do.
+  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so --build can't keep its data. $reseed_hint"
   log_warn "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it starts over."
   scale_down ""
 fi

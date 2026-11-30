@@ -156,8 +156,8 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   `.env` and always runs in fake mode, so it never reaches Entra, Key Vault,
   Microsoft Graph or real email. Its database passwords and master key are
   made when it starts, in `~/.local/state/lookout/scale-demo/`. Its tasks
-  refuse, and never stop or remove, a project that another checkout started
-  or that holds containers `compose.scale.yaml` didn't start.
+  refuse, and never stop or remove, a project with containers that another
+  checkout started or that `compose.scale.yaml` didn't start.
 - **Seeded, then still.** The worker is off, so nothing syncs, rotates, cleans
   up or sends email. What you do in the UI still writes to the database; email
   it would send waits in the job queue. The bootstrap makes the Organizations
@@ -173,6 +173,10 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   again re-dates only the last syncs and the dozen rotations in progress,
   which show as in progress for 70 minutes; everything else, such as expiry
   dates and the audit log, ages from when it was seeded, until `--reseed`.
+  A project left with only its database volume, and no containers, is checked
+  by its name alone: the tasks remove a `lookout-scale` or
+  `lookout-scale-<name>` volume they have no passwords for, whichever checkout
+  made it.
 
 ## Commits and pull requests
 

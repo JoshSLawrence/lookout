@@ -43,6 +43,9 @@ use_scale_env() {
     [[ -z "$value" || ("$value" =~ ^[0-9]+$ && "$value" -ge 1 && "$value" -le 65535) ]] ||
       die "$name is '$value', which isn't a port. Set it to a number from 1 to 65535, or unset it for the default."
   done
+  local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  [[ "$subnet" =~ ^$octet\.$octet\.$octet\.$octet/(1[6-9]|2[0-9])$ ]] ||
+    die "LOOKOUT_SCALE_SUBNET is '$subnet', which isn't an IPv4 subnet from /16 to /29. Set it to one no other Docker network overlaps, such as 172.16.0.0/24, which no worktree gets, or unset it for 172.16.255.0/24."
 
   while IFS= read -r name; do
     unset "$name"
