@@ -26,6 +26,7 @@ import { trackQueryClient } from "./test/queryClients";
 import {
   firstPageDiffers,
   markChangedElsewhere,
+  pagedListCheckDeadlineMs,
   pagedListGcMs,
   patchPagedLists,
   usePagedList,
@@ -2350,6 +2351,227 @@ describe("Coming back to a list", () => {
     // Refresh's request, and the check's: neither is lost.
     await waitFor(() => {
       expect(asked.length).toBe(before + 3);
+    });
+    release();
+    await settle();
+  });
+  it("doesn't start a queued check again when its key comes back (B1)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+    // Queued behind Back's check, then run.
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    later(2 * 60_000);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    release();
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    await settle();
+    // Someone else renames a row; a filter is turned on and off again.
+    edits.set("Item 02", "Item 02, renamed");
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("link", { name: "Fabrikam 01" });
+    await settle();
+    const items = asked.filter((a) => a.filter === "Item").length;
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    // The new visit's one check, which puts the new first page in quietly.
+    expect(await screen.findByRole("link", { name: "Item 02, renamed" })).toBeInTheDocument();
+    await settle();
+    await settle();
+    expect(asked.filter((a) => a.filter === "Item").length).toBe(items + 1);
+    expect(notice()).toBeNull();
+  });
+
+  it("queues someone else's change made while the person's own check is out, and their next stays quiet (S1)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // The person's own action: its check, held.
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // A rotation ends meanwhile.
+    act(() => {
+      markChangedElsewhere(queryClient, ["items"]);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    // The person's check answers with nothing new; the rotation's, after it, finds its change.
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    edits.set("Item 02", "Item 02, rotated");
+    release();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // The person's next action is theirs again.
+    edits.set("Item 03", "Item 03, by the person");
+    const after = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(after);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("keeps the person's second claim, made while the first's check is out, as their own (S1)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    // The first claim, whose check is held.
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    // The second, while it's out: put in place, but not yet on the server.
+    act(() => {
+      edits.set("Item 20", "Item 20, claimed");
+      patchPagedLists(queryClient, ["items"], "Item 20, claimed", itemRows, { own: true });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    // The first check answers before the second claim reaches the server.
+    await act(async () => {
+      for (const go of held.splice(0)) go();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    taken.add("Item 10, claimed");
+    taken.add("Item 20, claimed");
+    release();
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^58 items$/);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("uses up the mark of someone else's change with the check that finds it, also while the list was left (S2)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    // A rotation ends while the list isn't on screen, as on an app
+    // registration's Bindings tab before its Activity is opened again.
+    edits.set("Item 02", "Item 02, rotated");
+    act(() => {
+      markChangedElsewhere(queryClient, ["items"]);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // Then the person's own action, such as an exemption: quiet.
+    edits.set("Item 03", "Item 03, exempt");
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("gives up a check that never answers, so what's queued behind it still runs (S3)", async () => {
+    // Timers that still run as time passes, which the deadline can be moved past.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // A rotation ends while that check hangs.
+    act(() => {
+      markChangedElsewhere(queryClient, ["items"]);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await settle();
+    expect(asked.length).toBe(before + 1);
+    // At the deadline it's given up, and the queued check starts.
+    act(() => {
+      vi.advanceTimersByTime(pagedListCheckDeadlineMs);
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
     });
     release();
     await settle();
