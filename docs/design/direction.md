@@ -360,7 +360,7 @@ Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequenc
 
 ### Toasts
 
-Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title (a sentence, with its full stop) + one line, dismiss button, 6s auto-dismiss (paused on hover), `aria-live="polite"`. Used for successes that don't change the page (`Refreshed from Entra.`, `Claimed billing-api for the Payments Team directly.`, `Saved the extra addresses’ schedule.`). Errors that need reading stay as inline callouts near the cause.
+Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title (a sentence, with its full stop) + one line, dismiss button, 6s auto-dismiss (paused on hover), `aria-live="polite"`. Used for successes that don't change the page (`Refreshed from Entra.`, `Claimed billing-api for the Payments Team directly.`, `Saved the extra addresses’ schedule.`), and a role change (D11: `Made Sam Rivera a Team owner of the Payments Team.`). Errors that need reading stay as inline callouts near the cause.
 
 ### Tabs
 
