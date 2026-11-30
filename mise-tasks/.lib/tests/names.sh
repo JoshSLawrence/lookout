@@ -125,16 +125,66 @@ done
 
 # In the workflow, every step after the decision skips only on an explicit
 # run=false, so a missing or failed answer runs the tests rather than
-# passing without them.
+# passing without them. Each must say so in exactly these words: any other
+# condition, as == 'true', or none, fails here.
 log_step "e2e-names in .github/workflows/ci.yml"
-conditions="$(awk '/^  e2e-names:/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { on = 0 } on && /if:/' "$root/.github/workflows/ci.yml")"
-expect_match "its steps run unless the answer is run=false" "steps.names.outputs.run != 'false'" "$conditions"
-if grep -q "steps.names.outputs.run == 'true'" <<<"$conditions"; then
-  log_error "a step of e2e-names runs only on run=true, so a missing answer would skip the tests: $conditions"
-  failures=$((failures + 1))
+# steps_after_decision WORKFLOW -> for each step of e2e-names after the one
+# with id names, a line: its first line, a tab, and its if:, or "(no if)".
+steps_after_decision() {
+  awk '
+    function flush() { if (after && step != "") print step "\t" (cond == "" ? "(no if)" : cond) }
+    /^  e2e-names:/ { job = 1; next }
+    job && /^  [a-z0-9-]+:$/ { flush(); job = 0; step = "" }
+    !job { next }
+    /^      - / { flush(); if (seen) after = 1; step = $0; cond = "" }
+    /^ +if: / { cond = $0 }
+    /^ +id: names$/ { seen = 1 }
+    END { if (job) flush() }
+  ' "$1"
+}
+# wrong_steps WORKFLOW -> the steps after the decision whose condition isn't
+# the decision's, or a line saying there are none to check.
+wrong_steps() {
+  local steps
+  steps="$(steps_after_decision "$1")"
+  if [[ -z "$steps" ]]; then
+    echo "no steps found after the one with id names"
+    return 0
+  fi
+  grep -vF "steps.names.outputs.run != 'false'" <<<"$steps" || true
+}
+workflow="$root/.github/workflows/ci.yml"
+wrong="$(wrong_steps "$workflow")"
+if [[ -z "$wrong" ]]; then
+  log_ok "all $(steps_after_decision "$workflow" | wc -l | tr -d ' ') steps after the decision run unless the answer is run=false"
 else
-  log_ok "and none runs only on run=true"
+  log_error "Steps of e2e-names that don't run unless the answer is exactly run=false, so a missing answer could skip the tests: $wrong. Give each the condition steps.names.outputs.run != 'false'."
+  failures=$((failures + 1))
 fi
+# It catches any other spelling, and no if: at all: in a copy of the
+# workflow, each on the step that runs the tests.
+mutate() {
+  local replacement="$1"
+  awk -v r="$replacement" '
+    /^      - name: Check names. ellipses$/ { on = 1 }
+    on && /^        if: / { on = 0; if (r != "") print "        if: " r; next }
+    { print }
+  ' "$workflow" >"$work/ci.yml"
+}
+for spelling in "steps.names.outputs.run == 'true'" "steps.names.outputs.run=='true'" \
+  "steps.names.outputs.run  !=  'false'" "steps.names.outputs.run != 'TRUE'" \
+  "steps.names.outputs.run == 'TRUE'" ""; do
+  mutate "$spelling"
+  if cmp -s "$workflow" "$work/ci.yml"; then
+    log_error "couldn't change the step that runs the tests to \"${spelling:-no if:}\": has it been renamed?"
+    failures=$((failures + 1))
+  elif [[ -n "$(wrong_steps "$work/ci.yml")" ]]; then
+    log_ok "a step with \"${spelling:-no if:}\" is caught"
+  else
+    log_error "a step with \"${spelling:-no if:}\" isn't caught"
+    failures=$((failures + 1))
+  fi
+done
 
 # Every path in the list is one this repository has: a file that moved
 # would otherwise leave the tests unrun for changes to it.

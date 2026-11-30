@@ -17,8 +17,8 @@ set -euo pipefail
 #   IMAGES_RESULT   builds the images
 #   SHARDS_RESULT   the shards of the Playwright tests, taken together
 #   EMAILS_RESULT   the email samples
-#   NAMES_RESULT    e2e-names, the names' ellipsis tests, which always runs:
-#                   with nothing for it to check, it ends in success too
+#   NAMES_RESULT    e2e-names, the names' ellipsis tests: with code but
+#                   nothing for it to check, it ends in success too
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
@@ -47,17 +47,14 @@ check() {
 check images "${IMAGES_RESULT:-}"
 check e2e-shard "${SHARDS_RESULT:-}"
 check emails "${EMAILS_RESULT:-}"
-# e2e-names has no needs and runs for every pull request, a docs-only one
-# too: it decides for itself whether there's anything to check, and ends in
-# success when there isn't. So it must have succeeded, whatever changed.
-if [[ "${NAMES_RESULT:-}" != success ]]; then
-  log_error "e2e-names ended in '${NAMES_RESULT:-unset}', not 'success'."
-  wrong=$((wrong + 1))
-fi
+# e2e-names needs the changes job and, like the jobs above, is skipped when
+# no code changed. Otherwise it decides for itself whether a name's ellipsis
+# could have changed, and ends in success when it couldn't.
+check e2e-names "${NAMES_RESULT:-}"
 
 [[ "$wrong" -eq 0 ]] || die "$wrong of the e2e jobs didn't end as they must. Open the jobs named above, then re-run the failed jobs."
 if [[ "$expected" == "success" ]]; then
   log_ok "The images, every shard, the email samples and e2e-names succeeded"
 else
-  log_ok "Only docs changed, so the e2e jobs were skipped, and e2e-names found nothing to check"
+  log_ok "No code changed, so the e2e jobs, e2e-names too, were skipped"
 fi

@@ -6,10 +6,12 @@ name: CI
 # after each merge would catch nothing new. Each night it runs on main all
 # the same, every job, as the e2e-names job runs for a pull request only
 # when what it checks changed; but only on a night a commit landed on main
-# in the last 25 hours, as the changes job decides, so a quiet night skips
-# every job and passes in seconds. A failed run emails as usual. Run it by
-# hand on main ("Run workflow") to run everything, and to refresh the caches
-# that pull requests restore from main.
+# in the last 25 hours, as the changes job decides. On a quiet night only
+# changes and test-go run, for seconds each, and every other job is skipped,
+# so the run passes. Re-running a night's run tests everything. A failed run
+# emails as usual. Run it by hand on main ("Run workflow") to run
+# everything, and to refresh the caches that pull requests restore from
+# main.
 on:
   pull_request:
   # 07:17 UTC: a quiet hour, off the top of the hour, when scheduled runs
@@ -34,8 +36,8 @@ jobs:
   # skips them; skipped jobs still satisfy required checks, where
   # `paths-ignore` would leave them pending. The nightly run skips them when
   # no commit landed on main in the last 25 hours (mise run ci:main-changed),
-  # and a run started by hand runs everything. Only an explicit run=false
-  # skips: a missing answer runs them.
+  # but not when it's re-run; a run started by hand runs everything. Only an
+  # explicit run=false skips: a missing answer runs them.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -352,12 +354,12 @@ jobs:
   # browser draws, at three densities and in WebKit and Firefox. It's slow,
   # and only the paths in mise-tasks/.lib/names.sh can change what it checks,
   # so the e2e shards leave it out, and this runs it for a pull request only
-  # when one of them changed. It runs whenever the changes job succeeded, and
-  # the e2e job below requires it to succeed, so it needs no required check
-  # of its own: with nothing to check, it succeeds in seconds, before
-  # anything is installed. With no code changed, a docs-only pull request or
-  # a quiet night, there's nothing to check; the nightly run and a run
-  # started by hand run it whatever else changed. It selects the tests by
+  # when one of them changed. Like the other code jobs, it's skipped when no
+  # code changed, a docs-only pull request or a quiet night, before its
+  # checkout. Otherwise the e2e job below requires it to succeed, so it needs
+  # no required check of its own: with nothing to check, it succeeds in
+  # seconds, before anything is installed. The nightly run and a run started
+  # by hand run it whatever else changed. It selects the tests by
   # their tag, @names, as the shards leave them out by it. It needs no images
   # or stack: the tests run against the gallery's own Vite dev server, and
   # WebKit and Firefox in the pinned Playwright container. Its timeout: the
@@ -367,6 +369,7 @@ jobs:
   # set-up about 2 to 3, so about 9 minutes, with room for a slow run.
   e2e-names:
     needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -376,10 +379,11 @@ jobs:
           # The base branch's history too, to tell what the pull request
           # changed.
           fetch-depth: 0
-      # By the changes job's CODE, then GITHUB_EVENT_NAME: no code changed,
-      # skip; a pull request by what it changed; the nightly run and a run
-      # started by hand whatever changed. Only an explicit run=false skips
-      # the steps after it: a missing answer runs the tests.
+      # By GITHUB_EVENT_NAME: a pull request by what it changed; the nightly
+      # run and a run started by hand whatever changed. (CODE is true here,
+      # as the job's skipped otherwise; the task checks it all the same.)
+      # Only an explicit run=false skips the steps after it: a missing
+      # answer runs the tests.
       - name: Decide whether a name's ellipsis could have changed
         id: names
         env:
@@ -426,7 +430,7 @@ jobs:
   # It always runs, as a job that's skipped passes, and `mise run ci:e2e-gate`
   # decides: it passes only when images, every shard, emails and e2e-names
   # succeeded. Only a docs-only pull request, or a quiet night, skips it, as
-  # that skipped the jobs, so a quiet night is green.
+  # that skipped them all, so a quiet night is green.
   e2e:
     needs: [changes, images, e2e-shard, emails, e2e-names]
     if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
@@ -458,8 +462,13 @@ jobs:
           node ../web/scripts/e2e-shards.ts check e2e-results-[0-9]*
           node ../web/scripts/e2e-shards.ts check e2e-results-emails
 
-  # Always runs: a secret in a docs-only change is still a leak.
+  # Runs for every pull request: a secret in a docs-only change is still a
+  # leak. And for every other run but a quiet night's, when main is the
+  # tree its pull requests scanned, so there's nothing new to scan; if the
+  # changes job fails, it scans anyway.
   secret-scan:
+    needs: changes
+    if: ${{ !cancelled() && !(github.event_name == 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
