@@ -1644,8 +1644,11 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await page.emulateMedia({ colorScheme: null });
     await threshold.fill("21");
     await expect(form).toContainText("Not saved yet.");
-    await form.getByRole("button", { name: "Save Team defaults" }).click();
-    await expect(form.getByRole("status")).toContainText("Saved.");
+    await form
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(form.getByRole("status")).toHaveText("Saved 1 change.");
     await page.reload();
     await page.getByRole("tab", { name: "Defaults" }).click();
     await expect(
@@ -1715,8 +1718,11 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
       expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
     }
     await page.emulateMedia({ colorScheme: null });
-    await form.getByRole("button", { name: "Save Team defaults" }).click();
-    await expect(form.getByRole("status")).toContainText("Saved.");
+    await form
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(form.getByRole("status")).toHaveText("Saved 2 changes.");
     await expect(clears).toBeHidden();
     await expect(form.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
   });
@@ -1782,8 +1788,11 @@ test("a Team's Locked default Key Vault is where new bindings go, until the vaul
       expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
     }
     await page.emulateMedia({ colorScheme: null });
-    await form.getByRole("button", { name: "Save Team defaults" }).click();
-    await expect(form.getByRole("status")).toContainText("Saved.");
+    await form
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(form.getByRole("status")).toHaveText("Saved 2 changes.");
   });
 
   await test.step("a new binding's dialog offers only that vault", async () => {

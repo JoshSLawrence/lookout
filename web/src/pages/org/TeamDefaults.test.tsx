@@ -1,5 +1,6 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import type { Team, TeamRotationDefaults } from "../../api/client";
@@ -85,6 +86,40 @@ async function openDefaults(
   return screen.findByRole("tabpanel", { name: "Defaults" });
 }
 
+/** The Defaults tab's form, once it has loaded. */
+function theForm() {
+  return screen.getByRole("form", { name: "Team defaults of Payments" });
+}
+
+/** The save bar, which is there only while something isn't saved. */
+function bar() {
+  return screen.queryByRole("region", { name: "Unsaved changes" });
+}
+
+/** The save bar's Save. */
+function saveButton() {
+  const region = bar();
+  if (!region) throw new Error("The save bar isn't showing: change a setting first.");
+  return within(region).getByRole("button", { name: "Save" });
+}
+
+/** Presses Save, and waits for the bar to say it saved. */
+async function saveAll(changes: string) {
+  await userEvent.click(saveButton());
+  await waitFor(() => {
+    expect(bar()).toHaveTextContent(`Saved ${changes}.`);
+  });
+}
+
+/** Records every request but a GET, as "PUT /api/v1/…". */
+function recordWrites() {
+  const sent: string[] = [];
+  server.events.on("request:start", ({ request }) => {
+    if (request.method !== "GET") sent.push(`${request.method} ${new URL(request.url).pathname}`);
+  });
+  return sent;
+}
+
 describe("A Team's Defaults tab", () => {
   it("comes before Activity, for the Team's members", async () => {
     await openDefaults(payments, nothingSet());
@@ -148,20 +183,27 @@ describe("A Team's Defaults tab", () => {
     expect(within(form).getByLabelText("Lifetime")).toHaveDisplayValue(
       "Organization default (180 days)",
     );
-    const save = within(form).getByRole("button", { name: "Save Team defaults" });
-    expect(save).toBeDisabled();
+    // No Save until something changes.
+    expect(bar()).toBeNull();
 
     await userEvent.type(threshold, "45");
-    // With the Organization's heads-up offset of 40, that breaks a rule.
-    expect(form).toHaveTextContent(
+    // With the Organization's heads-up offset of 40, that breaks a rule,
+    // which the heads-up offset shows, so Save sends nothing, and goes there.
+    const headsUp = within(form).getByLabelText("Heads-up offset (days)");
+    expect(headsUp).toHaveAccessibleDescription(
       /heads-up offset \(40 days\) must be more than the rotation threshold \(45 days\)/,
     );
-    expect(save).toBeDisabled();
+    await userEvent.click(saveButton());
+    const alert = within(bar() ?? form).getByRole("alert");
+    expect(alert).toHaveTextContent("1 setting needs fixing before this can save.");
+    expect(within(alert).getByRole("link", { name: "Heads-up offset (days)" })).toBeVisible();
+    expect(headsUp).toHaveFocus();
+    expect(sent).toEqual([]);
     await userEvent.clear(threshold);
     await userEvent.type(threshold, "21");
     expect(form).toHaveTextContent("Not saved yet.");
-    await userEvent.click(save);
-    expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
+    expect(threshold).toHaveAccessibleName("Rotation threshold (days) not saved");
+    await saveAll("1 change");
     expect(sent).toEqual([
       {
         own: {
@@ -177,6 +219,14 @@ describe("A Team's Defaults tab", () => {
       },
     ]);
     expect(threshold).toHaveValue("21");
+    expect(form).not.toHaveTextContent("Not saved yet.");
+    expect(form).toHaveTextContent("Last changed by Avery Operator");
+    expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+    // Numbers are compared as numbers: "021" is no change from 21.
+    await userEvent.clear(threshold);
+    await userEvent.type(threshold, "021");
+    expect(threshold).toHaveValue("021");
+    expect(bar()).toBeNull();
   });
 
   it("shows a value the Organization Locks, and doesn't send it", async () => {
@@ -208,8 +258,9 @@ describe("A Team's Defaults tab", () => {
     expect(form).toHaveTextContent("Last changed by Alex Kim");
 
     await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
-    await userEvent.click(within(form).getByRole("button", { name: "Save Team defaults" }));
-    await within(form).findByRole("status");
+    await saveAll("1 change");
+    // From the version it opened.
+    expect(sent[0]).toMatchObject({ version: 3 });
     expect(sent[0]?.own).toEqual({
       lifetimeDays: 365,
       rotationThresholdDays: 21,
@@ -273,14 +324,22 @@ describe("A Team's Defaults tab", () => {
       "Every Rotation binding of Payments then uses the Locked value.",
     );
 
+    // The Lock and the value it fills in are a change each.
+    expect(bar()).toHaveTextContent("2 unsaved changes");
+    expect(
+      within(form).getByRole("checkbox", { name: "Lock the rotation threshold not saved" }),
+    ).toBeChecked();
+
     // A Lock needs a value to hold.
     await userEvent.clear(threshold);
     expect(form).toHaveTextContent(/set the rotation threshold to Lock it/);
-    const save = within(form).getByRole("button", { name: "Save Team defaults" });
-    expect(save).toBeDisabled();
+    await userEvent.click(saveButton());
+    expect(within(bar() ?? form).getByRole("alert")).toHaveTextContent(
+      "1 setting needs fixing before this can save.",
+    );
+    expect(sent).toEqual([]);
     await userEvent.type(threshold, "21");
-    await userEvent.click(save);
-    expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
+    await saveAll("2 changes");
     expect(sent).toEqual([
       {
         own: {
@@ -342,18 +401,24 @@ describe("A Team's Defaults tab", () => {
       "only allows Registered vaults, so there’s no vault URI to enter.",
     );
 
-    // A Lock needs a vault.
+    // A Lock needs a vault: Save goes to the list of them.
     await userEvent.click(within(form).getByRole("checkbox", { name: "Lock the Key Vault" }));
     expect(form).toHaveTextContent("Choose a Key Vault to Lock it");
-    expect(within(form).getByRole("button", { name: "Save Team defaults" })).toBeDisabled();
+    await userEvent.click(saveButton());
+    const alert = within(bar() ?? form).getByRole("alert");
+    expect(
+      within(alert).getByRole("link", { name: "Key Vault for new Rotation bindings" }),
+    ).toBeVisible();
+    expect(picker).toHaveFocus();
+    expect(sent).toEqual([]);
 
     await userEvent.click(within(picker).getByRole("radio", { name: /Payments production/ }));
     expect(
       await within(form).findByText("3 Rotation bindings write to another vault."),
     ).toBeInTheDocument();
     expect(form).toHaveTextContent("Moving one will need Payments production.");
-    await userEvent.click(within(form).getByRole("button", { name: "Save Team defaults" }));
-    await within(form).findByRole("status");
+    expect(picker).toHaveAccessibleName("Key Vault for new Rotation bindings not saved");
+    await saveAll("2 changes");
     expect(sent[0]).toMatchObject({
       vault: { registeredVaultId: production.id },
       vaultLocked: true,
@@ -373,12 +438,19 @@ describe("A Team's Defaults tab", () => {
       name: "Key Vault for new Rotation bindings",
     });
     await userEvent.click(within(picker).getByRole("radio", { name: /Another vault/ }));
-    await userEvent.type(
-      within(form).getByLabelText("Vault URI"),
-      "https://kv-contoso-x.vault.azure.net/",
-    );
-    await userEvent.click(within(form).getByRole("button", { name: "Save Team defaults" }));
+    const uri = within(form).getByLabelText("Vault URI");
+    await userEvent.type(uri, "https://kv-contoso-x.vault.azure.net/");
+    // Choosing another vault and typing its URI is one change, of one setting.
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    await userEvent.click(saveButton());
     expect(await within(form).findByText(/can’t bind to this vault/)).toBeInTheDocument();
+    expect(uri).toHaveAttribute("aria-invalid", "true");
+    // The bar links to it, and doesn't say it twice.
+    const alert = within(bar() ?? form).getByRole("alert");
+    expect(alert).toHaveTextContent("1 setting needs fixing before this can save.Vault URI");
+    expect(within(alert).getByRole("link", { name: "Vault URI" })).toBeVisible();
+    expect(uri).toHaveFocus();
+    expect(bar()).toHaveTextContent("1 unsaved change");
   });
 
   it("shows a Team member the Team's Locked default Key Vault", async () => {
@@ -418,10 +490,280 @@ describe("A Team's Defaults tab", () => {
       }),
     );
     const form = await within(panel).findByRole("form");
-    await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
-    await userEvent.click(within(form).getByRole("button", { name: "Save Team defaults" }));
+    const lifetime = within(form).getByLabelText("Lifetime");
+    await userEvent.selectOptions(lifetime, "365");
+    await userEvent.click(saveButton());
     expect(await within(form).findByText(/limits client secrets to 180 days/)).toBeInTheDocument();
-    expect(within(form).getByLabelText("Lifetime")).toHaveAttribute("aria-invalid", "true");
+    expect(lifetime).toHaveAttribute("aria-invalid", "true");
+    // The bar links to the setting, which has focus, and keeps the change.
+    const alert = within(bar() ?? form).getByRole("alert");
+    expect(alert).toHaveTextContent("1 setting needs fixing before this can save.");
+    await waitFor(() => {
+      expect(lifetime).toHaveFocus();
+    });
+    within(form).getByRole("textbox", { name: "Rotation threshold (days)" }).focus();
+    await userEvent.click(within(alert).getByRole("link", { name: "Lifetime" }));
+    expect(lifetime).toHaveFocus();
+    expect(lifetime).toHaveDisplayValue("365 days");
+  });
+
+  it("saves several settings with one Save, as one request, and Discard puts them back, sending nothing", async () => {
+    const sent: unknown[] = [];
+    const panel = await openDefaults(payments, nothingSet());
+    server.use(
+      handlers.setTeamRotationDefaults(
+        (body) => nothingSet({ own: body.own, locked: body.locked ?? noLocks(), version: 1 }),
+        (b) => sent.push(b),
+      ),
+    );
+    const writes = recordWrites();
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const lifetime = within(form).getByLabelText("Lifetime");
+    const deletion = within(form).getByLabelText("Deletion-warning offset (days)");
+    const lockLifetime = within(form).getByRole("checkbox", { name: "Lock the Lifetime" });
+
+    // Three changes, then Discard: nothing is sent, and every setting is back.
+    await userEvent.selectOptions(lifetime, "365");
+    await userEvent.type(deletion, "10");
+    await userEvent.click(lockLifetime);
+    expect(bar()).toHaveTextContent("3 unsaved changes");
+    await userEvent.click(within(bar() ?? form).getByRole("button", { name: "Discard" }));
+    expect(bar()).toBeNull();
+    expect(lifetime).toHaveDisplayValue("Organization default (180 days)");
+    expect(deletion).toHaveValue("");
+    expect(lockLifetime).not.toBeChecked();
+    expect(within(form).getByRole("status")).toHaveTextContent("Discarded 3 changes.");
+    expect(writes).toEqual([]);
+
+    // Blank again is no change.
+    await userEvent.type(deletion, "5");
+    await userEvent.clear(deletion);
+    expect(bar()).toBeNull();
+
+    // Three again, then Save: one request, with all three.
+    await userEvent.selectOptions(lifetime, "365");
+    await userEvent.type(deletion, "10");
+    await userEvent.click(lockLifetime);
+    await saveAll("3 changes");
+    expect(writes).toEqual([`PUT /api/v1/orgs/contoso/teams/${payments.id}/rotation-defaults`]);
+    expect(sent).toEqual([
+      {
+        own: {
+          lifetimeDays: 365,
+          rotationThresholdDays: null,
+          headsUpOffsetDays: null,
+          deletionWarningOffsetDays: 10,
+        },
+        locked: { ...noLocks(), lifetimeDays: true },
+        vault: null,
+        vaultLocked: false,
+        version: 0,
+      },
+    ]);
+    expect(lifetime).toHaveDisplayValue("365 days");
+    expect(lockLifetime).toBeChecked();
+  });
+
+  it("says nothing was saved when the save fails, and keeps every change", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    server.use(
+      http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    await userEvent.type(threshold, "25");
+    await userEvent.click(saveButton());
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Nothing was saved.The Team defaults didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
+    );
+    expect(threshold).toHaveValue("25");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+  });
+
+  it("says who saved first, keeps what they didn't touch theirs, and shows theirs on Discard mine", async () => {
+    const sam = { id: "c0c0c0c0-0000-4000-8000-000000000001", displayName: "Sam Rivera" };
+    const theirs = nothingSet({
+      own: { rotationThresholdDays: 20, lifetimeDays: 90 },
+      version: 4,
+      updatedAt: "2026-11-28T10:14:00Z",
+      updatedBy: sam,
+    });
+    const panel = await openDefaults(payments, nothingSet({ version: 3 }));
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    server.use(
+      handlers.teamRotationDefaults(theirs),
+      handlers.setTeamRotationDefaultsFails(409, {
+        code: "version_conflict",
+        message:
+          "Someone saved this Team's defaults since you opened them, so yours weren't saved. Reload them, check what changed, and save again.",
+      }),
+    );
+    const lifetime = within(form).getByLabelText("Lifetime");
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    await userEvent.selectOptions(lifetime, "365");
+    await userEvent.click(saveButton());
+
+    const alert = await within(form).findByRole("alert");
+    await waitFor(() => {
+      expect(alert).toHaveTextContent(
+        /^Sam Rivera changed the Team defaults at \d{1,2}:\d{2}.*, after you opened them\.Your 1 change wasn’t saved\. Discard yours to see theirs, then change what you still need\.$/,
+      );
+    });
+    // What the person didn't touch is theirs already; what they did, theirs.
+    expect(threshold).toHaveValue("20");
+    expect(lifetime).toHaveDisplayValue("365 days");
+    expect(within(bar() ?? form).queryByRole("button", { name: "Save" })).toBeNull();
+    await userEvent.click(
+      within(bar() ?? form).getByRole("button", { name: "Discard mine and show theirs" }),
+    );
+    expect(lifetime).toHaveDisplayValue("90 days");
+    expect(bar()).toBeNull();
+    expect(form).toHaveTextContent("Last changed by Sam Rivera");
+  });
+
+  describe("on leaving with changes unsaved", () => {
+    const dialog = () => screen.getByRole("dialog", { name: "Leave without saving?" });
+    const button = (name: string) => within(dialog()).getByRole("button", { name });
+
+    /** Opens the tab, as an owner of Payments, with the rotation threshold changed to 25. */
+    async function changed() {
+      const panel = await openDefaults(payments, nothingSet());
+      const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+      const threshold = within(form).getByLabelText("Rotation threshold (days)");
+      await userEvent.type(threshold, "25");
+      return { panel, threshold };
+    }
+
+    it("asks on another tab of the page: Keep editing stays on Defaults, Discard changes opens the tab", async () => {
+      const { panel, threshold } = await changed();
+      await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+      expect(dialog()).toHaveAccessibleDescription(
+        "You have 1 unsaved change on the Payments Team’s Defaults tab. If you leave, they’re discarded.",
+      );
+      expect(button("Keep editing")).toHaveFocus();
+      // Defaults stays open under the question, with the changes.
+      expect(panel).toBeVisible();
+      expect(panel).toHaveAttribute("data-state", "active");
+      await userEvent.click(button("Keep editing"));
+      await waitFor(() => {
+        expect(screen.getByRole("tab", { name: "Defaults" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      });
+      expect(panel).toBeVisible();
+      expect(window.location.search).toBe("?tab=defaults");
+      expect(threshold).toHaveValue("25");
+      expect(bar()).toHaveTextContent("1 unsaved change");
+
+      await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+      await userEvent.click(button("Discard changes"));
+      await waitFor(() => {
+        expect(screen.getByRole("tab", { name: /^Members/ })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      });
+      expect(window.location.search).toBe("");
+      expect(panel).not.toBeVisible();
+      // Back on Defaults, what's saved, and nothing asks.
+      await userEvent.click(screen.getByRole("tab", { name: "Defaults" }));
+      expect(threshold).toHaveValue("");
+      expect(bar()).toBeNull();
+      await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("asks on a link, and Save and leave saves, then goes", async () => {
+      const sent: unknown[] = [];
+      server.use(
+        handlers.setTeamRotationDefaults(
+          (body) => nothingSet({ own: body.own, version: 1 }),
+          (b) => sent.push(b),
+        ),
+        handlers.teams({ teams: [] }),
+        handlers.emptySummary(),
+      );
+      await changed();
+      await userEvent.click(
+        within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
+          name: "Overview",
+        }),
+      );
+      await userEvent.click(button("Save and leave"));
+      expect(await screen.findByRole("heading", { level: 1, name: "Contoso" })).toBeInTheDocument();
+      expect(sent).toMatchObject([{ own: { rotationThresholdDays: 25 }, version: 0 }]);
+    });
+
+    it("asks on Back to the tab before, and Keep editing stays where the person was", async () => {
+      await openDefaults(payments, nothingSet());
+      // From Members, so Back has a tab to go back to.
+      await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+      await waitFor(() => {
+        expect(window.location.search).toBe("");
+      });
+      await userEvent.click(screen.getByRole("tab", { name: "Defaults" }));
+      const threshold = await within(theForm()).findByLabelText("Rotation threshold (days)");
+      await userEvent.type(threshold, "25");
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      await userEvent.click(button("Keep editing"));
+      await waitFor(() => {
+        expect(window.location.search).toBe("?tab=defaults");
+      });
+      expect(screen.getByRole("tab", { name: "Defaults" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(threshold).toHaveValue("25");
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      await userEvent.click(button("Discard changes"));
+      await waitFor(() => {
+        expect(window.location.search).toBe("");
+      });
+      expect(screen.getByRole("tab", { name: /^Members/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("asks before Sign out ends the session", async () => {
+      const signedOut: Request[] = [];
+      server.use(
+        handlers.signOut((request) => {
+          signedOut.push(request);
+        }),
+        handlers.getMeta(),
+      );
+      await changed();
+      await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+      await userEvent.click(button("Keep editing"));
+      expect(signedOut).toEqual([]);
+      expect(bar()).toHaveTextContent("1 unsaved change");
+
+      await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+      await userEvent.click(button("Discard changes"));
+      expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
+      expect(signedOut).toHaveLength(1);
+    });
   });
 
   it("shows a Team member what's in force and where each value comes from", async () => {
