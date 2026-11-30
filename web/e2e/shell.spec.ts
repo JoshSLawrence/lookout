@@ -276,7 +276,7 @@ test("a page that fails says so in the shell, where a tab that fails keeps its p
 
   // Another tab, and another page, still open.
   await page.getByRole("navigation", { name: "Email" }).getByText("Mail connection").click();
-  await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
+  await expect(page.getByRole("form", { name: "Mail connection" })).toContainText("Not set up");
   await expect(page.getByText("Lookout couldn’t show this page.")).toHaveCount(0);
 });
 

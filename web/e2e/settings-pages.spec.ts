@@ -60,13 +60,16 @@ for (const theme of ["light", "dark"] as const) {
 
     await test.step("Mail connection", async () => {
       await orgTab(page, "Email").click();
-      await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
+      await expect(page.getByRole("form", { name: "Mail connection" })).toContainText("Not set up");
       expect(await pageAxeViolations(page)).toEqual([]);
       await page.getByLabel("Tenant ID").fill(randomUUID());
       await page.getByLabel("Client ID").fill(randomUUID());
       await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
       await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
-      await page.getByRole("button", { name: "Set up Mail connection" }).click();
+      await page
+        .getByRole("form", { name: "Mail connection" })
+        .getByRole("button", { name: "Save" })
+        .click();
       await expect(page.getByRole("button", { name: "Send test email" })).toBeVisible();
       expect(await pageAxeViolations(page)).toEqual([]);
     });

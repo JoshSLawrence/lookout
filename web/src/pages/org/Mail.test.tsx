@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,52 @@ const sentDelivery = {
   sentAt: "2026-11-15T12:01:00Z",
 };
 
+/** The Mail connection's form, once it has loaded. */
+function theForm() {
+  return screen.getByRole("form", { name: "Mail connection" });
+}
+
+/** The save bar, which is there only while something isn't saved. */
+function bar() {
+  return screen.queryByRole("region", { name: "Unsaved changes" });
+}
+
+/** The save bar's Save. */
+function saveButton() {
+  const region = bar();
+  if (!region) throw new Error("The save bar isn't showing: change a setting first.");
+  return within(region).getByRole("button", { name: "Save" });
+}
+
+/** Records every request but a GET, as "PUT /api/v1/…". */
+function recordWrites() {
+  const sent: string[] = [];
+  server.events.on("request:start", ({ request }) => {
+    if (request.method !== "GET") sent.push(`${request.method} ${new URL(request.url).pathname}`);
+  });
+  return sent;
+}
+
+/** Answers a save of the Mail connection with status and the API's error. */
+function setMailConnectionFails(status: number, code: string, message: string) {
+  return http.put("*/api/v1/orgs/:orgSlug/mail-connection", () =>
+    HttpResponse.json({ code, message }, { status }),
+  );
+}
+
+/** Opens the Mail connection, as saved, with every request but a GET recorded. */
+async function openSaved() {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.mailConnection(saved),
+  );
+  const writes = recordWrites();
+  renderApp("/o/contoso/email");
+  const sender = await screen.findByLabelText(/^Sender mailbox/);
+  return { writes, sender };
+}
+
 describe("Mail connection", () => {
   it("sets up a Mail connection, sending the client secret once", async () => {
     const bodies: unknown[] = [];
@@ -50,14 +96,36 @@ describe("Mail connection", () => {
     );
     renderApp("/o/contoso/email");
 
-    await userEvent.type(await screen.findByLabelText(/^Tenant ID/), saved.tenantId);
+    // An empty form, which says nothing is wrong, and has no Save, until
+    // something is typed.
+    const tenant = await screen.findByLabelText(/^Tenant ID/);
+    expect(theForm()).toHaveTextContent("Not set up");
+    expect(bar()).toBeNull();
+    expect(tenant).not.toHaveAttribute("aria-invalid");
+    await userEvent.type(tenant, saved.tenantId);
+    // Then each setting it still needs says so, and Save goes to the first.
+    const secret = screen.getByLabelText(/^Client secret/);
+    expect(secret).toHaveAccessibleDescription(
+      /Enter a client secret of the app registration: a new Mail connection needs one\./,
+    );
+    await userEvent.click(saveButton());
+    const alert = within(bar() ?? theForm()).getByRole("alert");
+    expect(alert).toHaveTextContent("3 settings need fixing before this can save.");
+    expect(
+      within(alert)
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual(["Client ID", "Sender mailbox", "Client secret"]);
+    expect(screen.getByLabelText(/^Client ID/)).toHaveFocus();
+    expect(bodies).toEqual([]);
+
     await userEvent.type(screen.getByLabelText(/^Client ID/), saved.clientId);
     await userEvent.type(screen.getByLabelText(/^Sender mailbox/), saved.senderMailbox);
-    const secret = screen.getByLabelText(/^Client secret/);
     expect(secret).toHaveAttribute("type", "password");
     expect(secret).toBeRequired();
     await userEvent.type(secret, "the-client-secret");
-    await userEvent.click(screen.getByRole("button", { name: "Set up Mail connection" }));
+    expect(bar()).toHaveTextContent("4 unsaved changes");
+    await userEvent.click(saveButton());
 
     await waitFor(() => {
       expect(bodies).toEqual([
@@ -71,7 +139,10 @@ describe("Mail connection", () => {
     });
     // Once saved, the secret field is empty and optional, and the test
     // email appears.
-    expect(await screen.findByRole("button", { name: "Save changes" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("Saved 4 changes.");
+    });
+    expect(theForm()).toHaveTextContent("Set up");
     expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
     expect(screen.getByLabelText(/^Client secret/)).not.toBeRequired();
     expect(screen.getByRole("button", { name: "Send test email" })).toBeInTheDocument();
@@ -122,8 +193,204 @@ describe("Mail connection", () => {
     expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
     await userEvent.clear(sender);
     await userEvent.type(sender, "alerts@contoso.example");
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(sender).toHaveAccessibleName("Sender mailbox not saved");
+    await userEvent.click(saveButton());
     await waitFor(() => {
+      expect(bodies).toEqual([
+        {
+          tenantId: saved.tenantId,
+          clientId: saved.clientId,
+          senderMailbox: "alerts@contoso.example",
+        },
+      ]);
+    });
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(sender).toHaveValue("alerts@contoso.example");
+    expect(sender).toHaveAccessibleName("Sender mailbox");
+  });
+
+  it("saves several settings with one Save, as one request, and Discard puts them back, sending nothing", async () => {
+    const bodies: unknown[] = [];
+    const { writes, sender } = await openSaved();
+    server.use(
+      handlers.setMailConnection(
+        {
+          ...saved,
+          senderMailbox: "alerts@contoso.example",
+          clientId: "33333333-3333-4333-8333-333333333333",
+        },
+        (request) => {
+          void request
+            .clone()
+            .json()
+            .then((body: unknown) => bodies.push(body));
+        },
+      ),
+    );
+    const clientId = screen.getByLabelText(/^Client ID/);
+    const secret = screen.getByLabelText(/^Client secret/);
+    const change = async () => {
+      await userEvent.clear(sender);
+      await userEvent.type(sender, "alerts@contoso.example");
+      await userEvent.clear(clientId);
+      await userEvent.type(clientId, "33333333-3333-4333-8333-333333333333");
+      await userEvent.type(secret, "a-new-client-secret");
+    };
+
+    await change();
+    expect(bar()).toHaveTextContent("3 unsaved changes");
+    await userEvent.click(within(bar() ?? theForm()).getByRole("button", { name: "Discard" }));
+    expect(bar()).toBeNull();
+    expect(sender).toHaveValue(saved.senderMailbox);
+    expect(clientId).toHaveValue(saved.clientId);
+    expect(secret).toHaveValue("");
+    expect(within(theForm()).getByRole("status")).toHaveTextContent("Discarded 3 changes.");
+    expect(writes).toEqual([]);
+
+    // A space around an ID is no change, as it's trimmed.
+    const tenant = screen.getByLabelText(/^Tenant ID/);
+    await userEvent.type(tenant, " ");
+    expect(tenant).toHaveValue(`${saved.tenantId} `);
+    expect(bar()).toBeNull();
+    await userEvent.clear(tenant);
+    await userEvent.type(tenant, saved.tenantId);
+
+    await change();
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("Saved 3 changes.");
+    });
+    expect(writes).toEqual(["PUT /api/v1/orgs/contoso/mail-connection"]);
+    expect(bodies).toEqual([
+      {
+        tenantId: saved.tenantId,
+        clientId: "33333333-3333-4333-8333-333333333333",
+        senderMailbox: "alerts@contoso.example",
+        clientSecret: "a-new-client-secret",
+      },
+    ]);
+    expect(secret).toHaveValue("");
+  });
+
+  it("says nothing was saved when the save fails, and keeps every change", async () => {
+    const { sender } = await openSaved();
+    server.use(
+      setMailConnectionFails(503, "internal", "Lookout couldn’t reach its database. Try again."),
+    );
+    await userEvent.clear(sender);
+    await userEvent.type(sender, "alerts@contoso.example");
+    await userEvent.click(saveButton());
+    expect(await within(theForm()).findByRole("alert")).toHaveTextContent(
+      "Nothing was saved.The Mail connection didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
+    );
+    expect(sender).toHaveValue("alerts@contoso.example");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+  });
+
+  it.each([
+    [
+      400,
+      "invalid_sender_mailbox",
+      "Enter the shared mailbox's address, such as lookout@contoso.example.",
+      "Sender mailbox",
+    ],
+    [
+      409,
+      "app_registration_claimed",
+      "The Mail connection can't use billing-api, which the Payments Team claims. Release it first.",
+      "Client ID",
+    ],
+    [
+      400,
+      "invalid_client_secret",
+      "Paste the client secret's value, on one line, as Entra showed it when you created it.",
+      "Client secret",
+    ],
+  ])(
+    "shows a refusal (%i %s) under its setting, which the bar links to",
+    async (status, code, message, label) => {
+      const { sender } = await openSaved();
+      server.use(setMailConnectionFails(status, code, message));
+      await userEvent.clear(sender);
+      await userEvent.type(sender, "alerts@contoso.example");
+      await userEvent.type(screen.getByLabelText(/^Client secret/), "a-new-client-secret");
+      await userEvent.click(saveButton());
+      const setting = screen.getByLabelText(new RegExp(`^${label}`));
+      await waitFor(() => {
+        expect(setting).toHaveAttribute("aria-invalid", "true");
+      });
+      expect(setting).toHaveAccessibleDescription(new RegExp(message.replace(/[.()]/g, "\\$&")));
+      const alert = within(bar() ?? theForm()).getByRole("alert");
+      // Said once, under the setting, not again in the bar.
+      expect(alert).toHaveTextContent(`1 setting needs fixing before this can save.${label}`);
+      expect(within(alert).getByRole("link", { name: label })).toBeVisible();
+      expect(setting).toHaveFocus();
+      expect(bar()).toHaveTextContent("2 unsaved changes");
+    },
+  );
+
+  describe("on leaving with changes unsaved", () => {
+    const dialog = () => screen.getByRole("dialog", { name: "Leave without saving?" });
+    const button = (name: string) => within(dialog()).getByRole("button", { name });
+
+    it("asks on the Email page's other tab: Keep editing stays, Discard changes goes", async () => {
+      server.use(handlers.deliveries({ deliveries: [] }));
+      const { sender, writes } = await openSaved();
+      await userEvent.clear(sender);
+      await userEvent.type(sender, "alerts@contoso.example");
+      const deliveries = within(screen.getByRole("navigation", { name: "Email" })).getByRole(
+        "link",
+        { name: "Deliveries" },
+      );
+      await userEvent.click(deliveries);
+      expect(dialog()).toHaveAccessibleDescription(
+        "You have 1 unsaved change on the Mail connection. If you leave, they’re discarded.",
+      );
+      await userEvent.click(button("Keep editing"));
+      expect(window.location.pathname).toBe("/o/contoso/email");
+      expect(sender).toHaveValue("alerts@contoso.example");
+
+      await userEvent.click(deliveries);
+      await userEvent.click(button("Discard changes"));
+      expect(await screen.findByText("No emails yet")).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/o/contoso/email/deliveries");
+      expect(writes).toEqual([]);
+    });
+
+    it("asks on Back, and Save and leave saves, then goes", async () => {
+      const bodies: unknown[] = [];
+      server.use(
+        handlers.getMe(testMeWithOrgs),
+        handlers.getOrganization(contoso),
+        handlers.mailConnection(saved),
+        handlers.deliveries({ deliveries: [] }),
+        handlers.setMailConnection({ ...saved, senderMailbox: "alerts@contoso.example" }, (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => bodies.push(body));
+        }),
+      );
+      renderApp("/o/contoso/email/deliveries");
+      await userEvent.click(
+        within(await screen.findByRole("navigation", { name: "Email" })).getByRole("link", {
+          name: "Mail connection",
+        }),
+      );
+      const sender = await screen.findByLabelText(/^Sender mailbox/);
+      await userEvent.clear(sender);
+      await userEvent.type(sender, "alerts@contoso.example");
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      await userEvent.click(button("Save and leave"));
+      expect(await screen.findByText("No emails yet")).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/o/contoso/email/deliveries");
       expect(bodies).toEqual([
         {
           tenantId: saved.tenantId,
@@ -150,7 +417,8 @@ describe("Mail connection", () => {
     renderApp("/o/contoso/email");
     expect(await screen.findByLabelText("Send to")).toHaveValue("avery@contoso.example");
     await userEvent.click(screen.getByRole("button", { name: "Send test email" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Sent to avery@contoso.example");
+    const sentTo = await screen.findByText(/^Sent to avery@contoso\.example/);
+    expect(sentTo.closest('[role="status"]')).not.toBeNull();
     expect(to).toEqual([{ to: "avery@contoso.example" }]);
 
     server.use(
@@ -242,9 +510,9 @@ describe("Email deliveries", () => {
     const deliveries = within(tabs).getByRole("link", { name: "Deliveries" });
     expect(connection).toHaveAttribute("aria-current", "page");
     expect(deliveries).toHaveAttribute("href", "/o/contoso/email/deliveries");
-    expect(
-      await screen.findByRole("button", { name: "Set up Mail connection" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("form", { name: "Mail connection" })).toHaveTextContent(
+      "Not set up",
+    );
     // The sidebar's Email stays the open page on either tab.
     expect(email).toHaveAttribute("aria-current", "page");
 

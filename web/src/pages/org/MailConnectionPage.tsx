@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { useState } from "react";
 
-import type { MailConnection, NotificationDelivery } from "../../api/client";
+import { ApiError, type MailConnection, type NotificationDelivery } from "../../api/client";
 import {
   mailConnectionQuery,
   meQuery,
@@ -20,8 +20,10 @@ import {
   Field,
   Input,
   Pill,
+  SettingsForm,
   Skeleton,
   Time,
+  useSettingsForm,
 } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -48,10 +50,7 @@ export function MailConnectionPage() {
         />
       )}
       <div className="flex max-w-3xl flex-col gap-4">
-        {connection.isSuccess && (
-          // Remount when the saved connection changes, so the form starts from it.
-          <ConnectionCard key={connection.data?.updatedAt ?? "new"} current={connection.data} />
-        )}
+        {connection.isSuccess && <ConnectionCard current={connection.data} />}
         {connection.data && (
           <Card
             title="Client secret rotation"
@@ -88,38 +87,107 @@ function CardSkeleton() {
   );
 }
 
+/** The Mail connection's settings, as they're shown: what's saved, with the changes laid over it. */
+type Values = {
+  tenantId: string;
+  clientId: string;
+  senderMailbox: string;
+  /** Write-only: what's saved is always empty, as it's never read back. */
+  clientSecret: string;
+};
+
+const KEYS = ["tenantId", "clientId", "senderMailbox", "clientSecret"] as const;
+
+function valuesOf(current: MailConnection | null): Values {
+  return {
+    tenantId: current?.tenantId ?? "",
+    clientId: current?.clientId ?? "",
+    senderMailbox: current?.senderMailbox ?? "",
+    clientSecret: "",
+  };
+}
+
+/** Whether two values typed as text are the same once trimmed, as they're sent. */
+function sameTrimmed(a: string, b: string): boolean {
+  return a.trim() === b.trim();
+}
+
+/** The setting each of the API's codes is about, which shows its message under itself. */
+const refusedSetting: Record<string, keyof Values> = {
+  client_secret_required: "clientSecret",
+  invalid_client_secret: "clientSecret",
+  invalid_sender_mailbox: "senderMailbox",
+  app_registration_claimed: "clientId",
+  client_id_in_use: "clientId",
+};
+
+/** Why each setting can't be saved as it is, by its key. */
+function check(values: Values, isNew: boolean): Partial<Record<keyof Values, string>> {
+  const errors: Partial<Record<keyof Values, string>> = {};
+  if (values.tenantId.trim() === "") {
+    errors.tenantId = "Enter the tenant ID of the mail app registration’s Entra tenant.";
+  }
+  if (values.clientId.trim() === "") {
+    errors.clientId = "Enter the application (client) ID of the mail app registration.";
+  }
+  if (values.senderMailbox.trim() === "") {
+    errors.senderMailbox = "Enter the shared mailbox’s address, such as lookout@contoso.example.";
+  }
+  if (isNew && values.clientSecret.trim() === "") {
+    errors.clientSecret =
+      "Enter a client secret of the app registration: a new Mail connection needs one.";
+  }
+  return errors;
+}
+
+/** The part's name, in the bar's "The Mail connection didn’t save: …". */
+const PART = "Mail connection";
+
+/**
+ * The connection's settings: one form, with one save bar. The first setup
+ * is the same form, empty, and its bar comes with the first change.
+ */
 function ConnectionCard({ current }: { current: MailConnection | null }) {
   const orgSlug = useOrgSlug();
   const queryClient = useQueryClient();
-  const [tenantId, setTenantId] = useState(current?.tenantId ?? "");
-  const [clientId, setClientId] = useState(current?.clientId ?? "");
-  const [senderMailbox, setSenderMailbox] = useState(current?.senderMailbox ?? "");
-  // Write-only: it starts empty and is never filled from the API.
-  const [clientSecret, setClientSecret] = useState("");
+  const isNew = current === null;
 
-  const save = useMutation({
-    mutationFn: () =>
-      setMailConnection(orgSlug, {
-        tenantId: tenantId.trim(),
-        clientId: clientId.trim(),
-        senderMailbox: senderMailbox.trim(),
-        ...(clientSecret ? { clientSecret } : {}),
-      }),
-    onSuccess: (saved) => {
-      setClientSecret("");
-      queryClient.setQueryData(mailConnectionQuery(orgSlug).queryKey, saved);
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] });
-    },
+  const form = useSettingsForm<Values>({
+    saved: valuesOf(current),
+    parts: [
+      {
+        name: PART,
+        keys: KEYS,
+        queryKey: mailConnectionQuery(orgSlug).queryKey,
+        save: ({ tenantId, clientId, senderMailbox, clientSecret }) =>
+          setMailConnection(orgSlug, {
+            tenantId: tenantId.trim(),
+            clientId: clientId.trim(),
+            senderMailbox: senderMailbox.trim(),
+            ...(clientSecret ? { clientSecret } : {}),
+          }),
+      },
+    ],
+    invalid: (values) => Object.keys(check(values, isNew)).length > 0,
+    refusal: (error) =>
+      error instanceof ApiError && error.code in refusedSetting ? [error.message] : null,
+    sameValue: { tenantId: sameTrimmed, clientId: sameTrimmed, senderMailbox: sameTrimmed },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] }),
   });
+  const values = form.values;
+  // Shown while something is unsaved, so a Save names each setting it
+  // can't save; never on an empty first setup that nobody has touched.
+  const errors = form.count > 0 ? check(values, isNew) : {};
+  // What the API refused about a setting goes under it, until it changes.
+  const refused = form.errorOf(PART);
+  if (refused instanceof ApiError) {
+    const key = refusedSetting[refused.code];
+    if (key) errors[key] ??= refused.message;
+  }
+  const field = (key: keyof Values) => ({ changed: form.isChanged(key), error: errors[key] });
 
   return (
-    <form
-      aria-label="Mail connection"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
+    <SettingsForm form={form} label="Mail connection" place="the Mail connection">
       <Card
         title="Connection"
         pills={
@@ -133,30 +201,24 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
         }
         description="The mail app registration, and the shared mailbox it sends as."
         footer={
-          <>
-            <Button type="submit" variant="primary" loading={save.isPending} loadingLabel="Saving…">
-              {current ? "Save changes" : "Set up Mail connection"}
-            </Button>
-            {save.isSuccess && (
-              <span role="status" className="text-sm text-success-soft-fg">
-                Saved.
-              </span>
-            )}
-            {current && (
-              <p className="text-xs text-fg-3 sm:ml-auto">
-                Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
-              </p>
-            )}
-          </>
+          current ? (
+            <p className="text-xs text-fg-3">
+              Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
+            </p>
+          ) : undefined
         }
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Tenant ID" help="The Entra tenant of the mail app registration.">
+          <Field
+            label="Tenant ID"
+            help="The Entra tenant of the mail app registration."
+            {...field("tenantId")}
+          >
             <Input
               required
-              value={tenantId}
+              value={values.tenantId}
               onChange={(e) => {
-                setTenantId(e.target.value);
+                form.set("tenantId", e.target.value);
               }}
               placeholder="00000000-0000-0000-0000-000000000000"
               className="font-mono"
@@ -165,24 +227,29 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
           <Field
             label="Client ID"
             help="The application (client) ID of the mail app registration: one that has Mail.Send for the shared mailbox only, and isn’t an Entra connection’s."
+            {...field("clientId")}
           >
             <Input
               required
-              value={clientId}
+              value={values.clientId}
               onChange={(e) => {
-                setClientId(e.target.value);
+                form.set("clientId", e.target.value);
               }}
               placeholder="00000000-0000-0000-0000-000000000000"
               className="font-mono"
             />
           </Field>
-          <Field label="Sender mailbox" help="The shared mailbox Lookout sends as.">
+          <Field
+            label="Sender mailbox"
+            help="The shared mailbox Lookout sends as."
+            {...field("senderMailbox")}
+          >
             <Input
               type="email"
               required
-              value={senderMailbox}
+              value={values.senderMailbox}
               onChange={(e) => {
-                setSenderMailbox(e.target.value);
+                form.set("senderMailbox", e.target.value);
               }}
               placeholder="lookout@contoso.example"
             />
@@ -199,22 +266,22 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
                 "Lookout encrypts it and never shows it again."
               )
             }
+            {...field("clientSecret")}
           >
             <Input
               type="password"
               autoComplete="new-password"
-              required={!current}
-              value={clientSecret}
+              required={isNew}
+              value={values.clientSecret}
               onChange={(e) => {
-                setClientSecret(e.target.value);
+                form.set("clientSecret", e.target.value);
               }}
               className="font-mono"
             />
           </Field>
         </div>
-        <ErrorAlert error={save.error} />
       </Card>
-    </form>
+    </SettingsForm>
   );
 }
 
