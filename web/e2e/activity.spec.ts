@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
 import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
+import { expectStacked } from "./stacked";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant, so each run registers an Entra tenant of
@@ -94,6 +95,17 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(teamActivity.getByRole("row").filter({ hasText: claimed })).toBeVisible();
   await expect(teamActivity.getByRole("row", { name: /Added Dana Invitee/ })).toHaveCount(0);
   expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
+
+  // On a phone, the Activity stacks, as the audit log does.
+  await dana.setViewportSize({ width: 390, height: 844 });
+  await expectStacked(
+    dana,
+    teamActivity,
+    teamActivity.getByRole("row").filter({ hasText: claimed }),
+    `Activity of ${team}`,
+  );
+  expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
+  await dana.setViewportSize({ width: 1280, height: 720 });
 
   // And the app registration's, on its page's last tab, which its link in
   // the Team's Activity opens.

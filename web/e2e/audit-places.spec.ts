@@ -12,6 +12,7 @@ import {
   signIn,
   unique,
 } from "./helpers";
+import { expectStacked } from "./stacked";
 
 // Audit entries link what they name to the place in the portal that shows
 // it, where the reader may open it, and the Who column links to the member
@@ -196,17 +197,25 @@ test("audit entries open the places that show what they name, and who wrote them
   });
 
   await test.step("a row with three links and Who fits a phone", async () => {
-    await page.setViewportSize({ width: 320, height: 720 });
     const locked = row(
       /Locking the Billing Team’s defaults cleared overrides on Contoso HR Portal/,
     );
-    await expect(locked.getByRole("link")).toHaveText([
-      "Avery Operator",
-      "Billing",
-      "defaults",
-      "Contoso HR Portal",
-    ]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(locked.getByRole("link")).toHaveText([
+        "Avery Operator",
+        "Billing",
+        "defaults",
+        "Contoso HR Portal",
+      ]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await expectStacked(
+        page,
+        page.getByRole("table", { name: "Audit log" }),
+        locked,
+        "Audit log",
+      );
+    }
     await page.setViewportSize({ width: 1280, height: 720 });
   });
 

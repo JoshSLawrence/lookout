@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 
 import { axeInBothThemes } from "./axe";
 import { createOrganization, csrf, orgTab, signIn, unique } from "./helpers";
+import { expectStacked } from "./stacked";
 
 test("an Organization admin filters the audit log, and the filters stay in the URL", async ({
   page,
@@ -186,11 +187,26 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
         /from the Key Vault connection Spare writer to the Key Vault connection Vault writer/,
     });
     await expect(what(moved)).toHaveText(["Payments production", "Spare writer", "Vault writer"]);
-    await page.setViewportSize({ width: 320, height: 720 });
-    await expect(what(moved)).toHaveCount(3);
-    // The table scrolls inside its card; the page doesn't.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    const table = page.getByRole("table", { name: "Audit log" });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(what(moved)).toHaveCount(3);
+      // Neither the page nor the table scrolls sideways: its cells stack.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await expectStacked(page, table, moved, "Audit log");
+    }
+    expect(await axeInBothThemes(page)).toEqual([]);
+
+    // The table stacks by its own width, not the window's.
     await page.setViewportSize({ width: 1280, height: 720 });
+    await expect
+      .poll(() => table.locator("thead").evaluate((el) => el.getBoundingClientRect().width))
+      .toBeGreaterThan(600);
+    await expect(page.getByRole("region", { name: "Audit log" })).toHaveCount(0);
+    await table.locator("xpath=..").evaluate((card) => {
+      card.style.width = "500px";
+    });
+    await expectStacked(page, table, moved, "Audit log");
   });
 
   await test.step("the Mail connection opens the Email page", async () => {
