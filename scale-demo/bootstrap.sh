@@ -16,7 +16,7 @@ curl -fsS -L -c "$jar" -b "$jar" -o "$jar.page" "$BASE/api/v1/auth/login"
 link=$(grep -o 'href="[^"]*auth/callback[^"]*"' "$jar.page" | head -1 | sed 's/^href="//; s/"$//; s/&amp;/\&/g')
 rm -f "$jar.page"
 curl -fsS -c "$jar" -b "$jar" -o /dev/null "$link"
-token=$(curl -fsS -b "$jar" "$BASE/api/v1/me" | jq -r .csrfToken)
+token=$(curl -fsS -b "$jar" "$BASE/api/v1/me" | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
 
 api() { # method path [json]
 	local out code

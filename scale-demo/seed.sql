@@ -50,6 +50,8 @@ UPDATE entra_tenants e SET
   password_lifetime_days = CASE WHEN v.policy = 'set' THEN 365 END,
   sign_in_approval = v.approval,
   sign_in_approval_checked_at = now() - interval '20 minutes',
+  -- The fake sign-in app registration's client ID (config.FakeSignInClientID).
+  sign_in_approval_client_id = '6f1d3a0e-7c2b-4e8a-9d55-0c4b7e2f9a13',
   sync_mode = v.sync_mode,
   sync_mode_changed_at = CASE WHEN v.sync_mode = 'list' THEN now() - interval '60 days' END,
   last_sync_started_at = now() - interval '2 minutes',
@@ -238,7 +240,9 @@ SELECT i, gen_random_uuid() AS id,
     WHEN i = 2 THEN 'Identity and Access Management'
     WHEN i = 3 THEN 'Data Platform'
     WHEN i = 4 THEN 'Cloud Infrastructure'
-    WHEN i % 37 = 0 THEN left('Enterprise ' || pg_temp.pick(w.area) || ' and ' || pg_temp.pick(w.area) || ' Modernisation Programme Working Group for EMEA, APAC and the Americas #' || i, 100)
+    -- Long ones, up to the 100-character limit, cut at a word.
+    WHEN i % 37 = 0 THEN regexp_replace(left('Enterprise ' || pg_temp.pick(w.area) || ' and ' || pg_temp.pick(w.area)
+      || ' Modernisation Programme Working Group for EMEA, APAC and the Americas ', 95), '\s+\S*$', '')
     ELSE pg_temp.pick(w.area) || pg_temp.pick(w.suffix)
   END AS name,
   -- Size: power law from 1 to 500, with the first four big.
@@ -334,6 +338,12 @@ SELECT v.id, c.org, v.name, v.uri,
   CASE WHEN v.i IN (5, 17) THEN now() - interval '3 days' END,
   CASE WHEN v.i IN (5, 17) THEN now() - interval '3 days' END
 FROM vaults_gen v, ctx c;
+
+-- Tested with the connection they use now, so they show as checked.
+UPDATE registered_vaults rv SET last_tested_client_id = coalesce(et.client_id, kv.client_id)
+FROM registered_vaults x LEFT JOIN entra_tenants et ON et.tenant_id = x.entra_tenant_id
+LEFT JOIN key_vault_connections kv ON kv.id = x.key_vault_connection_id
+WHERE x.id = rv.id;
 
 -- Shared with a few Teams each, those not shared with every Team.
 INSERT INTO registered_vault_teams (registered_vault_id, team_id, organization_id)
@@ -806,9 +816,14 @@ SET LOCAL session_replication_role = origin;
 
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details, created_at,
   app_registration_id, team_id, entra_tenant_id)
-SELECT organization_id, actor_account_id, acting_role, action, target_type, target_id, details, least(created_at, now() - interval '1 minute'),
+SELECT organization_id, actor_account_id, acting_role, action, target_type, target_id, details, at,
   app_registration_id, team_id, entra_tenant_id
-FROM audit_tmp ORDER BY created_at;
+FROM (
+  -- Those seeded at about now spread over the last day and a half.
+  SELECT t.*, CASE WHEN created_at > now() - interval '10 minutes' THEN now() - interval '2 minutes' - random() * interval '36 hours'
+    ELSE created_at END AS at
+  FROM audit_tmp t
+) x ORDER BY at;
 
 COMMIT;
 ANALYZE;
