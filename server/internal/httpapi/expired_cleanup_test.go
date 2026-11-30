@@ -1213,7 +1213,7 @@ func TestCleanUpExpiredKeepsWhatItCantTell(t *testing.T) {
 	h.hooks.beforeRemovePassword = nil
 	h.graph.FailApplicationReads(o.contoso, o.build.ObjectId, false)
 	if err != nil || res.Kept != 1 || res.Deleted+res.Failed+res.Unconfirmed != 0 {
-		t.Fatalf("with removePassword's answer lost: %+v, %v", res, err)
+		t.Fatalf("with a 400, as someone deleted it first, and the read after failing: %+v, %v", res, err)
 	}
 	if marked, n := kept(lost); !marked || n != 1 {
 		t.Fatalf("the decision kept %v, after %d recoveries; want kept, after 1", marked, n)
@@ -2051,5 +2051,69 @@ func TestCleanUpExpiredUncertainOnlyOnceKept(t *testing.T) {
 	}
 	if !uncertain() {
 		t.Error("kept by a job, it isn't uncertain")
+	}
+}
+
+// TestCleanUpExpiredGivesUpNamingEachCall: a cleanup that gives up after
+// its recoveries, with a removePassword's 400 kept from earlier, quotes the
+// 400 as that call's, and what Graph said to the read, if it answered, as
+// the read's, never a quote after a failure that didn't reach Graph.
+func TestCleanUpExpiredGivesUpNamingEachCall(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	obj := o.build.ObjectId
+	const earlier = "Earlier, when Lookout tried to delete it, Graph said: 400 Request_BadRequest: fake: No password credential found with keyId."
+	var version int
+	if err := h.pool.QueryRow(t.Context(), `SELECT client_secret_key_version FROM entra_tenants WHERE tenant_id = $1`, o.contoso).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		fail, restore func()
+		// The error starts with prefix, and ends with suffix.
+		prefix, suffix string
+	}{
+		{"a timeout", func() {
+			h.graph.RefuseApplicationReads(o.contoso, obj, &azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: errors.New("fake: i/o timeout")})
+		}, func() { h.graph.RefuseApplicationReads(o.contoso, obj, nil) },
+			"Lookout couldn't tell whether this was deleted: Microsoft Graph didn't answer when Lookout read the app registration. ", earlier},
+		{"a failed token request", func() {
+			h.graph.RefuseApplicationReads(o.contoso, obj, &azure.ConnectionError{Problem: azure.ProblemFailed, Status: 400, TokenRequest: true})
+		}, func() { h.graph.RefuseApplicationReads(o.contoso, obj, nil) },
+			"Lookout couldn't tell whether this was deleted: Lookout couldn't get a token for the Entra connection, to read the app registration. ", earlier},
+		{"a master key that's missing", func() {
+			h.exec(`UPDATE entra_tenants SET client_secret_key_version = 7 WHERE tenant_id = $1`, o.contoso)
+		}, func() {
+			h.exec(`UPDATE entra_tenants SET client_secret_key_version = $2 WHERE tenant_id = $1`, o.contoso, version)
+		},
+			"Lookout couldn't tell whether this was deleted: Lookout couldn't open the Entra connection's client secret with its master key", " in use. " + earlier},
+		{"a 503", func() { h.graph.FailApplicationReads(o.contoso, obj, true) }, func() { h.graph.FailApplicationReads(o.contoso, obj, false) },
+			"Lookout couldn't tell whether this was deleted: Microsoft Graph failed when Lookout read the app registration. ",
+			earlier + " When Lookout read the app registration, Graph said: 503 serviceUnavailable: fake: reading the app registration failed"},
+	} {
+		// A 400 with Entra still listing it, kept; then the last recovery.
+		key := o.addExpired(obj, "old "+tc.name, 24*time.Hour)
+		h.sync(o.contoso)
+		wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+		h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.GraphError{Status: 400, Code: "Request_BadRequest", Message: "fake: No password credential found with keyId."})
+		if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Kept != 1 {
+			t.Fatalf("%s: the 400: %+v, %v", tc.name, res, err)
+		}
+		h.exec(`UPDATE expired_client_secret_cleanups SET recoveries = $2 WHERE key_id = $1`, key, bindings.ExpiredMaxRecoveries-1)
+		tc.fail()
+		last := h.lastAuditID()
+		res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id)
+		tc.restore()
+		if err != nil || res.Unconfirmed != 1 {
+			t.Fatalf("%s: the last recovery: %+v, %v", tc.name, res, err)
+		}
+		got := h.expiredGivenUp(last, key)
+		if !strings.HasPrefix(got, tc.prefix) || !strings.HasSuffix(got, tc.suffix) {
+			t.Errorf("%s: its error is %q; want it to start %q and end %q", tc.name, got, tc.prefix, tc.suffix)
+		}
+		if n := strings.Count(got, "Graph said:"); n != strings.Count(got, ", Graph said:") {
+			t.Errorf("%s: its error has a quote that names no call: %q", tc.name, got)
+		}
 	}
 }

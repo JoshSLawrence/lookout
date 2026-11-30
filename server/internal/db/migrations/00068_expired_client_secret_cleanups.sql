@@ -72,7 +72,9 @@ CREATE TABLE expired_client_secret_cleanups (
     CHECK (requested_at IS NOT NULL OR cleanup_error IS NOT NULL),
     CHECK ((lease IS NULL) = (lease_until IS NULL)),
     CHECK ((deleting_at IS NULL) = (deleting_role IS NULL)),
-    CHECK (deleting_at IS NULL OR requested_at IS NOT NULL)
+    CHECK (deleting_at IS NULL OR requested_at IS NOT NULL),
+    -- Only a decision's removePassword answers 400.
+    CHECK (bad_request_said IS NULL OR deleting_at IS NOT NULL)
 );
 
 -- The scheduler's look for cleanups that are queued and that no job holds.

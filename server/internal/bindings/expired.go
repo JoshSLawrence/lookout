@@ -1003,12 +1003,14 @@ func cantTell(t *expiredTarget, keySource, then string) string {
 // graphSaid is what Graph said to each call that failed, in order: an
 // earlier removePassword's 400, if withEarlier and this one's wasn't one,
 // this removePassword, and the read after it, or else the read before
-// any. Where it's more than one call, or the read after a removePassword,
-// each names its call.
+// any. Where it quotes the earlier 400, or the read after a
+// removePassword, or more than one call, each names its call, so no quote
+// seems to answer a call that never reached Graph.
 func (t *expiredTarget) graphSaid(withEarlier bool) []string {
 	type said struct{ label, text string }
 	var all []said
-	if withEarlier && t.BadRequestSaid != nil && !badRequest(t.removeErr) {
+	earlier := withEarlier && t.BadRequestSaid != nil && !badRequest(t.removeErr)
+	if earlier {
 		all = append(all, said{"Earlier, when Lookout tried to delete it, ", *t.BadRequestSaid})
 	}
 	if t.removeErr != nil {
@@ -1023,9 +1025,9 @@ func (t *expiredTarget) graphSaid(withEarlier bool) []string {
 			all = append(all, said{"When Lookout then read the app registration, ", g.Said()})
 		}
 	} else if g := azure.GraphErrorOf(t.err); g != nil {
-		all = append(all, said{"", g.Said()})
+		all = append(all, said{"When Lookout read the app registration, ", g.Said()})
 	}
-	labelled := len(all) > 1 || t.readErr != nil
+	labelled := earlier || len(all) > 1 || t.readErr != nil
 	out := make([]string, len(all))
 	for i, s := range all {
 		out[i] = s.text
