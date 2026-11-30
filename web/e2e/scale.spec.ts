@@ -37,14 +37,14 @@ import { fakeContoso, signIn, unique } from "./helpers";
 /** The pages that don't pass yet, each with the finding and slice that fix it. */
 const knownFailures = new Map<string, string>([
   ["Overview at 1280px: Your Teams scrolls sideways", "F2, slice 6"],
+  // A Team with unmanaged client secrets: its share's sr-only text, which is
+  // absolutely placed, isn't clipped by the table's box, which isn't
+  // positioned, so it widens the page.
+  ["Overview at 390px: the page scrolls sideways", "F1, slice 6"],
   ["App registration, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
-  // The Teams list is #390 to #394's (ui-review-at-scale.md §10): a Team's
-  // name with no spaces widens it.
-  ["Teams at 1280px: Teams scrolls sideways", "F29, #390 to #394"],
-  ["Teams at 1280px: Teams has a row taller than 120px", "F29, #390 to #394"],
-  // So are a Team's members.
-  ["Team, Members at 1280px: Members scrolls sideways", "F30, #390 to #394"],
-  ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #390 to #394"],
+  // A Team's members are #391's (ui-review-at-scale.md §10).
+  ["Team, Members at 1280px: Members scrolls sideways", "F30, #391"],
+  ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
   // Found by this test: a member's name in Team members' choices.
   [
     "Team, Notifications at 1280px: Team members’ choices scrolls sideways",
@@ -160,8 +160,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
   // The Team with the long name. Avery, who creates it, is its Team owner,
   // so the Overview and Notifications list it.
   const team = await api<{ id: string }>("POST", `${o}/teams`, { name: teamName });
-  // And one with no spaces, which Avery owns too.
-  await api("POST", `${o}/teams`, { name: unbrokenTeamName });
+  // And one with no spaces, which Avery owns too, and which claims an app
+  // registration (below), so the lists of app registrations name it.
+  const unbrokenTeam = await api<{ id: string }>("POST", `${o}/teams`, {
+    name: unbrokenTeamName,
+  });
 
   // 64 Teams that set their own Lifetime, 6 of them Locked.
   const defaults = await api<{ lifetime: { days: number; allowedDays: number[] } }>(
@@ -234,6 +237,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
       adoptCurrentValue: true,
     },
   );
+
+  // The Team with no spaces claims the app registration with no spaces.
+  await api("POST", `${o}/app-registrations/${app("Contoso Data Export").id}/claim`, {
+    teamId: unbrokenTeam.id,
+  });
 
   // A claim request waiting on an Organization admin, and an Invitation.
   await api("POST", `${o}/app-registrations/${app("Contoso Legacy CRM").id}/claim-requests`, {
