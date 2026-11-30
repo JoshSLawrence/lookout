@@ -267,6 +267,37 @@ export function patchPagedLists<TPage, TItem>(
   }
 }
 
+/**
+ * Whether a first page's rows differ from those before, less the rows the
+ * person's own changes put in place (own, by id). Such a row that a change
+ * took out of the list, or put in, moves the rest up or down by a row: the
+ * rows both have must be as they were, and their lengths may differ by no
+ * more than how many of those rows either has.
+ */
+export function firstPageDiffers<TItem>(
+  was: readonly TItem[],
+  now: readonly TItem[],
+  own: ReadonlySet<string>,
+  id: ((item: TItem) => string) | undefined,
+): boolean {
+  const ids = new Set<string>();
+  const others = (rows: readonly TItem[]) =>
+    rows
+      .filter((item) => {
+        const itemId = id?.(item);
+        if (itemId === undefined || !own.has(itemId)) return true;
+        ids.add(itemId);
+        return false;
+      })
+      .map((item) => JSON.stringify(item));
+  const a = others(was);
+  const b = others(now);
+  const both = Math.min(a.length, b.length);
+  return (
+    Math.abs(a.length - b.length) > ids.size || a.slice(0, both).some((row, i) => row !== b[i])
+  );
+}
+
 /** What the notice that a list has changed adds to its title, from the totals. */
 function changeOf(
   was: number | undefined,
@@ -568,31 +599,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   useEffect(() => {
     shownNow.current = shown;
   });
-  /**
-   * Whether a first page differs from the one before, less the rows the
-   * person's own changes put in place (own). Such a row that a change took
-   * out of the list, or put in, moves the rest up or down by a row: the
-   * rows both have must be as they were, and their lengths may differ by
-   * no more than how many of those rows either has.
-   */
-  const differs = (was: TPage, now: TPage, own: ReadonlySet<string>) => {
-    const ids = new Set<string>();
-    const rowsOfPage = (page: TPage) =>
-      itemsOf(page)
-        .filter((item) => {
-          const itemId = idOf?.(item);
-          if (itemId === undefined || !own.has(itemId)) return true;
-          ids.add(itemId);
-          return false;
-        })
-        .map((item) => JSON.stringify(item));
-    const a = rowsOfPage(was);
-    const b = rowsOfPage(now);
-    const both = Math.min(a.length, b.length);
-    return (
-      Math.abs(a.length - b.length) > ids.size || a.slice(0, both).some((row, i) => row !== b[i])
-    );
-  };
+  const differs = (was: TPage, now: TPage, own: ReadonlySet<string>) =>
+    firstPageDiffers(itemsOf(was), itemsOf(now), own, idOf);
   const startCheck = useEffectEvent((visit = false) => {
     const queryFn = base.queryFn;
     const data = queryClient.getQueryData<InfiniteData<TPage, string>>(base.queryKey);

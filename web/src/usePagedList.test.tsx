@@ -23,7 +23,13 @@ import { Cell, ListFoot, ListStatus, Table, ToastProvider } from "./components/u
 import { EntryMemory, entryKey } from "./entryMemory";
 import { RouterRoot } from "./RouterRoot";
 import { trackQueryClient } from "./test/queryClients";
-import { pagedListGcMs, patchPagedLists, usePagedList, type PagedRows } from "./usePagedList";
+import {
+  firstPageDiffers,
+  pagedListGcMs,
+  patchPagedLists,
+  usePagedList,
+  type PagedRows,
+} from "./usePagedList";
 import { useReplaceSearch } from "./useUrlSearch";
 import { resetRowsAtATime, rowsStorageKey, setRowsAtATime } from "./useRowsAtATime";
 
@@ -1476,7 +1482,8 @@ describe("Coming back to a list", () => {
     act(() => {
       changeOnServer(queryClient, "Item 05", "Item 05, renamed", { own: false });
     });
-    taken.add("Item 15");
+    // The last, so the rows above it don't move.
+    taken.add("Item 20");
     act(() => {
       history.back();
     });
@@ -1485,6 +1492,72 @@ describe("Coming back to a list", () => {
       expect(notice()).toBeInTheDocument();
     });
     expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^19 items$/);
+  });
+  it("notices another's change of a single row after the person's own was counted (P2)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+    });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Someone else takes one out, past the first page: only the total shows it.
+    taken.add("Item 41");
+    later(20 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^58 items$/);
+  });
+
+  it("notices a total moved by more than the person's own changes could move it (P3)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // The person's own claim takes one out; someone else takes three, all
+    // past the first page, so only the total shows it.
+    act(() => {
+      changeOnServer(queryClient, "Item 30", "Item 30, claimed", { leaves: true });
+    });
+    for (const n of [41, 42, 43]) taken.add(`Item ${String(n)}`);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^56 items$/);
   });
 });
 
@@ -1597,5 +1670,30 @@ describe("A change made from a list", () => {
     ]);
     expect(rows()).toHaveLength(50);
     expect(notice()).toBeNull();
+  });
+});
+
+describe("firstPageDiffers", () => {
+  const id = (item: string) => item.split(",")[0] ?? item;
+  const page = (...n: number[]) => n.map((i) => `Item ${String(i).padStart(2, "0")}`);
+
+  it("is any difference at all, with no change of the person's own", () => {
+    expect(firstPageDiffers(page(1, 2, 3), page(1, 2, 3), new Set(), id)).toBe(false);
+    expect(firstPageDiffers(page(1, 2, 3), page(1, 2), new Set(), id)).toBe(true);
+    expect(firstPageDiffers(page(1, 2, 3), page(1, 3, 2), new Set(), id)).toBe(true);
+  });
+
+  it("lets the person's own rows move the rest by as many rows as there are of them", () => {
+    const own = new Set(["Item 02"]);
+    // Taken out by the person's change: the rest move up by one.
+    expect(firstPageDiffers(page(1, 2, 3, 4), page(1, 3, 4, 5), own, id)).toBe(false);
+    // A short page that lost its own row.
+    expect(firstPageDiffers(page(1, 2, 3, 4), page(1, 3, 4), own, id)).toBe(false);
+    // Three rows fewer at its end is more than one row of the person's could do.
+    expect(firstPageDiffers(page(1, 2, 3, 4, 5), page(1, 3), own, id)).toBe(true);
+    // Another row changed is a change.
+    expect(
+      firstPageDiffers(page(1, 2, 3, 4), ["Item 01", "Item 03, renamed", "Item 04"], own, id),
+    ).toBe(true);
   });
 });
