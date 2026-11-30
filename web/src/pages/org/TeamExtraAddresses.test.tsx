@@ -1,9 +1,10 @@
+import { focusManager } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import type { Team, TeamEmail, TeamExtraAddress } from "../../api/client";
+import type { Team, TeamEmail, TeamEmailReceives, TeamExtraAddress } from "../../api/client";
 import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -97,6 +98,127 @@ async function openCard() {
   return screen.findByRole("region", { name: "Who gets this Team’s email" });
 }
 
+/**
+ * The Team's extra addresses as the server keeps them, in its order, by
+ * address ignoring case: the Team's email answers with them, and each save,
+ * addition and removal changes them once it answers. The saves numbered in
+ * held, the first by default, wait for release, or releaseSave for one of
+ * them, so they're still out while other changes answer at once, and
+ * those numbered in failed are refused instead. Each load of the Team's
+ * email says whether a held save was still out when it came, and answers
+ * with the addresses as they were when it came. holdLoads makes the loads
+ * after it wait for the function it returns, until it's called again.
+ */
+function useServerAddresses(addresses: TeamExtraAddress[], held = [1], failed: number[] = []) {
+  let saved = structuredClone(addresses);
+  const sent: { id: string; body: TeamEmailReceives }[] = [];
+  const loads: ("held" | "free")[] = [];
+  let holding = 0;
+  const opens = new Map<number, () => void>();
+  const gates = new Map(
+    held.map((n) => [
+      n,
+      new Promise<void>((resolve) => {
+        opens.set(n, resolve);
+      }),
+    ]),
+  );
+  const releaseSave = (n: number) => {
+    opens.get(n)?.();
+  };
+  const release = () => {
+    held.forEach(releaseSave);
+  };
+  const byAddress = (a: TeamExtraAddress, b: TeamExtraAddress) =>
+    a.address.toLowerCase().localeCompare(b.address.toLowerCase()) || a.id.localeCompare(b.id);
+  let loadGate: Promise<void> | undefined;
+  const holdLoads = () => {
+    let open = () => {};
+    const mine = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    loadGate = mine;
+    return () => {
+      if (loadGate === mine) loadGate = undefined;
+      open();
+    };
+  };
+  const base = "*/api/v1/orgs/:orgSlug/teams/:teamId/email";
+  server.use(
+    http.get(base, async () => {
+      loads.push(holding > 0 ? "held" : "free");
+      const answer = managed([...saved].sort(byAddress));
+      if (loadGate) await loadGate;
+      return HttpResponse.json(answer);
+    }),
+    http.patch(`${base}/addresses/:addressId`, async ({ request, params }) => {
+      const id = String(params.addressId);
+      const body = (await request.json()) as TeamEmailReceives;
+      sent.push({ id, body });
+      const n = sent.length;
+      const gate = gates.get(n);
+      if (gate) {
+        holding++;
+        await gate;
+        holding--;
+      }
+      if (failed.includes(n)) {
+        return HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t save that. Try again." },
+          { status: 500 },
+        );
+      }
+      saved = saved.map((x) => (x.id === id ? { ...x, receives: body } : x));
+      return HttpResponse.json(saved.find((x) => x.id === id));
+    }),
+    http.post(`${base}/addresses`, async ({ request }) => {
+      const body = (await request.json()) as { address: string; receives: TeamEmailReceives };
+      const added: TeamExtraAddress = {
+        id: "e0e0e0e0-0000-4000-8000-000000000009",
+        address: body.address,
+        receives: body.receives,
+        addedAt: "2026-11-16T10:00:00Z",
+        lastDelivery: null,
+      };
+      saved = [...saved, added];
+      return HttpResponse.json({ extraAddress: added, noticeSent: true }, { status: 201 });
+    }),
+    http.delete(`${base}/addresses/:addressId`, ({ params }) => {
+      saved = saved.filter((x) => x.id !== String(params.addressId));
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { sent, loads, release, releaseSave, holdLoads };
+}
+
+/**
+ * Opens the Team's Notifications tab. loaded waits until the Team's email
+ * has loaded at least count times since, and the last load is in the
+ * cache, which the page shows from. Two changes that finish close together
+ * can both reload, which is harmless.
+ */
+async function openCardWithClient(loads: unknown[]) {
+  const { queryClient } = renderApp(`/o/contoso/teams/${payments.id}`);
+  await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
+  const card = await screen.findByRole("region", { name: "Who gets this Team’s email" });
+  await within(card).findByRole("list", { name: "Extra addresses" });
+  const opened = loads.length;
+  const loaded = async (count: number) => {
+    await waitFor(() => {
+      expect(loads.length - opened).toBeGreaterThanOrEqual(count);
+    });
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(["orgs", "contoso", "teams", payments.id, "email"])?.fetchStatus,
+      ).toBe("idle");
+    });
+  };
+  return { card, loaded, queryClient };
+}
+
+const switchTo = (card: HTMLElement, group: string, address: string) =>
+  within(card).getByRole("switch", { name: `${group} to ${address}` });
+
 describe("A Team's extra addresses", () => {
   it("shows a Team owner each address, what it gets, and why it may get nothing", async () => {
     useTeam(managed([stakeholders, oncall, vendor]));
@@ -186,6 +308,465 @@ describe("A Team's extra addresses", () => {
       await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
     ).toBeInTheDocument();
     expect(attention()).toBeChecked();
+  });
+
+  // #385: another address's change reloaded the Team while the first's
+  // save was out, which showed its old values, and the next press on it
+  // saved them back.
+  describe("while one address's save is out", () => {
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+    });
+
+    it("keeps its change through another's save, and builds its next one on it", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release } = useServerAddresses([stakeholders, oncall]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      expect(
+        await screen.findByText("Team digest to payments-oncall@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Team digest", oncall.address)).toBeChecked();
+
+      // A second press on the first address keeps its Needs attention on.
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      release();
+      // A load once both are in, and none while the first was out.
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: oncall.id, body: { digest: true, routine: false, attention: false } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+    });
+
+    it("keeps its change through a reload when the window is focused again", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release } = useServerAddresses([stakeholders]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      // The reload has the address as it was before the save.
+      await loaded(1);
+      expect(loads).toContain("held");
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      release();
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      await loaded(2);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+    });
+
+    it("reloads once two saves that finish together are in", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release } = useServerAddresses([stakeholders, oncall], [1, 2]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      // Both answer from one release.
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("Team digest to payments-oncall@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Team digest", oncall.address)).toBeChecked();
+    });
+
+    // The reload a save starts, after one while it was out, can take a
+    // while: until it's in, the page shows what the save sent.
+    it("keeps its change once its save is in, before the reload after it is", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      // A reload while it's out puts the address as it was in the cache.
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      // The reload after the save has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThanOrEqual(3);
+      });
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(3);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+    });
+
+    // A load while the first save was out left the address as it was in
+    // the cache, which the second save read as what to put back if it's
+    // refused, though the first saved over it.
+    it("puts back what the save ahead saved when the next is refused", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders], [1], [2]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      // The second waits behind the first, and is refused.
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await within(card).findByText("Lookout couldn’t save that. Try again."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(switchTo(card, "Routine updates", stakeholders.address)).not.toBeChecked();
+      });
+      // The first was saved, so Needs attention stays on.
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Team digest", stakeholders.address));
+      expect(
+        await screen.findByText("Team digest to it-stakeholders@contoso.example turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+        { id: stakeholders.id, body: { digest: false, routine: false, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Team digest", stakeholders.address)).not.toBeChecked();
+    });
+
+    it("shows the save after a failed one once both are in, before the reload is", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders], [1], [1]);
+      const { card, loaded } = await openCardWithClient(loads);
+      // The first is refused; the second waits behind it, and is saved.
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      // The row's error follows its newest save, so only the toast says
+      // which was saved.
+      expect(
+        screen.queryByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeNull();
+      // The reload after them has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThanOrEqual(2);
+      });
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Team digest", stakeholders.address));
+      expect(
+        await screen.findByText("Team digest to it-stakeholders@contoso.example turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+        { id: stakeholders.id, body: { digest: false, routine: true, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchTo(card, "Team digest", stakeholders.address)).not.toBeChecked();
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+    });
+
+    // A load in flight when a save answers read the address before it was
+    // saved, and can land after the save shows what it sent.
+    it("drops a load that read it before it was saved, while another's save is out", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release, releaseSave, holdLoads } = useServerAddresses(
+        [stakeholders, oncall],
+        [1, 2],
+      );
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      const releaseStale = holdLoads();
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(2);
+      });
+      // The first answers; the other is still out, so nothing reloads.
+      releaseSave(1);
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      releaseStale();
+      await loaded(1);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent[2]).toEqual({
+        id: stakeholders.id,
+        body: { digest: true, routine: true, attention: true },
+      });
+      release();
+      expect(
+        await screen.findByText("Team digest to payments-oncall@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(2);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+    });
+
+    it("drops a load that read it before it was saved, which could land before the reload after", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders]);
+      const { card, loaded, queryClient } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseStale = holdLoads();
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(2);
+      });
+      // The reload after the save waits. The one in flight is let go once
+      // the save has answered, before that reload starts: dropped by then,
+      // it can't land, but without the drop it would, in that gap.
+      const releaseLater = holdLoads();
+      const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+        if (event.type === "updated" && event.action.type === "success") {
+          unsubscribe();
+          releaseStale();
+        }
+      });
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(loads).toHaveLength(3);
+      });
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      releaseLater();
+      await loaded(3);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+    });
+
+    it("drops a load that read a removed address before it went", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders, oncall]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseStale = holdLoads();
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(2);
+      });
+      await userEvent.click(
+        within(card).getByRole("button", { name: "Remove payments-oncall@contoso.example" }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Remove payments-oncall@contoso.example",
+        }),
+      );
+      expect(
+        await screen.findByText("Removed payments-oncall@contoso.example."),
+      ).toBeInTheDocument();
+      releaseStale();
+      await loaded(1);
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(2);
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+    });
+
+    it("drops a load that read the list before an address was added", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseStale = holdLoads();
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(2);
+      });
+      await userEvent.click(within(card).getByRole("button", { name: "Add an address" }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.type(
+        within(dialog).getByRole("textbox", { name: "Email address" }),
+        "service-desk@contoso.example",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+      expect(await screen.findByText("Added service-desk@contoso.example.")).toBeInTheDocument();
+      releaseStale();
+      await loaded(1);
+      expect(
+        within(card).getByRole("listitem", { name: "service-desk@contoso.example" }),
+      ).toBeInTheDocument();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(2);
+      expect(
+        within(card).getByRole("listitem", { name: "service-desk@contoso.example" }),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps its change when another address is removed, which goes at once", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release } = useServerAddresses([stakeholders, oncall]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(
+        within(card).getByRole("button", { name: "Remove payments-oncall@contoso.example" }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Remove payments-oncall@contoso.example",
+        }),
+      );
+      expect(
+        await screen.findByText("Removed payments-oncall@contoso.example."),
+      ).toBeInTheDocument();
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      expect(within(card).getByRole("heading", { name: /Extra addresses/ })).toHaveTextContent(
+        "Extra addresses 1 of 20",
+      );
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+      ]);
+    });
+
+    it("keeps its change when another address is added, which shows at once in its place", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads, release } = useServerAddresses([stakeholders, oncall]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(within(card).getByRole("button", { name: "Add an address" }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.type(
+        within(dialog).getByRole("textbox", { name: "Email address" }),
+        "Help-Desk@contoso.example",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+      expect(await screen.findByText("Added Help-Desk@contoso.example.")).toBeInTheDocument();
+      // Before the other save is in: where the server puts it, by address.
+      const order = () =>
+        within(within(card).getByRole("list", { name: "Extra addresses" }))
+          .getAllByRole("listitem")
+          .map((r) => r.getAttribute("aria-label"));
+      expect(order()).toEqual(["Help-Desk@contoso.example", stakeholders.address, oncall.address]);
+      expect(within(card).getByRole("heading", { name: /Extra addresses/ })).toHaveTextContent(
+        "Extra addresses 3 of 20",
+      );
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(order()).toEqual(["Help-Desk@contoso.example", stakeholders.address, oncall.address]);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+      ]);
+    });
   });
 
   it("isn't shown to a Team member, whose answer has none", async () => {
