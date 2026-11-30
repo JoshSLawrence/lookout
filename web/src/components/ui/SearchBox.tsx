@@ -12,7 +12,7 @@ import { controlFocus, controlMotion, cx } from "./styles";
  * search): a searchbox in a search landmark, both named label, such as
  * "Search members", with a lens, and at its end a spinner named "Searching"
  * while a search is out, or else a ✕ named "Clear search" while it has text.
- * It's the full width under 640px, and at most 320px wider.
+ * It's the full width under 640px, and at most 320px wide.
  *
  * box, from useSearchBox, searches 150ms after typing stops. Enter, and
  * leaving the box, search at once. Escape empties the box, as the ✕ does,
