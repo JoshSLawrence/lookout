@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bulk actions mockup</title>
+<!--
+  A mockup for ../bulk-actions.md (#399, #400). Self-contained: no network. One
+  script makes up the data (5,000 app registrations, 886 of them with expired
+  client secrets, as the scale demo has) and stands in for the server and the
+  worker, so frame 1 works: tick rows, select all that match, choose an action,
+  confirm it, watch it run. The tokens are copied from web/src/index.css
+  (Tidewater) and are the only colour values in this file. The page follows the
+  system theme and has a Light / Dark control; phone frames are shown in both at
+  once. Every name is a placeholder.
+-->
+<style>
+:root,.light{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme=dark],.dark{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body,.light,.dark{background:var(--bg);color:var(--fg)}
+body{font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+button{font:inherit;color:inherit;cursor:pointer}
+a.d{color:var(--fg);font-weight:500;text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+a.t,button.t{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px;background:none;border:0;padding:0;font-weight:500}
+a.t:hover,button.t:hover{text-decoration-thickness:2px}
+.more-here{text-decoration:underline dotted 1px var(--fg-3);text-underline-offset:3px;color:inherit;background:none;border:0;padding:0;font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* The mockup's own chrome. */
+.doc{max-width:1180px;margin:0 auto;padding:24px 16px 96px}
+.doc>header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
+.doc h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc>header p{margin:0;color:var(--fg-2);max-width:78ch}
+h2.frame-h{margin:44px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:92ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.tag.alt{color:var(--neutral-soft-fg);background:var(--neutral-soft)}
+.rowf{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.rowf>div{max-width:100%;min-width:0}
+.cap{margin:0 0 6px;font-size:12px;line-height:16px;font-weight:500;color:var(--fg-3)}
+.wide{overflow-x:auto;padding-bottom:4px}
+.desktop{width:1080px;padding:24px 32px 28px;border:1px solid var(--border-strong);border-radius:14px;background:var(--bg);position:relative}
+.desktop.fluid{width:min(1080px,100%)}
+@media (max-width:700px){.desktop.fluid{padding:16px}}
+.phone{width:390px;max-width:100%;flex:none;border:1px solid var(--border-strong);border-radius:14px;overflow:hidden;background:var(--bg)}
+.phone .topbar{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--border);font-size:13px;color:var(--fg-3)}
+.phone .topbar b{color:var(--fg);font-weight:500}
+.burger{width:16px;height:2px;background:var(--fg-2);box-shadow:0 5px 0 var(--fg-2),0 -5px 0 var(--fg-2)}
+.phone .page{padding:16px 16px 20px}
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 18px}.crumb b{color:var(--fg);font-weight:500}
+.half{width:520px;max-width:100%;flex:none}
+.note{font-size:12px;line-height:16px;color:var(--fg-3);margin:8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.seg button{height:30px;padding:0 12px;border:0;background:transparent;font-size:13px;font-weight:500;color:var(--fg-2)}
+.seg button[aria-pressed=true]{background:var(--surface-3);color:var(--fg)}
+.stack{display:flex;flex-direction:column;gap:14px}
+
+/* Page header and action group (direction.md §3). */
+.ph{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:flex-start;justify-content:space-between;margin:0 0 18px}
+.ph h3{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph .desc{margin:6px 0 0;color:var(--fg-2);max-width:70ch;font-size:13px}
+.ag{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ag .div{width:1px;height:20px;background:var(--border);margin:0 3px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);font-size:13.5px;font-weight:500;white-space:nowrap;color:var(--fg)}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}.btn.primary:hover{background:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}.btn.ghost:hover{background:var(--surface-2)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}.btn.danger:hover{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.btn.danger-solid{background:var(--danger);border-color:var(--danger);color:var(--danger-fg)}
+.btn.sm{height:28px;padding:0 9px;font-size:13px}
+.btn.xs{height:24px;padding:0 7px;font-size:12.5px}
+.btn[disabled],.btn[aria-disabled=true]{opacity:.5;cursor:default}
+
+/* Pills, tabs, callout. */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;line-height:1;font-weight:500;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.tabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none}
+.tabs span{position:relative;display:inline-flex;align-items:center;gap:6px;padding:8px 10px 10px;font-size:13.5px;font-weight:500;color:var(--fg-2);white-space:nowrap}
+.tabs span.on{color:var(--fg)}
+.tabs span.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--accent)}
+.tabs .n{font-size:11.5px;font-weight:500;background:var(--neutral-soft);color:var(--neutral-soft-fg);border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums}
+.callout{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:9px 12px;border-radius:10px;background:var(--info-soft);color:var(--info-soft-fg);font-size:13px;line-height:19px;margin:0 0 14px}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout.neutral{background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.callout .grow{flex:1 1 260px;min-width:0}
+.callout button.t,.callout a.t{color:inherit}
+.callout b{font-weight:600}
+.spin{width:14px;height:14px;flex:none;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.bartrack{flex:1 1 100%;height:4px;border-radius:2px;background:color-mix(in srgb,currentColor 20%,transparent);overflow:hidden}
+.bartrack i{display:block;height:100%;background:currentColor;border-radius:2px}
+
+/* The list toolbar: one SearchBox, then the list's toggles. */
+.bar2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.search{position:relative;flex:0 1 300px;min-width:0}
+.phone .search{flex:1 1 100%}
+.search input{width:100%;height:34px;padding:0 10px 0 32px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--fg);font:inherit}
+.search input::placeholder{color:var(--fg-3)}
+.search input:focus{outline:0;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 25%,transparent)}
+.search .lens{position:absolute;left:10px;top:9.5px;color:var(--fg-3);pointer-events:none}
+.icon{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);font-size:13px;font-weight:500;color:var(--fg)}
+.chip[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent-soft-fg)}
+.chip .n{font-size:11.5px;background:var(--neutral-soft);color:var(--neutral-soft-fg);border-radius:999px;padding:1px 6px;font-variant-numeric:tabular-nums}
+
+/* The status line and the selection bar share one row, 40px tall either way, so the table never moves. */
+.slot{container-type:inline-size;min-height:40px;margin:0 0 8px;display:flex;align-items:center}
+.slot>*{flex:1;min-width:0}
+.slot.stuck{position:sticky;top:8px;z-index:3}
+.status{font-size:13px;color:var(--fg-2)}
+.status b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.selbar{flex:1;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;min-height:40px;padding:5px 6px 5px 12px;background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow-md);font-size:13px;color:var(--fg-2)}
+.selbar .said{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center;min-width:0}
+.selbar b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+@container (width < 40rem){.selbar{padding:8px 8px 8px 12px}.selbar .ag{width:100%}.selbar .ag .btn{flex:1 1 auto}}
+
+/* Table, as web/src/components/ui/Table.tsx: the container measures its own width. */
+.tbl{container-type:inline-size;position:relative;overflow-x:auto;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow-sm)}
+.tbl table{width:100%;border-collapse:collapse;text-align:left;font-size:13.5px}
+.tbl th{padding:10px 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--fg-3);background:var(--surface-2);border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{padding:9px 10px 9px 12px;vertical-align:middle}
+.tbl tr+tr>td{border-top:1px solid var(--border)}
+.tbl tbody tr:hover>td{background:color-mix(in srgb,var(--surface-2) 60%,transparent)}
+.tbl tbody tr.on>td,.tbl tbody tr.on:hover>td{background:var(--surface-2)}
+.tbl th.sel,.tbl td.sel{width:40px;padding:0}
+.sel label{display:grid;place-items:center;min-height:40px;height:100%;cursor:pointer}
+.sel input{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
+.num{text-align:right!important;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap}
+.act{text-align:right;white-space:nowrap;width:1%}
+.sub{display:block;font-size:12px;line-height:17px;color:var(--fg-3);overflow-wrap:anywhere;margin-top:2px}
+.sub .pill{vertical-align:-5px;margin-right:4px}
+.under{display:none}
+.name{overflow-wrap:anywhere}
+.why{font-size:12.5px;color:var(--fg-2)}
+.why.bad{color:var(--danger)}
+@container (width < 40rem){
+  .c-wide{display:none}
+  .under{display:block}
+  .tbl td{vertical-align:top}
+  .sel label{align-items:start;padding-top:11px}
+  .act .btn{display:flex;width:100%}.act .btn+.btn{margin-top:4px}
+}
+.foot{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:center;margin-top:14px;font-size:13px;color:var(--fg-2);font-variant-numeric:tabular-nums}
+.foot b{color:var(--fg);font-weight:600}
+.phone .foot{flex-direction:column}.phone .foot .btn{width:100%}
+
+/* Dialog. Static ones sit inline; frame 1's opens over its frame. */
+.dlg{width:460px;max-width:100%;flex:none;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px}
+.dlg h4{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.dlg h4 span{display:block;font-weight:500;color:var(--fg-2);font-size:13.5px}
+.dlg p{margin:10px 0 0;color:var(--fg-2);font-size:13.5px}
+.dlg label.f{display:block;margin:14px 0 0;font-size:12px;font-weight:500;color:var(--fg)}
+.dlg .ctl{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:34px;margin-top:4px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--fg);font:inherit;font-size:13.5px;font-weight:400}
+.dlg textarea.ctl{display:block;resize:vertical;min-height:58px}
+.dlg .help{display:block;margin-top:4px;font-size:12px;font-weight:400;color:var(--fg-3)}
+.skipped{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--neutral-soft);color:var(--neutral-soft-fg);font-size:13px}
+.skipped b{font-weight:600}
+.skipped ul{margin:6px 0 0;padding:0;list-style:none}
+.skipped li{display:flex;gap:8px;padding:2px 0}
+.skipped li .more-here{flex:none;min-width:28px;text-align:right;font-weight:600}
+.dlg .mini{margin-top:12px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.dlg .mini table{width:100%;border-collapse:collapse;font-size:13px}
+.dlg .mini th{padding:7px 10px;font-size:12px;font-weight:500;color:var(--fg-3);background:var(--surface-2);text-align:left}
+.dlg .mini td{padding:7px 10px;border-top:1px solid var(--border)}
+.dlg footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
+.phone .dlg{border:0;border-radius:0;box-shadow:none;width:auto}
+.phone .dlg footer{flex-direction:column-reverse}.phone .dlg footer .btn{width:100%}
+.skel{height:10px;border-radius:5px;background:var(--surface-3);margin-top:12px}
+.scrim{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;padding:16px;background:var(--scrim)}
+.scrim .dlg{max-height:100%;overflow:auto}
+.scrim.open{display:flex}
+.menu{display:inline-block;min-width:190px;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-md);font-size:13.5px}
+.menu div,.menu button{display:block;width:100%;text-align:left;padding:6px 10px;border:0;border-radius:6px;background:none}.menu .bad{color:var(--danger)}
+.menu button:hover{background:var(--surface-2)}
+.morewrap{position:relative;display:inline-flex;flex:1 1 auto}.morewrap .btn{flex:1}.morewrap .menu{position:absolute;right:0;top:32px;z-index:4}
+.savebar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:8px 8px 8px 14px;background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow-md);font-size:13px;color:var(--fg-2);margin-top:12px}
+.savebar b{color:var(--fg);font-weight:600}
+</style>
+</head>
+<body>
+<div class="doc">
+  <header>
+    <div>
+      <h1>Bulk actions, and cleaning up expired client secrets</h1>
+      <p>Mockup for <span class="mono">bulk-actions.md</span> (#399, #400). Frame 1 works: tick rows, tick the heading's box, press <b>Select all 886 that match</b>, choose an action and confirm it. A script stands in for the server and the worker. The other frames are fixed in one state each.</p>
+    </div>
+    <div class="seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-set="" aria-pressed="true">System</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+    </div>
+  </header>
+
+  <h2 class="frame-h">1. App registrations, with selection <span class="tag">Recommended</span> <span class="tag alt">Works</span></h2>
+  <p class="frame-p">The list opened from the Overview's "Expired, unmanaged" card: 886 app registrations. The status line and the selection bar share one 40px row, so the table doesn't move when the bar comes. Every row can be ticked; an action skips what it can't do and says why. Switch persona to see what a Team owner is skipped for. Turn the filter off to see 5,000, which is more than one bulk action takes.</p>
+  <div class="rowf" style="margin-bottom:10px">
+    <div class="seg" role="group" aria-label="Persona">
+      <button type="button" data-persona="admin" aria-pressed="true">Avery Operator, Organization admin</button><button type="button" data-persona="owner" aria-pressed="false">Blake Member, Team owner of Payments</button>
+    </div>
+  </div>
+  <div class="desktop fluid" id="live"></div>
+
+  <h2 class="frame-h">2. The same list at 390px</h2>
+  <p class="frame-p">The box sits beside the name, and its target is 40px wide and as tall as the row. The bar is two lines: what's selected, then the actions. With more than two actions the rest go behind More, the one that deletes last. Nothing scrolls sideways.</p>
+  <div class="rowf" id="f2"></div>
+
+  <h2 class="frame-h">3. The selection bar, state by state</h2>
+  <p class="frame-p">What "select all" means. The heading's box selects the rows shown. Only then does the bar offer every row that matches the search and the filters, by number. A list with more matches than one action takes doesn't offer it.</p>
+  <div class="stack" id="f3"></div>
+
+  <h2 class="frame-h">4. The confirm dialogs</h2>
+  <p class="frame-p">Every bulk action asks. The title and the verb give the number that will be acted on, not the number selected. Skipped rows are counted by reason, and each count opens the names. An action whose single form asks for a name to be typed asks for one phrase with the count in it.</p>
+  <div class="rowf" id="f4"></div>
+
+  <h2 class="frame-h">5. Progress and the result, above the table</h2>
+  <p class="frame-p">The dialog closes and the page isn't blocked. One line counts the rows done, can be stopped, and becomes the result. It stays until it's dismissed, and is there again after a reload.</p>
+  <div class="stack" id="f5" style="max-width:1016px"></div>
+
+  <h2 class="frame-h">6. The result page</h2>
+  <p class="frame-p">Every row, with what was done or why it wasn't. Reached from the line above, and from the audit log's entry. The failed rows can be tried again on their own.</p>
+  <div class="wide"><div class="desktop" id="f6"></div></div>
+  <div class="rowf" id="f6p" style="margin-top:20px"></div>
+
+  <h2 class="frame-h">7. One app registration: its Client secrets tab (#400)</h2>
+  <p class="frame-p">No boxes: the table is small by nature. Each expired, unmanaged row has Clean up where a superseded row has it today, and the tab adds "Clean up expired…" to the page's header while two or more can be cleaned up. The exempt one, the superseded one and the current one are never touched.</p>
+  <div class="wide"><div class="desktop" id="f7"></div></div>
+  <div class="rowf" id="f7p" style="margin-top:20px"></div>
+
+  <h2 class="frame-h">8. Two more tables: Requests and Teams</h2>
+  <p class="frame-p">The same bar, with each table's own actions. Approve and Deny take one reason for all. Delete is the one that removes, so it's a red ghost, and it's last.</p>
+  <div class="rowf" id="f8"></div>
+
+  <h2 class="frame-h">9. Not recommended <span class="tag alt">Options A, C, D</span></h2>
+  <p class="frame-p">A puts the bar in the heading row: nothing moves, but the column headings go while a person is reading columns to choose rows. C is a bar at the bottom of the window, which is where the save bar of #388 lives. D is a command bar that's always there, greyed out until something is ticked.</p>
+  <div class="rowf" id="f9"></div>
+</div>
+
+<script>
+(() => {
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const n = x => x.toLocaleString("en-GB");
+const pl = (x, one, many) => `${n(x)} ${x === 1 ? one : (many || one + "s")}`;
+const lens = '<svg class="icon lens" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+
+/* ---------- Theme ---------- */
+document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => {
+  const v = b.dataset.themeSet;
+  if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme;
+  document.querySelectorAll("[data-theme-set]").forEach(o => o.setAttribute("aria-pressed", String(o === b)));
+}));
+
+/* ---------- Made-up data: 5,000 app registrations, 886 with expired client secrets ---------- */
+const A = ["Payroll","Billing","Checkout","Ledger","Invoice","Catalog","Orders","Shipping","Returns","Pricing","Identity","Reports","Search","Inventory","Loyalty","Notify","Gateway","Vendor","Claims","Quotes"];
+const B = ["API","Importer","Worker","Portal","Sync","Webhook","Scheduler","Exporter","Bridge","Batch"];
+const C = ["","EU","US","(test)","v2","staging","internal","legacy"];
+const TEAMS = ["Payments","Billing","Checkout","Platform","Analytics","Logistics"];
+const TENANTS = [{name:"Contoso",mode:"tenant"},{name:"Contoso",mode:"tenant"},{name:"Contoso",mode:"tenant"},{name:"Northwind Traders",mode:"owned"},{name:"Fabrikam",mode:"read"},{name:"Contoso",mode:"tenant"}];
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const ALL = [];
+for (let i = 0; i < 5000; i++) {
+  const tenant = TENANTS[Math.floor(rnd() * TENANTS.length)];
+  const claimed = rnd() < 0.7;
+  const row = {
+    id: i,
+    name: `${A[i % A.length]} ${B[Math.floor(i / A.length) % B.length]} ${C[Math.floor(i / 200) % C.length]}`.trim() + (i >= 1600 ? ` ${Math.floor(i / 1600) + 1}` : ""),
+    tenant, team: claimed ? TEAMS[Math.floor(rnd() * TEAMS.length)] : null,
+    secrets: 1 + Math.floor(rnd() * 5), expired: 0, exempt: false,
+    owner: tenant.mode !== "owned" || rnd() < 0.6, connection: false,
+  };
+  ALL.push(row);
+}
+ALL.sort((a, b) => a.name.localeCompare(b.name));
+let left = 886;
+for (let i = 0; i < ALL.length && left > 0; i++) {
+  if ((i * 37) % 5000 < 900) { const r = ALL[i]; r.expired = 1 + (i % 9 === 0 ? 1 : 0) + (i % 41 === 0 ? 2 : 0); r.secrets = Math.max(r.secrets, r.expired); r.exempt = i % 61 === 7; left--; }
+}
+const conn = ALL.find(r => !r.expired); conn.connection = true; conn.team = null;
+
+/* ---------- The rules, as the server would check them ---------- */
+const P = { admin: { admin: true, team: "Payments", who: "Avery Operator" }, owner: { admin: false, team: "Payments", who: "Blake Member" } };
+const whyNot = {
+  clean(r, p) {
+    if (r.connection) return "A connection’s: Lookout manages its client secrets itself";
+    if (!r.expired) return "No expired client secrets";
+    if (r.team && !p.admin && r.team !== p.team) return "Claimed by another Team. Only its Team owners and Organization admins can clean it up";
+    if (!r.team && !p.admin) return "Not claimed. Only Organization admins can clean it up";
+    if (r.tenant.mode === "read") return "Lookout can only read Fabrikam (Read-only)";
+    if (r.tenant.mode === "owned" && !r.owner) return "Lookout isn’t one of its Entra owners (Owned-only)";
+    if (r.exempt) return "Its expired client secrets are exempt";
+    return null;
+  },
+  claim(r) {
+    if (r.connection) return "A connection’s app registration can’t be claimed";
+    if (r.team) return "Already claimed by another Team";
+    return null;
+  },
+};
+whyNot.request = whyNot.claim;
+const ACTIONS = [
+  { key: "claim", label: "Claim", noun: "app registration" },
+  { key: "request", label: "Request", noun: "app registration" },
+  { key: "clean", label: "Clean up expired", some: "Clean up expired on", noun: "app registration", danger: true },
+];
+
+/* ---------- Frame 1: the live list ---------- */
+const S = { persona: "admin", q: "", expired: true, shown: 25, ids: new Set(), all: false, except: new Set(), last: null, job: null, done: null, dialog: null, menu: false };
+const live = $("#live");
+const matching = () => ALL.filter(r => (!S.expired || r.expired > 0) && (!S.q || r.name.toLowerCase().includes(S.q.toLowerCase())));
+const isOn = r => S.all ? !S.except.has(r.id) : S.ids.has(r.id);
+const clearSel = () => { S.ids.clear(); S.all = false; S.except.clear(); S.last = null; S.menu = false; };
+const what = () => S.q ? ` that match “${esc(S.q)}”` : S.expired ? " that match these filters" : "";
+
+function rowHtml(r, on, p, opts = {}) {
+  const unclaimed = !r.team && !r.connection;
+  const pills = (r.connection ? '<span class="pill info">Entra connection</span>' : r.team ? '<span class="pill outline" style="color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)">Partially managed</span>' : '<span class="pill">Unmanaged</span>');
+  const exp = r.expired ? `<span class="pill danger dot">${r.expired} expired</span>` : '<span class="pill outline">None expired</span>';
+  const acts = unclaimed ? '<button class="btn primary sm" type="button">Claim</button> <button class="btn sm" type="button">Request</button>' : "";
+  return `<tr class="${on ? "on" : ""}" data-id="${r.id}">
+    <td class="sel"><label><input type="checkbox" ${on ? "checked" : ""} aria-label="Select ${esc(r.name)}"></label></td>
+    <td><a class="d name" href="#live" onclick="return false">${esc(r.name)}</a>
+      <span class="sub">${pills}${esc(r.tenant.name)}${r.exempt ? " · exempt" : ""}</span>
+      <span class="sub under">${r.team ? esc(r.team) : "Unclaimed"} · ${exp}</span></td>
+    <td class="c-wide">${r.team ? `<a class="d" href="#live" onclick="return false" style="font-weight:400">${esc(r.team)}</a>` : '<span style="color:var(--fg-3)">Unclaimed</span>'}</td>
+    <td class="c-wide num">${r.secrets}</td>
+    <td class="c-wide">${exp}</td>
+    <td class="act">${opts.noActs ? "" : acts}</td></tr>`;
+}
+const headHtml = (state, shown) => `<tr><th class="sel"><label><input type="checkbox" data-all ${state === "all" ? "checked" : ""} data-mixed="${state === "mixed"}" aria-label="Select all ${shown} shown"></label></th><th>App registration</th><th class="c-wide">Team</th><th class="c-wide num">Client secrets</th><th class="c-wide">Expired, unmanaged</th><th class="act"><span class="sr">Actions</span></th></tr>`;
+
+function barHtml({ said, actions, link, clear = true }) {
+  return `<div class="selbar" role="toolbar" aria-label="Actions for the selected rows">
+    <div class="said"><span>${said}</span>${link ? `<button type="button" class="t" data-allmatch>${link}</button>` : ""}${clear ? '<button type="button" class="t" data-clear>Clear</button>' : ""}</div>
+    <div class="ag">${actions}</div></div>`;
+}
+const actBtn = (a, label) => `<button type="button" class="btn sm ${a.danger ? "danger" : ""}" data-act="${a.key}">${label}…</button>`;
+
+function render() {
+  const p = P[S.persona], m = matching(), rows = m.slice(0, S.shown), total = m.length;
+  const selected = S.all ? total - S.except.size : S.ids.size;
+  const shownOn = rows.filter(isOn).length;
+  const headState = shownOn === 0 ? "none" : shownOn === rows.length ? "all" : "mixed";
+  let slot;
+  if (selected === 0) {
+    const q = [S.expired && "Expired, unmanaged", S.q && `“${esc(S.q)}”`].filter(Boolean);
+    slot = `<p class="status" role="status" style="margin:0"><b>${n(total)}</b> ${S.q || S.expired ? "of 5,000 " : ""}app registrations${q.length ? " · " + q.join(" · ") : ""}</p>`;
+  } else {
+    let said, link = "";
+    if (S.all) said = S.except.size ? `<b>${n(selected)}</b> of ${n(total)}${what() || " app registrations"} are selected.` : `All <b>${n(total)}</b>${what() || " app registrations"} are selected.`;
+    else if (headState === "all" && total > rows.length) {
+      said = `All <b>${rows.length}</b> shown are selected.`;
+      if (total <= 1000) link = `Select all ${n(total)}${what() || " app registrations"}`;
+      else said += ` <span><b>${n(total)}</b> match. Lookout acts on at most 1,000 at once, so narrow the search or the filters to select them all.</span>`;
+    } else said = `<b>${n(selected)}</b> selected`;
+    const list = ACTIONS.map(a => {
+      if (S.all) return [a, a.label];
+      const sel = rows.filter(isOn), can = sel.filter(r => !whyNot[a.key](r, p)).length;
+      return can ? [a, can < sel.length ? `${a.some || a.label} ${can} of ${sel.length}` : a.label] : null;
+    }).filter(Boolean);
+    const narrow = live.clientWidth < 640 && list.length > 2;
+    const acts = narrow
+      ? actBtn(...list[0]) + `<span class="morewrap"><button type="button" class="btn sm" data-menu aria-haspopup="menu" aria-expanded="${S.menu}">More ▾</button>${S.menu ? `<span class="menu" role="menu">${list.slice(1).map(([a, l]) => `<button type="button" role="menuitem" class="${a.danger ? "bad" : ""}" data-act="${a.key}">${l}…</button>`).join("")}</span>` : ""}</span>`
+      : list.map(x => actBtn(...x)).join("");
+    slot = barHtml({ said, link, actions: acts });
+  }
+  live.innerHTML = `
+    <p class="crumb">Contoso / <b>App registrations</b></p>
+    <div class="ph"><div><h3>App registrations</h3></div></div>
+    ${lineHtml()}
+    <div class="bar2">
+      <div class="search" role="search">${lens}<input type="search" aria-label="Search app registrations" placeholder="Search app registrations…" value="${esc(S.q)}"></div>
+      <button type="button" class="chip" data-chip aria-pressed="${S.expired}">Expired, unmanaged <span class="n">${n(ALL.filter(r => r.expired > 0).length)}</span></button>
+    </div>
+    <div class="slot ${selected ? "stuck" : ""}">${slot}</div>
+    <div class="tbl"><table><thead>${headHtml(headState, rows.length)}</thead><tbody>${rows.map(r => rowHtml(r, isOn(r), p)).join("") || '<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--fg-2)">No app registration matches.</td></tr>'}</tbody></table></div>
+    ${total > rows.length ? `<div class="foot"><span>Showing <b>${rows.length}</b> of ${n(total)}</span><button type="button" class="btn sm" data-more>Show ${Math.min(25, total - rows.length)} more</button></div>` : ""}
+    <div class="scrim ${S.dialog ? "open" : ""}">${S.dialog ? dialogHtml(S.dialog) : ""}</div>`;
+  const head = $("[data-all]", live); if (head) head.indeterminate = head.dataset.mixed === "true";
+}
+
+function lineHtml() {
+  const j = S.job, d = S.done;
+  if (j) return `<div class="callout" role="status"><span class="spin" aria-hidden="true"></span><span class="grow"><b>${j.ing}.</b> ${n(j.at)} of ${n(j.total)} app registrations done.</span><button type="button" class="t" data-see>See each result</button><button type="button" class="btn sm" data-stop>Stop</button><span class="bartrack" aria-hidden="true"><i style="width:${Math.round(100 * j.at / j.total)}%"></i></span></div>`;
+  if (d) return `<div class="callout ${d.tone}" role="status"><span class="grow">${d.text}</span><button type="button" class="t" data-see>${d.failed ? `See the ${d.failed} that failed` : "See each result"}</button><button type="button" class="t" data-dismiss>Dismiss</button></div>`;
+  return "";
+}
+
+/* What the server would answer when the dialog opens: exact counts, and the skipped by reason. */
+function prepare(key) {
+  const p = P[S.persona], m = matching();
+  const rows = S.all ? m.filter(r => !S.except.has(r.id)) : m.filter(r => S.ids.has(r.id));
+  const skipped = new Map(); const todo = [];
+  for (const r of rows) { const w = whyNot[key](r, p); if (w) skipped.set(w, (skipped.get(w) || 0) + 1); else todo.push(r); }
+  return { key, selected: rows.length, todo, skipped: [...skipped].sort((a, b) => b[1] - a[1]), secrets: todo.reduce((s, r) => s + r.expired, 0), admin: p.admin };
+}
+const skippedHtml = d => d.skipped.length ? `<div class="skipped"><b>${n(d.selected - d.todo.length)} of the ${n(d.selected)} selected ${d.selected - d.todo.length === 1 ? "is" : "are"} skipped</b><ul>${d.skipped.map(([w, c]) => `<li><button type="button" class="more-here" title="Opens their names">${n(c)}</button><span>${esc(w)}</span></li>`).join("")}</ul></div>` : "";
+const teamField = '<label class="f">Team<span class="ctl"><span>Payments</span><span aria-hidden="true" style="color:var(--fg-3)">▾</span></span></label>';
+function dialogHtml(d) {
+  const k = d.todo.length, apps = pl(k, "app registration");
+  if (!k) return `<div class="dlg" role="dialog" aria-modal="true"><h4>None of the ${n(d.selected)} selected can be ${d.key === "clean" ? "cleaned up" : d.key === "claim" ? "claimed" : "requested"}</h4>${skippedHtml(d)}<footer><button class="btn" type="button" data-cancel>Close</button></footer></div>`;
+  if (d.key === "clean") return `<div class="dlg" role="dialog" aria-modal="true"><h4>Clean up expired client secrets</h4>
+    <p>Lookout deletes ${pl(d.secrets, "expired client secret")} from ${apps} in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p>
+    ${skippedHtml(d)}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn danger-solid" type="button" data-go>Delete ${pl(d.secrets, "client secret")}</button></footer></div>`;
+  if (d.key === "claim") return `<div class="dlg" role="dialog" aria-modal="true"><h4>Claim ${apps}</h4>
+    <p>${d.admin ? "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied." : `Lookout checks with Entra that you’re one of each one’s Entra owners, and claims those for the Team. At the last sync you were an owner of ${n(Math.ceil(k * 0.75))} of them. Afterwards you can request the rest.`}</p>
+    ${teamField}${skippedHtml(d)}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn primary" type="button" data-go>Claim ${apps}</button></footer></div>`;
+  return `<div class="dlg" role="dialog" aria-modal="true"><h4>Request ${apps}</h4>
+    <p>Organization admins get one email about ${k === 1 ? "it" : `all ${n(k)}`}, and decide each one.</p>
+    ${teamField}<label class="f">Justification<textarea class="ctl" placeholder="One reason for all of them…"></textarea></label>
+    ${skippedHtml(d)}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn primary" type="button" data-go>Request ${apps}</button></footer></div>`;
+}
+
+let timer = null;
+function start(d) {
+  const ing = d.key === "clean" ? "Cleaning up expired client secrets" : d.key === "claim" ? "Claiming for the Payments Team" : "Requesting for the Payments Team";
+  S.dialog = null; clearSel();
+  S.job = { ...d, ing, at: 0, total: d.todo.length }; S.done = null;
+  const step = Math.max(1, Math.ceil(d.todo.length / 40));
+  clearInterval(timer);
+  timer = setInterval(() => {
+    const j = S.job; if (!j) return clearInterval(timer);
+    for (const r of j.todo.slice(j.at, j.at + step)) apply(j.key, r);
+    j.at = Math.min(j.total, j.at + step);
+    if (j.at >= j.total) finish(false);
+    render();
+  }, 180);
+  render();
+}
+function apply(key, r) { if (key === "clean") { r.secrets -= r.expired; r.expired = 0; } else if (key === "claim") r.team = "Payments"; }
+function finish(stopped) {
+  const j = S.job; clearInterval(timer); S.job = null;
+  const apps = pl(j.at, "app registration"), secrets = pl(j.todo.slice(0, j.at).length ? j.secrets * j.at / j.total | 0 : 0, "expired client secret");
+  if (stopped) S.done = { tone: "", text: `<b>Stopped.</b> ${n(j.at)} of ${n(j.total)} were done, and stay done. ${n(j.total - j.at)} weren’t started.` };
+  else S.done = { tone: "success", text: j.key === "clean" ? `<b>Cleaned up ${secrets} on ${apps}.</b>` : j.key === "claim" ? `<b>Claimed ${apps} for the Payments Team.</b>` : `<b>Requested ${apps} for the Payments Team.</b> Organization admins were emailed once.` };
+}
+
+live.addEventListener("click", e => {
+  const t = e.target;
+  const box = t.closest("td.sel input");
+  if (box) {
+    const id = +box.closest("tr").dataset.id, rows = matching().slice(0, S.shown), idx = rows.findIndex(r => r.id === id);
+    const set = (r, on) => { if (S.all) on ? S.except.delete(r.id) : S.except.add(r.id); else on ? S.ids.add(r.id) : S.ids.delete(r.id); };
+    if (e.shiftKey && S.last !== null) { const a = rows.findIndex(r => r.id === S.last); if (a >= 0) for (let i = Math.min(a, idx); i <= Math.max(a, idx); i++) set(rows[i], box.checked); }
+    set(rows[idx], box.checked); S.last = id; return render();
+  }
+  if (t.closest("[data-all]")) { const rows = matching().slice(0, S.shown), on = rows.every(isOn); if (S.all && on) clearSel(); else rows.forEach(r => S.all ? S.except.delete(r.id) : on ? S.ids.delete(r.id) : S.ids.add(r.id)); return render(); }
+  if (t.closest("[data-allmatch]")) { S.all = true; S.ids.clear(); S.except.clear(); return render(); }
+  if (t.closest("[data-clear]")) { clearSel(); return render(); }
+  if (t.closest("[data-more]")) { S.shown += 25; return render(); }
+  if (t.closest("[data-chip]")) { S.expired = !S.expired; S.shown = 25; clearSel(); return render(); }
+  if (t.closest("[data-menu]")) { S.menu = !S.menu; return render(); }
+  const act = t.closest("[data-act]"); if (act) { S.menu = false; S.dialog = prepare(act.dataset.act); return render(); }
+  if (t.closest("[data-cancel]") || t.classList.contains("scrim")) { S.dialog = null; return render(); }
+  if (t.closest("[data-go]")) return start(S.dialog);
+  if (t.closest("[data-stop]")) { finish(true); return render(); }
+  if (t.closest("[data-dismiss]")) { S.done = null; return render(); }
+  if (t.closest("[data-see]")) $("#f6").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+live.addEventListener("input", e => {
+  if (e.target.type !== "search") return;
+  S.q = e.target.value; S.shown = 25; clearSel(); render();
+  const i = $("input[type=search]", live); i.focus(); i.setSelectionRange(S.q.length, S.q.length);
+});
+document.querySelectorAll("[data-persona]").forEach(b => b.addEventListener("click", () => {
+  S.persona = b.dataset.persona; clearSel();
+  document.querySelectorAll("[data-persona]").forEach(o => o.setAttribute("aria-pressed", String(o === b)));
+  render();
+}));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (S.dialog || S.menu)) { S.dialog = null; S.menu = false; render(); } });
+addEventListener("resize", () => { if (!S.dialog) render(); });
+render();
+
+/* ---------- Static frames ---------- */
+const expiredRows = ALL.filter(r => r.expired > 0);
+const sample = expiredRows.slice(0, 5);
+const fixedTable = (rows, on, head, opts) => `<div class="tbl"><table><thead>${headHtml(head, rows.length)}</thead><tbody>${rows.map((r, i) => rowHtml(r, on(r, i), P.admin, opts)).join("")}</tbody></table></div>`;
+const fixMixed = root => root.querySelectorAll("[data-all][data-mixed=true]").forEach(h => { h.indeterminate = true; });
+const sm = (label, cls = "") => `<button type="button" class="btn sm ${cls}">${label}</button>`;
+
+/* 2. Phone. */
+const phoneList = theme => `<div><p class="cap">${theme === "light" ? "Light" : "Dark"}</p><div class="phone ${theme}"><div class="topbar"><span class="burger"></span><span>Contoso / <b>App registrations</b></span></div><div class="page">
+  <div class="ph"><div><h3>App registrations</h3></div></div>
+  <div class="bar2"><div class="search">${lens}<input type="search" placeholder="Search app registrations…" aria-label="Search app registrations"></div><span class="chip" aria-pressed="true">Expired, unmanaged <span class="n">886</span></span></div>
+  <div class="slot">${barHtml({ said: "<b>3</b> selected", actions: sm("Claim 1 of 3…") + sm("More ▾") })}</div>
+  ${fixedTable(sample, (r, i) => i === 0 || i === 2 || i === 3, "mixed")}
+  <div class="foot"><span>Showing <b>25</b> of 886</span>${sm("Show 25 more")}</div>
+  <p class="note">More opens:</p><div class="menu"><div>Request 1 of 3…</div><div class="bad">Clean up expired…</div></div>
+</div></div></div>`;
+$("#f2").innerHTML = phoneList("light") + phoneList("dark");
+
+/* 3. Bar states. */
+const three = sm("Claim…") + sm("Request…") + sm("Clean up expired…", "danger");
+const states = [
+  ["Nothing selected: the status line, in the same 40px row", `<p class="status" style="margin:0"><b>886</b> of 5,000 app registrations · Expired, unmanaged</p>`],
+  ["Three rows ticked. Claim applies to one of them, so it says so", barHtml({ said: "<b>3</b> selected", actions: sm("Claim 1 of 3…") + sm("Request 1 of 3…") + sm("Clean up expired…", "danger") })],
+  ["The heading's box: the rows shown. The bar offers the rest, by number", barHtml({ said: "All <b>25</b> shown are selected.", link: "Select all 886 that match these filters", actions: three })],
+  ["All that match, loaded or not. The buttons carry no count: the dialog gives it", barHtml({ said: "All <b>886</b> that match these filters are selected.", actions: three })],
+  ["Two rows unticked after that", barHtml({ said: "<b>884</b> of 886 that match these filters are selected.", actions: three })],
+  ["With a search: the link names what it matches", barHtml({ said: "All <b>25</b> shown are selected.", link: "Select all 213 that match “pay”", actions: three })],
+  ["More matches than one action takes: the link isn't offered", barHtml({ said: "All <b>25</b> shown are selected. <span><b>5,000</b> match. Lookout acts on at most 1,000 at once, so narrow the search or the filters to select them all.</span>", actions: three })],
+];
+$("#f3").innerHTML = states.map(([cap, html]) => `<div><p class="cap">${cap}</p><div class="slot" style="max-width:1016px;margin:0">${html}</div></div>`).join("");
+
+/* 4. Dialogs. */
+const skippedBlock = (text, lines) => `<div class="skipped"><b>${text}</b><ul>${lines.map(([c, w]) => `<li><button type="button" class="more-here">${c}</button><span>${w}</span></li>`).join("")}</ul></div>`;
+const dlgs = [
+  ["Clean up expired, from the list", `<div class="dlg"><h4>Clean up expired client secrets</h4><p>Lookout deletes 984 expired client secrets from 870 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p>${skippedBlock("16 of the 886 selected are skipped", [[9, "Lookout can only read Fabrikam (Read-only)"], [4, "Its expired client secrets are exempt"], [3, "Lookout isn’t one of its Entra owners (Owned-only)"]])}<footer>${'<button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete 984 client secrets</button>'}</footer></div>`],
+  ["Claim, as a Team owner who isn't an Organization admin", `<div class="dlg"><h4>Claim 12 app registrations</h4><p>Lookout checks with Entra that you’re one of each one’s Entra owners, and claims those for the Team. At the last sync you were an owner of 9 of them. Afterwards you can request the rest.</p>${teamField}${skippedBlock("3 of the 15 selected are skipped", [[2, "Already claimed by another Team"], [1, "A connection’s app registration can’t be claimed"]])}<footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Claim 12 app registrations</button></footer></div>`],
+  ["Request: one justification, one email", `<div class="dlg"><h4>Request 6 app registrations</h4><p>Organization admins get one email about all 6, and decide each one.</p>${teamField}<label class="f">Justification<textarea class="ctl">We run these six for the checkout migration, and need to rotate their client secrets.</textarea></label><footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Request 6 app registrations</button></footer></div>`],
+  ["Delete Teams: what goes, and one phrase to type", `<div class="dlg"><h4>Delete 3 Teams</h4><p>Their 61 claims are released, and the 14 Rotation bindings on those app registrations are deleted. Nothing changes in Entra or Key Vault. This can’t be undone.</p><div class="mini"><table><thead><tr><th>Team</th><th class="num">Members</th><th class="num">Claims</th><th class="num">Rotation bindings</th></tr></thead><tbody><tr><td>Checkout</td><td class="num">12</td><td class="num">40</td><td class="num">9</td></tr><tr><td>Legacy Billing</td><td class="num">3</td><td class="num">21</td><td class="num">5</td></tr><tr><td>Sandbox</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><label class="f">Type <b>delete 3 Teams</b> to confirm<span class="ctl"><span style="color:var(--fg-3)">delete 3 T</span></span></label><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete 3 Teams</button></footer></div>`],
+  ["While the server counts: about a second", `<div class="dlg"><h4>Clean up expired client secrets</h4><div class="skel" style="width:92%"></div><div class="skel" style="width:78%"></div><div class="skel" style="width:40%"></div><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete client secrets</button></footer></div>`],
+  ["Nothing can be done: no verb", `<div class="dlg"><h4>None of the 4 selected can be claimed</h4>${skippedBlock("4 of the 4 selected are skipped", [[4, "Already claimed by another Team"]])}<footer><button class="btn" type="button">Close</button></footer></div>`],
+];
+$("#f4").innerHTML = dlgs.map(([cap, html]) => `<div><p class="cap">${cap}</p>${html}</div>`).join("");
+
+/* 5. Progress and result lines. */
+const line = (tone, body, extra) => `<div class="callout ${tone}" style="margin:0">${body}${extra || ""}</div>`;
+$("#f5").innerHTML = [
+  ["Running", line("", '<span class="spin"></span><span class="grow"><b>Cleaning up expired client secrets.</b> 412 of 870 app registrations done.</span><button type="button" class="t">See each result</button>' + sm("Stop"), '<span class="bartrack"><i style="width:47%"></i></span>')],
+  ["Waiting on Entra's limits", line("", '<span class="spin"></span><span class="grow"><b>Cleaning up expired client secrets.</b> Waiting for Entra: 412 of 870 done.</span><button type="button" class="t">See each result</button>' + sm("Stop"), '<span class="bartrack"><i style="width:47%"></i></span>')],
+  ["Everything done", line("success", '<span class="grow"><b>Cleaned up 984 expired client secrets on 870 app registrations.</b></span><button type="button" class="t">See each result</button><button type="button" class="t">Dismiss</button>')],
+  ["Some failed", line("warning", '<span class="grow"><b>Cleaned up 981 expired client secrets on 867 app registrations.</b> 3 failed.</span><button type="button" class="t">See the 3 that failed</button><button type="button" class="t">Dismiss</button>')],
+  ["Stopped", line("neutral", '<span class="grow"><b>Stopped.</b> 412 of 870 were done, and stay done. 458 weren’t started.</span><button type="button" class="t">See each result</button><button type="button" class="t">Dismiss</button>')],
+  ["A Team owner's claims, some of which need a request", line("warning", '<span class="grow"><b>Claimed 9 app registrations for the Payments Team.</b> You aren’t an Entra owner of the other 3.</span><button type="button" class="t">Request those 3…</button><button type="button" class="t">Dismiss</button>')],
+].map(([cap, html]) => `<div><p class="cap">${cap}</p>${html}</div>`).join("");
+
+/* 6. The result page. */
+const outcomes = [
+  ["Billing API EU", "success dot", "Done", "Deleted 2 client secrets"],
+  ["Billing Importer", "success dot", "Done", "Deleted 1 client secret"],
+  ["Catalog Sync (test)", "danger dot", "Failed", "Deleted 1 of 3. Microsoft Graph didn’t delete the others: it was throttling. Try again in a few minutes.", true],
+  ["Checkout Webhook", "", "Skipped", "Lookout can only read Fabrikam (Read-only)"],
+  ["Claims Portal", "", "Skipped", "Its expired client secrets are exempt"],
+  ["Gateway Bridge US", "success dot", "Done", "Deleted 1 client secret"],
+  ["Identity Scheduler", "", "Skipped", "Lookout isn’t one of its Entra owners (Owned-only)"],
+  ["Inventory Batch v2", "success dot", "Done", "Already gone from Entra"],
+];
+const resultTable = `<div class="tbl"><table><thead><tr><th>App registration</th><th class="c-wide">Outcome</th><th class="c-wide">What happened</th></tr></thead><tbody>${outcomes.map(([name, cls, word, why, bad]) => `<tr><td><a class="d name" href="#f6" onclick="return false">${name}</a><span class="sub under"><span class="pill ${cls}">${word}</span><span class="${bad ? "why bad" : ""}">${why}</span></span></td><td class="c-wide"><span class="pill ${cls}">${word}</span></td><td class="c-wide"><span class="why ${bad ? "bad" : ""}">${why}</span></td></tr>`).join("")}</tbody></table></div>`;
+const resultPage = phone => `
+  ${phone ? "" : '<p class="crumb">Contoso / App registrations / <b>Clean up expired client secrets</b></p>'}
+  <div class="ph"><div><h3>Clean up expired client secrets <span class="pill success">Finished</span></h3><p class="desc">Started by Avery Operator, 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged</p></div><div class="ag">${phone ? sm("Try the 3 failed again") : '<button type="button" class="btn">Try the 3 failed again</button>'}</div></div>
+  <div class="bar2"><span class="chip" aria-pressed="true">All <span class="n">886</span></span><span class="chip">Done <span class="n">867</span></span><span class="chip">Skipped <span class="n">16</span></span><span class="chip">Failed <span class="n">3</span></span></div>
+  <div class="slot" style="min-height:24px"><p class="status" style="margin:0"><b>886</b> app registrations · 867 done · 16 skipped · 3 failed</p></div>
+  ${resultTable}
+  <div class="foot"><span>Showing <b>25</b> of 886</span>${sm("Show 25 more")}</div>`;
+$("#f6").innerHTML = resultPage(false);
+$("#f6p").innerHTML = ["light", "dark"].map(t => `<div><p class="cap">390px, ${t}</p><div class="phone ${t}"><div class="topbar"><span class="burger"></span><span>App registrations / <b>Clean up expired…</b></span></div><div class="page">${resultPage(true)}</div></div></div>`).join("");
+
+/* 7. One app registration's Client secrets tab. */
+const secrets = [
+  ["legacy-deploy-2024", "aB3", '<span class="pill danger dot">Expired</span>', "14 Mar 2026", '<span class="pill">Unmanaged</span>', true],
+  ["ci-runner", "x9Q", '<span class="pill danger dot">Expired</span>', "2 Jul 2026", '<span class="pill">Unmanaged</span>', true],
+  ["", "Kp7", '<span class="pill danger dot">Expired</span>', "30 Sep 2026", '<span class="pill">Unmanaged</span>', true],
+  ["vendor-portal", "mM2", '<span class="pill outline">Expired</span>', "1 Oct 2026", '<span class="pill outline">Exempt</span><span class="sub">By Alex Kim, 12 Nov 2026: “The vendor rotates it by hand.”</span>', false],
+  ["Lookout: billing-api-client-secret 2026-05-02", "Qr8", '<span class="pill outline">Works until 16 Dec 2026</span>', "", '<span class="pill warning">Superseded</span><span class="sub">of billing-api-client-secret</span>', "sup"],
+  ["Lookout: billing-api-client-secret 2026-11-02", "Zt4", '<span class="pill success dot">Expires in 338 days</span>', "2 Nov 2027", '<span class="pill success">Managed</span><span class="sub">Current of billing-api-client-secret</span>', false],
+];
+const cu = (label = "Clean up") => `<div style="margin-top:6px"><button type="button" class="btn xs danger">${label}</button></div>`;
+const secretsTable = `<div class="tbl"><table><thead><tr><th>Client secret</th><th class="c-wide">Expires</th><th class="c-wide">Managed</th><th class="act c-wide"><span class="sr">Actions</span></th></tr></thead><tbody>${secrets.map(([name, hint, exp, date, managed, clean]) => {
+  const exempt = managed.includes("Exempt");
+  const rowAct = clean === true || exempt ? sm(exempt ? "Remove exemption" : "Exempt…", "ghost") : "";
+  return `<tr><td><span style="font-weight:500" class="name">${name || "Unnamed client secret"}</span> <span class="mono" style="color:var(--fg-3)">${hint}…</span><span class="sub">Key ID <span class="mono">7f3c…${hint.toLowerCase()}</span></span><span class="under" style="margin-top:6px">${exp} ${managed}${clean || rowAct ? `<span class="ag" style="margin-top:6px">${clean ? '<button type="button" class="btn xs danger">Clean up</button>' : ""}${rowAct.replace("btn sm", "btn xs")}</span>` : ""}</span></td><td class="c-wide" style="vertical-align:top">${exp}${date ? `<span class="sub">${date}</span>` : ""}</td><td class="c-wide" style="vertical-align:top">${managed}${clean ? cu() : ""}</td><td class="act c-wide" style="vertical-align:top">${rowAct}</td></tr>`;
+}).join("")}</tbody></table></div>`;
+const appPage = phone => `
+  ${phone ? "" : '<p class="crumb">Contoso / App registrations / <b>billing-api</b></p>'}
+  <div class="ph"><div><h3>billing-api <span class="pill outline" style="color:var(--success-soft-fg)">Partially managed</span></h3><p class="desc">Contoso · Tenant-wide · claimed by Payments</p></div>
+    <div class="ag"><button type="button" class="btn danger">Clean up expired…</button><button type="button" class="btn danger">Release</button><button type="button" class="btn ghost" aria-label="More actions">⋯</button></div></div>
+  <div class="tabs"><span>Rotation bindings <span class="n">1</span></span><span class="on">Client secrets <span class="n">6</span></span><span>Certificates <span class="n">0</span></span><span>Details</span><span>Activity</span></div>
+  <div class="slot" style="min-height:24px"><p class="status" style="margin:0"><b>6</b> client secrets · 3 unmanaged, expired · 1 exempt</p></div>
+  ${secretsTable}`;
+const cleanDlg = `<div class="dlg"><h4>Clean up expired client secrets<span>billing-api</span></h4><p>Lookout deletes these 3 from billing-api in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p>
+  <div class="mini"><table><thead><tr><th>Client secret</th><th>Expired</th></tr></thead><tbody><tr><td>legacy-deploy-2024 <span class="mono" style="color:var(--fg-3)">aB3…</span></td><td class="nw">14 Mar 2026</td></tr><tr><td>ci-runner <span class="mono" style="color:var(--fg-3)">x9Q…</span></td><td class="nw">2 Jul 2026</td></tr><tr><td>Unnamed client secret <span class="mono" style="color:var(--fg-3)">Kp7…</span></td><td class="nw">30 Sep 2026</td></tr></tbody></table></div>
+  <p>1 more has expired and is exempt, so it stays.</p>
+  <footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete 3 client secrets</button></footer></div>`;
+$("#f7").innerHTML = appPage(false);
+$("#f7p").innerHTML = `<div><p class="cap">The dialog, from the header's action</p>${cleanDlg}</div>
+  <div><p class="cap">Afterwards, above the table</p><div class="callout success half" style="margin:0"><span class="grow">Cleanup queued. Lookout deletes 3 expired client secrets from Entra within a minute; reload to see it.</span></div>
+  <p class="cap" style="margin-top:18px">Where Lookout can't write: no action, and one line that says why</p><div class="callout neutral half" style="margin:0"><span class="grow">Lookout can’t delete these: it can only read Fabrikam (Read-only). Delete them in Entra.</span></div></div>
+  ${["light", "dark"].map(t => `<div><p class="cap">390px, ${t}</p><div class="phone ${t}"><div class="topbar"><span class="burger"></span><span>App registrations / <b>billing-api</b></span></div><div class="page">${appPage(true)}</div></div></div>`).join("")}`;
+
+/* 8. Requests and Teams. */
+const reqRows = [["billing-api", "Payments", "Blake Member", "2 days ago", true], ["catalog-sync", "Payments", "Blake Member", "2 days ago", true], ["checkout-webhook", "Checkout", "Dana Invitee", "5 days ago", false], ["ledger-exporter", "Payments", "Blake Member", "2 days ago", true]];
+const reqTable = `<div class="tbl"><table><thead><tr><th class="sel"><label><input type="checkbox" data-all data-mixed="true" aria-label="Select all 25 shown"></label></th><th>Request</th><th class="c-wide">Requested by</th><th class="c-wide">Submitted</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${reqRows.map(([app, team, who, when, on]) => `<tr class="${on ? "on" : ""}"><td class="sel"><label><input type="checkbox" ${on ? "checked" : ""} aria-label="Select the claim request for ${app}"></label></td><td><a class="d name" href="#f8" onclick="return false">${app}</a><span class="sub"><span class="pill accent">Claim request</span>${team}</span></td><td class="c-wide">${who}</td><td class="c-wide nw">${when}</td><td class="act">${sm("Approve", "primary")} ${sm("Deny", "danger")}</td></tr>`).join("")}</tbody></table></div>`;
+const teamRows = [["Checkout", "12", "40", true], ["Legacy Billing", "3", "21", true], ["Payments", "502", "318", false], ["Sandbox", "1", "0", true]];
+const teamTable = `<div class="tbl"><table><thead><tr><th class="sel"><label><input type="checkbox" data-all data-mixed="true" aria-label="Select all 25 shown"></label></th><th>Team</th><th class="num">Members</th><th class="num">App registrations</th></tr></thead><tbody>${teamRows.map(([name, m, a, on]) => `<tr class="${on ? "on" : ""}"><td class="sel"><label><input type="checkbox" ${on ? "checked" : ""} aria-label="Select ${name}"></label></td><td><a class="d name" href="#f8" onclick="return false">${name}</a></td><td class="num">${m}</td><td class="num">${a}</td></tr>`).join("")}</tbody></table></div>`;
+$("#f8").innerHTML = `<div class="half" style="width:560px"><p class="cap">Requests › To decide</p><div class="slot">${barHtml({ said: "<b>3</b> selected", actions: sm("Approve…") + sm("Deny…", "danger") })}</div>${reqTable}</div>
+  <div class="half" style="width:440px"><p class="cap">Teams</p><div class="slot">${barHtml({ said: "<b>3</b> selected", actions: sm("Delete…", "danger") })}</div>${teamTable}</div>`;
+
+/* 9. Alternatives. */
+const few = sample.slice(0, 3);
+const altA = `<div class="tbl"><table><thead><tr><th class="sel"><label><input type="checkbox" data-all data-mixed="true" aria-label="Select all shown"></label></th><th colspan="5" style="padding:5px 6px"><div style="display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:13px;color:var(--fg-2)"><span><b style="color:var(--fg)">2</b> selected &nbsp; <button type="button" class="t">Clear</button></span><span class="ag">${sm("Claim…")}${sm("Request…")}${sm("Clean up expired…", "danger")}</span></div></th></tr></thead><tbody>${few.map((r, i) => rowHtml(r, i < 2, P.admin, { noActs: true })).join("")}</tbody></table></div>`;
+const plain = `<div class="slot" style="min-height:24px"><p class="status" style="margin:0"><b>886</b> of 5,000 app registrations · Expired, unmanaged</p></div>`;
+$("#f9").innerHTML = `
+  <div class="half" style="width:560px"><p class="cap">A. In the heading row: the column headings are gone</p>${plain}${altA}</div>
+  <div class="half" style="width:560px"><p class="cap">C. A bar at the bottom of the window</p>${plain}${fixedTable(few, (r, i) => i < 2, "mixed", { noActs: true })}<div class="savebar"><span><b>2</b> selected &nbsp; <button type="button" class="t">Clear</button></span><span class="ag">${sm("Claim…")}${sm("Request…")}${sm("Clean up expired…", "danger")}</span></div></div>
+  <div class="half" style="width:560px"><p class="cap">D. Always there, disabled until something is ticked</p><div class="slot" style="gap:12px;flex-wrap:wrap"><p class="status" style="margin:0"><b>886</b> of 5,000 app registrations</p><span class="ag" style="flex:none"><button type="button" class="btn sm" disabled>Claim…</button><button type="button" class="btn sm" disabled>Request…</button><button type="button" class="btn sm danger" disabled>Clean up expired…</button></span></div>${fixedTable(few, () => false, "none", { noActs: true })}</div>`;
+fixMixed(document);
+})();
+</script>
+</body>
+</html>
