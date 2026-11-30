@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -335,6 +335,12 @@ function TeamDefaultsForm({
   const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
   const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
   const savedValues = valuesOf(saved);
+  // The values a Lock filled in, as it was ticked on a blank one, until
+  // they're typed over: unticking it takes the value back.
+  const [filledByLock, setFilledByLock] = useState<ReadonlySet<string>>(() => new Set());
+  const unfill = (key: string) => {
+    setFilledByLock((was) => (was.has(key) ? new Set([...was].filter((k) => k !== key)) : was));
+  };
 
   // One resource, with a version: someone else's save since it loaded is
   // a conflict, which the bar says, offering theirs.
@@ -440,7 +446,15 @@ function TeamDefaultsForm({
           changed: changed(lockKey),
           onChange: (on: boolean) => {
             form.set(lockKey, on);
-            if (on && values[key].trim() === "") form.set(key, String(o[key].days));
+            const inForce = String(o[key].days);
+            if (on && values[key].trim() === "") {
+              form.set(key, inForce);
+              setFilledByLock((was) => new Set([...was, key]));
+            } else if (!on && filledByLock.has(key) && values[key] === inForce) {
+              // Unticked, it takes back the value it filled in.
+              form.set(key, savedValues[key]);
+            }
+            if (!on) unfill(key);
           },
         };
 
@@ -474,6 +488,7 @@ function TeamDefaultsForm({
         errors={errors[field]}
         lock={lock(value, label.replace(/ \(days\)$/, "").toLowerCase())}
         onChange={(text) => {
+          unfill(key);
           form.set(key, text);
         }}
       />
@@ -570,6 +585,7 @@ function TeamDefaultsForm({
               disabled={o.lifetime.locked}
               value={o.lifetime.locked ? String(o.lifetime.days) : values.lifetime}
               onChange={(e) => {
+                unfill("lifetime");
                 form.set("lifetime", e.target.value);
               }}
             >

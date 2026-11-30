@@ -361,6 +361,29 @@ describe("A Team's Defaults tab", () => {
     expect(within(form).queryByRole("list", { name: "Overrides the Lock clears" })).toBeNull();
   });
 
+  it("takes back the value a Lock filled in when it's unticked, but not one typed over it", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    const lockOf = () =>
+      within(form).getByRole("checkbox", { name: /^Lock the rotation threshold/ });
+
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    expect(bar()).toHaveTextContent("2 unsaved changes");
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("");
+    expect(bar()).toBeNull();
+
+    // Typed over, the value is the person's, and stays.
+    await userEvent.click(lockOf());
+    await userEvent.clear(threshold);
+    await userEvent.type(threshold, "30");
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+  });
+
   it("chooses and Locks the Team's default Key Vault, counting the bindings a Lock leaves elsewhere", async () => {
     const sent: Record<string, unknown>[] = [];
     const production = {
