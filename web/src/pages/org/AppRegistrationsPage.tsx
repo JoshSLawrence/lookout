@@ -1159,7 +1159,10 @@ function Row({
         )}
         {layout.team && (
           <Cell>
-            <Name lines={1}>
+            {/* As wide as "Unclaimed", so a Team's name with no spaces
+                breaks inside it rather than widening the table, and a short
+                one takes no more room than it did. */}
+            <Name lines={1} anywhere className="min-w-17">
               <TeamLink orgSlug={orgSlug} app={app} />
             </Name>
           </Cell>
