@@ -243,40 +243,48 @@ describe("Name", () => {
   });
 });
 
-// A browser's Range rectangles and layout, which jsdom doesn't have: the
-// text's own width, and the box's drawn and laid-out widths.
+// A browser's Range rectangles and layout, which jsdom doesn't have: each
+// text's own width, the box's drawn width, and its computed width.
 describe("Name, at the side, to a fraction of a pixel", () => {
-  let textWidth = 0;
+  /** Each text's width, by its text. */
+  let textWidths = new Map<string, number>();
   let drawnWidth = 96;
-  let layoutWidth = 96;
 
   beforeEach(() => {
-    // Whole pixels say nothing is cut: the Range decides.
+    // Whole pixels say nothing is cut: the Ranges decide.
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(96);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(96);
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => layoutWidth);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       () => ({ width: drawnWidth }) as DOMRect,
     );
     Object.defineProperty(Range.prototype, "getBoundingClientRect", {
       configurable: true,
-      value: () => ({ width: textWidth }),
+      value(this: Range) {
+        const width = textWidths.get(this.startContainer.textContent ?? "") ?? 0;
+        return { left: 0, right: width, width };
+      },
     });
+    textWidths = new Map();
     drawnWidth = 96;
-    layoutWidth = 96;
   });
   afterEach(() => {
     Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
   });
 
-  function link(padding = 0) {
+  /** A one-line linked name, laid out width px wide with padding px a side. */
+  function link({ width = 96, padding = 0, srOnly = "" } = {}) {
     render(
       <Name lines={1}>
         <a
           href="/o/contoso/teams/1"
-          style={{ paddingLeft: `${String(padding)}px`, paddingRight: `${String(padding)}px` }}
+          style={{
+            width: `${String(width)}px`,
+            paddingLeft: `${String(padding)}px`,
+            paddingRight: `${String(padding)}px`,
+          }}
         >
           Payments Platform
+          {srOnly && <span className="sr-only">{srOnly}</span>}
         </a>
       </Name>,
     );
@@ -284,49 +292,65 @@ describe("Name, at the side, to a fraction of a pixel", () => {
   }
 
   it("is cut when its text is wider than its box by more than 1/64px", () => {
-    textWidth = 96.1;
+    textWidths.set("Payments Platform", 96.1);
     expect(link()).toHaveAttribute("title", "Payments Platform");
   });
 
   it("isn't cut when its text is wider by less than 1/64px, a rounding", () => {
-    textWidth = 96.01;
+    textWidths.set("Payments Platform", 96.01);
     expect(link()).not.toHaveAttribute("title");
   });
 
-  it("measures the box less its padding", () => {
-    drawnWidth = 104;
-    layoutWidth = 104;
-    textWidth = 96.1;
-    expect(link(4)).toHaveAttribute("title", "Payments Platform");
+  it("measures the box less its padding, at a fraction of a pixel", () => {
+    // Laid out 95.5px wide inside 4px of padding a side.
+    drawnWidth = 103.5;
+    textWidths.set("Payments Platform", 95.6);
+    expect(link({ width: 95.5, padding: 4 })).toHaveAttribute("title", "Payments Platform");
   });
 
   it("isn't cut when its padding leaves room for its text", () => {
-    drawnWidth = 104;
-    layoutWidth = 104;
-    textWidth = 95.9;
-    expect(link(4)).not.toHaveAttribute("title");
+    drawnWidth = 103.5;
+    textWidths.set("Payments Platform", 95.4);
+    expect(link({ width: 95.5, padding: 4 })).not.toHaveAttribute("title");
   });
 
-  it("isn't cut by text far wider than its box, such as a screen reader's, placed outside", () => {
-    textWidth = 292.9;
-    expect(link()).not.toHaveAttribute("title");
+  it("measures only the text that's seen, not words only a screen reader hears", () => {
+    textWidths.set("Payments Platform", 95.5).set(", opens the Team’s page", 292.9);
+    expect(link({ srOnly: ", opens the Team’s page" })).not.toHaveAttribute("title");
+  });
+
+  it("is cut by a fraction of a pixel with words only a screen reader hears, and they aren't in its title", () => {
+    textWidths.set("Payments Platform", 96.3).set(", opens the Team’s page", 292.9);
+    expect(link({ srOnly: ", opens the Team’s page" })).toHaveAttribute(
+      "title",
+      "Payments Platform",
+    );
   });
 
   it("isn't cut when it's drawn scaled, as a dialog is as it opens", () => {
-    // scale(0.98): drawn at 94.08px, laid out at 96px, its text exactly fits.
-    drawnWidth = 94.08;
-    layoutWidth = 96;
-    textWidth = 94.08;
-    expect(link()).not.toHaveAttribute("title");
+    // scale(0.98), with padding: laid out 95.5px inside 4px a side, so
+    // 103.5px, and drawn at 101.43px; its text, drawn, exactly fits.
+    drawnWidth = 103.5 * 0.98;
+    textWidths.set("Payments Platform", 95.5 * 0.98);
+    expect(link({ width: 95.5, padding: 4 })).not.toHaveAttribute("title");
+  });
+
+  it("is cut when it's drawn scaled and its text is wider", () => {
+    drawnWidth = 103.5 * 0.98;
+    textWidths.set("Payments Platform", 95.7 * 0.98);
+    expect(link({ width: 95.5, padding: 4 })).toHaveAttribute("title", "Payments Platform");
   });
 });
 
-it("leaves words only a screen reader hears out of its title", () => {
+it("leaves words only a screen reader hears, and an icon's, out of its title", () => {
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(60);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
   render(
     <Name>
       <a href="/o/contoso/teams/1">
+        <svg aria-hidden>
+          <title>Team</title>
+        </svg>
         {long}
         <span className="sr-only">, opens the Team</span>
       </a>

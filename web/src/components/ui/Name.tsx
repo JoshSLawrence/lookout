@@ -124,43 +124,70 @@ function holdsOneElement(box: HTMLElement) {
 }
 
 /**
- * Whether el's text is wider than its content box. Whole pixels first,
+ * The text nodes of a name that are seen: not words only a screen reader
+ * hears (sr-only), placed outside the line, nor an icon's (svg). What's
+ * measured for a cut, and what's in the title, are the same text.
+ */
+function seenTexts(el: Node): Text[] {
+  const texts: Text[] = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.parentElement?.closest(".sr-only, svg")) texts.push(node as Text);
+  }
+  return texts;
+}
+
+/** The name as it's seen. */
+function seenText(box: HTMLElement): string {
+  return seenTexts(box)
+    .map((t) => t.data)
+    .join("");
+}
+
+/**
+ * Whether el's seen text is wider than its content box. Whole pixels first,
  * scrollWidth against clientWidth with a pixel of slack, which also sees
  * what overflows that isn't text, such as a pseudo-element. Then, for the
- * pixel those can't see, the text's own width, from a Range, against the
- * box's width less its padding and border, to a layout unit, 1/64px. A
- * Range counts every text in el, also text placed outside the flow, such as
- * a screen reader's (sr-only), whose width has nothing to do with the
- * box's: so only a text within 2px of the box's width counts. Both are in
- * layout pixels, so a box drawn scaled, as a dialog is as it opens, isn't
- * taken for cut. jsdom has no Range rectangles, so there it's whole pixels
- * alone.
+ * pixel those can't see, the seen text's own width, the union of its
+ * Ranges, against the box's width less its padding and border, to a layout
+ * unit, 1/64px. Both are in layout pixels, from the computed width, which a
+ * transform doesn't change, so a box drawn scaled, as a dialog is as it
+ * opens, isn't taken for cut. jsdom has no Range rectangles, so there it's
+ * whole pixels alone.
  */
 function widerThan(el: Element): boolean {
   if (el.scrollWidth > el.clientWidth + 1) return true;
   const range = document.createRange();
-  if (typeof range.getBoundingClientRect !== "function" || !(el instanceof HTMLElement)) {
-    return false;
+  if (typeof range.getBoundingClientRect !== "function") return false;
+  let left = Infinity;
+  let right = -Infinity;
+  for (const text of seenTexts(el)) {
+    range.selectNodeContents(text);
+    const r = range.getBoundingClientRect();
+    if (r.width === 0) continue;
+    left = Math.min(left, r.left);
+    right = Math.max(right, r.right);
   }
-  range.selectNodeContents(el);
-  const drawn = el.getBoundingClientRect().width;
-  // offsetWidth is the layout width in whole pixels: only a difference of
-  // more than one is a transform, such as scale(0.98).
-  const scale =
-    el.offsetWidth > 0 && Math.abs(drawn - el.offsetWidth) > 1 ? drawn / el.offsetWidth : 1;
+  if (right < left) return false;
   const style = getComputedStyle(el);
-  const sides = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] as const;
-  const inner =
-    drawn / scale - sides.reduce((sum, side) => sum + (parseFloat(style[side]) || 0), 0);
-  const text = range.getBoundingClientRect().width / scale;
-  return text > inner + 1 / 64 && text <= inner + 2;
-}
-
-/** The name as it's seen: its text without words only a screen reader hears. */
-function seenText(box: HTMLElement): string {
-  const copy = box.cloneNode(true) as HTMLElement;
-  for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
-  return copy.textContent;
+  const px = (v: string) => parseFloat(v) || 0;
+  const sides =
+    px(style.paddingLeft) +
+    px(style.paddingRight) +
+    px(style.borderLeftWidth) +
+    px(style.borderRightWidth);
+  const drawn = el.getBoundingClientRect().width;
+  // The computed width is the content box's, or the border box's with
+  // box-sizing: border-box; an inline element's is auto, and then there's
+  // no transform to undo.
+  const width = parseFloat(style.width);
+  const outer = Number.isNaN(width)
+    ? drawn
+    : style.boxSizing === "border-box"
+      ? width
+      : width + sides;
+  const scale = outer > 0 ? drawn / outer : 1;
+  return (right - left) / scale > outer - sides + 1 / 64;
 }
 
 /**
