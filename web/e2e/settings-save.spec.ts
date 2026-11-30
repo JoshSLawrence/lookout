@@ -499,6 +499,39 @@ test.describe("leaving with changes unsaved", () => {
     await expect(handling).toHaveValue("report_only");
   });
 
+  test("a link during a save, then Back once the PUT has answered: Back wins", async ({ page }) => {
+    const { org, path, handling, bar, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await orgTab(page, "Teams").click();
+    // The save's one reload, of the overrides, waits, so Back lands after
+    // the PUT has answered and before the save has ended.
+    let releaseReload = () => {};
+    const reloadHeld = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    let reloads = 0;
+    await page.route("**/api/v1/orgs/*/defaults/overrides", async (route) => {
+      reloads++;
+      await reloadHeld;
+      await route.continue();
+    });
+    put.release();
+    await expect.poll(() => reloads).toBeGreaterThan(0);
+    await page.goBack();
+    await expect(leave).toHaveCount(0);
+    releaseReload();
+    await expectOnOverview(page, org, at, entries);
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+  });
+
   test("P2 and P14: during a save, Back, then a link: Back wins; then Back twice and Keep editing return to the form", async ({
     page,
   }) => {

@@ -319,10 +319,10 @@ export function useSettingsForm<V extends SettingValues>({
     });
     restoreFocus();
     // Theirs, which the cache may not have yet.
-    await Promise.all([
+    await Promise.allSettled([
       part.queryKey && queryClient.invalidateQueries({ queryKey: part.queryKey, exact: true }),
-      latest.current.onSettled?.(),
-    ]).catch(() => undefined);
+      Promise.resolve().then(() => latest.current.onSettled?.()),
+    ]);
   };
 
   /**
@@ -441,10 +441,14 @@ export function useSettingsForm<V extends SettingValues>({
       // One reload: of what the parts change elsewhere, and of a part
       // someone else changed first, to have theirs to show.
       const theirs = now.parts.find((p) => p.name === conflict?.part)?.queryKey;
-      await Promise.all([
-        now.onSettled?.(),
+      // Both, whatever either does: a reload of theirs may still be coming
+      // when onSettled fails, and the decision after the save needs it in.
+      // onSettled runs inside a then, so even a throw from it is one of the
+      // results, not the save's.
+      await Promise.allSettled([
+        Promise.resolve().then(() => now.onSettled?.()),
         theirs && queryClient.invalidateQueries({ queryKey: theirs, exact: true }),
-      ]).catch(() => undefined);
+      ]);
       savingNow.current = false;
       if (failures.length === 0) {
         // At once, so the settings are enabled again to take focus back.

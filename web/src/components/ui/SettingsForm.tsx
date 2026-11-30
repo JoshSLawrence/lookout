@@ -163,6 +163,8 @@ export function SettingsForm({
   const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [leaveSaving, setLeaveSaving] = useState(false);
+  // Whether ways out are waiting for an answer, the question's or a save's.
+  const [grouped, setGrouped] = useState(false);
   const waiting = useRef<Waiter[]>([]);
   // The history entry the form is on, from when the question opened.
   const formEntry = useRef<number | undefined>(undefined);
@@ -193,6 +195,7 @@ export function SettingsForm({
         if (waiting.current.length === 0) {
           formEntry.current = indexOf(router.history.location.state);
           opener.current = document.activeElement;
+          setGrouped(true);
           if (open) setAsking(true);
         }
         waiting.current.push({ through, resolve });
@@ -247,7 +250,13 @@ export function SettingsForm({
             else setAsking(true);
           });
         };
-        void saving.then(settle, settle);
+        void saving.then((clean) => {
+          // Everything saved: nothing is unsaved, whatever has rendered, so
+          // the group goes at once, and no way out can come between the
+          // save and its answer.
+          if (clean) void answerRef.current(true);
+          else settle();
+        }, settle);
         return decided;
       }
       if (!dirtyRef.current) return Promise.resolve(false);
@@ -291,6 +300,7 @@ export function SettingsForm({
     const waiters = waiting.current;
     waiting.current = [];
     setAsking(false);
+    setGrouped(false);
     if (leave) {
       // A link, then Back or Forward under the same question: Back is the
       // later intent, and the browser is already there, so it goes, and the
@@ -307,6 +317,7 @@ export function SettingsForm({
     // again: Discard changes then goes where the browser is.
     if (!(await returnToForm())) {
       waiting.current = [...waiters, ...waiting.current];
+      setGrouped(true);
       setAsking(true);
       return;
     }
@@ -332,8 +343,9 @@ export function SettingsForm({
     shouldBlockFn: useCallback(
       async ({ current, next, action }: { current: Place; next: Place; action: string }) => {
         if (returning.current) return false;
-        // Nothing unsaved, and no save under way that might leave some.
-        if (!dirtyRef.current && !afterSave()) return false;
+        // Nothing unsaved, no save under way that might leave some, and no
+        // ways out waiting on one, which this one joins.
+        if (!dirtyRef.current && !afterSave() && waiting.current.length === 0) return false;
         // The session ended, or Sign out has already asked.
         if (next.pathname === "/sign-in") return false;
         // A link within the view, such as to one of its cards.
@@ -348,7 +360,9 @@ export function SettingsForm({
       [shouldBlock, afterSave],
     ),
     enableBeforeUnload: dirty,
-    disabled: !dirty,
+    // On while ways out wait for an answer, even with nothing unsaved, as
+    // after a conflict whose reload matched every change, until it comes.
+    disabled: !dirty && !grouped,
   });
 
   // Sign out ends the session before it navigates, so it asks first.

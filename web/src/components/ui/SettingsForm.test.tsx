@@ -31,6 +31,8 @@ interface Setup {
    * as a prop, as Defaults' page does, rather than in the form itself.
    */
   queryInParent?: boolean;
+  /** How long the server takes to answer that query, after the first time. */
+  serverMs?: number;
 }
 
 const sampleKey = ["sample"];
@@ -39,10 +41,16 @@ const SetupContext = createContext<Setup | null>(null);
 
 /** What the server holds, through sampleKey's query, when the setup has a server. */
 function useSampleQuery(setup: Setup) {
-  const { server } = setup;
+  const { server, serverMs } = setup;
   return useQuery({
     queryKey: sampleKey,
-    queryFn: () => Promise.resolve(server?.() ?? setup.saved),
+    queryFn: async ({ client }) => {
+      // Slow, except the first time, so the form can load.
+      if (serverMs && client.getQueryData(sampleKey)) {
+        await new Promise((resolve) => setTimeout(resolve, serverMs));
+      }
+      return server?.() ?? setup.saved;
+    },
     enabled: server !== undefined,
   });
 }
@@ -102,8 +110,13 @@ function renderSample(setup: Setup) {
     path: "/sign-in",
     component: () => <h1>Sign in</h1>,
   });
+  const later = createRoute({
+    getParentRoute: () => root,
+    path: "/later",
+    component: () => <h1>Later</h1>,
+  });
   const router = createRouter({
-    routeTree: root.addChildren([page, elsewhere, signIn]),
+    routeTree: root.addChildren([page, elsewhere, later, signIn]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -531,6 +544,89 @@ describe("SettingsForm", () => {
     // Someone saved the same: nothing is left, and no stale "Nothing was saved".
     reload({ a: "2", b: "1", c: "1" });
     expect(bar()).not.toBeInTheDocument();
+  });
+
+  it("lets a way out that comes just after a save join the ones waiting on it, so the later link goes last", async () => {
+    // Theirs matches mine, so once the save has ended nothing is unsaved,
+    // and its answer waits a timer, for what the save reloaded to render.
+    const { save, parts, server } = sameAsMine();
+    const { router } = renderSample({ saved, parts, server });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    router.history.push("/elsewhere");
+    // A second link the moment the save has ended, before that timer.
+    const observer = new MutationObserver(() => {
+      if (document.body.textContent.includes("What they saved matches")) {
+        observer.disconnect();
+        router.history.push("/later");
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    save.settle();
+    expect(await screen.findByRole("heading", { name: "Later" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/later");
+    });
+    observer.disconnect();
+  });
+
+  it("waits for theirs to reload when onSettled fails, before it decides", async () => {
+    const { save, parts, server } = sameAsMine();
+    const { router } = renderSample({
+      saved,
+      parts,
+      server,
+      queryInParent: true,
+      serverMs: 50,
+      onSettled: () => Promise.reject(new Error("The overrides couldn’t reload.")),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    router.history.push("/elsewhere");
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+    save.settle();
+    // Theirs, slow to reload, matches mine: it leaves.
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+  });
+
+  it("keeps each part's own reason when onSettled throws", async () => {
+    const parts: SettingsPart<Values>[] = [
+      {
+        name: "b part",
+        keys: ["b"],
+        save: () => Promise.reject(new Error("b is no longer allowed. Ask an admin to allow it.")),
+      },
+    ];
+    renderSample({
+      saved,
+      parts,
+      onSettled: () => {
+        throw new Error("onSettled broke.");
+      },
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Nothing was saved.The b part didn’t save: b is no longer allowed. Ask an admin to allow it.",
+    );
+    expect(theBar()).not.toHaveTextContent("something went wrong");
+  });
+
+  it("closes the question by itself when a reload, with no save, brings theirs matching every change", async () => {
+    const { router, reload } = renderSample({ saved, parts: partsFor().parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    router.history.push("/elsewhere");
+    expect(
+      await screen.findByRole("dialog", { name: "Leave without saving?" }),
+    ).toBeInTheDocument();
+    // Someone saves the same, and the page reloads it under the question.
+    reload({ a: "2", b: "1", c: "1" });
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("asks before leaving, but not on going to sign in, as the session has ended", async () => {
