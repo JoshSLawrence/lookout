@@ -2706,6 +2706,85 @@ describe("Coming back to a list", () => {
     await settle();
     expect(screen.getByRole("alert")).toHaveTextContent("Older items didn’t load.");
   });
+  it("doesn't put back a row the person changed again while a new visit's check was out (SF-A)", async () => {
+    listSize = 1025;
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 40, 20_000);
+        // The person claims Item 0005 on its own page.
+        edits.set("Item 0005", "Item 0005, claimed");
+        patchPagedLists(client, ["items"], "Item 0005, claimed", itemRows, { own: true });
+      },
+    });
+    // Someone else renames another row meanwhile.
+    edits.set("Item 0002", "Item 0002, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 0005, claimed" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // Opened as a new visit, the person releases it while the check is out:
+    // put in place, not yet on the server.
+    act(() => {
+      patchPagedLists(queryClient, ["items"], "Item 0005, released", itemRows, { own: true });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    expect(screen.getByRole("link", { name: "Item 0005, released" })).toBeInTheDocument();
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    edits.set("Item 0005", "Item 0005, released");
+    release();
+    await settle();
+    await settle();
+    expect(screen.getByRole("link", { name: "Item 0005, released" })).toBeInTheDocument();
+    // The notice is for someone else's rename, kept until the person refreshes.
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getByRole("link", { name: "Item 0002" })).toBeInTheDocument();
+  });
+
+  it("keeps the mark of someone else's change when its check fails, for the next that answers (SF-B)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // A rotation ends, and its check fails.
+    edits.set("Item 02", "Item 02, rotated");
+    failFirstPage = true;
+    const before = asked.length;
+    act(() => {
+      markChangedElsewhere(queryClient, ["items"]);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    expect(notice()).toBeNull();
+    // The person's next action: its check is the first to answer, and finds the rotation's change.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+  });
 });
 
 describe("A change made from a list", () => {

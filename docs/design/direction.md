@@ -362,7 +362,7 @@ Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequenc
 
 ### Toasts
 
-Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title (a sentence, with its full stop) + one line, dismiss button, 6s auto-dismiss (paused on hover), `aria-live="polite"`. Used for successes that don't change the page (`Refreshed from Entra.`, `Claimed billing-api for the Payments Team directly.`, `Saved the extra addresses’ schedule.`), a role change (D11: `Made Sam Rivera a Team owner of the Payments Team.`), and, with the info tone, an action and no timer, to say a list has changed since it loaded (Lists and search). That's the one toast that stays until it's dismissed: nothing inline is on screen 600 rows down, and anything put in above the rows would move them. A settings form that has moved onto a `SettingsForm` says it saved in its save bar, not a toast (Saving settings). Errors that need reading stay as inline callouts near the cause.
+Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title (a sentence, with its full stop) + one line, dismiss button, 6s auto-dismiss (paused on hover), `aria-live="polite"`. Used for successes that don't change the page (`Refreshed from Entra.`, `Claimed billing-api for the Payments Team directly.`, `Saved the extra addresses’ schedule.`), a role change (D11: `Made Sam Rivera a Team owner of the Payments Team.`), and, with the info tone, an action and no timer, to say a list has changed since it loaded (Lists and search). That's the one toast that stays until it's dismissed: nothing inline is on screen 600 rows down, and anything put in above the rows would move them. Errors that need reading stay as inline callouts near the cause.
 
 ### Tabs
 
