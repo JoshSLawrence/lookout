@@ -92,6 +92,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -915,6 +916,10 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		var ended map[string]any
 		if secret != nil {
+			// Managed from now on, it's no Expired client secret to clean up.
+			if err := expiredcleanup.Yield(ctx, q, app.ID, &secret.KeyID); err != nil {
+				return err
+			}
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
 				// Adopted: Lookout never wrote its value.

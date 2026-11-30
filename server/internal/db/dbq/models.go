@@ -351,6 +351,7 @@ type ExpiredClientSecretCleanup struct {
 	OrganizationID    uuid.UUID
 	RequestedBy       *uuid.UUID
 	RequestedAt       *time.Time
+	TeamID            *uuid.UUID
 	Lease             *uuid.UUID
 	LeaseUntil        *time.Time
 	Tries             int32

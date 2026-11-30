@@ -7,11 +7,14 @@
 -- secret asked for, by app registration and key ID, as a forced cleanup
 -- marks a superseded one (binding_client_secrets.cleanup_requested_at).
 --
--- requested_at and requested_by are when and by whom, while it's queued:
--- the cleanup job deletes it as that person, checking again that they may,
--- and only if Entra says it had expired by requested_at. lease and
--- lease_until are the job working on it, so two jobs never take the same
--- one. tries counts the tries that failed in a way that may pass, such as
+-- requested_at and requested_by are when and by whom, while it's queued,
+-- and team_id the Team that claimed the app registration then: the cleanup
+-- job deletes it as that person, checking again that they may and that the
+-- same Team claims it, and only if Entra says it had expired by
+-- requested_at. Asked for again while it's queued, the latest asker takes
+-- it over. lease and lease_until are the job working on it, so two jobs
+-- never take the same one, and no change that would stop it qualifying
+-- happens meanwhile (package expiredcleanup). tries counts the tries that failed in a way that may pass, such as
 -- Microsoft Graph being unavailable; after the last, it's no longer
 -- queued. cleanup_error and failed_at are why the last try failed, which
 -- the client secret's row shows until it's asked for again. Once it's
@@ -22,6 +25,7 @@ CREATE TABLE expired_client_secret_cleanups (
     organization_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     requested_by uuid REFERENCES accounts (id) ON DELETE SET NULL,
     requested_at timestamptz,
+    team_id uuid REFERENCES teams (id) ON DELETE SET NULL,
     lease uuid,
     lease_until timestamptz,
     tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),

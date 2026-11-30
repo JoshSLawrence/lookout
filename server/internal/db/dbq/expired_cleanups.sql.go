@@ -12,6 +12,49 @@ import (
 	"github.com/google/uuid"
 )
 
+const dropExpiredCleanups = `-- name: DropExpiredCleanups :exec
+DELETE FROM expired_client_secret_cleanups
+WHERE app_registration_id = $1
+  AND ($2::uuid IS NULL OR key_id = $2::uuid)
+  AND (lease_until IS NULL OR lease_until <= now())
+`
+
+type DropExpiredCleanupsParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             *uuid.UUID
+}
+
+// Drops the cleanups of key_id, or with key_id NULL of all the app
+// registration's client secrets, that no job holds: a change has made them
+// no longer Expired client secrets Lookout may delete.
+func (q *Queries) DropExpiredCleanups(ctx context.Context, arg DropExpiredCleanupsParams) error {
+	_, err := q.db.Exec(ctx, dropExpiredCleanups, arg.AppRegistrationID, arg.KeyID)
+	return err
+}
+
+const expiredCleanupRunning = `-- name: ExpiredCleanupRunning :one
+SELECT EXISTS (
+    SELECT 1 FROM expired_client_secret_cleanups
+    WHERE app_registration_id = $1
+      AND ($2::uuid IS NULL OR key_id = $2::uuid)
+      AND lease_until > now()
+)::boolean
+`
+
+type ExpiredCleanupRunningParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             *uuid.UUID
+}
+
+// Whether a cleanup job holds key_id, or with key_id NULL any of the app
+// registration's client secrets (package expiredcleanup).
+func (q *Queries) ExpiredCleanupRunning(ctx context.Context, arg ExpiredCleanupRunningParams) (bool, error) {
+	row := q.db.QueryRow(ctx, expiredCleanupRunning, arg.AppRegistrationID, arg.KeyID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const failExpiredCleanup = `-- name: FailExpiredCleanup :execrows
 UPDATE expired_client_secret_cleanups
 SET cleanup_error = $1, failed_at = now(), tries = tries + 1,
@@ -270,12 +313,12 @@ func (q *Queries) ListExpiredCleanupsOf(ctx context.Context, arg ListExpiredClea
 }
 
 const requestExpiredCleanup = `-- name: RequestExpiredCleanup :execrows
-INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at)
-VALUES ($1, $2, $3, $4, now())
+INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
+VALUES ($1, $2, $3, $4, now(), $5)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
-SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, tries = 0,
-    cleanup_error = NULL, failed_at = NULL
-WHERE expired_client_secret_cleanups.requested_at IS NULL
+SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
+    tries = 0, cleanup_error = NULL, failed_at = NULL
+WHERE expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now()
 `
 
 type RequestExpiredCleanupParams struct {
@@ -283,17 +326,20 @@ type RequestExpiredCleanupParams struct {
 	KeyID             uuid.UUID
 	OrganizationID    uuid.UUID
 	RequestedBy       *uuid.UUID
+	TeamID            *uuid.UUID
 }
 
-// Queues the cleanup of one Expired client secret, for requested_by. One
-// already queued stays as it was, first asked for, so asking twice does
-// nothing more; one whose last try failed is queued again, afresh.
+// Queues the cleanup of one Expired client secret, for requested_by, while
+// team_id claims its app registration. One already queued is the latest
+// asker's from now on, and still one cleanup; one whose last try failed is
+// queued again, afresh. One a job holds is left to it.
 func (q *Queries) RequestExpiredCleanup(ctx context.Context, arg RequestExpiredCleanupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestExpiredCleanup,
 		arg.AppRegistrationID,
 		arg.KeyID,
 		arg.OrganizationID,
 		arg.RequestedBy,
+		arg.TeamID,
 	)
 	if err != nil {
 		return 0, err
@@ -308,7 +354,7 @@ FROM client_secrets s
 WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
   AND (c.lease_until IS NULL OR c.lease_until < now())
   AND s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.tries,
+RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.team_id, c.tries,
     s.display_name, s.hint, s.end_at
 `
 
@@ -322,6 +368,7 @@ type TakeExpiredCleanupsRow struct {
 	KeyID       uuid.UUID
 	RequestedBy *uuid.UUID
 	RequestedAt time.Time
+	TeamID      *uuid.UUID
 	Tries       int32
 	DisplayName *string
 	Hint        *string
@@ -344,6 +391,7 @@ func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanu
 			&i.KeyID,
 			&i.RequestedBy,
 			&i.RequestedAt,
+			&i.TeamID,
 			&i.Tries,
 			&i.DisplayName,
 			&i.Hint,

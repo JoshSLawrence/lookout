@@ -33,15 +33,16 @@ WHERE s.app_registration_id = @app_registration_id AND s.key_id = ANY (@key_ids:
 ORDER BY s.end_at NULLS LAST, s.key_id;
 
 -- name: RequestExpiredCleanup :execrows
--- Queues the cleanup of one Expired client secret, for requested_by. One
--- already queued stays as it was, first asked for, so asking twice does
--- nothing more; one whose last try failed is queued again, afresh.
-INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at)
-VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now())
+-- Queues the cleanup of one Expired client secret, for requested_by, while
+-- team_id claims its app registration. One already queued is the latest
+-- asker's from now on, and still one cleanup; one whose last try failed is
+-- queued again, afresh. One a job holds is left to it.
+INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
+VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now(), @team_id)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
-SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, tries = 0,
-    cleanup_error = NULL, failed_at = NULL
-WHERE expired_client_secret_cleanups.requested_at IS NULL;
+SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
+    tries = 0, cleanup_error = NULL, failed_at = NULL
+WHERE expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now();
 
 -- name: GetExpiredCleanupApp :one
 -- What a cleanup of an app registration's Expired client secrets needs to
@@ -65,7 +66,7 @@ FROM client_secrets s
 WHERE c.app_registration_id = @app_registration_id AND c.requested_at IS NOT NULL
   AND (c.lease_until IS NULL OR c.lease_until < now())
   AND s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.tries,
+RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.team_id, c.tries,
     s.display_name, s.hint, s.end_at;
 
 -- name: FailExpiredCleanup :execrows
@@ -100,3 +101,22 @@ SELECT key_id, (requested_at IS NOT NULL)::boolean AS queued, cleanup_error, fai
 FROM expired_client_secret_cleanups
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
 ORDER BY key_id;
+
+-- name: ExpiredCleanupRunning :one
+-- Whether a cleanup job holds key_id, or with key_id NULL any of the app
+-- registration's client secrets (package expiredcleanup).
+SELECT EXISTS (
+    SELECT 1 FROM expired_client_secret_cleanups
+    WHERE app_registration_id = @app_registration_id
+      AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
+      AND lease_until > now()
+)::boolean;
+
+-- name: DropExpiredCleanups :exec
+-- Drops the cleanups of key_id, or with key_id NULL of all the app
+-- registration's client secrets, that no job holds: a change has made them
+-- no longer Expired client secrets Lookout may delete.
+DELETE FROM expired_client_secret_cleanups
+WHERE app_registration_id = @app_registration_id
+  AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
+  AND (lease_until IS NULL OR lease_until <= now());

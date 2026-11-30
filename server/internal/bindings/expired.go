@@ -100,7 +100,7 @@ func (s ExpiredSkip) Message() string {
 	case SkipExempt:
 		return "It's exempt, so it stays. Remove the exemption first."
 	case SkipAttempted:
-		return "A rotation may have created it and not finished, so Lookout leaves it to that rotation."
+		return "A rotation that hasn't finished may have created it, so Lookout leaves it to that rotation. Try again once the rotation is done."
 	}
 	return "Lookout can't clean it up."
 }
@@ -178,8 +178,9 @@ func (e *NothingToCleanUpError) Error() string {
 // that isn't a connection's and that its Entra tenant's write mode lets
 // Lookout write to, as for rotating (Rotatable, D18, D19); and only Team
 // owners of the claiming Team and Organization admins can. Asking again
-// for one already queued does nothing more. Nothing is audited until the
-// job deletes it, with the person as its actor.
+// for one already queued queues nothing more, but the latest asker takes it
+// over: the job checks their rights, and deletes as them. Nothing is
+// audited until the job deletes it, with the person as its actor.
 func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, keyIDs []uuid.UUID) (ExpiredCleanupQueued, error) {
 	app, err := s.checkManageable(ctx, m, appRegistrationID)
 	if err != nil {
@@ -188,7 +189,8 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 	var out ExpiredCleanupQueued
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		out = ExpiredCleanupQueued{Queued: []uuid.UUID{}, Skipped: []ExpiredSkipped{}}
-		if _, _, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID); err != nil {
+		_, locked, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID)
+		if err != nil {
 			return err
 		}
 		candidates, err := q.ListExpiredCleanupCandidates(ctx, dbq.ListExpiredCleanupCandidatesParams{
@@ -217,6 +219,7 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 			}
 			if _, err := q.RequestExpiredCleanup(ctx, dbq.RequestExpiredCleanupParams{
 				AppRegistrationID: appRegistrationID, KeyID: k, OrganizationID: m.OrgID, RequestedBy: &m.AccountID,
+				TeamID: locked.TeamID,
 			}); err != nil {
 				return fmt.Errorf("queue the cleanup: %w", err)
 			}
@@ -326,19 +329,26 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 	var cause error
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		targets, cause = nil, nil
-		var err error
-		if app, err = q.GetExpiredCleanupApp(ctx, appRegistrationID); errors.Is(err, pgx.ErrNoRows) {
+		// Its Organization, to lock first, as every change that checks a
+		// person's role does, and every change that would stop a client
+		// secret qualifying (package expiredcleanup); then the app
+		// registration and its claim again, under the lock.
+		first, err := q.GetExpiredCleanupApp(ctx, appRegistrationID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			// Dropped, with its client secrets and what was queued for them.
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("read the app registration: %w", err)
 		}
-		// The Organization first, as every change that checks a person's
-		// role takes it, then what's queued.
-		if _, err := q.LockOrganization(ctx, app.OrganizationID); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockOrganization(ctx, first.OrganizationID); errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("lock the Organization: %w", err)
+		}
+		if app, err = q.GetExpiredCleanupApp(ctx, appRegistrationID); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("read the app registration: %w", err)
 		}
 		taken, err := q.TakeExpiredCleanups(ctx, dbq.TakeExpiredCleanupsParams{
 			AppRegistrationID: appRegistrationID, Lease: &lease, LeaseSecs: int32(expiredCleanupLease / time.Second),
@@ -362,15 +372,21 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 				t.err = leftAlone("The Account that asked for it to be cleaned up no longer exists, so Lookout left it. Ask again.")
 				continue
 			}
+			if app.TeamID == nil {
+				t.err = ErrNotClaimed
+				continue
+			}
+			if t.TeamID == nil || *t.TeamID != *app.TeamID {
+				t.err = leftAlone("The app registration is now claimed by another Team, so Lookout left it. A Team owner of that Team, or an Organization admin, can ask again.")
+				continue
+			}
 			who := *t.RequestedBy
 			if _, done := access[who]; !done {
-				access[who] = errNotClaimedOr(app.TeamID, func() error {
-					a, _, err := lockManageable(ctx, q, tenancy.Membership{AccountID: who, OrgID: app.OrganizationID}, appRegistrationID, *app.TeamID)
-					if err == nil {
-						actors[who] = a.ManagerActor()
-					}
-					return err
-				})
+				a, _, err := lockManageable(ctx, q, tenancy.Membership{AccountID: who, OrgID: app.OrganizationID}, appRegistrationID, *app.TeamID)
+				if err == nil {
+					actors[who] = a.ManagerActor()
+				}
+				access[who] = err
 			}
 			if err := access[who]; err != nil {
 				t.err = err
@@ -425,15 +441,6 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 		}
 	}
 	return r.recordExpiredCleanup(ctx, log, app, lease, targets)
-}
-
-// errNotClaimedOr is ErrNotClaimed if no Team claims the app registration,
-// and otherwise what check returns.
-func errNotClaimedOr(teamID *uuid.UUID, check func() error) error {
-	if teamID == nil {
-		return ErrNotClaimed
-	}
-	return check()
 }
 
 // deleteExpired reads the app registration live from Entra and deletes

@@ -586,10 +586,10 @@ func TestCleanUpExpiredAuditsEachAsThePerson(t *testing.T) {
 	}
 }
 
-// TestCleanUpExpiredTwice covers pressing twice: the second asks for
-// nothing more, queues no second job, and the job deletes each client
-// secret once; asking again once they're gone answers that there's
-// nothing to clean up.
+// TestCleanUpExpiredTwice covers pressing twice: the second queues no
+// second job, though its asker takes the request over, and the job deletes
+// each client secret once, as that asker; asking again once they're gone
+// answers that there's nothing to clean up.
 func TestCleanUpExpiredTwice(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -615,8 +615,8 @@ func TestCleanUpExpiredTwice(t *testing.T) {
 	if err := h.pool.QueryRow(t.Context(), `SELECT requested_at, requested_by FROM expired_client_secret_cleanups WHERE key_id = $1`, a).Scan(&again, &by); err != nil {
 		t.Fatal(err)
 	}
-	if !again.Equal(first) || by != o.blake.accountID {
-		t.Errorf("the second press changed the request: %s by %s", again, by)
+	if again.Before(first) || by != o.avery.accountID {
+		t.Errorf("after the second press, the request is %s's, at %s; want Avery's", by, again)
 	}
 	removed, last := h.graph.PasswordsRemoved(o.contoso), h.lastAuditID()
 	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 2 {
@@ -629,7 +629,13 @@ func TestCleanUpExpiredTwice(t *testing.T) {
 	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 2 {
 		t.Errorf("%d removePassword calls, want 2", n)
 	}
-	if n := len(h.auditEntriesAfter(last)); n != 2 {
+	entries := h.auditEntriesAfter(last)
+	for _, e := range entries {
+		if !sameID(e.actor, &o.avery.accountID) {
+			t.Errorf("deleted as %v, want the latest asker, Avery: %s", e.actor, e)
+		}
+	}
+	if n := len(entries); n != 2 {
 		t.Errorf("%d audit entries, want 2", n)
 	}
 	wantError(t, h.cleanUpExpired(o.blake, o.build.Id, a, b), http.StatusConflict, "nothing_to_clean_up")
@@ -687,5 +693,198 @@ func TestCleanUpExpiredAfterDeletingABinding(t *testing.T) {
 	}
 	if slices.Contains(o.inEntra(o.build.ObjectId), old) {
 		t.Error("the deleted binding's old client secret is still in Entra")
+	}
+}
+
+// TestCleanUpExpiredChecksAgainAsTheJobRuns covers the job's own check,
+// under the Organization's lock, of what may have changed since someone
+// asked (§10.4 steps 1 and 4): each change is made straight in the
+// database, as no endpoint can make it while a cleanup is queued
+// (TestCleanUpExpiredYieldsToChanges), and the job leaves the client secret
+// in Entra, says why, and doesn't try again.
+func TestCleanUpExpiredChecksAgainAsTheJobRuns(t *testing.T) {
+	// Each case makes its own harness.
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		change func(o *bindingsOrg, key uuid.UUID)
+		says   string
+	}{
+		{"exempt", func(o *bindingsOrg, key uuid.UUID) {
+			o.h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
+				VALUES ($1, $2, $3, $4, 'The vendor rotates it.')`, o.orgID, o.build.Id, key, o.payments.Id)
+		}, "it's exempt"},
+		{"its app registration exempt", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, team_id, reason)
+				VALUES ($1, $2, $3, 'The vendor rotates them.')`, o.orgID, o.build.Id, o.payments.Id)
+		}, "it's exempt"},
+		{"adopted into a Rotation binding", func(o *bindingsOrg, key uuid.UUID) {
+			res := o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+			wantStatus(o.h.t, res, http.StatusCreated)
+			o.h.exec(`INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, superseded_at)
+				VALUES ($1, $2, $3, 'superseded', now())`, decode[api.RotationBinding](o.h.t, res).Id, o.build.Id, key)
+		}, "Rotation binding manages it"},
+		{"orphaned", func(o *bindingsOrg, key uuid.UUID) {
+			o.h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`,
+				o.build.Id, o.orgID, key)
+		}, "orphaned client secret"},
+		{"named as an unresolved attempt", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.recordAttempt(o.build.Id, "old", time.Now().Add(-24*time.Hour), time.Now().Add(-25*time.Hour))
+		}, "rotation that hasn't finished may have created it"},
+		{"released", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`DELETE FROM claims WHERE app_registration_id = $1`, o.build.Id)
+		}, "No Team claims the app registration any more"},
+		{"claimed by another Team", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`UPDATE claims SET team_id = $2 WHERE app_registration_id = $1`, o.build.Id, o.ops.Id)
+		}, "now claimed by another Team"},
+		{"Read-only", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
+		}, "Lookout can't delete it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+			h.sync(o.contoso)
+			wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+			tc.change(o, key)
+			removed := h.graph.PasswordsRemoved(o.contoso)
+			out := h.cleanExpiredAll()[o.build.Id]
+			if out.err != nil || out.Deleted != 0 || out.Failed != 1 || out.Again {
+				t.Fatalf("the cleanup job: %+v", out)
+			}
+			if h.graph.PasswordsRemoved(o.contoso) != removed || !slices.Contains(o.inEntra(o.build.ObjectId), key) {
+				t.Error("it deleted the client secret")
+			}
+			var queued bool
+			var why *string
+			if err := h.pool.QueryRow(t.Context(), `SELECT requested_at IS NOT NULL, cleanup_error FROM expired_client_secret_cleanups WHERE key_id = $1`,
+				key).Scan(&queued, &why); err != nil {
+				t.Fatal(err)
+			}
+			if queued || why == nil || !strings.Contains(*why, tc.says) {
+				t.Errorf("queued %v, saying %q; want left, saying %q", queued, deref(why), tc.says)
+			}
+		})
+	}
+}
+
+// TestCleanUpExpiredYieldsToChanges covers both sides of the guard
+// (package expiredcleanup): while the job holds a client secret, each
+// change that would stop it qualifying is refused, saying to try again in a
+// minute; while it's only queued, the change drops it from the queue, and
+// the job then does nothing.
+func TestCleanUpExpiredYieldsToChanges(t *testing.T) {
+	// Each case makes its own harness.
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// setup, if set, runs once, before anything is asked for, and what
+		// it returns goes to each change.
+		setup  func(o *bindingsOrg) uuid.UUID
+		change func(o *bindingsOrg, prepared uuid.UUID) *response
+	}{
+		{"exempting it", nil, func(o *bindingsOrg, _ uuid.UUID) *response {
+			app := o.detail(o.build.Id).AppRegistration
+			return o.h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/client-secrets/"+secretID(o.h.t, app, "old").String()+"/exemption",
+				api.SetExemptionRequest{Reason: "The vendor rotates it.", ExpiryWarnings: true})
+		}},
+		{"exempting its app registration", nil, func(o *bindingsOrg, _ uuid.UUID) *response {
+			return o.h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/exemption",
+				api.SetExemptionRequest{Reason: "The vendor rotates them.", ExpiryWarnings: true})
+		}},
+		{"creating a binding from it", nil, func(o *bindingsOrg, _ uuid.UUID) *response {
+			return o.createBinding(o.blake, o.detail(o.build.Id).AppRegistration, "old", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+		}},
+		{"repairing a binding with it", func(o *bindingsOrg) uuid.UUID {
+			app := o.detail(o.build.Id).AppRegistration
+			b := o.rotatedBinding(app, "ci", api.CreateRotationBindingRequest{})
+			o.breakBinding(app, b)
+			return b.Id
+		}, func(o *bindingsOrg, binding uuid.UUID) *response {
+			return o.h.call(o.blake, http.MethodPost, bindingPath(o.build.Id, binding)+"/repair",
+				api.RepairRotationBindingRequest{ClientSecretId: secretID(o.h.t, o.detail(o.build.Id).AppRegistration, "old")})
+		}},
+		{"releasing its app registration", nil, func(o *bindingsOrg, _ uuid.UUID) *response {
+			return o.h.release(o.blake, o.build.Id)
+		}},
+		{"deleting the claiming Team", nil, func(o *bindingsOrg, _ uuid.UUID) *response {
+			return o.h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/delete",
+				api.DeleteTeamRequest{ConfirmName: "Payments"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+			h.sync(o.contoso)
+			var prepared uuid.UUID
+			if tc.setup != nil {
+				prepared = tc.setup(o)
+			}
+
+			// Running: refused, and nothing changes.
+			wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+			h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() + interval '5 minutes' WHERE key_id = $1`, key)
+			last := h.lastAuditID()
+			res := tc.change(o, prepared)
+			wantError(t, res, http.StatusConflict, "cleanup_in_progress")
+			if !strings.Contains(string(res.Body), "Try again in a minute") {
+				t.Errorf("refused, saying %s", res.Body)
+			}
+			if entries := h.auditEntriesAfter(last); len(entries) != 0 {
+				t.Errorf("a refused change wrote %v", entries)
+			}
+			if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND lease IS NOT NULL`, key); n != 1 {
+				t.Error("a refused change touched the running cleanup")
+			}
+
+			// Queued only: the change is made, and the cleanup dropped.
+			h.exec(`UPDATE expired_client_secret_cleanups SET lease = NULL, lease_until = NULL WHERE key_id = $1`, key)
+			h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+			if res := tc.change(o, prepared); res.StatusCode >= 300 {
+				t.Fatalf("with the cleanup only queued: %d %s", res.StatusCode, res.Body)
+			}
+			if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
+				t.Error("the queued cleanup is still there")
+			}
+			if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Deleted+res.Failed != 0 {
+				t.Errorf("the job after the change: %+v, %v", res, err)
+			}
+			if !slices.Contains(o.inEntra(o.build.ObjectId), key) {
+				t.Error("the client secret is gone from Entra")
+			}
+		})
+	}
+}
+
+// TestCleanUpExpiredGraphRefusals: a plain 400 or 403 from Graph, not a
+// connection's problem, refuses the same next time, so it isn't tried
+// again; a 503 is.
+func TestCleanUpExpiredGraphRefusals(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	for _, tc := range []struct {
+		err   error
+		again bool
+	}{
+		{&azure.GraphError{Status: 400, Code: "Request_BadRequest", Message: "fake: Invalid keyId."}, false},
+		{&azure.GraphError{Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges."}, false},
+		{&azure.GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: try later"}, true},
+	} {
+		key := o.addExpired(o.build.ObjectId, "refused", 24*time.Hour)
+		h.sync(o.contoso)
+		wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+		h.graph.RefuseNextRemovePasswords(o.contoso, 1, tc.err)
+		out := h.cleanExpiredAll()[o.build.Id]
+		if out.Failed != 1 || out.Again != tc.again {
+			t.Errorf("%v: %+v, want tried again %v", tc.err, out.ExpiredCleanupResult, tc.again)
+		}
+		h.exec(`DELETE FROM expired_client_secret_cleanups WHERE key_id = $1`, key)
+		h.graph.RemoveClientSecret(o.contoso, o.build.ObjectId, key)
+		h.sync(o.contoso)
 	}
 }

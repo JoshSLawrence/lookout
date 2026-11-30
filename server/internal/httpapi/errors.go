@@ -10,6 +10,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -47,6 +48,10 @@ func unauthorized() apiError {
 // into its error response. notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
+	if errors.Is(err, expiredcleanup.ErrRunning) {
+		return apiError{status: http.StatusConflict, code: "cleanup_in_progress",
+			message: "Lookout is deleting an expired client secret of this app registration from Entra right now, which this change would affect. Try again in a minute."}, nil
+	}
 	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
 		return apiError{status: http.StatusConflict, code: "last_team_owner", message: fmt.Sprintf(
 			"This member is the last Team owner of %s. Every Team keeps at least one Team owner, so name a replacement Team owner for each of them.",
