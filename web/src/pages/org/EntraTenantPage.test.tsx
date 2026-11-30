@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AuditEntry, EntraTenant } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { orgQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -52,6 +53,33 @@ const synced: EntraTenant = {
 };
 
 const path = `/o/contoso/entra-tenants/${synced.tenantId}`;
+
+/** Fails the Organization's reload with a 503, as the window regaining focus would send it. */
+async function failOrganizationReload(queryClient: ReturnType<typeof renderApp>["queryClient"]) {
+  server.use(
+    http.get("*/api/v1/orgs/:orgSlug", () =>
+      HttpResponse.json(
+        { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+        { status: 503 },
+      ),
+    ),
+  );
+  await queryClient
+    .refetchQueries({ queryKey: orgQuery("contoso").queryKey, exact: true })
+    .catch(() => undefined);
+}
+
+/** Checks the page says why once, inside its main, under its title. */
+async function expectOneAlertUnderTitle(title: string) {
+  await waitFor(() => {
+    expect(screen.getAllByText(/couldn’t reach its database/)).toHaveLength(1);
+  });
+  const [why] = screen.getAllByText(/couldn’t reach its database/);
+  const main = screen.getByRole("main", { hidden: true });
+  const h1 = within(main).getByRole("heading", { level: 1, name: title, hidden: true });
+  expect(main).toContainElement(why ?? null);
+  expect(h1.compareDocumentPosition(why as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
 
 const payroll: AppRegistration = {
   id: "c1c1c1c1-0000-4000-8000-000000000001",
@@ -151,6 +179,18 @@ describe("an Entra tenant's page", () => {
     expect(within(access).getByText("Application.ReadWrite.OwnedBy")).toBeInTheDocument();
     expect(within(access).getByText("180 days (app management policy)")).toBeInTheDocument();
     expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the page, and an open Edit dialog, when a reload of the Organization fails, saying why once", async () => {
+    server.use(...tenantHandlers());
+    const { queryClient } = renderApp(path);
+    await screen.findByRole("heading", { name: "Contoso production", level: 1 });
+    await userEvent.click(screen.getByRole("button", { name: "Edit Contoso production" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Contoso production" });
+    await failOrganizationReload(queryClient);
+    await expectOneAlertUnderTitle("Contoso production");
+    expect(screen.getByRole("dialog", { name: "Edit Contoso production" })).toBe(dialog);
+    expect(screen.queryByText("Couldn’t load the Entra tenant")).toBeNull();
   });
 
   it("opens the tab a link names, and keeps the open tab in the URL", async () => {

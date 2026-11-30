@@ -1,10 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import { orgQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -72,6 +74,33 @@ const once: EntraTenant = {
     failingSince: null,
   },
 };
+
+/** Fails the Organization's reload with a 503, as the window regaining focus would send it. */
+async function failOrganizationReload(queryClient: ReturnType<typeof renderApp>["queryClient"]) {
+  server.use(
+    http.get("*/api/v1/orgs/:orgSlug", () =>
+      HttpResponse.json(
+        { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+        { status: 503 },
+      ),
+    ),
+  );
+  await queryClient
+    .refetchQueries({ queryKey: orgQuery("contoso").queryKey, exact: true })
+    .catch(() => undefined);
+}
+
+/** Checks the page says why once, inside its main, under its title. */
+async function expectOneAlertUnderTitle(title: string) {
+  await waitFor(() => {
+    expect(screen.getAllByText(/couldn’t reach its database/)).toHaveLength(1);
+  });
+  const [why] = screen.getAllByText(/couldn’t reach its database/);
+  const main = screen.getByRole("main", { hidden: true });
+  const h1 = within(main).getByRole("heading", { level: 1, name: title, hidden: true });
+  expect(main).toContainElement(why ?? null);
+  expect(h1.compareDocumentPosition(why as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
 
 /** The rows of the table, in order, by the Entra tenant each names. */
 async function rowNames() {
@@ -410,6 +439,21 @@ describe("Entra tenants", () => {
     expect(result.closest("[role=status]")).toHaveTextContent(
       /^Contoso production: Entra refused the client secret Lookout rotated to/,
     );
+  });
+
+  it("keeps the list, and an open Edit dialog, when a reload of the Organization fails, saying why once", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced] }),
+    );
+    const { queryClient } = renderApp("/o/contoso/entra-tenants");
+    await rowAction("Contoso production", "Edit…");
+    const form = screen.getByRole("form", { name: "Edit Contoso production" });
+    await failOrganizationReload(queryClient);
+    await expectOneAlertUnderTitle("Entra tenants");
+    expect(screen.getByRole("form", { name: "Edit Contoso production" })).toBe(form);
+    expect(screen.getByRole("table", { name: "Entra tenants", hidden: true })).toBeInTheDocument();
   });
 
   it("edits an Entra tenant from its row", async () => {

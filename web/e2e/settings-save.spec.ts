@@ -1,11 +1,15 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { randomUUID } from "node:crypto";
+
+import { axeInEachTheme, axeViolations } from "./axe";
+import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./helpers";
 
 // One way to save settings (docs/design/direction.md §3, Saving settings): a
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
-// asks first. Each form as its slice moves onto it (#388): Defaults first.
+// asks first. Each form as its slice moves onto it (#388): Defaults first,
+// then a Team's Defaults tab and the Mail connection.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
@@ -140,6 +144,50 @@ test("a save that partly fails keeps what failed, and the next Save sends only t
   await bar.getByRole("button", { name: "Save" }).click();
   await expect(status).toHaveText("Saved 1 change.");
   expect(writes).toEqual([expect.stringMatching(/^PUT .*\/time-zone$/)]);
+});
+
+test("a reload of the Organization that fails keeps the page and its changes, with why under its title", async ({
+  page,
+}) => {
+  const { org, threshold, bar, form } = await openDefaults(page);
+  await threshold.fill("25");
+  await expect(bar).toContainText("1 unsaved change");
+  await page.route(`**/api/v1/orgs/${org.slug}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 503,
+      json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+    });
+  });
+  // As the window regains focus, which reloads the Organization.
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  const why = page.getByText("Lookout couldn’t reach its database. Try again.");
+  // It's retried first, as a 503 may pass.
+  await expect(why).toBeVisible({ timeout: 20_000 });
+  await expect(why).toHaveCount(1);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("alert").filter({ hasText: "couldn’t reach its database" }),
+  ).toBeVisible();
+  const placed = await why.evaluate((el) => {
+    const h1 = document.querySelector("main h1");
+    return {
+      inMain: el.closest("main") !== null,
+      afterTitle:
+        h1 !== null && (h1.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    };
+  });
+  expect(placed).toEqual({ inMain: true, afterTitle: true });
+  await expect(threshold).toHaveValue("25");
+  await expect(form).toBeVisible();
+  for (const violation of await axeInEachTheme(page, {})) {
+    expect(violation, "axe, with the Organization's error").toBeUndefined();
+  }
+  expect(await axeViolations(page, { rules: ["region"] }), "content outside a landmark").toEqual(
+    [],
+  );
 });
 
 test.describe("leaving with changes unsaved", () => {
@@ -700,9 +748,9 @@ test.describe("the bar's place", () => {
    * Scrolls the window from top to bottom and, at each stop, measures the
    * window, the form, the top bar, the bar and the element with focus.
    */
-  async function scrollThrough(page: Page) {
-    return page.evaluate(async () => {
-      const form = document.querySelector('form[aria-label="Organization defaults"]');
+  async function scrollThrough(page: Page, label = "Organization defaults") {
+    return page.evaluate(async (name) => {
+      const form = document.querySelector(`form[aria-label="${name}"]`);
       const header = document.querySelector("header");
       if (!form || !header) throw new Error("No form or top bar");
       const max = document.documentElement.scrollHeight - window.innerHeight;
@@ -728,6 +776,70 @@ test.describe("the bar's place", () => {
         headerBottom: header.getBoundingClientRect().bottom,
         stops,
       };
+    }, label);
+  }
+
+  /**
+   * Checks the bar at each stop where any of the form is on screen: wholly
+   * in the window, under the top bar and inside the form, while the form
+   * runs at least the bar's height past both edges of what's visible. These
+   * pages go on after the form, so its end, where the bar rests, scrolls
+   * under the top bar, and the bar goes with it, as sticky does; at those
+   * stops, and while only the form's first pixels show, some of it shows.
+   */
+  function expectInView({
+    height,
+    headerBottom,
+    stops,
+  }: Awaited<ReturnType<typeof scrollThrough>>) {
+    let whole = 0;
+    for (const { y, form, bar: b } of stops) {
+      const formOnScreen = form.bottom > headerBottom && form.top < height;
+      if (!formOnScreen) continue;
+      expect(b, `the bar at ${String(y)}`).not.toBeNull();
+      if (!b) continue;
+      expect(b.bottom, `some of the bar at ${String(y)}`).toBeGreaterThan(headerBottom);
+      expect(b.top, `some of the bar at ${String(y)}`).toBeLessThan(height);
+      expect(b.bottom).toBeLessThanOrEqual(form.bottom + 0.5);
+      const barHeight = b.bottom - b.top;
+      if (form.bottom < headerBottom + barHeight || form.top > height - barHeight) continue;
+      whole++;
+      expect(b.top, `the bar's top at ${String(y)}`).toBeGreaterThanOrEqual(headerBottom);
+      expect(b.bottom, `the bar's bottom at ${String(y)}`).toBeLessThanOrEqual(height);
+    }
+    expect(whole, "stops with the bar wholly in view").toBeGreaterThan(0);
+  }
+
+  /** Waits for the bar to finish arriving: it rises 8px as it does. */
+  async function arrived(bar: Locator) {
+    await expect(bar).toBeVisible();
+    await bar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  }
+
+  for (const width of [1280, 390]) {
+    test(`stays in view on a Team's Defaults tab and on the Mail connection, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      const { form } = await openTeamDefaults(page);
+      await page.setViewportSize({ width, height: 667 });
+      await form.getByRole("textbox", { name: "Rotation threshold (days)" }).fill("25");
+      await arrived(form.getByRole("region", { name: "Unsaved changes" }));
+      const team = await scrollThrough(page, await formLabel(form));
+      expectInView(team);
+      // At the end of the page it rests at the form's end, under its last line.
+      const last = await form
+        .getByText("Not saved yet.")
+        .evaluate((el) => el.getBoundingClientRect().bottom);
+      const end = team.stops.at(-1)?.bar;
+      expect(end).toBeDefined();
+      expect(last).toBeLessThanOrEqual(end?.top ?? 0);
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const mail = await openMail(page, { signedIn: true });
+      await page.setViewportSize({ width, height: 667 });
+      await mail.tenant.fill(randomUUID());
+      await arrived(mail.bar);
+      expectInView(await scrollThrough(page, "Mail connection"));
     });
   }
 
@@ -808,5 +920,410 @@ test.describe("the bar's place", () => {
       const box = await bar.getByRole("button", { name }).boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(34);
     }
+  });
+});
+
+/** The accessible name a form was given, as its aria-label. */
+async function formLabel(form: Locator) {
+  return (await form.getAttribute("aria-label")) ?? "";
+}
+
+/**
+ * Signs in as an Organization admin of a new Organization, creates a Team,
+ * which makes them its Team owner, and opens its Defaults tab.
+ */
+async function openTeamDefaults(page: Page) {
+  const org = unique("E2E Team save");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const teamPath = await createTeam(page, team);
+  await page.getByRole("tab", { name: "Defaults" }).click();
+  const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+  await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("");
+  return {
+    org,
+    team,
+    teamPath,
+    teamId: teamPath.split("/").at(-1) ?? "",
+    form,
+    threshold: form.getByRole("textbox", { name: "Rotation threshold (days)" }),
+    lifetime: form.getByRole("combobox", { name: /^Lifetime/ }),
+    deletion: form.getByRole("textbox", { name: /^Deletion-warning offset/ }),
+    lockLifetime: form.getByRole("checkbox", { name: /^Lock the Lifetime/ }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.getByRole("status"),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("a Team's Defaults tab", () => {
+  test("saves several settings with one Save, as one request; Discard sends nothing", async ({
+    page,
+  }) => {
+    const { form, threshold, lifetime, deletion, lockLifetime, bar, status } =
+      await openTeamDefaults(page);
+    const writes = recordWrites(page);
+    await expect(bar).toHaveCount(0);
+    // No Save of its own in the card.
+    await expect(form.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+
+    await threshold.fill("25");
+    await lifetime.selectOption("365");
+    await lockLifetime.check();
+    await expect(bar).toContainText("3 unsaved changes");
+    await bar.getByRole("button", { name: "Discard" }).click();
+    await expect(status).toHaveText("Discarded 3 changes.");
+    await expect(threshold).toHaveValue("");
+    await expect(lockLifetime).not.toBeChecked();
+    expect(writes).toEqual([]);
+
+    await threshold.fill("25");
+    await lifetime.selectOption("365");
+    await deletion.fill("10");
+    await lockLifetime.check();
+    await expect(bar).toContainText("4 unsaved changes");
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the bar").toBeUndefined();
+    }
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText("Saved 4 changes.");
+    expect(writes).toEqual([expect.stringMatching(/^PUT .*\/teams\/[^/]+\/rotation-defaults$/)]);
+
+    // Saved, a reload asks nothing, and shows them.
+    await page.reload();
+    await expect(threshold).toHaveValue("25");
+    await expect(lifetime).toHaveValue("365");
+    await expect(deletion).toHaveValue("10");
+    await expect(lockLifetime).toBeChecked();
+    await expect(form).toContainText("Last changed by Avery Operator");
+  });
+
+  test("a refusal goes under its setting, and the bar links to it; a failed save keeps the change", async ({
+    page,
+  }) => {
+    const { lifetime, threshold, bar } = await openTeamDefaults(page);
+    await page.route("**/api/v1/orgs/*/teams/*/rotation-defaults", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await route.fulfill({
+        status: 422,
+        json: {
+          code: "invalid_team_defaults",
+          message: "The Team defaults break a rule.",
+          violations: [
+            {
+              field: "lifetimeDays",
+              rule: "lifetime_policy_cap",
+              message:
+                "The app management policy of Entra tenant “Contoso” limits client secrets to 180 days (passwordLifetime), so a Lifetime of 365 days would be refused.",
+            },
+          ],
+        },
+      });
+    });
+    await lifetime.selectOption("365");
+    await bar.getByRole("button", { name: "Save" }).click();
+    const alert = bar.getByRole("alert");
+    await expect(alert).toHaveText("1 setting needs fixing before this can save.Lifetime");
+    await expect(lifetime).toHaveAccessibleDescription(/limits client secrets to 180 days/);
+    await expect(lifetime).toBeFocused();
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the refusal").toBeUndefined();
+    }
+    await threshold.focus();
+    await alert.getByRole("link", { name: "Lifetime" }).click();
+    await expect(lifetime).toBeFocused();
+
+    await page.unroute("**/api/v1/orgs/*/teams/*/rotation-defaults");
+    await page.route("**/api/v1/orgs/*/teams/*/rotation-defaults", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar.getByRole("alert")).toHaveText(
+      "Nothing was saved.The Team defaults didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
+    );
+    await expect(lifetime).toHaveValue("365");
+    await expect(bar).toContainText("1 unsaved change");
+  });
+
+  test("a failed reload of the Team keeps the page, with why 20px above its tabs", async ({
+    page,
+  }) => {
+    const { org, teamId, threshold, bar } = await openTeamDefaults(page);
+    await threshold.fill("25");
+    await page.route(`**/api/v1/orgs/${org.slug}/teams/${teamId}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    // As the window regains focus, which reloads the Team.
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+    const why = page
+      .getByRole("main")
+      .getByRole("alert")
+      .filter({ hasText: "couldn’t reach its database" });
+    // It's retried first, as a 503 may pass.
+    await expect(why).toBeVisible({ timeout: 20_000 });
+    const alertBottom = await why.evaluate((el) => el.getBoundingClientRect().bottom);
+    const tabsTop = await page
+      .getByRole("tablist", { name: "Team" })
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.round(tabsTop - alertBottom)).toBe(20);
+    await expect(threshold).toHaveValue("25");
+    await expect(bar).toContainText("1 unsaved change");
+  });
+
+  test("someone else's save first: the bar says who, and Discard mine and show theirs shows theirs", async ({
+    page,
+  }) => {
+    const { org, teamId, threshold, lifetime, bar, form } = await openTeamDefaults(page);
+    // Someone saves the Team's defaults after this tab opened them.
+    const put = await page.request.put(
+      `/api/v1/orgs/${org.slug}/teams/${teamId}/rotation-defaults`,
+      {
+        headers: await csrf(page),
+        data: { own: { rotationThresholdDays: 20, lifetimeDays: 90 }, version: 0 },
+      },
+    );
+    expect(put.ok(), await put.text()).toBe(true);
+    await lifetime.selectOption("365");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar.getByRole("alert")).toHaveText(
+      /^Avery Operator changed the Team defaults at \d{1,2}:\d{2}.*, after you opened them\.Your 1 change wasn’t saved\. Discard yours to see theirs, then change what you still need\.$/,
+    );
+    // What this tab didn't touch is theirs already.
+    await expect(threshold).toHaveValue("20");
+    await expect(lifetime).toHaveValue("365");
+    await bar.getByRole("button", { name: "Discard mine and show theirs" }).click();
+    await expect(lifetime).toHaveValue("90");
+    await expect(bar).toHaveCount(0);
+    await expect(form.getByRole("status")).toHaveText("");
+  });
+
+  test("asks before another tab, Back, a link and Sign out", async ({ page }) => {
+    const { team, threshold, bar, leave } = await openTeamDefaults(page);
+    const members = page.getByRole("tab", { name: /^Members/ });
+    const defaults = page.getByRole("tab", { name: "Defaults" });
+    await threshold.fill("25");
+
+    // Another tab: the question, over Defaults, which stays.
+    await members.click();
+    await expect(leave).toBeVisible();
+    await expect(leave).toContainText(
+      `You have 1 unsaved change on the ${team} Team’s Defaults tab.`,
+    );
+    // The question hides the page from the accessibility tree while it's open.
+    await expect(page.getByRole("tab", { name: "Defaults", includeHidden: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByLabel("Rotation threshold (days)")).toBeVisible();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(defaults).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/\?tab=defaults$/);
+    await expect(threshold).toHaveValue("25");
+
+    // Back, to the Members tab it came from: Keep editing stays, then Discard goes.
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(/\?tab=defaults$/);
+    await expect(defaults).toHaveAttribute("aria-selected", "true");
+    await expect(threshold).toHaveValue("25");
+    await page.goBack();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(members).toHaveAttribute("aria-selected", "true");
+    await expect(page).not.toHaveURL(/tab=/);
+    await defaults.click();
+    await expect(threshold).toHaveValue("");
+    await expect(bar).toHaveCount(0);
+
+    // A link: Save and leave saves, then goes.
+    await threshold.fill("21");
+    await orgTab(page, "Defaults").click();
+    await leave.getByRole("button", { name: "Save and leave" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Organization defaults" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(threshold).toHaveValue("21");
+
+    // Sign out: Keep editing stays signed in.
+    await threshold.fill("22");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(threshold).toHaveValue("22");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
+/** Opens the Email page's Mail connection, in a new Organization unless told it's signed in to one. */
+async function openMail(page: Page, { signedIn = false }: { signedIn?: boolean } = {}) {
+  const org = unique("E2E Mail save");
+  if (!signedIn) await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await orgTab(page, "Email").click();
+  const form = page.getByRole("form", { name: "Mail connection" });
+  await expect(form).toContainText("Not set up");
+  return {
+    org,
+    form,
+    tenant: form.getByRole("textbox", { name: /^Tenant ID/ }),
+    clientId: form.getByRole("textbox", { name: /^Client ID/ }),
+    sender: form.getByRole("textbox", { name: /^Sender mailbox/ }),
+    secret: form.getByLabel(/^Client secret/),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.getByRole("status"),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("the Mail connection", () => {
+  test("is set up with one Save; then several changes save as one request, and Discard sends nothing", async ({
+    page,
+  }) => {
+    const { org, form, tenant, clientId, sender, secret, bar, status } = await openMail(page);
+    const writes = recordWrites(page);
+    // No Save until something is typed, and nothing says it's wrong.
+    await expect(bar).toHaveCount(0);
+    await expect(tenant).not.toHaveAttribute("aria-invalid");
+    const tenantId = randomUUID();
+    await tenant.fill(tenantId);
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar.getByRole("alert")).toHaveText(
+      "3 settings need fixing before this can save.Client IDSender mailboxClient secret",
+    );
+    await expect(clientId).toBeFocused();
+    expect(writes).toEqual([]);
+
+    await clientId.fill(randomUUID());
+    await sender.fill(`lookout-${org.suffix}@contoso.example`);
+    await secret.fill("fake-mode-ignores-this-value");
+    await expect(bar).toContainText("4 unsaved changes");
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the bar").toBeUndefined();
+    }
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText("Saved 4 changes.");
+    await expect(form.getByText("Set up", { exact: true })).toBeVisible();
+    await expect(secret).toHaveValue("");
+    expect(writes).toEqual([expect.stringMatching(/\/mail-connection$/)]);
+    await expect(page.getByRole("button", { name: "Send test email" })).toBeVisible();
+
+    // Two changes, then Discard: nothing is sent.
+    await sender.fill(`alerts-${org.suffix}@contoso.example`);
+    await secret.fill("another-value");
+    await expect(bar).toContainText("2 unsaved changes");
+    const throughSaved = page.getByText(
+      "Sends through the saved Mail connection, not your unsaved changes.",
+    );
+    await expect(throughSaved).toBeVisible();
+    await bar.getByRole("button", { name: "Discard" }).click();
+    await expect(status).toHaveText("Discarded 2 changes.");
+    await expect(throughSaved).toHaveCount(0);
+    await expect(sender).toHaveValue(`lookout-${org.suffix}@contoso.example`);
+    await expect(secret).toHaveValue("");
+    expect(writes).toHaveLength(1);
+
+    // Two, then Save: one request; a reload shows them.
+    await sender.fill(`alerts-${org.suffix}@contoso.example`);
+    await secret.fill("another-value");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText("Saved 2 changes.");
+    expect(writes).toHaveLength(2);
+    await page.reload();
+    await expect(sender).toHaveValue(`alerts-${org.suffix}@contoso.example`);
+    await expect(tenant).toHaveValue(tenantId);
+    await expect(secret).toHaveValue("");
+  });
+
+  test("a refusal goes under its setting, which the bar links to; a failed save keeps every change", async ({
+    page,
+  }) => {
+    const { org, tenant, clientId, sender, secret, bar, status } = await openMail(page);
+    await tenant.fill(randomUUID());
+    await clientId.fill(randomUUID());
+    await sender.fill(`lookout-${org.suffix}@contoso.example`);
+    await secret.fill("fake-mode-ignores-this-value");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText("Saved 4 changes.");
+
+    // The API refuses an address that isn't one.
+    await sender.fill("not an address");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar.getByRole("alert")).toHaveText(
+      "1 setting needs fixing before this can save.Sender mailbox",
+    );
+    await expect(sender).toHaveAccessibleDescription(/Enter the shared mailbox's address/);
+    await expect(sender).toBeFocused();
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the refusal").toBeUndefined();
+    }
+
+    await sender.fill(`alerts-${org.suffix}@contoso.example`);
+    await page.route("**/api/v1/orgs/*/mail-connection", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar.getByRole("alert")).toHaveText(
+      "Nothing was saved.The Mail connection didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
+    );
+    await expect(sender).toHaveValue(`alerts-${org.suffix}@contoso.example`);
+    await expect(bar).toContainText("1 unsaved change");
+  });
+
+  test("asks before the Email page's other tab, Back, a link and Sign out", async ({ page }) => {
+    const { org, tenant, clientId, sender, secret, bar, leave } = await openMail(page);
+    const deliveries = page
+      .getByRole("navigation", { name: "Email" })
+      .getByRole("link", { name: "Deliveries" });
+    const tenantId = randomUUID();
+    await tenant.fill(tenantId);
+
+    await deliveries.click();
+    await expect(leave).toContainText("You have 1 unsaved change on the Mail connection.");
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/email$`));
+    await expect(tenant).toHaveValue(tenantId);
+
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/email$`));
+    await expect(tenant).toHaveValue(tenantId);
+
+    // Save and leave, by the other tab.
+    await clientId.fill(randomUUID());
+    await sender.fill(`lookout-${org.suffix}@contoso.example`);
+    await secret.fill("fake-mode-ignores-this-value");
+    await deliveries.click();
+    await leave.getByRole("button", { name: "Save and leave" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/email/deliveries$`));
+    await page.goBack();
+    await expect(tenant).toHaveValue(tenantId);
+    await expect(bar).toHaveCount(0);
+
+    // Discard changes, by Sign out.
+    await sender.fill(`alerts-${org.suffix}@contoso.example`);
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   });
 });

@@ -72,8 +72,13 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   await page.getByLabel("Client ID").fill(crypto.randomUUID());
   await page.getByLabel("Sender mailbox").fill(sender);
   await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
-  await page.getByRole("button", { name: "Set up Mail connection" }).click();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  await page
+    .getByRole("form", { name: "Mail connection" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(
+    page.getByRole("form", { name: "Mail connection" }).getByText("Set up", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("Client secret")).toHaveValue("");
 
   const admin = `admin-${org.suffix}@contoso.example`;

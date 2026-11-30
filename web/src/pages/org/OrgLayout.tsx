@@ -3,7 +3,7 @@ import { Outlet } from "@tanstack/react-router";
 
 import { ApiError } from "../../api/client";
 import { orgQuery } from "../../api/queries";
-import { ErrorAlert, Loading, pageWidth } from "../../components/ui";
+import { ErrorAlert, Loading, PageErrorContext, pageWidth } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -21,8 +21,11 @@ export function OrgLayout() {
       </main>
     );
   }
-  if (org.isError) {
-    const notFound = org.error instanceof ApiError && org.error.status === 404;
+  const notFound = org.error instanceof ApiError && org.error.status === 404;
+  // A reload that fails for a moment keeps the page, so a settings form
+  // keeps its unsaved changes, with why under its header. An Organization
+  // that's gone doesn't. Its pages render only once it has loaded.
+  if (org.data === undefined || notFound) {
     return (
       <main className={`${pageWidth} py-8`}>
         <h1 className="text-title">
@@ -32,5 +35,10 @@ export function OrgLayout() {
       </main>
     );
   }
-  return <Outlet />;
+  // Each page's header says it, under itself, inside the page.
+  return (
+    <PageErrorContext value={org.isError ? org.error : null}>
+      <Outlet />
+    </PageErrorContext>
+  );
 }

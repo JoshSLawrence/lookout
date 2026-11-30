@@ -102,7 +102,7 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
       "aria-current",
       "page",
     );
-    await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Mail connection" })).toContainText("Not set up");
     await page.goto(`${base}/deliveries`);
     await expect(page).toHaveURL(new RegExp(`${base}/email/deliveries$`));
     await expect(tabs.getByRole("link", { name: "Deliveries" })).toHaveAttribute(

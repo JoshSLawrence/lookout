@@ -1,5 +1,6 @@
 import {
   useNavigate,
+  useRouter,
   useRouterState,
   type RegisteredRouter,
   type RouteById,
@@ -34,7 +35,11 @@ type UrlTab = TabOf<RouteById<RouteTree, RouteIds<RouteTree>>["types"]["fullSear
  * filters that apply to every tab: it stays as each tab opens.
  *
  * A tab shows as soon as it's opened, before the URL has followed, so what
- * opens one can focus something in it at once.
+ * opens one can focus something in it at once. While a settings form on the
+ * page has unsaved changes, it waits for the URL instead: the form asks
+ * before the tab changes (direction.md §3, Saving settings), and a
+ * navigation it keeps from happening never settles, so a tab shown at once
+ * would stay open over the form.
  */
 export function useUrlTab<Tab extends UrlTab, First extends string>(
   inUrl: Tab | undefined,
@@ -42,6 +47,7 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
   keep: Record<string, unknown> = {},
 ) {
   const navigate = useNavigate();
+  const router = useRouter();
   const fromUrl: Tab | First = inUrl ?? first;
   // The tab just opened, until its navigation settles, whether it's
   // committed or overtaken, such as by Back: then the URL's tab shows.
@@ -59,7 +65,9 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
     });
   const openTab = (next: Tab | First, { replace = false }: { replace?: boolean } = {}) => {
     const n = ++latest.current;
-    setOpening(next);
+    // A blocker is there only while a form has something to ask about.
+    const held = router.history._getBlockers().length > 0;
+    setOpening(held ? undefined : next);
     // Settled either way, the URL's tab shows again: a navigation that
     // fails shows the router's own error.
     const settled = () => {

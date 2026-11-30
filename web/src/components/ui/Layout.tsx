@@ -1,6 +1,8 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, use, type ReactNode } from "react";
 
 import { describeAgo } from "../../labels";
+import { ErrorAlert } from "./Callout";
+import { PageErrorContext } from "./pageError";
 import { cx, pageWidth } from "./styles";
 
 /**
@@ -33,7 +35,8 @@ export function PageHeader({
       {description !== undefined && <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>}
     </>
   );
-  return (
+  const pageError = use(PageErrorContext);
+  const header = (
     <header className={cx("mb-5 flex flex-wrap items-start gap-x-6 gap-y-3", className)}>
       {leading === undefined ? (
         <div className="min-w-0 flex-[1_1_320px]">{heading}</div>
@@ -50,6 +53,15 @@ export function PageHeader({
         </div>
       )}
     </header>
+  );
+  if (!pageError) return header;
+  return (
+    <>
+      {header}
+      <div className="mb-5">
+        <ErrorAlert error={pageError} />
+      </div>
+    </>
   );
 }
 

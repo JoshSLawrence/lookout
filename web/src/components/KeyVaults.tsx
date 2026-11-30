@@ -361,6 +361,7 @@ export function VaultPicker({
   anotherBadge,
   labelledBy,
   describedBy,
+  id: groupId,
 }: {
   teamName: string;
   /** The Registered vaults shared with the Team. */
@@ -392,6 +393,11 @@ export function VaultPicker({
    */
   labelledBy?: string;
   describedBy?: string;
+  /**
+   * The ID of the list of vaults, inside a Setting, so a settings form's
+   * save bar can link to it and give it focus when it can't be saved.
+   */
+  id?: string;
 }) {
   const id = useId();
   const uriInput = useRef<HTMLInputElement>(null);
@@ -475,6 +481,8 @@ export function VaultPicker({
         )}
         <div
           ref={list}
+          id={groupId}
+          tabIndex={groupId === undefined ? undefined : -1}
           role="radiogroup"
           aria-labelledby={labelledBy ?? `${id}-label`}
           aria-describedby={describedBy ?? cx(`${id}-help`, error !== undefined && `${id}-error`)}

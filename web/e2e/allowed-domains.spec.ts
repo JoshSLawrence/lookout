@@ -35,8 +35,13 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
   await page.getByLabel("Client ID").fill(randomUUID());
   await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
   await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
-  await page.getByRole("button", { name: "Set up Mail connection" }).click();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  await page
+    .getByRole("form", { name: "Mail connection" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(
+    page.getByRole("form", { name: "Mail connection" }).getByText("Set up", { exact: true }),
+  ).toBeVisible();
 
   // A Team that claims HR Portal.
   await orgTab(page, "Entra tenants").click();

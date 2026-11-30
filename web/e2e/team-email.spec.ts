@@ -199,8 +199,13 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
   await page.getByLabel("Client ID").fill(randomUUID());
   await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
   await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
-  await page.getByRole("button", { name: "Set up Mail connection" }).click();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  await page
+    .getByRole("form", { name: "Mail connection" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(
+    page.getByRole("form", { name: "Mail connection" }).getByText("Set up", { exact: true }),
+  ).toBeVisible();
   await inviteDana(page, browser, org);
   await createTeam(page, team);
   await page.getByRole("button", { name: "Add a member" }).click();

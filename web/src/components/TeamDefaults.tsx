@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -27,15 +27,16 @@ import { validateTeamDefaults, type LifetimeDays } from "../rotationPolicy";
 import { VaultPicker } from "./KeyVaults";
 import { RotationValueList } from "./RotationValues";
 import {
-  Button,
   Callout,
   Card,
   DaysSetting,
   ErrorAlert,
   Select,
   Setting,
+  SettingsForm,
   Skeleton,
   Time,
+  useSettingsForm,
 } from "./ui";
 
 /**
@@ -59,28 +60,38 @@ export function TeamDefaultsPanel({
     ...teamKeyVaultsQuery(orgSlug, teamId),
     enabled: team.data?.canManage === true,
   });
-  if (team.isError || org.isError || vaults.isError) {
+  // A reload that fails keeps what had loaded, so a form with unsaved
+  // changes stays, under why.
+  const errors = (
+    <>
+      <ErrorAlert error={team.error} />
+      <ErrorAlert error={org.error} />
+      <ErrorAlert error={vaults.error} />
+    </>
+  );
+  if (!team.data || !org.data) return team.isError || org.isError ? errors : <PanelSkeleton />;
+  if (!team.data.canManage) {
     return (
       <>
-        <ErrorAlert error={team.error} />
-        <ErrorAlert error={org.error} />
-        <ErrorAlert error={vaults.error} />
+        {errors}
+        <TeamDefaultsSummary defaults={team.data} />
       </>
     );
   }
-  if (!team.data || !org.data) return <PanelSkeleton />;
-  if (!team.data.canManage) return <TeamDefaultsSummary defaults={team.data} />;
-  if (!vaults.data) return <PanelSkeleton />;
+  if (!vaults.data) return vaults.isError ? errors : <PanelSkeleton />;
   return (
-    <TeamDefaultsForm
-      key={teamId}
-      orgSlug={orgSlug}
-      teamId={teamId}
-      teamName={teamName}
-      saved={team.data}
-      org={org.data}
-      vaults={vaults.data}
-    />
+    <>
+      {errors}
+      <TeamDefaultsForm
+        key={teamId}
+        orgSlug={orgSlug}
+        teamId={teamId}
+        teamName={teamName}
+        saved={team.data}
+        org={org.data}
+        vaults={vaults.data}
+      />
+    </>
   );
 }
 
@@ -144,29 +155,48 @@ function DefaultVaultValue({ defaults }: { defaults: TeamRotationDefaults }) {
 }
 
 /**
- * What the person has typed, blank to follow the Organization default, and
- * which values they Lock.
+ * The default Key Vault as chosen: none, a Registered vault, or the vault
+ * whose URI is typed. The URI stays as typed while another is chosen.
  */
-interface Draft {
+type VaultValue = { choice: VaultChoice; uri: string };
+
+/**
+ * The settings, as they're shown: what's saved, with the person's changes
+ * laid over it. A value is text, blank to follow the Organization default,
+ * and each Lock is a setting of its own.
+ */
+type Values = {
   lifetime: string;
   threshold: string;
   headsUp: string;
   deletionWarning: string;
-  locked: TeamDefaultLocks;
-  /** The default Key Vault: null for none, and for a vault URI, vaultUri. */
-  vault: VaultChoice;
-  vaultUri: string;
+  lifetimeLocked: boolean;
+  thresholdLocked: boolean;
+  headsUpLocked: boolean;
+  deletionWarningLocked: boolean;
+  vault: VaultValue;
   vaultLocked: boolean;
-}
+};
 
 const fields = [
-  ["lifetime", "lifetimeDays"],
-  ["threshold", "rotationThresholdDays"],
-  ["headsUp", "headsUpOffsetDays"],
-  ["deletionWarning", "deletionWarningOffsetDays"],
+  { key: "lifetime", field: "lifetimeDays", lock: "lifetimeLocked" },
+  { key: "threshold", field: "rotationThresholdDays", lock: "thresholdLocked" },
+  { key: "headsUp", field: "headsUpOffsetDays", lock: "headsUpLocked" },
+  { key: "deletionWarning", field: "deletionWarningOffsetDays", lock: "deletionWarningLocked" },
 ] as const;
 
-function draftOf(d: Pick<TeamRotationDefaults, "own" | "locked" | "vault" | "vaultLocked">): Draft {
+type Value = (typeof fields)[number];
+
+/** Every setting, which the Team's defaults save together. */
+const KEYS = [
+  ...fields.flatMap(({ key, lock }) => [key, lock]),
+  "vault",
+  "vaultLocked",
+] as const satisfies readonly (keyof Values)[];
+
+function valuesOf(
+  d: Pick<TeamRotationDefaults, "own" | "locked" | "vault" | "vaultLocked">,
+): Values {
   const text = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
   const r = d.vault?.registeredVault;
   return {
@@ -174,14 +204,19 @@ function draftOf(d: Pick<TeamRotationDefaults, "own" | "locked" | "vault" | "vau
     threshold: text(d.own.rotationThresholdDays),
     headsUp: text(d.own.headsUpOffsetDays),
     deletionWarning: text(d.own.deletionWarningOffsetDays),
-    locked: { ...d.locked },
-    vault: r ? { kind: "registered", id: r.id } : d.vault ? { kind: "uri" } : null,
-    vaultUri: d.vault && !r ? d.vault.vaultUri : "",
+    lifetimeLocked: d.locked.lifetimeDays,
+    thresholdLocked: d.locked.rotationThresholdDays,
+    headsUpLocked: d.locked.headsUpOffsetDays,
+    deletionWarningLocked: d.locked.deletionWarningOffsetDays,
+    vault: {
+      choice: r ? { kind: "registered", id: r.id } : d.vault ? { kind: "uri" } : null,
+      uri: d.vault && !r ? d.vault.vaultUri : "",
+    },
     vaultLocked: d.vaultLocked,
   };
 }
 
-/** Each Organization default, by the draft's name for it. */
+/** Each Organization default, by the form's name for it. */
 function orgValues(d: OrganizationDefaults) {
   return {
     lifetime: d.lifetime,
@@ -191,48 +226,83 @@ function orgValues(d: OrganizationDefaults) {
   };
 }
 
+const wholeDays = /^\d{1,4}$/;
+
+/** Whether two values typed as text are the same, such as "030" and "30", or "" and " ". */
+function sameDays(a: string, b: string): boolean {
+  const [x, y] = [a.trim(), b.trim()];
+  return x === y || (wholeDays.test(x) && wholeDays.test(y) && Number(x) === Number(y));
+}
+
+/** Whether two choices of the default Key Vault are the same vault. */
+function sameVault(a: VaultValue, b: VaultValue): boolean {
+  if (a.choice === null || b.choice === null) return a.choice === b.choice;
+  if (a.choice.kind === "registered" || b.choice.kind === "registered") {
+    return JSON.stringify(a.choice) === JSON.stringify(b.choice);
+  }
+  return a.uri.trim().toLowerCase() === b.uri.trim().toLowerCase();
+}
+
 const notANumber =
   "Enter a whole number of days, or leave it blank to follow the Organization default.";
 
 /**
- * The Team's own values and Locks, from the draft, or a message per field
+ * The Team's own values and Locks, from the values, or a message per field
  * that isn't a number. One the Organization Locks is never sent, nor a Lock
  * of it: the Team can't set it.
  */
-function parse(draft: Draft, org: OrganizationDefaults) {
+function parse(values: Values, org: OrganizationDefaults) {
   const o = orgValues(org);
   const own: TeamDefaultValues = {};
-  const locked: TeamDefaultLocks = { ...draft.locked };
+  const locked = {} as TeamDefaultLocks;
   const errors: Record<string, string[]> = {};
-  for (const [key, field] of fields) {
-    const text = draft[key].trim();
-    if (o[key].locked) locked[field] = false;
+  for (const { key, field, lock } of fields) {
+    const text = values[key].trim();
+    locked[field] = o[key].locked ? false : values[lock];
     if (o[key].locked || text === "") {
       own[field] = null;
       continue;
     }
-    if (!/^\d{1,4}$/.test(text)) {
+    if (!wholeDays.test(text)) {
       errors[field] = [notANumber];
       continue;
     }
     own[field] = Number(text);
   }
-  if (draft.vault?.kind === "uri") {
-    const problem = vaultUriProblem(draft.vaultUri);
+  const { choice, uri } = values.vault;
+  if (choice?.kind === "uri") {
+    const problem = vaultUriProblem(uri);
     if (problem) errors.vaultUri = [problem];
   }
-  if (draft.vaultLocked && draft.vault === null) {
+  if (values.vaultLocked && choice === null) {
     errors.vault = [
       "Choose a Key Vault to Lock it, or leave it unlocked for whoever creates a binding to choose.",
     ];
   }
   const vault: SetTeamRotationDefaultsRequest["vault"] =
-    draft.vault === null
+    choice === null
       ? null
-      : draft.vault.kind === "registered"
-        ? { registeredVaultId: draft.vault.id }
-        : { vaultUri: draft.vaultUri.trim() };
-  return { own, locked, vault, vaultLocked: draft.vaultLocked, errors };
+      : choice.kind === "registered"
+        ? { registeredVaultId: choice.id }
+        : { vaultUri: uri.trim() };
+  return { own, locked, vault, vaultLocked: values.vaultLocked, errors };
+}
+
+/**
+ * The same rules the API applies, checked as people type: the change the
+ * values make, and the reasons each setting can't be saved, by the API's
+ * field.
+ */
+function check(values: Values, org: OrganizationDefaults) {
+  const parsed = parse(values, org);
+  const { own, locked, errors } = parsed;
+  if (Object.keys(errors).length === 0) {
+    const team = Object.fromEntries(Object.entries(own).filter(([, v]) => v !== null));
+    for (const v of validateTeamDefaults(org, { ...team, locked }).violations) {
+      (errors[v.field] ??= []).push(v.message);
+    }
+  }
+  return parsed;
 }
 
 /** The error codes about the default Key Vault, which its row shows. */
@@ -242,6 +312,16 @@ const vaultErrorCodes = [
   "invalid_vault_uri",
   "invalid_vault",
 ];
+
+/** What the API refused about the settings, as the page shows it under each, or null. */
+function refusalOf(error: Error): string[] | null {
+  if (error instanceof ValidationFailedError) return error.violations.map((v) => v.message);
+  if (error instanceof ApiError && vaultErrorCodes.includes(error.code)) return [error.message];
+  return null;
+}
+
+/** The part's name, in the bar's "The Team defaults didn’t save: …". */
+const PART = "Team defaults";
 
 function TeamDefaultsForm({
   orgSlug,
@@ -260,78 +340,126 @@ function TeamDefaultsForm({
   vaults: TeamKeyVaultList;
 }) {
   const queryClient = useQueryClient();
-  const unsavedId = useId();
-  const [draft, setDraft] = useState(() => draftOf(saved));
-  const [savedNow, setSavedNow] = useState(false);
   // What locking a value would clear. If it doesn't load, the tab can't
   // say, but saving still works.
   const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
   const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
-  const save = useMutation({
-    mutationFn: (change: Omit<SetTeamRotationDefaultsRequest, "version">) =>
-      setTeamRotationDefaults(orgSlug, teamId, change, saved.version),
-    onSuccess: async (d) => {
-      setDraft(draftOf(d));
-      queryClient.setQueryData(teamRotationDefaultsQuery(orgSlug, teamId).queryKey, d);
-      // Every binding of the Team that follows a value changed with it, and
-      // a Lock cleared the overrides of it.
-      await Promise.all([
+  const savedValues = valuesOf(saved);
+  // The version the person's changes started from, from their first change
+  // until nothing is unsaved: a save sends it, so one that someone else's
+  // save has overtaken is refused, even after a reload has brought theirs,
+  // until they're discarded. Lookout doesn't merge two people's settings.
+  const [base, setBase] = useState<number | null>(null);
+  // The values a Lock filled in, as it was ticked on a blank one, each with
+  // what it showed before, until they're typed over: unticking it puts
+  // that back.
+  const [filledByLock, setFilledByLock] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const unfill = (key: string) => {
+    setFilledByLock((was) => {
+      if (!was.has(key)) return was;
+      const next = new Map(was);
+      next.delete(key);
+      return next;
+    });
+  };
+  const [versionSeen, setVersionSeen] = useState(saved.version);
+  if (versionSeen !== saved.version) {
+    setVersionSeen(saved.version);
+    if (filledByLock.size > 0) setFilledByLock(new Map());
+  }
+
+  // One resource, with a version: someone else's save since it loaded is
+  // a conflict, which the bar says, offering theirs.
+  const form = useSettingsForm<Values>({
+    saved: savedValues,
+    parts: [
+      {
+        name: PART,
+        keys: KEYS,
+        queryKey: teamRotationDefaultsQuery(orgSlug, teamId).queryKey,
+        save: (values) => {
+          const { own, locked, vault, vaultLocked, errors } = parse(values, org);
+          if (Object.keys(errors).length > 0) {
+            throw new Error("Fix the settings marked, then save again.");
+          }
+          return setTeamRotationDefaults(
+            orgSlug,
+            teamId,
+            { own, locked, vault, vaultLocked },
+            base ?? saved.version,
+          );
+        },
+        conflict: (error) =>
+          error instanceof ApiError && error.code === "version_conflict" ? (
+            <TheirChange orgSlug={orgSlug} teamId={teamId} opened={base ?? saved.version} />
+          ) : null,
+      },
+    ],
+    invalid: (values) => Object.keys(check(values, org).errors).length > 0,
+    refusal: refusalOf,
+    sameValue: {
+      threshold: sameDays,
+      headsUp: sameDays,
+      deletionWarning: sameDays,
+      vault: sameVault,
+    },
+    // Once, after the save: every binding of the Team that follows a value
+    // changed with it, and a Lock cleared the overrides of it.
+    onSettled: () =>
+      Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
         queryClient.invalidateQueries({
           queryKey: teamRotationOverridesQuery(orgSlug, teamId).queryKey,
         }),
         queryClient.invalidateQueries({ queryKey: teamKeyVaultsQuery(orgSlug, teamId).queryKey }),
-      ]);
-    },
+      ]),
   });
-  const update = (change: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...change }));
-    setSavedNow(false);
-    save.reset();
-  };
+  // Nothing unsaved, after Discard, a save, or Discard mine and show
+  // theirs: the next change starts from what's saved then.
+  if (form.count === 0 && (base !== null || filledByLock.size > 0)) {
+    setBase(null);
+    setFilledByLock(new Map());
+  } else if (form.count > 0 && base === null) {
+    setBase(saved.version);
+  }
+  const values = form.values;
+  const changed = form.isChanged;
 
   const o = orgValues(org);
-  const { own, locked, vault, vaultLocked, errors } = parse(draft, org);
-  if (Object.keys(errors).length === 0) {
-    const team = Object.fromEntries(Object.entries(own).filter(([, v]) => v !== null));
-    for (const v of validateTeamDefaults(org, { ...team, locked }).violations) {
-      (errors[v.field] ??= []).push(v.message);
-    }
-  }
+  const { locked, vault, errors } = check(values, org);
   // The API has the last word, in case it knows a rule this page doesn't,
   // such as the passwordLifetime policies of the Team's Entra tenants.
-  if (save.error instanceof ValidationFailedError) {
-    for (const v of save.error.violations) {
+  const refused = form.errorOf(PART);
+  if (refused instanceof ValidationFailedError) {
+    for (const v of refused.violations) {
       const list = (errors[v.field] ??= []);
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
   // What the API says about the default Key Vault goes under its row, until
   // it changes. It can be tried again as it is.
-  const vaultRefused = save.error instanceof ApiError && vaultErrorCodes.includes(save.error.code);
-  const invalid = Object.keys(errors).length > 0;
-  if (vaultRefused && save.error) {
-    (errors[draft.vault?.kind === "uri" ? "vaultUri" : "vault"] ??= []).push(save.error.message);
+  if (refused instanceof ApiError && vaultErrorCodes.includes(refused.code)) {
+    const list = (errors[values.vault.choice?.kind === "uri" ? "vaultUri" : "vault"] ??= []);
+    if (!list.includes(refused.message)) list.push(refused.message);
   }
-  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
   // What the Locks ticked since the last save clear.
   const locking = new Set<string>(
-    fields.flatMap(([, field]) => (locked[field] && !saved.locked[field] ? [field] : [])),
+    fields.flatMap(({ field }) => (locked[field] && !saved.locked[field] ? [field] : [])),
   );
   const clearing = (overrides.data?.overrides ?? []).filter((x) => locking.has(x.field));
   // What a Lock of the default Key Vault leaves where it is: the bindings
   // on other vaults.
-  const chosenId = draft.vault?.kind === "registered" ? draft.vault.id : undefined;
+  const { choice, uri } = values.vault;
+  const chosenId = choice?.kind === "registered" ? choice.id : undefined;
   const chosen = vaults.vaults.find((v) => v.id === chosenId);
   const onChosen = (v: { registeredVaultId: string | null; vaultUri: string }) =>
     chosenId !== undefined
       ? v.registeredVaultId === chosenId
-      : vaultHost(v.vaultUri) === vaultHost(draft.vaultUri.trim().toLowerCase());
+      : vaultHost(v.vaultUri) === vaultHost(uri.trim().toLowerCase());
   const lockingVault =
-    draft.vaultLocked &&
-    draft.vault !== null &&
-    (!saved.vaultLocked ||
-      JSON.stringify(vault) !== JSON.stringify(parse(draftOf(saved), org).vault));
+    values.vaultLocked &&
+    choice !== null &&
+    (!saved.vaultLocked || JSON.stringify(vault) !== JSON.stringify(parse(savedValues, org).vault));
   const elsewhere = lockingVault
     ? (overrides.data?.bindingVaults ?? [])
         .filter((v) => !onChosen(v))
@@ -343,21 +471,25 @@ function TeamDefaultsForm({
    * value fills in the one in force, the Organization's, so the Lock has a
    * value to hold.
    */
-  const lock = (
-    key: (typeof fields)[number][0],
-    field: (typeof fields)[number][1],
-    name: string,
-  ) =>
+  const lock = ({ key, lock: lockKey }: Value, name: string) =>
     o[key].locked
       ? undefined
       : {
-          locked: draft.locked[field],
+          locked: values[lockKey],
           label: `Lock the ${name}`,
+          changed: changed(lockKey),
           onChange: (on: boolean) => {
-            update({
-              locked: { ...draft.locked, [field]: on },
-              ...(on && draft[key].trim() === "" ? { [key]: String(o[key].days) } : {}),
-            });
+            form.set(lockKey, on);
+            const inForce = String(o[key].days);
+            const before = filledByLock.get(key);
+            if (on && values[key].trim() === "") {
+              form.set(key, inForce);
+              setFilledByLock((was) => new Map(was).set(key, values[key]));
+            } else if (!on && before !== undefined && values[key] === inForce) {
+              // Unticked, it puts back what it filled in over.
+              form.set(key, before);
+            }
+            if (!on) unfill(key);
           },
         };
 
@@ -369,82 +501,51 @@ function TeamDefaultsForm({
     </span>
   );
   const days = (
-    key: "threshold" | "headsUp" | "deletionWarning",
-    field: (typeof fields)[number][1],
+    value: Value & { key: "threshold" | "headsUp" | "deletionWarning" },
     label: string,
     help: string,
   ) => {
-    const value = o[key];
+    const { key, field } = value;
+    const inOrg = o[key];
     return (
       <DaysSetting
         label={label}
         help={
-          value.locked
-            ? lockedHelp(value.days)
-            : `${help} Organization default: ${String(value.days)}.`
+          inOrg.locked
+            ? lockedHelp(inOrg.days)
+            : `${help} Organization default: ${String(inOrg.days)}.`
         }
-        value={value.locked ? String(value.days) : draft[key]}
-        disabled={value.locked}
-        placeholder={`Organization default: ${String(value.days)}`}
+        value={inOrg.locked ? String(inOrg.days) : values[key]}
+        disabled={inOrg.locked}
+        placeholder={`Organization default: ${String(inOrg.days)}`}
         width="max-w-56"
+        changed={changed(key)}
         errors={errors[field]}
-        lock={lock(key, field, label.replace(/ \(days\)$/, "").toLowerCase())}
+        lock={lock(value, label.replace(/ \(days\)$/, "").toLowerCase())}
         onChange={(text) => {
-          update({ [key]: text });
+          unfill(key);
+          form.set(key, text);
         }}
       />
     );
   };
+  const [lifetime, threshold, headsUp, deletionWarning] = fields;
 
   return (
-    <form
-      noValidate
-      aria-label={`Team defaults of ${teamName}`}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (invalid || !changed) return;
-        save.mutate(
-          { own, locked, vault, vaultLocked },
-          {
-            onSuccess: () => {
-              setSavedNow(true);
-            },
-          },
-        );
-      }}
+    <SettingsForm
+      form={form}
+      label={`Team defaults of ${teamName}`}
+      place={`the ${teamName} Team’s Defaults tab`}
     >
       <Card
         title={title}
         description={intro}
-        footer={
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={invalid || !changed}
-                loading={save.isPending}
-                loadingLabel="Saving…"
-                aria-describedby={changed ? unsavedId : undefined}
-              >
-                Save Team defaults
-              </Button>
-              <FormStatus
-                changed={changed}
-                savedNow={savedNow}
-                defaults={saved}
-                unsavedId={unsavedId}
-              />
-            </div>
-            {!(save.error instanceof ValidationFailedError) && !vaultRefused && (
-              <ErrorAlert error={save.error} />
-            )}
-          </div>
-        }
+        footer={<FormStatus changed={form.count > 0} defaults={saved} />}
       >
         <Setting
           label="Key Vault for new Rotation bindings"
           group
+          changed={changed("vault")}
           help={`The Registered vaults shared with ${teamName}.${
             vaults.unregisteredVaultsAllowed
               ? ""
@@ -452,10 +553,11 @@ function TeamDefaultsForm({
           } A binding already elsewhere stays there.`}
           errors={errors.vault}
           lock={{
-            locked: draft.vaultLocked,
+            locked: values.vaultLocked,
             label: "Lock the Key Vault",
+            changed: changed("vaultLocked"),
             onChange: (on) => {
-              update({ vaultLocked: on });
+              form.set("vaultLocked", on);
             },
           }}
           input={(props) => (
@@ -470,17 +572,18 @@ function TeamDefaultsForm({
               )}
               anotherAllowed={vaults.unregisteredVaultsAllowed}
               none={{ label: "No default", help: "Whoever creates a binding chooses." }}
-              choice={draft.vault}
+              choice={choice}
               onChoose={(c) => {
-                update({ vault: c });
+                form.set("vault", { choice: c, uri });
               }}
-              uri={draft.vaultUri}
-              onUriChange={(uri) => {
-                update({ vaultUri: uri });
+              uri={uri}
+              onUriChange={(u) => {
+                form.set("vault", { choice, uri: u });
               }}
               error={errors.vault?.[0]}
               uriError={errors.vaultUri?.[0]}
               help=""
+              id={props.id}
               labelledBy={props["aria-labelledby"]}
               describedBy={props["aria-describedby"]}
             />
@@ -495,7 +598,7 @@ function TeamDefaultsForm({
               <p>
                 A Lock on the Key Vault leaves{" "}
                 {elsewhere === 1 ? "it where it is" : "them where they are"}. Moving one will need{" "}
-                {chosen?.name ?? vaultHost(draft.vaultUri.trim().toLowerCase())}.
+                {chosen?.name ?? vaultHost(uri.trim().toLowerCase())}.
               </p>
             </Callout>
           )}
@@ -507,16 +610,18 @@ function TeamDefaultsForm({
               ? lockedHelp(o.lifetime.days)
               : "How long each new client secret stays valid."
           }
+          changed={changed("lifetime")}
           errors={errors.lifetimeDays}
-          lock={lock("lifetime", "lifetimeDays", "Lifetime")}
+          lock={lock(lifetime, "Lifetime")}
           input={(props) => (
             <Select
               {...props}
               className="max-w-56"
               disabled={o.lifetime.locked}
-              value={o.lifetime.locked ? String(o.lifetime.days) : draft.lifetime}
+              value={o.lifetime.locked ? String(o.lifetime.days) : values.lifetime}
               onChange={(e) => {
-                update({ lifetime: e.target.value });
+                unfill("lifetime");
+                form.set("lifetime", e.target.value);
               }}
             >
               {o.lifetime.locked ? (
@@ -524,7 +629,7 @@ function TeamDefaultsForm({
               ) : (
                 <>
                   <option value="">{`Organization default (${String(o.lifetime.days)} days)`}</option>
-                  {lifetimeChoices(org, draft.lifetime).map((d) => (
+                  {lifetimeChoices(org, values.lifetime).map((d) => (
                     <option key={d} value={d}>
                       {d} days
                     </option>
@@ -535,20 +640,17 @@ function TeamDefaultsForm({
           )}
         />
         {days(
-          "threshold",
-          "rotationThresholdDays",
+          threshold,
           "Rotation threshold (days)",
           "How many days before the current client secret expires Lookout rotates it.",
         )}
         {days(
-          "headsUp",
-          "headsUpOffsetDays",
+          headsUp,
           "Heads-up offset (days)",
           "How many days before a managed client secret expires the Heads-up goes out.",
         )}
         {days(
-          "deletionWarning",
-          "deletionWarningOffsetDays",
+          deletionWarning,
           "Deletion-warning offset (days)",
           "How many days before a superseded client secret expires the Deletion warning goes out.",
         )}
@@ -570,7 +672,33 @@ function TeamDefaultsForm({
           </Callout>
         )}
       </Card>
-    </form>
+    </SettingsForm>
+  );
+}
+
+/**
+ * Who changed the Team's defaults after this form opened them, once the
+ * reload after the conflict has brought theirs, for the bar's warning.
+ */
+function TheirChange({
+  orgSlug,
+  teamId,
+  opened,
+}: {
+  orgSlug: string;
+  teamId: string;
+  /** The version the form had when its save was refused. */
+  opened: number;
+}) {
+  const theirs = useQuery(teamRotationDefaultsQuery(orgSlug, teamId)).data;
+  if (!theirs || theirs.version <= opened || !theirs.updatedAt) {
+    return <>Someone changed the Team defaults after you opened them.</>;
+  }
+  return (
+    <>
+      {theirs.updatedBy?.displayName ?? "Someone"} changed the Team defaults at{" "}
+      <Time at={theirs.updatedAt} timeOnly />, after you opened them.
+    </>
   );
 }
 
@@ -587,28 +715,10 @@ function lifetimeChoices(org: OrganizationDefaults, chosen: string): LifetimeDay
 }
 
 /**
- * Beside Save: what's saved, who last changed it and when, and while the
- * form differs from it, that it's not saved yet, in the element unsavedId
- * names, which describes Save. Once saved, that it is, and what follows.
+ * The card's footer: what's saved, who last changed it and when, and while
+ * the form differs from it, that it's not saved yet, and what follows.
  */
-function FormStatus({
-  changed,
-  savedNow,
-  defaults,
-  unsavedId,
-}: {
-  changed: boolean;
-  savedNow: boolean;
-  defaults: TeamRotationDefaults;
-  unsavedId: string;
-}) {
-  if (savedNow && !changed) {
-    return (
-      <p role="status" className="text-sm text-fg-2">
-        Saved. Rotation bindings that follow a value use the new one from their next rotation.
-      </p>
-    );
-  }
+function FormStatus({ changed, defaults }: { changed: boolean; defaults: TeamRotationDefaults }) {
   return (
     <p className="text-sm text-fg-2">
       {defaults.updatedAt ? (
@@ -622,10 +732,8 @@ function FormStatus({
       {changed && (
         <>
           {" "}
-          <span id={unsavedId} className="font-medium text-fg">
-            Not saved yet.
-          </span>{" "}
-          Rotation bindings that follow a value change with it.
+          <span className="font-medium text-fg">Not saved yet.</span> Rotation bindings that follow
+          a value change with it.
         </>
       )}
     </p>

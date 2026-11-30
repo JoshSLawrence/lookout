@@ -161,13 +161,14 @@ can send as.
    has to be entered again.
 2. In Lookout, open the Organization, go to **Email**, whose first tab is the
    **Mail connection**, and enter the tenant ID, client ID, shared mailbox
-   address and client secret value. Select **Set up Mail connection**.
+   address and client secret value. Then select **Save** in the bar that
+   appears at the bottom of the window.
 3. Under **Send a test email**, send one to yourself, and check that it
    arrives.
 
 Lookout never shows the client secret again. To replace it, enter a new value
-and save. To change anything else, leave the client secret empty, and Lookout
-keeps the stored one.
+and select **Save** in the bar. To change anything else, leave the client
+secret empty, and Lookout keeps the stored one.
 
 The Email page's **Deliveries** tab lists the 100 most recent notification
 emails, whether each was sent, and why any failed. Lookout keeps them for 90 days.
