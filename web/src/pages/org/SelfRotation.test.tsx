@@ -564,8 +564,9 @@ describe.each(places)("self-rotation on $page", (place) => {
     expect(dialog).toHaveAccessibleDescription(
       `Lookout itself will replace the client secret of ${place.label} before it expires, ${place.when}and remove the old one once it expires. Turn it off here at any time.`,
     );
-    // With no problem, it has nothing more to say.
+    // With no problem, it has nothing more to say: no callout, empty or not.
     expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(dialog.querySelector("svg.lucide-triangle-alert")).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
     expect(button).toHaveFocus();
@@ -583,7 +584,9 @@ describe.each(places)("self-rotation on $page", (place) => {
     );
     await userEvent.click(await trigger(place, "on"));
     const dialog = screen.getByRole("dialog", { name: "Turn on self-rotation?" });
+    // In a warning callout, with its icon.
     expect(within(dialog).getByText(problem)).toBeInTheDocument();
+    expect(dialog.querySelector("svg.lucide-triangle-alert")).not.toBeNull();
   });
 
   it.each([
