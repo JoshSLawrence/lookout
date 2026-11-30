@@ -158,12 +158,20 @@ export function TeamPage() {
     action: MemberChange,
     replacement: string | undefined,
   ) => {
-    if (action === "promote") {
-      await setTeamMemberRole(orgSlug, teamId, member.account.id, "owner");
-    } else if (action === "demote") {
-      await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
-    } else {
-      await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+    try {
+      if (action === "promote") {
+        await setTeamMemberRole(orgSlug, teamId, member.account.id, "owner");
+      } else if (action === "demote") {
+        await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
+      } else {
+        await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+      }
+    } catch (error) {
+      // A conflict, such as a Team owner count this page had stale, is
+      // reloaded before the dialog says so, so it then asks for, or stops
+      // asking for, a replacement as the Team now needs.
+      if (error instanceof ApiError && error.status === 409) await refresh();
+      throw error;
     }
     await Promise.all([
       refresh(),
@@ -830,8 +838,14 @@ function MemberChangeDialog({
               orgSlug={orgSlug}
               label="Replacement Team owner"
               exclude={new Set([member.account.id])}
-              value={replacement}
-              onChange={setReplacement}
+              // While it's sent, and once it's done, who was sent, whatever
+              // is picked meanwhile.
+              value={
+                confirm.isPending || confirm.isSuccess ? confirm.variables.replacement : replacement
+              }
+              onChange={(a) => {
+                if (!confirm.isPending && !confirm.isSuccess) setReplacement(a);
+              }}
             />
           </>
         )}
