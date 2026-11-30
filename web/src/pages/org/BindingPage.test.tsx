@@ -1048,6 +1048,21 @@ describe("deleting a binding", () => {
     expect(d).not.toHaveTextContent("To rotate it again later");
   });
 
+  it("says Lookout has no record of writing a repaired binding's adopted client secret", async () => {
+    // Repaired by adopting set-by-hand, which Lookout never wrote, though
+    // it wrote the one that's gone.
+    const d = await open({
+      ...healthy,
+      keyVaultSecretWritten: false,
+      currentClientSecret: { ...currentSecret, displayName: "set-by-hand" },
+    });
+    expect(term("Key Vault secret")).toHaveTextContent(
+      "Keeps whatever it holds. Lookout has no record of writing to it.",
+    );
+    expect(term("Key Vault secret")).not.toHaveTextContent("works until");
+    expect(d).not.toHaveTextContent("To rotate it again later");
+  });
+
   it("can't say whose value a Key Vault secret holds after an interrupted rotation", async () => {
     // One still in Entra, which has a row of its own, and one a sync proved
     // gone, which doesn't: either may have been written.

@@ -3957,10 +3957,13 @@ type RotationBinding struct {
 	InvalidReason      *string `json:"invalidReason"`
 	KeyVaultSecretName string  `json:"keyVaultSecretName"`
 
-	// KeyVaultSecretWritten Whether a recorded rotation wrote its Key Vault secret, in its
-	// current vault and name, since it was created or last moved. False
-	// says only that none is recorded: an interrupted rotation may have
-	// written, there or, before a move, elsewhere. The audit entry of
+	// KeyVaultSecretWritten Whether a recorded rotation wrote its current client secret to
+	// its Key Vault secret, in its current vault and name, since it was
+	// created or last moved. A client secret adopted as current, as the
+	// binding was created or a Broken one repaired, wasn't written by
+	// Lookout. False says only that no such write is recorded: an
+	// interrupted rotation may have written, there or, before a move,
+	// elsewhere. The audit entry of
 	// its deletion records the same. To those who may not see
 	// `registeredVault`, it's whether it has ever rotated, whatever
 	// the vault, as for `warning`: that a move cleared it could tell

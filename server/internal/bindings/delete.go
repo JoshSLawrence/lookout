@@ -34,6 +34,10 @@ type KeptClientSecret struct {
 	// finding it. So a Broken binding's current client secret that the
 	// mirror lacks isn't, and isn't one it leaves.
 	InEntra bool `json:"inEntra"`
+	// written is whether a recorded rotation wrote its value to the
+	// binding's Key Vault secret, which the entry says of the binding, not of
+	// each.
+	written bool
 }
 
 // Kept are the client secrets a deleted binding tracked, by how it tracked
@@ -150,7 +154,9 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		d["state"] = b.State
 		d["kept"] = kept
-		d["keyVaultSecretWritten"] = b.VaultVerifiedAt != nil
+		// As Binding.KeyVaultSecretWritten says it: a recorded write since it
+		// was created or moved, of its current client secret.
+		d["keyVaultSecretWritten"] = b.VaultVerifiedAt != nil && len(kept.Current) == 1 && kept.Current[0].written
 		// As rotation_binding.updated records them, so it can be set up again.
 		d["settings"] = map[string]any{
 			"overrides":       overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
@@ -192,7 +198,7 @@ func keptOf(ctx context.Context, q *dbq.Queries, bindingID uuid.UUID) (Kept, err
 	}
 	k := Kept{Current: []KeptClientSecret{}, Superseded: []KeptClientSecret{}, Pending: []KeptClientSecret{}}
 	for _, r := range rows {
-		cs := KeptClientSecret{KeyID: r.KeyID, ExpiresAt: r.EndAt, InEntra: r.InEntra}
+		cs := KeptClientSecret{KeyID: r.KeyID, ExpiresAt: r.EndAt, InEntra: r.InEntra, written: r.Written}
 		if r.DisplayName != nil {
 			cs.Name = *r.DisplayName
 		}

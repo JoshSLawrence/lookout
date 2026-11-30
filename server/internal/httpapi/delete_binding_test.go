@@ -203,6 +203,9 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 		// kept is how many client secrets it tracked, and inEntra how many
 		// of those stay in Entra.
 		kept, inEntra int
+		// unwritten says no recorded rotation wrote its current client
+		// secret, though one wrote the binding's Key Vault secret before.
+		unwritten bool
 	}{
 		{name: "failing", state: api.Failing, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.h.exec(`UPDATE rotation_bindings SET failing_since = now(), consecutive_failures = 5 WHERE id = $1`, b.Id)
@@ -220,6 +223,16 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 			o.h.sync(o.contoso)
 		}},
 		{name: "no client secret yet", state: api.Active, fresh: true, kept: 0},
+		// Repaired by adopting another client secret, which Lookout never
+		// wrote, though it wrote the one it replaced.
+		{name: "repaired by adopting another client secret", state: api.Active, kept: 2, inEntra: 2, unwritten: true, set: func(o *bindingsOrg, b api.RotationBinding) {
+			o.breakBinding(o.hr, b)
+			o.h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "set-by-hand", Lifetime: 90 * 24 * time.Hour})
+			o.h.sync(o.contoso)
+			spare := clientSecretNamed(o.h.t, o.detail(o.hr.Id).AppRegistration, "set-by-hand")
+			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/repair",
+				api.RepairRotationBindingRequest{ClientSecretId: spare.Id}), http.StatusOK)
+		}},
 		// A sync that misses its current client secret, as one reading a
 		// replica that lags Graph's write may, takes it out of the mirror,
 		// but the binding isn't Broken until BrokenGrace has passed: it's
@@ -258,7 +271,8 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 				t.Fatalf("the binding is %s, want %s", got.State, tc.state)
 			}
 			// As its audit entry records it, below.
-			if got.KeyVaultSecretWritten != !tc.fresh || got.PendingClientSecrets != 0 {
+			written := !tc.fresh && !tc.unwritten
+			if got.KeyVaultSecretWritten != written || got.PendingClientSecrets != 0 {
 				t.Errorf("the binding says written %v, %d pending", got.KeyVaultSecretWritten, got.PendingClientSecrets)
 			}
 			by, role := o.blake, audit.RoleTeamOwner
@@ -274,7 +288,7 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 				t.Errorf("the entry: %s", e)
 			}
 			n := len(keptKeys(t, d, "current")) + len(keptKeys(t, d, "superseded")) + len(keptKeys(t, d, "pending"))
-			if n != tc.kept || keptInEntra(t, d) != tc.inEntra || d["keyVaultSecretWritten"] != !tc.fresh || d["noteDeleted"] != false {
+			if n != tc.kept || keptInEntra(t, d) != tc.inEntra || d["keyVaultSecretWritten"] != written || d["noteDeleted"] != false {
 				t.Errorf("kept %d client secrets, %d in Entra, want %d and %d; written %v, Note deleted %v: %v",
 					n, keptInEntra(t, d), tc.kept, tc.inEntra, d["keyVaultSecretWritten"], d["noteDeleted"], d["kept"])
 			}
@@ -735,4 +749,48 @@ func TestDeleteBindingTellsOutsidersNothingOfItsVault(t *testing.T) {
 		return
 	}
 	t.Error("an outsider doesn't see the deletion in the app registration's Activity")
+}
+
+// TestBindingClientSecretWrittenMigration covers migration 00066: a
+// current client secret a recorded rotation made is written, and one
+// adopted, as a binding was created or a Broken one repaired, isn't, going
+// by the audit entry of the repair. Down and up again, it says the same.
+func TestBindingClientSecretWrittenMigration(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	// Rotated from ci: its current client secret is one Lookout wrote.
+	rotated := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{KeyVaultSecretName: "build-ci"})
+	// Adopting ci-next, never rotated.
+	res := o.createBinding(o.blake, o.build, "ci-next", api.CreateRotationBindingRequest{KeyVaultSecretName: "build-ci-next", AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	adopted := decode[api.RotationBinding](t, res)
+	// Rotated, Broken, then repaired by adopting another.
+	repaired := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	o.breakBinding(o.hr, repaired)
+	h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "set-by-hand", Lifetime: 90 * 24 * time.Hour})
+	h.sync(o.contoso)
+	spare := clientSecretNamed(t, o.detail(o.hr.Id).AppRegistration, "set-by-hand")
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, repaired.Id)+"/repair",
+		api.RepairRotationBindingRequest{ClientSecretId: spare.Id}), http.StatusOK)
+
+	written := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			name string
+			id   uuid.UUID
+			want bool
+		}{{"rotated", rotated.Id, true}, {"adopted", adopted.Id, false}, {"repaired", repaired.Id, false}} {
+			if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE binding_id = $1 AND role = 'current' AND written = $2`, c.id, c.want); n != 1 {
+				t.Errorf("%s, the %s binding's current client secret isn't written %v", when, c.name, c.want)
+			}
+		}
+	}
+	written("as recorded")
+	h.migrateTo(65)
+	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'binding_client_secrets' AND column_name = 'written'`); n != 0 {
+		t.Error("down to 00065, binding_client_secrets still has written")
+	}
+	h.migrateToLatest()
+	written("migrated up again")
 }

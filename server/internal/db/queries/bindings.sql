@@ -37,7 +37,7 @@ FOR NO KEY UPDATE;
 -- The client secrets some bindings manage, each with Lookout's mirror of
 -- it if the mirror has it: current first, then superseded, newest first.
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -161,10 +161,12 @@ WHERE b.id = ANY (@binding_ids::uuid[]) AND b.rotation_attempt_name IS NOT NULL
 
 -- name: InsertBindingClientSecret :exec
 -- Tracks a client secret as a binding's current or superseded one. The
--- unique key refuses one another binding already manages.
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+-- unique key refuses one another binding already manages. written says a
+-- rotation wrote its value to the binding's Key Vault secret, as one does
+-- each it records; one adopted wasn't.
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, written)
 VALUES (@binding_id, @app_registration_id, @key_id, @role,
-    sqlc.narg(end_at)::timestamptz, CASE WHEN @role::text = 'superseded' THEN now() END);
+    sqlc.narg(end_at)::timestamptz, CASE WHEN @role::text = 'superseded' THEN now() END, @written);
 
 -- name: TrackSupersededClientSecret :exec
 -- Tracks a client secret an interrupted rotation left behind as
@@ -757,7 +759,7 @@ FOR UPDATE;
 -- (BrokenGrace). While a sync runs, or after one failed, it's still
 -- counted.
 SELECT m.role, m.key_id, m.end_at, s.display_name,
-    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra
+    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra, m.written
 FROM binding_client_secrets m
 JOIN rotation_bindings b ON b.id = m.binding_id
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -766,7 +768,8 @@ UNION ALL
 SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
     (s.key_id IS NOT NULL OR NOT coalesce(
         t.last_sync_started_at > p.created_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
-        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean
+        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean,
+    false
 FROM rotation_pending_client_secrets p
 JOIN app_registrations a ON a.id = p.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id

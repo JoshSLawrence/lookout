@@ -220,6 +220,10 @@ type ManagedClientSecret struct {
 	CleanupRequestedAt *time.Time
 	// CleanupError is why its last cleanup failed, if it did.
 	CleanupError *string
+	// Written is whether a recorded rotation wrote its value to the
+	// binding's Key Vault secret. One adopted, as the binding was created or
+	// a Broken one repaired, wasn't.
+	Written bool
 }
 
 // Binding is a Rotation binding as people see it.
@@ -674,8 +678,17 @@ func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecr
 	return ManagedClientSecret{
 		KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
-		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError,
+		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError, Written: cs.Written,
 	}
+}
+
+// KeyVaultSecretWritten reports whether a recorded rotation wrote the
+// binding's Key Vault secret, in its vault and name, since it was created or
+// last moved (VaultVerifiedAt), and wrote its current client secret there:
+// a repair that adopts another keeps VaultVerifiedAt, as checkVaultSecret
+// relies on it, but Lookout never wrote that one.
+func (b Binding) KeyVaultSecretWritten() bool {
+	return b.VaultVerifiedAt != nil && b.Current != nil && b.Current.Written
 }
 
 // rotationsInProgress are the rotations in progress of the bindings ids, by
@@ -899,6 +912,8 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if secret != nil {
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
+				// Adopted: Lookout never wrote its value.
+				Written: false,
 			})
 			if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
 				return ErrAlreadyManaged

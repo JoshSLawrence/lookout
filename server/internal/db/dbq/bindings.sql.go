@@ -502,7 +502,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 
 const getBindingClientSecret = `-- name: GetBindingClientSecret :one
 
-SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
+SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
 `
 
 type GetBindingClientSecretParams struct {
@@ -526,6 +526,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 		&i.CleanupRequestedAt,
 		&i.CleanupAttemptedAt,
 		&i.CleanupError,
+		&i.Written,
 	)
 	return i, err
 }
@@ -855,9 +856,9 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 }
 
 const insertBindingClientSecret = `-- name: InsertBindingClientSecret :exec
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, written)
 VALUES ($1, $2, $3, $4,
-    $5::timestamptz, CASE WHEN $4::text = 'superseded' THEN now() END)
+    $5::timestamptz, CASE WHEN $4::text = 'superseded' THEN now() END, $6)
 `
 
 type InsertBindingClientSecretParams struct {
@@ -866,10 +867,13 @@ type InsertBindingClientSecretParams struct {
 	KeyID             uuid.UUID
 	Role              string
 	EndAt             *time.Time
+	Written           bool
 }
 
 // Tracks a client secret as a binding's current or superseded one. The
-// unique key refuses one another binding already manages.
+// unique key refuses one another binding already manages. written says a
+// rotation wrote its value to the binding's Key Vault secret, as one does
+// each it records; one adopted wasn't.
 func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertBindingClientSecret,
 		arg.BindingID,
@@ -877,6 +881,7 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 		arg.KeyID,
 		arg.Role,
 		arg.EndAt,
+		arg.Written,
 	)
 	return err
 }
@@ -967,7 +972,7 @@ func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, 
 
 const listBindingClientSecretsOf = `-- name: ListBindingClientSecretsOf :many
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -985,6 +990,7 @@ type ListBindingClientSecretsOfRow struct {
 	CleanupRequestedAt *time.Time
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
+	Written            bool
 	ClientSecretID     *uuid.UUID
 	DisplayName        *string
 	Hint               *string
@@ -1011,6 +1017,7 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 			&i.CleanupRequestedAt,
 			&i.CleanupAttemptedAt,
 			&i.CleanupError,
+			&i.Written,
 			&i.ClientSecretID,
 			&i.DisplayName,
 			&i.Hint,
@@ -1337,7 +1344,7 @@ func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandid
 
 const listClientSecretsOfBinding = `-- name: ListClientSecretsOfBinding :many
 SELECT m.role, m.key_id, m.end_at, s.display_name,
-    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra
+    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra, m.written
 FROM binding_client_secrets m
 JOIN rotation_bindings b ON b.id = m.binding_id
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -1346,7 +1353,8 @@ UNION ALL
 SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
     (s.key_id IS NOT NULL OR NOT coalesce(
         t.last_sync_started_at > p.created_at + make_interval(secs => $2::integer)
-        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean
+        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean,
+    false
 FROM rotation_pending_client_secrets p
 JOIN app_registrations a ON a.id = p.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
@@ -1366,6 +1374,7 @@ type ListClientSecretsOfBindingRow struct {
 	EndAt       *time.Time
 	DisplayName *string
 	InEntra     bool
+	Written     bool
 }
 
 // Every client secret a binding tracks, with Lookout's mirror of each if it
@@ -1399,6 +1408,7 @@ func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClient
 			&i.EndAt,
 			&i.DisplayName,
 			&i.InEntra,
+			&i.Written,
 		); err != nil {
 			return nil, err
 		}

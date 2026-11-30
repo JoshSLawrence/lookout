@@ -259,16 +259,16 @@ func bindingWarning(b bindings.Binding) *string {
 }
 
 // keyVaultSecretWritten is whether a recorded rotation wrote the binding's
-// Key Vault secret since it was created or last moved, as the audit entry
-// of its deletion records it, for whoever may see which Registered vault
-// it's on. For anyone else it's whether it has ever rotated, as Warning
+// current client secret to its Key Vault secret since it was created or last
+// moved (Binding.KeyVaultSecretWritten), as the audit entry of its deletion
+// records it, for whoever may see which Registered vault it's on. For anyone else it's whether it has ever rotated, as Warning
 // is: a move clears the other, so it would tell a move onto a Registered
 // vault at the vault URI the binding had.
 func keyVaultSecretWritten(b bindings.Binding) bool {
 	if !b.SeesVault {
 		return b.LastRotatedAt != nil
 	}
-	return b.VaultVerifiedAt != nil
+	return b.KeyVaultSecretWritten()
 }
 
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
