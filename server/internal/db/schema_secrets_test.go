@@ -20,8 +20,8 @@ var credentialLike = regexp.MustCompile(`secret|token|password|passwd|credential
 
 // freeFormLike matches names of text and jsonb columns that hold free-form
 // content a credential could end up in by mistake: a payload, a request
-// or webhook, a job's arguments, an error.
-var freeFormLike = regexp.MustCompile(`payload|webhook|body|args|metadata|details|data|header|url|uri|dsn|connection|config|blob|raw|value|error|reason|message`)
+// or webhook, a job's arguments, an error, what another service said.
+var freeFormLike = regexp.MustCompile(`payload|webhook|body|args|metadata|details|data|header|url|uri|dsn|connection|config|blob|raw|value|error|reason|message|said`)
 
 // freeFormTypes are the column types freeFormLike applies to.
 var freeFormTypes = []string{"text", "jsonb", "json", "character varying", "ARRAY"}
