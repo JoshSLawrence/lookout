@@ -1024,7 +1024,8 @@ describe("SettingsForm's saveOnly, after a Save", () => {
       expect(results).toEqual([false]);
     });
     expect(within(theBar()).getByRole("alert").textContent).toBe(
-      "The a part didn’t save: a is no longer allowed.The b part didn’t save: b may not be 2.Your other changes aren’t saved yet.",
+      // Both unsaved changes have their own line, so no "Your other changes".
+      "The a part didn’t save: a is no longer allowed.The b part didn’t save: b may not be 2.",
     );
   });
 });
@@ -1078,7 +1079,8 @@ describe("SettingsForm's saveOnlyAfterSave, after a Save the API refused", () =>
   it("keeps the refusal when C fails", async () => {
     await refusedThenC(true);
     expect(within(theBar()).getByRole("alert").textContent).toBe(
-      "The c part didn’t save: c is no longer allowed.The b part didn’t save: b may not be 2.Your other changes aren’t saved yet.",
+      // Both unsaved changes have their own line, so no "Your other changes".
+      "The c part didn’t save: c is no longer allowed.The b part didn’t save: b may not be 2.",
     );
   });
 
@@ -1423,7 +1425,11 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
    * C saved alone after it, from behind the question, held too, then
    * failing or not. Waits until A has saved and C's save is out.
    */
-  async function saveAndLeaveThenC(cFails: boolean, aFails = false) {
+  async function saveAndLeaveThenC(
+    cFails: boolean,
+    aFails = false,
+    { holdC = false }: { holdC?: boolean } = {},
+  ) {
     let releaseA = () => {};
     const a = new Promise<void>((resolve, reject) => {
       releaseA = () => {
@@ -1460,8 +1466,42 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
     });
     expect(router.state.location.pathname).toBe("/");
     expect(within(dialog).getByRole("button", { name: "Keep editing" })).toHaveFocus();
-    releaseC();
-    return { router, dialog, status };
+    if (!holdC) releaseC();
+    return { router, dialog, status, releaseC };
+  }
+
+  // After Keep editing on the question busy for C, a way out while C still
+  // saves isn't swallowed by what Save and leave left behind (#388).
+  for (const cFails of [false, true]) {
+    // (Back and Sign out: in Notifications.test.tsx, as a history in
+    // memory doesn't wait on the question for Back.)
+    it(`lets a link go after Keep editing while C ${cFails ? "fails" : "saves"}, once it ends`, async () => {
+      const { router, dialog, releaseC } = await saveAndLeaveThenC(cFails, true, {
+        holdC: true,
+      });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      });
+      // Something outside the form has focus as the next way out comes.
+      const opener = screen.getByRole("button", { name: "Then save C" });
+      opener.focus();
+      router.history.push("/elsewhere");
+      releaseC();
+      // C ends; A is still unsaved, so the link asks, rather than being dropped.
+      const next = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      expect(router.state.location.pathname).toBe("/");
+      // Keep editing gives focus back to what opened it, not to a setting.
+      await userEvent.click(within(next).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => {
+        expect(opener).toHaveFocus();
+      });
+      // And the link goes, on Discard changes.
+      router.history.push("/elsewhere");
+      const again = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      await userEvent.click(within(again).getByRole("button", { name: "Discard changes" }));
+      expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    });
   }
 
   it("waits for it, and stays, saying why, when it fails", async () => {
@@ -1498,7 +1538,8 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
     });
     expect(router.state.location.pathname).toBe("/");
     expect(within(theBar()).getByRole("alert").textContent).toBe(
-      "The c part didn’t save: c is no longer allowed.The a part didn’t save: a is no longer allowed.Your other changes aren’t saved yet.",
+      // Both unsaved changes have their own line, so no "Your other changes".
+      "The c part didn’t save: c is no longer allowed.The a part didn’t save: a is no longer allowed.",
     );
     expect(theBar()).toHaveTextContent("2 unsaved changes");
   });
@@ -1508,6 +1549,51 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
     expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/elsewhere");
     expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+  });
+});
+
+describe("SettingsForm's saveOnly, after a Save that sent nothing", () => {
+  it("keeps saying which settings need fixing, whether it saves or not", async () => {
+    const results: boolean[] = [];
+    let aFails = false;
+    const { parts } = partsFor((key) =>
+      key === "a" && aFails
+        ? Promise.reject(new Error("a is no longer allowed."))
+        : Promise.resolve(),
+    );
+    renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+      bInvalid: "x",
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "x");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect((await within(theBar()).findByRole("alert")).textContent).toBe(
+      "1 setting needs fixing before this can save.B",
+    );
+    // A, saved alone: B still can't be saved, and the bar still says so.
+    fireEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([true]);
+    });
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "1 setting needs fixing before this can save.B",
+    );
+    // And if A doesn't save, B is still named, with A's failure.
+    aFails = true;
+    fireEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([true, false]);
+    });
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+      "The a part didn’t save: a is no longer allowed.",
+    );
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+      "1 setting needs fixing before this can save.B",
+    );
   });
 });
 

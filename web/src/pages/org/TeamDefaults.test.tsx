@@ -934,6 +934,36 @@ describe("A Team's Defaults tab", () => {
       expect(sent).toMatchObject([{ own: { rotationThresholdDays: 25 }, version: 0 }]);
     });
 
+    it("stays, with focus back on the setting, when Save and leave can't save", async () => {
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", () =>
+          HttpResponse.json(
+            { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+            { status: 503 },
+          ),
+        ),
+        handlers.teams({ teams: [] }),
+        handlers.emptySummary(),
+      );
+      const { threshold } = await changed();
+      await userEvent.click(
+        within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
+          name: "Overview",
+        }),
+      );
+      await userEvent.click(button("Save and leave"));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(within(bar() ?? document.body).getByRole("alert")).toHaveTextContent(
+        "couldn’t reach its database",
+      );
+      // Focus is back on the setting, by the bar that says why, not lost.
+      await waitFor(() => {
+        expect(threshold).toHaveFocus();
+      });
+    });
+
     it("asks on Back to the tab before, and Keep editing stays where the person was", async () => {
       await openDefaults(payments, nothingSet());
       // From Members, so Back has a tab to go back to.

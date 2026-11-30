@@ -95,7 +95,9 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
   const only = outcome.only ?? [];
   const tried = outcome.failures.filter((f) => only.includes(f.name));
   if (tried.length > 0) {
-    const triedCount = tried.reduce((n, f) => n + f.count, 0);
+    // Every unsaved change a line of its own already names, its own or an
+    // earlier Save's: "Your other changes" only for one none names.
+    const named = outcome.failures.reduce((n, f) => n + f.count, 0);
     return {
       tone: "danger",
       title: tried.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" "),
@@ -119,7 +121,7 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
               <FixLinks fix={fix} />
             </>
           )}
-          {count > triedCount && <p>Your other changes aren’t saved yet.</p>}
+          {count > named && <p>Your other changes aren’t saved yet.</p>}
         </>
       ),
     };
@@ -268,9 +270,9 @@ export function SettingsForm({
     [router],
   );
   const { afterSave, unsaved } = form;
-  // A decision waiting for what a save reloaded to render, cleared as the
-  // form goes.
-  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Decisions waiting for what a save reloaded to render, each its own, so
+  // one can't cancel another's; all cleared as the form goes.
+  const reloadTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   /**
    * Runs decide once what a save just reloaded has rendered. TanStack Query
    * tells components about new data on a timer of its own, set as the data
@@ -280,15 +282,20 @@ export function SettingsForm({
    * unsaved() is current.
    */
   const afterReload = useCallback((decide: () => void) => {
-    clearTimeout(reloadTimer.current);
-    reloadTimer.current = setTimeout(decide, 0);
+    const timers = reloadTimers.current;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      decide();
+    }, 0);
+    timers.add(timer);
   }, []);
-  useEffect(
-    () => () => {
-      clearTimeout(reloadTimer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const timers = reloadTimers.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   // The latest answer, for a save that settles the ways out waiting on it.
   const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
   /**
@@ -382,8 +389,14 @@ export function SettingsForm({
     return arrived;
   };
 
+  /**
+   * Which Save and leave is the question's: an answer, whoever gives it,
+   * makes any before it stale, so it can't answer a later question.
+   */
+  const leaveToken = useRef(0);
   /** Settles every way out waiting, with leave or stay. */
   const answer = async (leave: boolean) => {
+    leaveToken.current++;
     const waiters = waiting.current;
     waiting.current = [];
     setAsking(false);
@@ -413,6 +426,11 @@ export function SettingsForm({
   useEffect(() => {
     answerRef.current = answer;
   });
+  /** What a Save and leave left for the question's close, if it's answered otherwise. */
+  const forgetLeave = () => {
+    focusAfterQuestion.current = null;
+    stayedAfterSave.current = false;
+  };
 
   // A group of ways out still waiting as the form goes, on the question or
   // on a save, such as on the session ending, is let through: nothing
@@ -556,12 +574,17 @@ export function SettingsForm({
         status={questionStatus}
         onDiscard={() => {
           form.discard();
+          forgetLeave();
           void answer(true);
         }}
         onKeep={() => {
+          forgetLeave();
           void answer(false);
         }}
         onSave={() => {
+          const token = ++leaveToken.current;
+          // Whether this Save and leave is still the question's to answer.
+          const live = () => leaveToken.current === token;
           setLeaveSaving(true);
           // What it says now is of this save, in the bar.
           setBusyFailed(null);
@@ -573,6 +596,7 @@ export function SettingsForm({
            * first setting that can't be saved, if one can't.
            */
           const decide = (saved: boolean) => {
+            if (!live()) return;
             setLeaveSaving(false);
             const leave = saved || unsaved() === 0;
             focusAfterQuestion.current = leave ? null : form.firstInvalid();
@@ -595,9 +619,10 @@ export function SettingsForm({
             setWasBusy(true);
             if (!saved) {
               void (async () => {
-                for (let next = afterSave(); next; next = afterSave()) {
+                for (let next = afterSave(); next && live(); next = afterSave()) {
                   await next.catch(() => false);
                 }
+                if (!live()) return;
                 afterReload(() => {
                   decide(false);
                 });
@@ -606,9 +631,9 @@ export function SettingsForm({
             return true;
           };
           void form.save().then((saved) => {
-            if (chained(saved)) return;
+            if (!live() || chained(saved)) return;
             afterReload(() => {
-              if (chained(saved)) return;
+              if (!live() || chained(saved)) return;
               decide(saved);
             });
           });
@@ -629,6 +654,11 @@ export function SettingsForm({
             // setting that last had it, by the bar that says why.
             event.preventDefault();
             form.focusLastSetting();
+          } else {
+            // Back to what opened it, as the question has no trigger for
+            // Radix to give focus back to.
+            event.preventDefault();
+            from.focus({ preventScroll: true });
           }
         }}
       />

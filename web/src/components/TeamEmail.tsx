@@ -467,14 +467,10 @@ function TeamEmailRow({
     if (target?.closest("[aria-hidden=true], [inert]")) {
       if (from instanceof HTMLElement && from.isConnected) {
         event.preventDefault();
+        // If it's a button the question has disabled while Turn off saves,
+        // the question has already given focus to Keep editing as it
+        // turned busy (LeaveDialog), so it stays there.
         from.focus({ preventScroll: true });
-        // It can't take focus, such as a button the question has disabled
-        // while Turn off saves: the question's first that can has it.
-        // LeaveDialog's busy-focus effect masks this; only that is tested.
-        const dialog = from.closest("[role=dialog]");
-        if (document.activeElement !== from && !dialog?.contains(document.activeElement)) {
-          dialog?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
-        }
       }
       return;
     }

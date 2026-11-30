@@ -427,14 +427,21 @@ export function useSettingsForm<V extends SettingValues>({
       only && before?.kind === "failed"
         ? before.unshown.filter((u) => !tried.includes(u.name))
         : [];
-    const keptFix = only && before?.kind === "failed" && kept.length > 0 ? before.fix : [];
+    // A Save that sent nothing, as settings it doesn't send can't be saved:
+    // what it said of them stays said, as a failed Save's does.
+    const keptBlocked = only && before?.kind === "blocked" ? before : null;
+    const keptFix: SettingToFix[] = keptBlocked
+      ? keptBlocked.fix
+      : only && before?.kind === "failed" && kept.length > 0
+        ? before.fix
+        : [];
     const keptFixIds = new Set(keptFix.map((c) => c.id));
     // While it saves, what the last Save said of the parts it doesn't touch,
     // and nothing of those it does.
     const during: SaveOutcome | null =
       before?.kind === "failed" && kept.length > 0
         ? { ...before, failures: kept, unshown: keptUnshown, only: undefined }
-        : null;
+        : keptBlocked;
     let markedBefore = new Set<string>();
     if (only) {
       // Rendered first, so the marks the last Save left on what this one
@@ -560,23 +567,25 @@ export function useSettingsForm<V extends SettingValues>({
           setEdits((e) => (only ? without(e, keys) : {}));
           setSaving(false);
           setOutcome(
-            before?.kind === "failed" && kept.length > 0
-              ? {
-                  ...before,
-                  failures: kept,
-                  unshown: before.unshown.filter((u) => !tried.includes(u.name)),
-                  savedSince: true,
-                  // Its parts have saved: nothing of it is the bar's to say.
-                  only: undefined,
-                }
-              : { kind: "saved", count: total },
+            keptBlocked
+              ? keptBlocked
+              : before?.kind === "failed" && kept.length > 0
+                ? {
+                    ...before,
+                    failures: kept,
+                    unshown: before.unshown.filter((u) => !tried.includes(u.name)),
+                    savedSince: true,
+                    // Its parts have saved: nothing of it is the bar's to say.
+                    only: undefined,
+                  }
+                : { kind: "saved", count: total },
           );
         });
-        if (kept.length > 0) {
+        if (kept.length > 0 || keptBlocked) {
           // The settings still marked as refused, now that the parts it
           // saved no longer are: of those the last Save listed.
           const fix = invalidControls(formRef.current).filter((c) => keptFixIds.has(c.id));
-          setOutcome((o) => (o?.kind === "failed" ? { ...o, fix } : o));
+          setOutcome((o) => (o?.kind === "failed" || o?.kind === "blocked" ? { ...o, fix } : o));
         } else {
           savedTimer.current = setTimeout(() => {
             setOutcome((o) => (o?.kind === "saved" ? null : o));
@@ -640,10 +649,10 @@ export function useSettingsForm<V extends SettingValues>({
     }
   };
 
-  /** Runs send, one save at a time, as the save under way that ways out wait for. */
   /**
    * Makes run the save under way, which ways out wait for, from now until
-   * it ends.
+   * it ends. One save runs at a time: start and saveOnly start one only
+   * when none is under way, and saveOnlyAfterSave chains onto it.
    */
   const track = (run: () => Promise<{ clean: boolean; done: boolean }>) => {
     let mine: Promise<boolean> | null = null;

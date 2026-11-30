@@ -1025,6 +1025,10 @@ describe("From your Teams", () => {
       );
       expect(window.location.pathname).toBe("/o/contoso/notifications");
       expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      // Focus is back on the switch that last had it, not lost.
+      await waitFor(() => {
+        expect(switchFrom(identityRow, "Needs attention", "Identity")).toHaveFocus();
+      });
     });
 
     it("asks on Back, and Discard changes goes where Back went", async () => {
@@ -1381,6 +1385,100 @@ describe("From your Teams", () => {
           expect(switchFocused).toEqual([]);
         }
       });
+    }
+
+    // After Keep editing on the question busy for Turn off, chained onto a
+    // Save and leave whose own save failed, a way out while Turn off still
+    // saves isn't swallowed by what Save and leave left behind (#388).
+    for (const way of ["Back", "Sign out"] as const) {
+      for (const turnOffFails of [false, true]) {
+        it(`lets ${way} go after Keep editing while Turn off ${turnOffFails ? "fails" : "saves"}`, async () => {
+          const signedOut: Request[] = [];
+          const digestSave = held();
+          usePage();
+          server.use(
+            handlers.teams({ teams: [] }),
+            handlers.emptySummary(),
+            handlers.signOut((request) => {
+              signedOut.push(request);
+            }),
+            handlers.getMeta(),
+            http.put("*/api/v1/orgs/:orgSlug/organization-digest", async () => {
+              await digestSave.gate;
+              return HttpResponse.json(
+                { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+                { status: 503 },
+              );
+            }),
+          );
+          const turnOff = held();
+          const list = held();
+          useServerTeamEmail(
+            async () => {
+              await turnOff.gate;
+              return turnOffFails ? refused(ownerMessage) : undefined;
+            },
+            () => list.gate,
+          );
+          renderApp("/o/contoso");
+          await screen.findByRole("heading", { level: 1, name: "Contoso" });
+          // To the stop link, as a link in the page would, so Back has the
+          // Overview to go to.
+          act(() => {
+            window.history.pushState(null, "", stopLink(identity, "attention"));
+          });
+          await userEvent.selectOptions(
+            await screen.findByRole("combobox", { name: /^How often/ }),
+            "daily",
+          );
+          await userEvent.click(
+            within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
+              name: "Overview",
+            }),
+          );
+          const leave = await screen.findByRole("dialog", { name: "Leave without saving?" });
+          await userEvent.click(within(leave).getByRole("button", { name: "Save and leave" }));
+          list.release();
+          const stop = await screen.findByRole("dialog", {
+            name: "Turn off Needs attention emails from the Identity Team?",
+          });
+          await userEvent.click(within(stop).getByRole("button", { name: "Turn off" }));
+          digestSave.release();
+          // The digest didn't save; Turn off is still saving: Keep editing.
+          await waitFor(() => {
+            expect(within(leave).getByRole("status")).toHaveTextContent("Saving your change…");
+          });
+          await userEvent.click(within(leave).getByRole("button", { name: "Keep editing" }));
+          await waitFor(() => {
+            expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+          });
+
+          // The way out, while Turn off still saves; then Turn off ends.
+          if (way === "Back") {
+            act(() => {
+              window.history.back();
+            });
+          } else {
+            await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+            await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+          }
+          turnOff.release();
+          // The digest is still unsaved, so it asks, rather than being dropped.
+          const again = await screen.findByRole("dialog", { name: "Leave without saving?" });
+          await userEvent.click(within(again).getByRole("button", { name: "Discard changes" }));
+          if (way === "Back") {
+            expect(
+              await screen.findByRole("heading", { level: 1, name: "Contoso" }),
+            ).toBeInTheDocument();
+            expect(window.location.pathname).toBe("/o/contoso");
+          } else {
+            expect(
+              await screen.findByRole("heading", { name: "You’re signed out" }),
+            ).toBeInTheDocument();
+            expect(signedOut).toHaveLength(1);
+          }
+        });
+      }
     }
 
     it("waits for a save already under way, then saves its own change alone", async () => {
