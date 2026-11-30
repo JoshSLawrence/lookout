@@ -545,7 +545,7 @@ describe("An Organization role change", () => {
       trigger: "Make member: Dana Invitee",
       verb: "Make Dana Invitee a member",
       description:
-        "Dana Invitee stays a member of this Organization and keeps their Team roles, but is no longer an Organization admin: they can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of every Team.",
+        "Dana Invitee stays a member of this Organization and keeps their Team roles, but is no longer an Organization admin: they can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of Teams they don’t own.",
       then: "Make Organization admin: Dana Invitee",
       toast: ["Dana Invitee is no longer an Organization admin."],
     },
@@ -600,7 +600,7 @@ describe("An Organization role change", () => {
     await userEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "Make yourself a member?" });
     expect(dialog).toHaveAccessibleDescription(
-      "You’ll stay a member of this Organization and keep your Team roles, but you’ll no longer be an Organization admin: you can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of every Team, and this page will close. Another Organization admin can make you one again.",
+      "You’ll stay a member of this Organization and keep your Team roles, but you’ll no longer be an Organization admin: you can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of Teams you don’t own, and you’ll no longer see this page. Another Organization admin can make you one again.",
     );
     expect(sent).toEqual([]);
     // Once you're a member, the page is for Organization admins only.
