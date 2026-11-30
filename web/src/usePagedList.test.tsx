@@ -23,7 +23,7 @@ import { Cell, ListFoot, ListStatus, Table, ToastProvider } from "./components/u
 import { EntryMemory, entryKey } from "./entryMemory";
 import { RouterRoot } from "./RouterRoot";
 import { trackQueryClient } from "./test/queryClients";
-import { pagedListGcMs, patchPagedLists, usePagedList } from "./usePagedList";
+import { pagedListGcMs, patchPagedLists, usePagedList, type PagedRows } from "./usePagedList";
 import { useReplaceSearch } from "./useUrlSearch";
 import { resetRowsAtATime, rowsStorageKey, setRowsAtATime } from "./useRowsAtATime";
 
@@ -285,19 +285,30 @@ function seed(queryClient: QueryClient, pages: number, ago: number) {
   queryClient.setQueryData(["items", "Item", 25], data, { updatedAt: Date.now() - ago });
 }
 
+/** How patchPagedLists finds an item: by what it was before a change renamed it. */
+const itemRows: PagedRows<Page, string> = {
+  items: (page) => page.items,
+  withItems: (page, items) => ({ ...page, items }),
+  id: (item) => item.split(",")[0] ?? item,
+};
+
 /**
- * A change to item, which is now to: the server's answer goes in place in
- * the rows, as a claim's or an app registration's own page's does, and
- * the lists are marked out of date. With leaves, it also takes the item
- * out of the list, as a claim does on a list of the unclaimed.
+ * A change to item, which is now to, then the lists marked out of date.
+ * The server's answer goes in place in the rows: as the person's own
+ * change, as a claim's does, or, with own false, as the row an app
+ * registration's own page loads after a change made there. With leaves,
+ * it also takes the item out of the list, as a claim does on a list of
+ * the unclaimed.
  */
-function changeOnServer(queryClient: QueryClient, item: string, to: string, leaves = false) {
+function changeOnServer(
+  queryClient: QueryClient,
+  item: string,
+  to: string,
+  { leaves = false, own = true }: { leaves?: boolean; own?: boolean } = {},
+) {
   edits.set(item, to);
   if (leaves) taken.add(to);
-  patchPagedLists<Page>(queryClient, ["items"], item, (p) => ({
-    ...p,
-    items: p.items.map((i) => (i === item ? to : i)),
-  }));
+  patchPagedLists(queryClient, ["items"], to, itemRows, { own });
   void queryClient.invalidateQueries({ queryKey: ["items"] });
 }
 
@@ -1257,9 +1268,10 @@ describe("Coming back to a list", () => {
     await showThreePagesAndLeave(history);
     // On the row's own page, which has it as the API answers.
     act(() => {
-      changeOnServer(queryClient, "Item 30", "Item 30, exempt");
+      changeOnServer(queryClient, "Item 30", "Item 30, exempt", { own: false });
     });
     const before = asked.length;
+    holding = true;
     act(() => {
       history.back();
     });
@@ -1272,7 +1284,11 @@ describe("Coming back to a list", () => {
     await waitFor(() => {
       expect(asked.length).toBe(before + 1);
     });
-    await settle();
+    release();
+    // Checked, and under a minute old, there's nothing to say of their age.
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
     expect(notice()).toBeNull();
   });
 
@@ -1285,14 +1301,18 @@ describe("Coming back to a list", () => {
     });
     await screen.findByText("Elsewhere");
     act(() => {
-      changeOnServer(queryClient, "Item 10", "Item 10, exempt");
+      changeOnServer(queryClient, "Item 10", "Item 10, exempt", { own: false });
     });
+    holding = true;
     act(() => {
       history.back();
     });
     expect(await screen.findByRole("link", { name: "Item 10, exempt" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
-    await settle();
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
     expect(notice()).toBeNull();
   });
 
@@ -1354,6 +1374,118 @@ describe("Coming back to a list", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     expect(notice()).toBeNull();
   });
+  it("keeps the rows Show more showed during a new visit's check, and says the list has changed (P1)", async () => {
+    listSize = 1025;
+    renderList({
+      before: (client) => {
+        seed(client, 40, 20_000);
+      },
+    });
+    edits.set("Item 0002", "Item 0002, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 0001" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // The page after is cached, so it's shown at once, while the check is out.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    release();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await settle();
+    expect(rows()).toHaveLength(50);
+    expect(screen.getByRole("link", { name: "Item 0002" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+  });
+
+  it("notices another's change after the person's own was counted quietly (P2)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+    });
+    await settle();
+    expect(notice()).toBeNull();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Someone else takes 5 out meanwhile.
+    for (const n of [41, 42, 43, 44, 45]) taken.add(`Item ${String(n)}`);
+    later(20 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^54 items$/);
+  });
+
+  it("notices others' changes beyond what the person's own could have made (P3)", async () => {
+    listSize = 20;
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // The person's own change, and three taken out by someone else.
+    act(() => {
+      changeOnServer(queryClient, "Item 05", "Item 05, claimed");
+    });
+    for (const n of [15, 16, 17]) taken.add(`Item ${String(n)}`);
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Item 05, claimed" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^17 items$/);
+    expect(rows()).toHaveLength(20);
+  });
+
+  it("doesn't count a row a page loaded as the person's own change (P3)", async () => {
+    listSize = 20;
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Someone else renamed one and took one out: an app registration's page
+    // loads the renamed row, which isn't the person's change.
+    act(() => {
+      changeOnServer(queryClient, "Item 05", "Item 05, renamed", { own: false });
+    });
+    taken.add("Item 15");
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Item 05, renamed" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^19 items$/);
+  });
 });
 
 describe("A change made from a list", () => {
@@ -1371,7 +1503,7 @@ describe("A change made from a list", () => {
     await settle();
     // Claimed on a list of the unclaimed: it leaves the list, from the first page.
     act(() => {
-      changeOnServer(queryClient, "Item 10", "Item 10, claimed", true);
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
     });
     await waitFor(() => {
       expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
@@ -1381,7 +1513,7 @@ describe("A change made from a list", () => {
     expect(notice()).toBeNull();
     // And again.
     act(() => {
-      changeOnServer(queryClient, "Item 20", "Item 20, claimed", true);
+      changeOnServer(queryClient, "Item 20", "Item 20, claimed", { leaves: true });
     });
     await waitFor(() => {
       expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^58 items$/);

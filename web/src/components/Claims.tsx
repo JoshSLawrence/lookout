@@ -77,7 +77,7 @@ function useManageableTeams(orgSlug: string): {
 function useReloadClaims(orgSlug: string) {
   const queryClient = useQueryClient();
   return async (changed?: AppRegistration) => {
-    if (changed) patchListedAppRegistration(queryClient, orgSlug, changed);
+    if (changed) patchListedAppRegistration(queryClient, orgSlug, changed, { own: true });
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "claim-requests"] }),

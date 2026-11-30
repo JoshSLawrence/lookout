@@ -1438,7 +1438,7 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the master list, after a change on an app registration's page: has it on Back within the minute, and says the rows' age", async ({
+  test("the master list, after a change on an app registration's page: has it on Back within the minute", async ({
     page,
   }) => {
     const p = await setUp(page, { tenant: true });
@@ -1465,13 +1465,13 @@ test.describe("how a page was left comes back with its entry", () => {
 
     await back(page, at(payroll.path));
     await back(page, list);
-    // The change is in its row, and the list, marked out of date, says how old it is.
+    // The change is in its row, from the app registration's own page, and
+    // the check of the list, marked out of date, finds nothing else.
     await expect(row).toContainText("Exempt");
     await expect(row).not.toContainText("Partially managed");
-    await expect(page.getByRole("main").getByRole("button", { name: "Refresh" })).toBeVisible();
-    await expect(page.getByRole("main").getByRole("status").first().locator("..")).toContainText(
-      " · loaded ",
-    );
+    await expect(
+      page.getByRole("region", { name: "Notifications" }).getByText("This list has changed"),
+    ).toHaveCount(0);
   });
 
   // A list that isn't paged loads again with one request, so the window

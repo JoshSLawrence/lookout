@@ -123,11 +123,12 @@ export function AppRegistrationPage() {
     refetchInterval: (query) => rotationRefetchMs(query.state.data?.bindings ?? []),
   });
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  // Whatever changes it here is in the list Back returns to.
+  // Whatever changes it here is in the list Back returns to: as it's
+  // loaded afresh, not from a cache that may be older than the list's.
   const queryClient = useQueryClient();
-  const loadedApp = detail.data?.appRegistration;
+  const loadedApp = detail.isFetchedAfterMount ? detail.data?.appRegistration : undefined;
   useEffect(() => {
-    if (loadedApp) patchListedAppRegistration(queryClient, orgSlug, loadedApp);
+    if (loadedApp) patchListedAppRegistration(queryClient, orgSlug, loadedApp, { own: false });
   }, [queryClient, orgSlug, loadedApp]);
 
   if (detail.isPending) {

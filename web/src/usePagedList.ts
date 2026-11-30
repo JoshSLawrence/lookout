@@ -166,8 +166,14 @@ interface RowsState {
   loadedAt: number;
   /** Whether something has marked them out of date since, such as a change made elsewhere. */
   outOfDate: boolean;
-  /** The rows that changes the person made have put in place since, by ID. */
+  /** The rows that changes the person made have put in place since the last check, by ID. */
   own: Set<string>;
+  /**
+   * What the last check found: the server's first page and total then,
+   * which the next check compares with, and whether the list had changed
+   * from the rows shown by then.
+   */
+  checked?: { first: unknown; total: number | undefined; changed: boolean };
 }
 
 /** A cached query, as far as its rows' state needs it. */
@@ -212,34 +218,52 @@ function watchPagedLists(client: QueryClient) {
   });
 }
 
+/** How patchPagedLists finds a row in a list's pages, and puts one back. */
+export interface PagedRows<TPage, TItem> {
+  items: (page: TPage) => TItem[];
+  withItems: (page: TPage, items: TItem[]) => TPage;
+  id: (item: TItem) => string;
+}
+
 /**
- * Puts a row that a change has changed, as the API answered it, in every
- * cached page of the paged lists under queryKey, keeping when they were
- * loaded (lists-at-scale.md §4.5). Only a list whose rows it changes is
- * written, and it remembers the row is the person's own change: a check
- * then counts it quietly, rather than saying the list has changed. The
- * invalidation that follows a change made from a list refetches it if it
- * holds no more than it shows and a page ahead, and checks it otherwise,
- * rather than refetching every page.
+ * Puts a row, as the API answered it, in place of the row with its ID in
+ * every cached page of the paged lists under queryKey, keeping when they
+ * were loaded (lists-at-scale.md §4.5). Only a list that has the row, and
+ * whose row differs, is written; it's found by ID, and only that row is
+ * compared. With own, it's the person's own change, which a check then
+ * counts quietly, rather than saying the list has changed: a change made
+ * from a list, such as a claim. A row a page loads isn't: it's only the
+ * server's row as it is now. The invalidation that follows a change made
+ * from a list refetches one that shows a page and holds at most one
+ * more, and checks any other, rather than refetching every page.
  */
-export function patchPagedLists<TPage>(
+export function patchPagedLists<TPage, TItem>(
   queryClient: QueryClient,
   queryKey: QueryKey,
-  id: string,
-  patch: (page: TPage) => TPage,
+  row: TItem,
+  { items, withItems, id }: PagedRows<TPage, TItem>,
+  { own }: { own: boolean },
 ) {
+  const rowId = id(row);
+  const json = JSON.stringify(row);
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     const data = query.state.data as Partial<InfiniteData<TPage>> | undefined;
     if (!Array.isArray(data?.pages) || !Array.isArray(data.pageParams)) continue;
-    const pages = data.pages.map(patch);
-    if (JSON.stringify(pages) === JSON.stringify(data.pages)) continue;
-    const rows = rowsState(query);
+    const was = data.pages;
+    const pages = was.map((page) => {
+      const rows = items(page);
+      const at = rows.findIndex((r) => id(r) === rowId);
+      if (at < 0 || JSON.stringify(rows[at]) === json) return page;
+      return withItems(page, rows.with(at, row));
+    });
+    if (pages.every((page, i) => page === was[i])) continue;
+    const state = rowsState(query);
     queryClient.setQueryData(
       query.queryKey,
       { pages, pageParams: data.pageParams },
       { updatedAt: query.state.dataUpdatedAt },
     );
-    rows.own.add(id);
+    if (own) state.own.add(rowId);
   }
 }
 
@@ -545,21 +569,29 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     shownNow.current = shown;
   });
   /**
-   * Whether a first page differs from the one cached, less the rows the
-   * person's own changes put in place (own).
+   * Whether a first page differs from the one before, less the rows the
+   * person's own changes put in place (own). Such a row that a change took
+   * out of the list, or put in, moves the rest up or down by a row: the
+   * rows both have must be as they were, and their lengths may differ by
+   * no more than how many of those rows either has.
    */
   const differs = (was: TPage, now: TPage, own: ReadonlySet<string>) => {
+    const ids = new Set<string>();
     const rowsOfPage = (page: TPage) =>
       itemsOf(page)
-        .filter((item) => idOf === undefined || !own.has(idOf(item)))
+        .filter((item) => {
+          const itemId = idOf?.(item);
+          if (itemId === undefined || !own.has(itemId)) return true;
+          ids.add(itemId);
+          return false;
+        })
         .map((item) => JSON.stringify(item));
     const a = rowsOfPage(was);
     const b = rowsOfPage(now);
-    if (own.size === 0) return a.length !== b.length || a.some((row, i) => row !== b[i]);
-    // A row that the person's change took out of the list, or put in, moves
-    // the rest up or down by one: the rows both have are as they were.
     const both = Math.min(a.length, b.length);
-    return a.slice(0, both).some((row, i) => row !== b[i]);
+    return (
+      Math.abs(a.length - b.length) > ids.size || a.slice(0, both).some((row, i) => row !== b[i])
+    );
   };
   const startCheck = useEffectEvent((visit = false) => {
     const queryFn = base.queryFn;
@@ -640,19 +672,40 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       const now = totalOf?.(page);
       if (visit) {
         // The same first page keeps every cached page, for the entries
-        // that showed more of it; another replaces them with it.
+        // that showed more of it. Another replaces them with it, quietly,
+        // while only the first page is shown; once Show more has shown
+        // more meanwhile, those rows are the person's, and it says the list
+        // has changed instead, as on coming back.
         if (was === now && !differs(first, page, new Set())) return;
-        queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, {
-          pages: [page],
-          pageParams: data.pageParams.slice(0, 1),
-        });
-        rowsLoaded(listQuery, Date.now());
-        setCheck(undefined);
-        return;
+        if (shownNow.current <= 1) {
+          queryClient.setQueryData<InfiniteData<TPage, string>>(
+            base.queryKey,
+            (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
+          );
+          rowsLoaded(listQuery, Date.now());
+          setCheck(undefined);
+          return;
+        }
       }
-      // The person's own changes count quietly: only another says it has changed.
+      // Compared with what the last check found, if there was one, else with
+      // the rows loaded. The person's own changes since count quietly, as
+      // far as they go: a total that moved by no more than they could have
+      // moved it, and rows moved by no more than those they put in or took
+      // out. Only another says the list has changed, and once it has, it
+      // has, until the rows are loaded again.
+      const before = rows.checked;
       const own = rows.own;
-      const changed = (own.size === 0 && was !== now) || differs(first, page, own);
+      const baseline = (before?.first as TPage | undefined) ?? first;
+      const baseTotal = before === undefined ? was : before.total;
+      const quietTotal =
+        baseTotal === now ||
+        (baseTotal !== undefined && now !== undefined && Math.abs(now - baseTotal) <= own.size);
+      const changed = before?.changed === true || !quietTotal || differs(baseline, page, own);
+      // The next check compares with this one, and the person's changes,
+      // and the mark that the rows were out of date, are answered.
+      rows.checked = { first: page, total: now, changed };
+      rows.own = new Set();
+      rows.outOfDate = false;
       setCheck({ key: at, loadedAt: loadedWhen, was, total: now, changed });
     })();
   });

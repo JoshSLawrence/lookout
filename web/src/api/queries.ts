@@ -38,7 +38,7 @@ import {
   type TeamRole,
   type Violation,
 } from "./client";
-import { patchPagedLists } from "../usePagedList";
+import { patchPagedLists, type PagedRows } from "../usePagedList";
 import { defaultRows } from "../useRowsAtATime";
 
 /**
@@ -1136,26 +1136,33 @@ export const appRegistrationsQuery = (
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
+/** How patchPagedLists finds an app registration in the master list's pages. */
+const appRegistrationRows: PagedRows<AppRegistrationPage, AppRegistration> = {
+  items: (page) => page.appRegistrations,
+  withItems: (page, appRegistrations) => ({ ...page, appRegistrations }),
+  id: (app) => app.id,
+};
+
 /**
- * Puts an app registration, as the API answered it, in every cached page
- * of the master list and its views that has it (patchPagedLists): after a
- * change made from a list, such as a claim, and whenever its own page
- * loads it, so a change made there is in the list Back returns to
+ * Puts an app registration, as the API answered it, in place in every
+ * cached page of the master list and its views that has it
+ * (patchPagedLists): after a change made from a list, such as a claim,
+ * which is the person's own (own), and whenever its own page loads it
+ * afresh, so a change made there is in the list Back returns to
  * (lists-at-scale.md §4.5).
  */
 export function patchListedAppRegistration(
   queryClient: QueryClient,
   orgSlug: string,
   app: AppRegistration,
+  { own }: { own: boolean },
 ) {
-  patchPagedLists<AppRegistrationPage>(
+  patchPagedLists(
     queryClient,
     ["orgs", orgSlug, "app-registrations", "list"],
-    app.id,
-    (page) => ({
-      ...page,
-      appRegistrations: page.appRegistrations.map((a) => (a.id === app.id ? app : a)),
-    }),
+    app,
+    appRegistrationRows,
+    { own },
   );
 }
 

@@ -1,11 +1,8 @@
 import { Fragment, useSyncExternalStore, type ReactNode } from "react";
 
 import { formatLag } from "../../labels";
-import type { PagedListStatus } from "../../usePagedList";
+import { pagedListFreshMs, type PagedListStatus } from "../../usePagedList";
 import { cx, linkStyles } from "./styles";
-
-/** How old a paged list's rows are before the line says so, unless they're marked out of date. */
-const fresh = 60_000;
 
 /**
  * The clock the age is read from: to the second, rounded up, so an age is
@@ -27,7 +24,7 @@ function useAgo(loaded: PagedListStatus | undefined): string | undefined {
   const now = useSyncExternalStore(subscribeToClock, clock);
   if (loaded?.loadedAt === undefined) return undefined;
   const age = Math.max(0, now - loaded.loadedAt);
-  if (age < fresh && !loaded.outOfDate) return undefined;
+  if (age < pagedListFreshMs && !loaded.outOfDate) return undefined;
   return `${formatLag(Math.floor(age / 1000))} ago`;
 }
 
