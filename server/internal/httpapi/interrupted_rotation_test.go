@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1469,10 +1470,14 @@ func TestLateWriteSeenOnlyByTheSecondCheck(t *testing.T) {
 	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
 		o.seed(map[string]string{azure.TagKeyID: key.String()})
+		// It may still lock the rows (FOR UPDATE), which needs UPDATE on one
+		// column, but not record a sighting.
 		grant("REVOKE UPDATE ON rotation_pending_client_secrets FROM " + role)
+		grant("GRANT UPDATE (created_at) ON rotation_pending_client_secrets TO " + role)
 	}
 	o.next(bindings.OutcomeRotated)
 	grant("GRANT UPDATE ON rotation_pending_client_secrets TO " + role)
+	grant("REVOKE UPDATE (created_at) ON rotation_pending_client_secrets FROM " + role)
 	if h.hooks.afterAddPassword != nil {
 		t.Fatal("the rotation created no client secret")
 	}
@@ -1502,6 +1507,135 @@ func TestLateWriteAfterTheMarkClearsIt(t *testing.T) {
 	}
 	if m := o.marked(); len(m) != 0 {
 		t.Errorf("after a check found it in the Key Vault secret, marked %v", m)
+	}
+}
+
+// TestStalledWriteThatLandsAfterTheMark covers design §6's stalled worker: it
+// passes its checks, stalls before its write until its lease expires, and
+// another rotation succeeds meanwhile, tracking its client secret as
+// superseded and marking it. Then its write lands, and Key Vault says so. Its
+// own write is a sighting, so the mark is cleared, though its lease is gone.
+func TestStalledWriteThatLandsAfterTheMark(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	var key uuid.UUID
+	var marked []uuid.UUID
+	h.hooks.beforeSetSecret = func() {
+		h.hooks.beforeSetSecret = nil
+		if err := h.pool.QueryRow(t.Context(), `SELECT key_id FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		// It stalls here; its lease expires, and another rotation runs.
+		o.later(crashedFor)
+		o.next(bindings.OutcomeRotated)
+		marked = o.marked()
+	}
+	o.requestRotation()
+	out, err := h.rotator.Rotate(t.Context(), o.b.Id)
+	t.Logf("the stalled rotation: %s, %v", out, err)
+	if !slices.Equal(marked, []uuid.UUID{key}) {
+		t.Fatalf("before the stalled write landed, marked %v, want %s", marked, key)
+	}
+	vs := h.keyVault.Versions(vaultURI(t, testVault), o.b.KeyVaultSecretName)
+	if got := vs[len(vs)-1].Tags[azure.TagKeyID]; got != key.String() {
+		t.Fatalf("the Key Vault secret's latest version is %s, want the stalled write's %s", got, key)
+	}
+	if !o.supersedes(key) {
+		t.Error("the stalled rotation's client secret isn't superseded")
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("Key Vault has it, as Lookout wrote it there, but it's marked: %v", m)
+	}
+}
+
+// TestStalledWriteThatAnotherRotationOverwrites covers the stalled worker of
+// TestStalledWriteThatLandsAfterTheMark, whose write lands while another
+// rotation is about to write, which overwrites it: no check ever finds it, but
+// its own write is a sighting, so the other rotation doesn't mark it, or has
+// its mark cleared, as the stalled worker's record comes before or after it.
+func TestStalledWriteThatAnotherRotationOverwrites(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	var key uuid.UUID
+	stalled, wrote := make(chan struct{}), make(chan struct{})
+	resume := make(chan struct{})
+	var resumeOnce sync.Once
+	resumeA := func() { resumeOnce.Do(func() { close(resume) }) }
+	t.Cleanup(resumeA)
+	h.hooks.beforeSetSecret = func() {
+		// The stalled worker, A, before its write.
+		if err := h.pool.QueryRow(t.Context(), `SELECT key_id FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
+			t.Error(err)
+		}
+		// The other rotation, B, just before its own write: A's lands first.
+		h.hooks.beforeSetSecret = func() {
+			h.hooks.beforeSetSecret = nil
+			h.hooks.afterSetSecret = func() error {
+				h.hooks.afterSetSecret = nil
+				close(wrote)
+				return nil
+			}
+			resumeA()
+			<-wrote
+		}
+		close(stalled)
+		<-resume
+	}
+	o.requestRotation()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out, err := h.rotator.Rotate(context.WithoutCancel(t.Context()), o.b.Id)
+		t.Logf("the stalled rotation: %s, %v", out, err)
+	}()
+	<-stalled
+	o.later(crashedFor)
+	o.next(bindings.OutcomeRotated)
+	<-done
+	vs := h.keyVault.Versions(vaultURI(t, testVault), o.b.KeyVaultSecretName)
+	if len(vs) < 2 || vs[len(vs)-2].Tags[azure.TagKeyID] != key.String() || vs[len(vs)-1].Tags[azure.TagKeyID] == key.String() {
+		t.Fatal("the stalled write wasn't overwritten by the other rotation's")
+	}
+	if !o.supersedes(key) {
+		t.Error("the stalled rotation's client secret isn't superseded")
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("Lookout wrote it to Key Vault, but it's marked: %v", m)
+	}
+}
+
+// TestOwnWriteReadsAreSightings covers a rotation whose write's answer is lost,
+// which reads the Key Vault secret's tags to find out whether it happened
+// (findOwnWrite): its first read finds a stalled worker's late write of the
+// client secret an interrupted rotation left, which landed just before its
+// own, and a later read its own. Each read is a sighting, so that client
+// secret isn't marked.
+func TestOwnWriteReadsAreSightings(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	left := o.crashed(crashWaiting)
+	h.hooks.beforeSetSecret = func() {
+		h.hooks.beforeSetSecret = nil
+		o.seed(map[string]string{azure.TagKeyID: left.String()})
+	}
+	h.hooks.afterSetSecret = func() error {
+		h.hooks.afterSetSecret = nil
+		// The first read lists up to the late write, and the next one its own.
+		h.keyVault.LagListing(vaultURI(t, testVault), o.b.KeyVaultSecretName, o.versions()-1, 1)
+		return errAnswerLost
+	}
+	o.next(bindings.OutcomeRotated)
+	if h.hooks.afterSetSecret != nil {
+		t.Fatal("the rotation didn't write")
+	}
+	if !o.supersedes(left) || o.recorded(left) {
+		t.Errorf("superseded %v, recorded %v", o.supersedes(left), o.recorded(left))
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("a read found it in the Key Vault secret, but it's marked: %v", m)
 	}
 }
 

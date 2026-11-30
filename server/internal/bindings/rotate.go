@@ -587,6 +587,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// done with it.
 	created.Value = ""
 	r.vaultEvidence(ctx, log, row, err)
+	if err == nil {
+		r.recordOwnWrite(ctx, log, row.ID, newSecret.KeyID)
+	}
 	if err != nil {
 		if !azure.SetSecretMayHaveWritten(err) {
 			// Key Vault refused it, or never had it: its value went nowhere.
@@ -598,8 +601,11 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, message, err)
 		}
 		message := "Key Vault didn't say whether it wrote the new client secret. " + describeKeyVault(err, conn)
-		switch r.findOwnWrite(ctx, log, kv, vault, row, newSecret.KeyID) {
+		found, seen := r.findOwnWrite(ctx, log, kv, vault, row, newSecret.KeyID)
+		saw = append(saw, seen...)
+		switch found {
 		case writeFound:
+			r.recordOwnWrite(ctx, log, row.ID, newSecret.KeyID)
 			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
 				"key_id", newSecret.KeyID, "error", err)
 			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, saw)

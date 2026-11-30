@@ -1444,8 +1444,13 @@ func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClient
 
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
 SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at, seen_in_vault FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+FOR UPDATE
 `
 
+// Locked, so that a sighting (RecordPendingSeenInVault) can't commit between
+// this read and what the caller does with it: one that commits first is read,
+// and one that comes after waits, and then finds the row gone, and the
+// client secret tracked, for ClearInterruptedSeenInVault.
 func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]RotationPendingClientSecret, error) {
 	rows, err := q.db.Query(ctx, listPendingClientSecrets, bindingID)
 	if err != nil {

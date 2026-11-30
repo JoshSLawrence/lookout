@@ -21,7 +21,9 @@ ALTER TABLE binding_client_secrets
 -- it as current, such as one too recent to: Lookout then knows its value
 -- reached Key Vault, whatever the later checks find. What a worker from
 -- before this migration saw isn't known, so pending ones that exist now count
--- as seen, and are never marked.
+-- as seen, and are never marked. During a rolling upgrade, a worker from
+-- before this migration records no sightings on pending ones created after
+-- it, which is very unlikely to matter: its own succeed marks nothing.
 ALTER TABLE rotation_pending_client_secrets
     ADD COLUMN seen_in_vault boolean NOT NULL DEFAULT false;
 

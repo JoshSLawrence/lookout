@@ -282,7 +282,12 @@ ON CONFLICT DO NOTHING;
 DELETE FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND key_id = @key_id;
 
 -- name: ListPendingClientSecrets :many
-SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id;
+-- Locked, so that a sighting (RecordPendingSeenInVault) can't commit between
+-- this read and what the caller does with it: one that commits first is read,
+-- and one that comes after waits, and then finds the row gone, and the
+-- client secret tracked, for ClearInterruptedSeenInVault.
+SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id
+FOR UPDATE;
 
 -- name: RecordPendingSeenInVault :exec
 -- Records that a rotation's overwrite-tag check found a client secret that a
