@@ -712,24 +712,43 @@ test("a name cut at the side by less than a pixel still has its title", async ({
   }
 });
 
-test("a one-line name that fits has no title, even with words only a screen reader hears", async ({
+test("a one-line name that fits has no title, and one cut by under a pixel has, even with words only a screen reader hears", async ({
   page,
 }) => {
   await openGallery(page);
-  for (const id of ["names-one-line-fits", "names-one-line-sr-only"]) {
+  await page.evaluate(() => document.fonts.ready);
+  for (const [id, seen] of [
+    ["names-one-line-fits", "Payments"],
+    ["names-one-line-sr-only", "Billing"],
+  ] as const) {
     const name = page.getByTestId(id).locator("[data-name]");
-    await expect(name).toBeVisible();
-    // Measured once the fonts are in, and again after a resize.
-    await page.evaluate(() => document.fonts.ready);
-    await name.evaluate((n) => {
-      n.style.paddingRight = "0.5px";
-    });
+    // Whole, as it's shown: no title.
     await expect(name, id).not.toHaveAttribute("title");
+    // The seen text's own width, without the words only a screen reader
+    // hears, which follow it outside the line.
+    const text = await name.getByRole("link").evaluate((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a.firstChild ?? a);
+      return range.getBoundingClientRect().width;
+    });
+    const fit = (width: number) =>
+      name.evaluate((n, w) => {
+        n.style.width = `${String(w)}px`;
+        n.style.maxWidth = "none";
+      }, width);
+    // Short of it by half a pixel, then a quarter: cut, with the seen text
+    // as its title. Then whole again: the title goes.
+    for (const short of [0.5, 0.25]) {
+      await fit(text - short);
+      await expect(name, `${id} short by ${String(short)}px`).toHaveAttribute("title", seen);
+      await fit(text + 1);
+      await expect(name, `${id} whole again`).not.toHaveAttribute("title");
+    }
   }
-  // The words only a screen reader hears are still in its name.
-  // (Chromium puts a space before them, as they're placed outside the line.)
+  // The words only a screen reader hears are still in its name. Chromium
+  // puts a space before them, as they're placed outside the line.
   await expect(page.getByTestId("names-one-line-sr-only").getByRole("link")).toHaveAccessibleName(
-    /^Billing ?, opens the Team’s page$/,
+    "Billing , opens the Team’s page",
   );
 });
 
