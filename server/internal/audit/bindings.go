@@ -133,7 +133,10 @@ const TargetRotationBinding = "rotation_binding"
 // the vault URI the binding had, where nothing else differs.
 var TeamDetails = map[Action][]string{
 	BindingCreated: {"registeredVaultId", "registeredVault"},
-	BindingDeleted: {"registeredVaultId", "registeredVault"},
+	// Whether it wrote its Key Vault secret since it was created or moved,
+	// as a move clears it: so would a move onto a Registered vault at the
+	// vault URI it had, as rotationQueued does.
+	BindingDeleted: {"registeredVaultId", "registeredVault", "keyVaultSecretWritten"},
 	BindingUpdated: {
 		"from.registeredVaultId", "from.registeredVault", "to.registeredVaultId", "to.registeredVault", "rotationQueued",
 	},

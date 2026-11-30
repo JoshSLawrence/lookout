@@ -3961,7 +3961,10 @@ type RotationBinding struct {
 	// current vault and name, since it was created or last moved. False
 	// says only that none is recorded: an interrupted rotation may have
 	// written, there or, before a move, elsewhere. The audit entry of
-	// its deletion records the same.
+	// its deletion records the same. To those who may not see
+	// `registeredVault`, it's whether it has ever rotated, whatever
+	// the vault, as for `warning`: that a move cleared it could tell
+	// the binding moved onto a Registered vault.
 	KeyVaultSecretWritten bool       `json:"keyVaultSecretWritten"`
 	LastAttemptAt         *time.Time `json:"lastAttemptAt"`
 

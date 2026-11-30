@@ -690,3 +690,49 @@ func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 		})
 	}
 }
+
+// TestDeleteBindingTellsOutsidersNothingOfItsVault covers what a deleted
+// binding's audit entry, and the binding before it, say of its Key Vault
+// secret's writes to someone who may not see which Registered vault it's
+// on: whether it was written since it moved would tell that it moved onto
+// one at the vault URI it had (ADR-0013), so they aren't told.
+func TestDeleteBindingTellsOutsidersNothingOfItsVault(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id}), http.StatusOK)
+	// Dana owns another Team, Operations: she's an outsider.
+	seen := func(by *browser) api.RotationBinding {
+		t.Helper()
+		res := h.get(by.Client, appPath(o.hr.Id))
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.AppRegistrationDetail](t, res).Bindings[0]
+	}
+	if got := seen(o.blake); got.KeyVaultSecretWritten {
+		t.Error("moved onto the vault, its Team is told it's written there")
+	}
+	if got := seen(o.dana); !got.KeyVaultSecretWritten {
+		t.Error("an outsider is told that it hasn't written since it moved, which tells the move")
+	}
+	o.wantDeleted(o.deleteBinding(o.blake, o.hr.Id, b.Id))
+	// Released, and claimed by Dana's Operations Team, its Activity shows
+	// her Payments' entries: a former Team's, without what's Payments' own.
+	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
+	wantStatus(t, h.claim(o.avery, o.hr.Id, o.ops.Id), http.StatusOK)
+	res := h.get(o.dana.Client, appPath(o.hr.Id)+"/activity?limit=50")
+	wantStatus(t, res, http.StatusOK)
+	for _, e := range decode[api.AuditPage](t, res).Entries {
+		if e.Action != string(audit.BindingDeleted) {
+			continue
+		}
+		for _, k := range []string{"keyVaultSecretWritten", "registeredVaultId", "registeredVault"} {
+			if _, ok := e.Details[k]; ok {
+				t.Errorf("an outsider is sent %s of the deleted binding: %v", k, e.Details)
+			}
+		}
+		return
+	}
+	t.Error("an outsider doesn't see the deletion in the app registration's Activity")
+}
