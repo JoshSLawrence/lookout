@@ -32,6 +32,7 @@ import {
   currentIsGone,
   defaultKeyVaultSecretName,
   extraAddressCodes,
+  interruptedRotationSentence,
   keyVaultSecretNameProblem,
   parseRecipients,
   recipientsProblem,
@@ -751,6 +752,10 @@ export function CleanupDialog({
       }
     >
       <div className="flex flex-col gap-3">
+        {/* Plain text, not a Callout: Lookout neither warns nor reassures. */}
+        {s.interruptedRotation && (
+          <p className="text-sm text-fg-2">{interruptedRotationSentence}</p>
+        )}
         <DefinitionList
           items={[
             { term: "Display name", detail: s.displayName ?? "None" },
@@ -779,6 +784,27 @@ export function CleanupDialog({
       </div>
     </Dialog>
   );
+}
+
+/**
+ * The pill of a superseded client secret that an interrupted rotation left,
+ * beside Superseded: where it came from, not a state, so outline.
+ */
+export function InterruptedRotationPill() {
+  return (
+    <Pill tone="outline" className="shrink-0">
+      Interrupted rotation
+    </Pill>
+  );
+}
+
+/**
+ * The line under the key ID of a superseded client secret that an interrupted
+ * rotation left. It stays for as long as the row does: where it came from
+ * doesn't change.
+ */
+export function InterruptedRotationLine() {
+  return <p className="mt-0.5 text-xs text-fg-2">{interruptedRotationSentence}</p>;
 }
 
 /**

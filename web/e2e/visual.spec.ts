@@ -137,6 +137,7 @@ function managedSecret(
     supersededAt,
     cleanupQueued: false,
     cleanupError: null,
+    interruptedRotation: false,
   };
 }
 
@@ -1034,6 +1035,88 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         await title(page, kvName)();
         await expect(page.getByRole("button", { name: `Write now to ${kvName}` })).toBeVisible();
         await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
+      });
+    });
+
+    test("a Rotation binding's page with a client secret an interrupted rotation left", async ({
+      page,
+    }) => {
+      // Idle, with two superseded client secrets: the one an interrupted
+      // rotation left, marked and with no restart hint, and the one the
+      // rotation after it really replaced, which keeps its hint (#272).
+      const day = 24 * 60 * 60 * 1000;
+      const kvName = "contoso-payroll-reporting-client-secret";
+      const now = sample.seededOn + 6 * 60 * 60 * 1000;
+      const at = (days: number) => new Date(now + days * day).toISOString();
+      const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
+      const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
+      const leftName = `Lookout: ${kvName} 2026-06-28 · 8a1b2c3d`;
+      const left = {
+        ...managedSecret(
+          {
+            id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e62",
+            keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            displayName: leftName,
+            hint: "m3P",
+            endAt: at(29),
+          },
+          at(-150),
+          at(-150),
+        ),
+        interruptedRotation: true,
+      };
+      await page.route(
+        (url) => url.pathname === api,
+        (route) =>
+          route.fulfill({
+            json: rotationBinding({
+              appRegistrationId: sample.appRegistration.split("/").at(-1),
+              keyVaultSecretName: kvName,
+              lastAttemptAt: at(-150),
+              lastRotatedAt: at(-150),
+              currentClientSecret: managedSecret(
+                {
+                  id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
+                  keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                  displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
+                  hint: "b7T",
+                  endAt: at(29),
+                },
+                at(-150),
+                null,
+              ),
+              supersededClientSecrets: [
+                left,
+                managedSecret(
+                  {
+                    id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e61",
+                    keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                    displayName: "payroll-reporting",
+                    hint: "Kp9",
+                    endAt: at(8),
+                  },
+                  at(-300),
+                  at(-150),
+                ),
+              ],
+              createdAt: at(-300),
+              updatedAt: at(-150),
+            }),
+          }),
+      );
+      const ready = async () => {
+        await title(page, kvName)();
+        await expect(page.getByText("Interrupted rotation", { exact: true })).toBeVisible();
+      };
+      await compare(page, "binding-page-interrupted", path, ready);
+      await compare(page, "binding-page-interrupted-cleanup", path, async () => {
+        await ready();
+        await page.getByRole("button", { name: `Clean up ${leftName}` }).click();
+        await expect(
+          page.getByRole("dialog", {
+            name: `Delete the superseded client secret ${leftName}?`,
+          }),
+        ).toBeVisible();
       });
     });
 

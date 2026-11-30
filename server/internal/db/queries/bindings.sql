@@ -37,7 +37,7 @@ FOR NO KEY UPDATE;
 -- The client secrets some bindings manage, each with Lookout's mirror of
 -- it if the mirror has it: current first, then superseded, newest first.
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written, m.interrupted,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -170,9 +170,11 @@ VALUES (@binding_id, @app_registration_id, @key_id, @role,
 
 -- name: TrackSupersededClientSecret :exec
 -- Tracks a client secret an interrupted rotation left behind as
--- superseded, unless something already tracks it.
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
-VALUES (@binding_id, @app_registration_id, @key_id, 'superseded', sqlc.narg(end_at)::timestamptz, now())
+-- superseded, unless something already tracks it. interrupted marks it as
+-- left by one: it was never current, and Lookout found no sign its value
+-- reached the Key Vault secret (#272).
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, interrupted)
+VALUES (@binding_id, @app_registration_id, @key_id, 'superseded', sqlc.narg(end_at)::timestamptz, now(), @interrupted)
 ON CONFLICT DO NOTHING;
 
 -- name: SupersedeCurrentClientSecret :execrows
@@ -270,17 +272,43 @@ WHERE b.id = @id;
 -- has just created it, and this records when that lease began. Otherwise
 -- it's one a rotation found by its name (findOrphans), whose value went
 -- nowhere, and lease_started_at is NULL: the lease it was created under may
--- not be the one there is.
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+-- not be the one there is. seen_in_vault starts false, as nothing has sent it
+-- to Key Vault yet; the column's default, true, is for rows that a worker
+-- from before it inserts (#272).
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, seen_in_vault)
 VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz,
-    CASE WHEN @created_under_lease::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id) END)
+    CASE WHEN @created_under_lease::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id) END,
+    false)
 ON CONFLICT DO NOTHING;
 
 -- name: DeletePendingClientSecret :exec
 DELETE FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND key_id = @key_id;
 
 -- name: ListPendingClientSecrets :many
-SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id;
+-- Locked, so that a sighting (RecordPendingSeenInVault) can't commit between
+-- this read and what the caller does with it: one that commits first is read,
+-- and one that comes after waits, and then finds the row gone, and the
+-- client secret tracked, for ClearInterruptedSeenInVault.
+SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id
+FOR UPDATE;
+
+-- name: RecordPendingSeenInVault :exec
+-- Records that a pending client secret of the binding was sent to or seen in
+-- its Key Vault secret: the rotation that created it records this before
+-- writing it, and a rotation's overwrite-tag checks, and its reads after a
+-- write whose answer was lost, record what they find. Its value may have
+-- reached Key Vault, so it's never marked as left with no sign it did (#272).
+UPDATE rotation_pending_client_secrets SET seen_in_vault = true
+WHERE binding_id = @binding_id AND key_id = @key_id AND NOT seen_in_vault;
+
+-- name: ClearInterruptedSeenInVault :exec
+-- Clears the mark of a superseded client secret of the binding that was sent
+-- to or seen in its Key Vault secret, as RecordPendingSeenInVault records for
+-- a pending one: a stalled worker's late write, or a check that finds it,
+-- can come after another rotation tracked it. Its value may have reached Key
+-- Vault after all (#272).
+UPDATE binding_client_secrets SET interrupted = false
+WHERE binding_id = @binding_id AND key_id = @key_id AND interrupted;
 
 -- name: GetPendingClientSecret :one
 -- A client secret that an earlier rotation of the binding left pending, if

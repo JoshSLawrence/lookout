@@ -175,6 +175,7 @@ const binding = (
     supersededAt: null,
     cleanupQueued: false,
     cleanupError: null,
+    interruptedRotation: false,
   },
   registered: true,
   ...overrides,

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppRegistration,
   AppRegistrationDetail,
+  ManagedClientSecret,
   RegisteredVault,
   RotationBinding,
 } from "../../api/client";
@@ -75,6 +76,7 @@ const currentSecret = {
   supersededAt: null,
   cleanupQueued: false,
   cleanupError: null,
+  interruptedRotation: false,
 };
 const supersededSecret = {
   keyId: "6d6d6d6d-0000-4000-8000-000000000001",
@@ -86,6 +88,7 @@ const supersededSecret = {
   supersededAt: "2026-10-01T09:41:00Z",
   cleanupQueued: false,
   cleanupError: null,
+  interruptedRotation: false,
 };
 
 const healthy: RotationBinding = {
@@ -270,6 +273,12 @@ const rows = () =>
   within(screen.getByRole("table", { name: `Client secrets of ${name}` }))
     .getAllByRole("row")
     .slice(1);
+/** The table's row of the client secret at index i, current first. */
+function row(i: number): HTMLElement {
+  const r = rows()[i];
+  if (!r) throw new Error(`no client secret row ${String(i)}`);
+  return r;
+}
 
 beforeEach(() => {
   loads = 0;
@@ -444,6 +453,90 @@ describe("a healthy binding's page", () => {
     await userEvent.click(edit() as HTMLElement);
     const form = await screen.findByRole("form", { name: `Edit ${name}` });
     expect(within(form).getByLabelText("Key Vault secret name")).toHaveValue(name);
+  });
+});
+
+describe("a client secret an interrupted rotation left", () => {
+  const sentence = "Left by an interrupted rotation: Lookout found no sign it reached Key Vault.";
+  // Tracked as superseded by the rotation that succeeded after it, so newest
+  // of the superseded ones, beside the one that rotation really replaced.
+  const left = {
+    ...supersededSecret,
+    keyId: "6d6d6d6d-0000-4000-8000-000000000002",
+    clientSecretId: "5c5c5c5c-0000-4000-8000-000000000003",
+    displayName: `Lookout: ${name} 2026-09-30 · 1`,
+    hint: "m3P",
+    endAt: inDays(89),
+    addedAt: "2026-10-01T09:41:00Z",
+    supersededAt: "2026-10-01T09:41:00Z",
+    interruptedRotation: true,
+  };
+  const withLeft = (over: Partial<ManagedClientSecret> = {}): RotationBinding => ({
+    ...healthy,
+    supersededClientSecrets: [{ ...left, ...over }, supersededSecret],
+  });
+
+  it("says so, and asks for no restart, while the one the rotation replaced still does", async () => {
+    await show(withLeft());
+    const [current, marked, replaced] = [row(0), row(1), row(2)];
+    expect(marked).toHaveTextContent(sentence);
+    expect(within(marked).getByText("Superseded")).toBeInTheDocument();
+    expect(within(marked).getByText("Interrupted rotation")).toBeInTheDocument();
+    expect(marked).not.toHaveTextContent("Works until");
+    expect(marked).not.toHaveTextContent("restart apps");
+    expect(
+      within(marked).getByRole("button", { name: `Clean up ${left.displayName}` }),
+    ).toBeEnabled();
+    expect(replaced).toHaveTextContent(
+      /Works until .*; restart apps reading the vault at startup\./,
+    );
+    for (const row of [current, replaced]) {
+      expect(row).not.toHaveTextContent(sentence);
+      expect(within(row).queryByText("Interrupted rotation")).not.toBeInTheDocument();
+    }
+  });
+
+  it("still says so once it has expired, its cleanup is queued, or Lookout's mirror lacks it", async () => {
+    for (const over of [
+      { endAt: inDays(-1) },
+      { cleanupQueued: true },
+      { clientSecretId: null, displayName: null, hint: null },
+    ]) {
+      await show(withLeft(over));
+      const marked = row(1);
+      expect(marked).toHaveTextContent(sentence);
+      expect(within(marked).getByText("Interrupted rotation")).toBeInTheDocument();
+      expect(marked).not.toHaveTextContent("Works until");
+      cleanupDom();
+    }
+  });
+
+  it("says why its last cleanup failed under the line", async () => {
+    await show(withLeft({ cleanupError: "Graph said no." }));
+    const marked = row(1);
+    expect(marked).toHaveTextContent(`${sentence}Last cleanup failed: Graph said no.`);
+  });
+
+  it("says so in the Clean up dialog, and that what signs in with it stops working, never that it's safe", async () => {
+    await show(withLeft());
+    const description = `It’s deleted from ${app.displayName} in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.`;
+    await userEvent.click(screen.getByRole("button", { name: `Clean up ${left.displayName}` }));
+    const dialog = screen.getByRole("dialog", {
+      name: `Delete the superseded client secret ${left.displayName}?`,
+    });
+    expect(dialog).toHaveTextContent(description);
+    expect(within(dialog).getByText(sentence)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/safe/i);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: `Clean up ${supersededSecret.displayName}` }),
+    );
+    const other = screen.getByRole("dialog", {
+      name: `Delete the superseded client secret ${supersededSecret.displayName}?`,
+    });
+    expect(other).toHaveTextContent(description);
+    expect(other).not.toHaveTextContent(sentence);
   });
 });
 

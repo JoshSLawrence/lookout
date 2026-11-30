@@ -66,17 +66,8 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 		return nil, "Lookout couldn't read from its database whether an earlier rotation was interrupted. It tries again.",
 			fmt.Errorf("look for the client secret an earlier rotation left pending: %w", err)
 	}
-	// Until its next write, a move leaves vault_verified_at unset, and asks for
-	// a rotation. One asked for after the interrupted rotation took its lease
-	// came too late for it: it wrote where, and with the connection, the
-	// binding had when it started, even if it created its client secret after
-	// the move. One tracked before Lookout kept its lease's start goes by its
-	// creation.
-	since := p.CreatedAt
-	if p.LeaseStartedAt != nil && p.LeaseStartedAt.Before(since) {
-		since = *p.LeaseStartedAt
-	}
-	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since) {
+	since := leaseBegan(p.CreatedAt, p.LeaseStartedAt)
+	if movedSince(row, since) {
 		return nil, "", nil
 	}
 	app, err := tg.Application(ctx, row.ObjectID)
@@ -90,6 +81,82 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 		return nil, "", nil
 	}
 	return &left{secret: app.ClientSecrets[i], createdAt: p.CreatedAt, leaseStartedAt: since}, "", nil
+}
+
+// leaseBegan is when the lease of the rotation that created a pending client
+// secret began: leaseStartedAt, or, for one tracked before Lookout kept its
+// lease's start or found by its name, createdAt.
+func leaseBegan(createdAt time.Time, leaseStartedAt *time.Time) time.Time {
+	if leaseStartedAt != nil && leaseStartedAt.Before(createdAt) {
+		return *leaseStartedAt
+	}
+	return createdAt
+}
+
+// movedSince reports whether the binding moved, or how it reaches its vault
+// changed, after since, as row has it. Until its next write, a move leaves
+// vault_verified_at unset, and asks for a rotation. A rotation that took its
+// lease before one asked for since wrote where, and with the connection, the
+// binding had when it started, even if it created its client secret after the
+// move: a check of the binding's Key Vault secret now says nothing of it.
+func movedSince(row dbq.LockBindingForRotationRow, since time.Time) bool {
+	return row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since)
+}
+
+// recordSeen records that an overwrite-tag check, or a read after a lost
+// answer (findOwnWrite), found state in the binding's Key Vault secret, if its
+// lookout-key-id tag names a client secret of the binding's: its value reached
+// Key Vault, whatever later checks find (#272).
+// One left pending is never marked as left with no sign it did, and one
+// superseded and marked already, as a stalled worker's late write can put it
+// there, has its mark cleared. A disabled version counts: its value reached
+// Key Vault all the same.
+func (r *Rotator) recordSeen(ctx context.Context, bindingID uuid.UUID, state azure.SecretState) error {
+	key, ok := state.KeyID()
+	if !ok {
+		return nil
+	}
+	return r.recordSeenKey(ctx, bindingID, key)
+}
+
+// recordSeenKey records that key's value was sent to or seen in the binding's
+// Key Vault secret, as recordSeen does, in a statement each, outside any
+// transaction: the rotation that created it calls it before its write, and
+// again after it (recordOwnWrite).
+func (r *Rotator) recordSeenKey(ctx context.Context, bindingID, key uuid.UUID) error {
+	if err := r.q.RecordPendingSeenInVault(ctx, dbq.RecordPendingSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
+		return fmt.Errorf("record that the Key Vault secret has a pending client secret: %w", err)
+	}
+	if err := r.q.ClearInterruptedSeenInVault(ctx, dbq.ClearInterruptedSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
+		return fmt.Errorf("record that the Key Vault secret has a superseded client secret: %w", err)
+	}
+	return nil
+}
+
+// recordOwnWrite records that Key Vault has the client secret key, which this
+// rotation has just written there, as a check that found it would: its own
+// write is a sighting too. It does whatever the lease says, and whether or not
+// the job's context has ended, so that a stalled worker whose write lands
+// after another rotation tracked its client secret as superseded clears that
+// mark, and one whose write lands while another rotation runs keeps that
+// rotation from marking it. It's before succeed's transaction, so a failed
+// transaction doesn't lose it. A failure is logged: the write happened.
+func (r *Rotator) recordOwnWrite(ctx context.Context, log *slog.Logger, bindingID, key uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
+	defer cancel()
+	if err := r.recordSeenKey(ctx, bindingID, key); err != nil {
+		log.WarnContext(ctx, "couldn't record that Key Vault has the client secret Lookout wrote", "key_id", key, "error", err)
+	}
+}
+
+// sawIn adds the key ID that the lookout-key-id tag in state names, if any, to
+// saw: what a rotation's own checks found, which it goes by whether or not the
+// database recorded it.
+func sawIn(saw []uuid.UUID, state azure.SecretState) []uuid.UUID {
+	if key, ok := state.KeyID(); ok {
+		return append(saw, key)
+	}
+	return saw
 }
 
 // describeGraphRead says why Graph wouldn't let an interrupted rotation's app
@@ -156,16 +223,24 @@ const (
 // otherwise goes by the last read, which says the most: a version, once listed,
 // stays so until another is written. A refusal is a read that found another
 // application's version, or one that isn't Lookout's.
-func (r *Rotator) findOwnWrite(ctx context.Context, log *slog.Logger, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow, keyID uuid.UUID) ownWrite {
+func (r *Rotator) findOwnWrite(ctx context.Context, log *slog.Logger, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow, keyID uuid.UUID) (ownWrite, []uuid.UUID) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownWriteTimeout)
 	defer cancel()
 	var found ownWrite
+	// Each read is an overwrite-tag check too: what it finds is a sighting,
+	// as a stalled worker's late write can be the latest version for a read
+	// or two.
+	var saw []uuid.UUID
 	for read := 1; ; read++ {
 		state, err := checkVaultSecret(ctx, kv, vault, row)
 		switch {
 		case err == nil:
+			saw = sawIn(saw, state)
+			if err := r.recordSeen(ctx, row.ID, state); err != nil {
+				log.WarnContext(ctx, "couldn't record that the Key Vault secret has a client secret of the binding's", "error", err)
+			}
 			if id, ok := state.KeyID(); ok && id == keyID {
-				return writeFound
+				return writeFound, saw
 			}
 			found = writeMissing
 		case refusalOf(err) != nil:
@@ -175,7 +250,7 @@ func (r *Rotator) findOwnWrite(ctx context.Context, log *slog.Logger, kv azure.T
 			found = writeUnknown
 		}
 		if read == WrittenReads {
-			return found
+			return found, saw
 		}
 		select {
 		case <-ctx.Done():

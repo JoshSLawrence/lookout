@@ -544,6 +544,35 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
       },
     },
     paused: { state: "paused", pausedAt: at },
+    // The one an interrupted rotation left, beside one a rotation replaced.
+    "with a client secret an interrupted rotation left": {
+      supersededClientSecrets: [
+        {
+          keyId: randomUUID(),
+          clientSecretId: randomUUID(),
+          displayName: `Lookout: ${kvName} 2026-11-26 · 1`,
+          hint: "m3P",
+          endAt: new Date(Date.now() + 170 * 24 * 60 * 60_000).toISOString(),
+          addedAt: at,
+          supersededAt: at,
+          cleanupQueued: false,
+          cleanupError: "Microsoft Graph didn't delete the client secret.",
+          interruptedRotation: true,
+        },
+        {
+          keyId: randomUUID(),
+          clientSecretId: randomUUID(),
+          displayName: "hr-portal-previous",
+          hint: "Kp9",
+          endAt: new Date(Date.now() + 8 * 24 * 60 * 60_000).toISOString(),
+          addedAt: at,
+          supersededAt: at,
+          cleanupQueued: false,
+          cleanupError: null,
+          interruptedRotation: false,
+        },
+      ],
+    },
     "on a failing vault": {
       registeredVault: { id: vaultId, name: "Payments production" },
       warning: "Lookout hasn't written to this Key Vault secret yet.",
@@ -638,6 +667,21 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
           expect(await cutPills(page)).toEqual([]);
           expect(await pageAxeViolations(page)).toEqual([]);
         }
+      }
+      if (state === "with a client secret an interrupted rotation left") {
+        const left = `Lookout: ${kvName} 2026-11-26 · 1`;
+        await page.getByRole("button", { name: `Clean up ${left}` }).click();
+        const dialog = page.getByRole("dialog", {
+          name: `Delete the superseded client secret ${left}?`,
+        });
+        await expect(dialog).toContainText(
+          "Left by an interrupted rotation: Lookout found no sign it reached Key Vault.",
+        );
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 844 });
+          expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+        }
+        await page.keyboard.press("Escape");
       }
     });
   }

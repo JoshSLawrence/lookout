@@ -11025,6 +11025,7 @@ components:
         - supersededAt
         - cleanupQueued
         - cleanupError
+        - interruptedRotation
       properties:
         keyId:
           type: string
@@ -11059,6 +11060,13 @@ components:
           type: string
           nullable: true
           description: Why its last cleanup failed, and what to do, if it did.
+        interruptedRotation:
+          type: boolean
+          description: |
+            Whether an interrupted rotation left it: Lookout tracks it as
+            superseded, never recorded it as current, and found no sign that its
+            value reached the Key Vault secret. Always false for the current
+            client secret.
     BindingRegisteredVault:
       type: object
       additionalProperties: false
