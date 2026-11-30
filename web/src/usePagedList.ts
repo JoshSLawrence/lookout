@@ -256,11 +256,14 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // As many pages as the entry showed, exactly, while the cache still
   // holds them all; else the first, and the window at the top, if this
   // list was shown there before (lists-at-scale.md §4.5).
-  const restore = (): { shown: number; top: boolean } => {
+  // exact is whether it's coming back to rows it showed there.
+  const restore = (): { shown: number; top: boolean; exact: boolean } => {
     const kept = shownPages.get(entry)?.get(place);
-    if (kept === undefined) return { shown: 1, top: false };
-    if (kept.key === key && loaded >= kept.pages) return { shown: kept.pages, top: false };
-    return { shown: 1, top: true };
+    if (kept === undefined) return { shown: 1, top: false, exact: false };
+    if (kept.key === key && loaded >= kept.pages) {
+      return { shown: kept.pages, top: false, exact: true };
+    }
+    return { shown: 1, top: true, exact: false };
   };
   // Mounted mid-navigation, the entry isn't settled: the first idle render restores.
   const [state, setState] = useState(() => ({
@@ -273,7 +276,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     if (!idle) {
       shown = state.key === key ? state.shown : restore().shown;
     } else {
-      const next = state.entry !== entry ? restore() : { shown: 1, top: false };
+      const next = state.entry !== entry ? restore() : { shown: 1, top: false, exact: false };
       shown = next.shown;
       setState({ key, entry, ...next });
     }
@@ -512,16 +515,35 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       setCheck({ key: at, loadedAt: loadedWhen, was, total: now, changed });
     })();
   });
-  /** Checks the rows if they're a minute old or more, or something has marked them out of date. */
-  const checkIfOld = useEffectEvent(() => {
+  /** Whether the rows are a minute old or more, or something has marked them out of date. */
+  const isOld = () => {
     const at = queryClient.getQueryState(base.queryKey);
-    if (at?.data === undefined) return;
-    if (at.isInvalidated || Date.now() - at.dataUpdatedAt >= pagedListFreshMs) startCheck();
+    if (at?.data === undefined) return false;
+    return at.isInvalidated || Date.now() - at.dataUpdatedAt >= pagedListFreshMs;
+  };
+  const checkIfOld = useEffectEvent(() => {
+    if (isOld()) startCheck();
   });
-  // On coming to the list, once it's settled in its entry with its rows.
+  // Once it's settled in its entry with its rows. Coming back to rows it
+  // showed there, it keeps them and checks them. Anything else, such as a
+  // new visit or a filter, isn't a place to keep: it shows the first page,
+  // so old rows start afresh, with one request for the first page.
   const hasRows = loaded > 0 && !placeholder;
+  const onSettled = useEffectEvent(() => {
+    if (!isOld()) return;
+    if (state.exact) {
+      startCheck();
+      return;
+    }
+    queryClient.setQueryData<InfiniteData<TPage, string>>(
+      base.queryKey,
+      (d) => d && { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) },
+      { updatedAt: loadedAt },
+    );
+    void query.refetch();
+  });
   useEffect(() => {
-    if (settledIn !== undefined && hasRows) checkIfOld();
+    if (settledIn !== undefined && hasRows) onSettled();
   }, [settledIn, key, hasRows]);
   // When a window that's been in the background for a minute or more comes
   // back to the front.
@@ -589,7 +611,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     setCheck(undefined);
     setWaitingFor(undefined);
     setAheadFor(undefined);
-    setState((s) => ({ ...s, shown: 1, top: false }));
+    setState((s) => ({ ...s, shown: 1, top: false, exact: false }));
     queryClient.setQueryData<InfiniteData<TPage, string>>(
       base.queryKey,
       (d) => d && { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) },

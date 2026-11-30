@@ -794,12 +794,23 @@ describe("Coming back to a list", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
   });
 
-  it("asks twice, not 40 times, for 40 cached pages over a minute old", async () => {
+  it("asks twice, not 40 times, on Back to 40 cached pages over a minute old", async () => {
     listSize = 1025;
-    renderList({
+    const { history } = renderList({
       before: (queryClient) => {
-        seed(queryClient, 40, 2 * 60_000);
+        seed(queryClient, 40, 30_000);
       },
+    });
+    await screen.findByRole("link", { name: "Item 0001" });
+    await settle();
+    expect(asked).toEqual([]);
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    later(2 * 60_000);
+    act(() => {
+      history.back();
     });
     await screen.findByRole("link", { name: "Item 0001" });
     await waitFor(() => {
@@ -813,6 +824,29 @@ describe("Coming back to a list", () => {
     ]);
     expect(rows()).toHaveLength(25);
     expect(notice()).toBeNull();
+  });
+
+  it("starts afresh on a new visit to rows over a minute old: one request, the first page, no notice", async () => {
+    listSize = 1025;
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 40, 2 * 60_000);
+      },
+    });
+    await screen.findByRole("link", { name: "Item 0001" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await settle();
+    expect(asked).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+    expect(queryClient.getQueryData<InfiniteData<Page>>(["items", "Item", 25])?.pages).toHaveLength(
+      1,
+    );
+    expect(notice()).toBeNull();
+    // They're new, so their age isn't said.
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
   });
 
   it("asks nothing for rows under a minute old", async () => {
