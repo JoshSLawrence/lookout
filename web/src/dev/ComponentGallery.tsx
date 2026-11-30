@@ -74,6 +74,7 @@ import {
   type ButtonVariant,
   type CalloutTone,
   type PillTone,
+  PageErrorContext,
 } from "../components/ui";
 import type {
   ClientSecretExemption,
@@ -890,6 +891,9 @@ function Overlays() {
   );
 }
 
+/** The error a PageHeader shows under itself in the gallery. */
+const reloadFailed = new Error("Lookout couldn’t reach its database. Try again.");
+
 function Layouts() {
   return (
     <Section
@@ -906,6 +910,13 @@ function Layouts() {
         description="avery@contoso.example"
         actions={<Button icon={LogOut}>Sign out</Button>}
       />
+      {/* A page header while what the page belongs to couldn't be reloaded,
+          such as its Organization: the error goes under it. */}
+      <div className="rounded-lg border border-border bg-surface p-4">
+        <PageErrorContext value={reloadFailed}>
+          <PageHeader title="Organization defaults" />
+        </PageErrorContext>
+      </div>
       <div className="grid gap-6 sm:grid-cols-2">
         <DefinitionList
           items={[

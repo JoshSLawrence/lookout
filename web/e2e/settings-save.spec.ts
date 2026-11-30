@@ -1050,6 +1050,37 @@ test.describe("a Team's Defaults tab", () => {
     await expect(bar).toContainText("1 unsaved change");
   });
 
+  test("a failed reload of the Team keeps the page, with why 20px above its tabs", async ({
+    page,
+  }) => {
+    const { org, teamId, threshold, bar } = await openTeamDefaults(page);
+    await threshold.fill("25");
+    await page.route(`**/api/v1/orgs/${org.slug}/teams/${teamId}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    // As the window regains focus, which reloads the Team.
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+    const why = page
+      .getByRole("main")
+      .getByRole("alert")
+      .filter({ hasText: "couldn’t reach its database" });
+    // It's retried first, as a 503 may pass.
+    await expect(why).toBeVisible({ timeout: 20_000 });
+    const alertBottom = await why.evaluate((el) => el.getBoundingClientRect().bottom);
+    const tabsTop = await page
+      .getByRole("tablist", { name: "Team" })
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.round(tabsTop - alertBottom)).toBe(20);
+    await expect(threshold).toHaveValue("25");
+    await expect(bar).toContainText("1 unsaved change");
+  });
+
   test("someone else's save first: the bar says who, and Discard mine and show theirs shows theirs", async ({
     page,
   }) => {

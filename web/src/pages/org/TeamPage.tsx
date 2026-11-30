@@ -262,7 +262,11 @@ export function TeamPage() {
           </>
         }
       />
-      <ErrorAlert error={team.error} />
+      {team.error && (
+        <div className="mb-5">
+          <ErrorAlert error={team.error} />
+        </div>
+      )}
 
       <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         <Tabs
