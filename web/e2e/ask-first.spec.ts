@@ -38,6 +38,36 @@ function recordPuts(page: Page, suffix: RegExp) {
 /** Long enough for a request that was sent to have reached the page's listeners. */
 const settle = (page: Page) => page.waitForTimeout(300);
 
+/**
+ * Refuses the next PUT whose URL matches url with a 409 saying message, a
+ * moment after it's sent, so what has focus while it's out can be checked.
+ */
+async function refuseNextPut(page: Page, url: RegExp, message: string) {
+  await page.route(
+    url,
+    async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fulfill({ status: 409, json: { code: "conflict", message } });
+    },
+    { times: 1 },
+  );
+}
+
+/**
+ * Presses verb, which the next PUT refuses: it keeps focus while the request
+ * is out and after, and the dialog says why.
+ */
+async function expectFocusKeptOnFailure(page: Page, dialog: Locator, verb: Locator, url: RegExp) {
+  const message = "Lookout couldn't do that just now. Try again.";
+  await refuseNextPut(page, url, message);
+  await verb.click();
+  await expect(verb).toBeFocused();
+  await expect(dialog.getByRole("alert")).toContainText(message);
+  await expect(dialog).toBeVisible();
+  await expect(verb).toBeFocused();
+}
+
 /** No axe violations in the open dialog, in either theme. */
 async function expectAccessible(page: Page) {
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
@@ -131,6 +161,20 @@ test("self-rotation asks first, on the Mail connection, an Entra tenant and a Ke
       await settle(page);
       expect(sent).toEqual([]);
 
+      // A refusal leaves focus on the verb, and the dialog open to say why.
+      await off.click();
+      await expectFocusKeptOnFailure(
+        page,
+        turnOff,
+        turnOff.getByRole("button", { name: "Turn off self-rotation" }),
+        /\/self-rotation$/,
+      );
+      await turnOff.getByRole("button", { name: "Keep self-rotation on" }).click();
+      await expect(turnOff).toBeHidden();
+      await settle(page);
+      expect(sent).toHaveLength(1);
+      sent.length = 0;
+
       // At a phone's width too.
       await page.setViewportSize(phone);
       await off.click();
@@ -145,7 +189,7 @@ test("self-rotation asks first, on the Mail connection, an Entra tenant and a Ke
       await on.click();
       const turnOn = page.getByRole("dialog", { name: "Turn on self-rotation?" });
       await expect(turnOn).toContainText(
-        `Lookout will replace the client secret of ${place.label}`,
+        `Lookout itself will replace the client secret of ${place.label} before it expires`,
       );
       await expectFitsAPhone(turnOn);
       await page.setViewportSize(desktop);
@@ -198,6 +242,19 @@ test("a Team role change and an Organization role change ask first, and say they
     expect(sent).toEqual([]);
     await expect(role).toHaveText("Team member");
 
+    await promote.click();
+    await expectFocusKeptOnFailure(
+      page,
+      dialog,
+      dialog.getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+      /\/teams\/[^/]+\/members\/[^/]+\/role$/,
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await settle(page);
+    expect(sent).toHaveLength(1);
+    sent.length = 0;
+
     await page.setViewportSize(phone);
     await promote.click();
     await expectFitsAPhone(dialog);
@@ -213,7 +270,9 @@ test("a Team role change and an Organization role change ask first, and say they
     const sent = recordPuts(page, /\/teams\/[^/]+\/members\/[^/]+\/role$/);
     const demote = page.getByRole("button", { name: "Make Team member: Dana Invitee" });
     await demote.click();
-    const dialog = page.getByRole("dialog", { name: "Make Dana Invitee a Team member?" });
+    const dialog = page.getByRole("dialog", {
+      name: `Make Dana Invitee a Team member of ${team}?`,
+    });
     await expectFitsAPhone(dialog);
     await page.setViewportSize(desktop);
     await expectAccessible(page);
@@ -236,13 +295,26 @@ test("a Team role change and an Organization role change ask first, and say they
     const promote = page.getByRole("button", { name: "Make Organization admin: Dana Invitee" });
     await promote.click();
     const dialog = page.getByRole("dialog", { name: "Make Dana Invitee an Organization admin?" });
-    await expect(dialog).toContainText("act as a Team owner of any Team in this Organization");
+    await expect(dialog).toContainText("act as a Team owner of any of its Teams");
     await expectAccessible(page);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(promote).toBeFocused();
     await settle(page);
     expect(sent).toEqual([]);
+
+    await promote.click();
+    await expectFocusKeptOnFailure(
+      page,
+      dialog,
+      dialog.getByRole("button", { name: "Make Dana Invitee an Organization admin" }),
+      /\/orgs\/[^/]+\/members\/[^/]+\/role$/,
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await settle(page);
+    expect(sent).toHaveLength(1);
+    sent.length = 0;
 
     await page.setViewportSize(phone);
     await promote.click();
@@ -265,7 +337,7 @@ test("a Team role change and an Organization role change ask first, and say they
     await expectAccessible(page);
     await dialog.getByRole("button", { name: "Make Dana Invitee a member" }).click();
     await expect(dialog).toBeHidden();
-    await expect(toasts).toContainText("Made Dana Invitee a member.");
+    await expect(toasts).toContainText("Dana Invitee is no longer an Organization admin.");
     await expect(
       page
         .getByRole("row", { name: /Dana Invitee/ })

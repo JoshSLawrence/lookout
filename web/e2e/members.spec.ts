@@ -142,9 +142,9 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   // As the last Team owner, she names Avery to take over before becoming a
   // Team member.
   await dana.getByRole("button", { name: "Make Team member: Dana Invitee", exact: true }).click();
-  const demote = dana.getByRole("dialog", { name: "Make Dana Invitee a Team member?" });
+  const demote = dana.getByRole("dialog", { name: `Make yourself a Team member of ${team}?` });
   await pickMember(demote, "Replacement Team owner", "avery", "Avery Operator");
-  await demote.getByRole("button", { name: "Make Dana Invitee a Team member" }).click();
+  await demote.getByRole("button", { name: "Make yourself a Team member" }).click();
   await expect(demote).toBeHidden();
   await expect(
     dana
