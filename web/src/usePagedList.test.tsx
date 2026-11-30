@@ -57,6 +57,8 @@ let holding = false;
 let held: (() => void)[] = [];
 /** Whether the next request for a first page fails. */
 let failFirstPage = false;
+/** A page after the first whose next request fails, by its cursor. */
+let failCursor: string | undefined;
 /** What /slow's beforeLoad waits on, as an app route's waits on the session. */
 let slowGate: Promise<void> = Promise.resolve();
 /** What the list's route's beforeLoad waits on. */
@@ -88,6 +90,10 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
   if (failFirstPage && cursor === "") {
     failFirstPage = false;
     throw new Error("The first page didn’t load.");
+  }
+  if (failCursor !== undefined && cursor === failCursor) {
+    failCursor = undefined;
+    throw new Error("Older items didn’t load.");
   }
   const all = items(filter)
     .map((i) => edits.get(i) ?? i)
@@ -223,6 +229,8 @@ function List() {
         </Table>
       )}
       <ListFoot foot={list.foot} />
+      {/* As AuditTable says a failed Show more. */}
+      {list.query.error && <p role="alert">{list.query.error.message}</p>}
     </>
   );
 }
@@ -335,6 +343,7 @@ beforeEach(() => {
   holding = false;
   held = [];
   failFirstPage = false;
+  failCursor = undefined;
   slowGate = Promise.resolve();
   listGate = Promise.resolve();
   listSize = 60;
@@ -2575,6 +2584,126 @@ describe("Coming back to a list", () => {
     });
     release();
     await settle();
+  });
+  it("keeps the person's claim made while a check is out, when that check finds the list unchanged (SF1)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // A claim on a list of the unclaimed while Back's check is out: put in
+    // place, but not yet on the server.
+    act(() => {
+      edits.set("Item 10", "Item 10, claimed");
+      patchPagedLists(queryClient, ["items"], "Item 10, claimed", itemRows, { own: true });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    // Back's check answers: the list as the rows on screen have it.
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    // The claim reaches the server, and takes the row out of the list.
+    taken.add("Item 10, claimed");
+    release();
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("doesn't put back a row the person claimed while a new visit's check was out (SF2)", async () => {
+    listSize = 1025;
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 40, 20_000);
+      },
+    });
+    // Someone else renamed a row meanwhile.
+    edits.set("Item 0002", "Item 0002, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 0001" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // A claim while the visit's check is out: put in place, not yet on the server.
+    act(() => {
+      patchPagedLists(queryClient, ["items"], "Item 0005, claimed", itemRows, { own: true });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    expect(screen.getByRole("link", { name: "Item 0005, claimed" })).toBeInTheDocument();
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    edits.set("Item 0005", "Item 0005, claimed");
+    release();
+    await settle();
+    await settle();
+    expect(screen.getByRole("link", { name: "Item 0005, claimed" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Item 0005" })).toBeNull();
+    // The notice is for someone else's rename, kept until the person refreshes.
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getByRole("link", { name: "Item 0002" })).toBeInTheDocument();
+  });
+
+  it("refetches on an invalidation after a refetch that failed (SF3)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    failFirstPage = true;
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+  });
+
+  it("keeps a failed Show more's error through a later check (SF3)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    // The page after the one shown fails to load.
+    failCursor = "50";
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Older items didn’t load.");
+    // A change made from it marks it out of date: its check runs, and the error stays.
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await settle();
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Older items didn’t load.");
   });
 });
 

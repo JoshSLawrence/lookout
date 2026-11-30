@@ -228,6 +228,11 @@ function watchPagedLists(client: QueryClient) {
     const { action, query } = event;
     if (action.type === "invalidate") {
       rowsState(query).outOfDate = true;
+    } else if (action.type === "error" && query.state.isInvalidated) {
+      // A failed fetch marks the query out of date, and TanStack Query then
+      // tells of no invalidation until a fetch succeeds: none would refetch
+      // or check the list. The rows' own mark says whether they're out of date.
+      query.setState({ isInvalidated: false });
     } else if (
       action.type === "success" &&
       action.manual !== true &&
@@ -734,11 +739,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     // the rows loaded: TanStack Query tells of an invalidation only of a
     // query that isn't already, so one made while this is out still queues
     // a check behind it.
-    if (listQuery.state.isInvalidated) {
-      queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, (d) => d, {
-        updatedAt: listQuery.state.dataUpdatedAt,
-      });
-    }
+    // Only the mark: not the rows, nor a failed Show more's error.
+    if (listQuery.state.isInvalidated) listQuery.setState({ isInvalidated: false });
     const updatedWhen = listQuery.state.dataUpdatedAt;
     // A check that never answers is given up, as if it had failed, so any
     // queued behind it still runs.
@@ -796,11 +798,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       // (TanStack Query tells of an invalidation only of a query that isn't
       // already), so the next change made from it is answered too. Its rows
       // are still as old as they were, and the status line says so.
-      if (listQuery.state.isInvalidated) {
-        queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, (d) => d, {
-          updatedAt: listQuery.state.dataUpdatedAt,
-        });
-      }
+      if (listQuery.state.isInvalidated) listQuery.setState({ isInvalidated: false });
       const page = fresh.value;
       const was = totalOf?.(first);
       const now = totalOf?.(page);
@@ -811,7 +809,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       if (was === now && !differs(first, page, new Set())) {
         rows.checked = { first: page, total: now, changed: false };
         rows.notice = undefined;
-        rows.own = new Set();
+        // Those made while it was out are for the check behind it.
+        rows.own = new Set([...rows.own].filter((id) => !ownAtStart.has(id)));
         rows.outOfDate = false;
         setCheck({ key: at, loadedAt: loadedWhen, total: now, changed: false });
         setMarks((n) => n + 1);
@@ -823,7 +822,14 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       // with its own. Otherwise those rows are the person's, or about to be,
       // and it says the list has changed, as on coming back. Rows loaded
       // since the check was asked were ruled out above.
-      if (visit && shownNow.current <= 1 && listQuery.state.fetchStatus === "idle") {
+      // Nor over a change the person made while it was out, which its first
+      // page may not have yet.
+      if (
+        visit &&
+        shownNow.current <= 1 &&
+        listQuery.state.fetchStatus === "idle" &&
+        [...rows.own].every((id) => ownAtStart.has(id))
+      ) {
         queryClient.setQueryData<InfiniteData<TPage, string>>(
           base.queryKey,
           (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
