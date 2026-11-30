@@ -295,7 +295,7 @@ describe("cleaning up expired client secrets", () => {
       handlers.cleanUpExpiredClientSecretsError(
         409,
         "nothing_to_clean_up",
-        "This client secret can't be cleaned up. It's exempt, so it stays. Remove the exemption first.",
+        "This client secret can't be cleaned up. It's exempt, so it stays. Remove the exemption, then ask again.",
       ),
     );
     const table = await show();
@@ -305,7 +305,7 @@ describe("cleaning up expired client secrets", () => {
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete from Entra" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Remove the exemption first.",
+      "Remove the exemption, then ask again.",
     );
   });
 
