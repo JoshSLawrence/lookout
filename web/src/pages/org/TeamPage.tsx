@@ -285,6 +285,9 @@ export function TeamPage() {
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
                             onChange={(action, replacement) => change(m, action, replacement)}
+                            onReload={() => {
+                              void refresh();
+                            }}
                           />
                         ))
                       )}
@@ -519,6 +522,7 @@ function MemberRow({
   lastOwner,
   orgSlug,
   onChange,
+  onReload,
 }: {
   member: TeamMember;
   team: Team;
@@ -532,6 +536,8 @@ function MemberRow({
   /** The Organization to search for a replacement Team owner in. */
   orgSlug: string;
   onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
+  /** Reloads the Team and its members. */
+  onReload: () => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
@@ -638,6 +644,7 @@ function MemberRow({
             onClose={() => {
               setChanging(null);
             }}
+            onGone={onReload}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               const target = returnFocus.current.current;
@@ -685,6 +692,7 @@ function MemberChangeDialog({
   orgSlug,
   onConfirm,
   onClose,
+  onGone,
   onCloseAutoFocus,
 }: {
   member: TeamMember;
@@ -697,6 +705,8 @@ function MemberChangeDialog({
   orgSlug: string;
   onConfirm: (replacement: string | undefined) => Promise<void>;
   onClose: () => void;
+  /** Reloads the Team, once the dialog has closed on someone who isn't on it any more. */
+  onGone: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
@@ -743,6 +753,18 @@ function MemberChangeDialog({
   // reload that lands meanwhile can't change its words, its verb's colour or
   // its replacement. After a failure it shows what's true now.
   const { orgAdmin, replacing } = confirm.isPending || confirm.isSuccess ? confirm.variables : live;
+  const sending = confirm.isPending || confirm.isSuccess;
+  const verbButton = useRef<HTMLButtonElement>(null);
+  const formElement = useRef<HTMLFormElement>(null);
+  // A failure that leaves it asking who takes over, such as the server
+  // saying they're now the last Team owner, disables the verb, which had
+  // focus: focus goes to the search for who takes over instead.
+  useEffect(() => {
+    if (!confirm.isError || !replacing || replacement !== undefined) return;
+    const active = document.activeElement;
+    if (active !== document.body && active !== verbButton.current) return;
+    formElement.current?.querySelector<HTMLInputElement>("[role=combobox]")?.focus();
+  }, [confirm.isError, confirm.error, replacing, replacement]);
 
   const verb =
     action === "promote"
@@ -785,6 +807,10 @@ function MemberChangeDialog({
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus(event);
         onClose();
+        // They've left the Team, or the Organization, since the page loaded:
+        // reload it now the dialog that said so has closed. Not before, as a
+        // reload without them would take the dialog away with their row.
+        if (confirm.error instanceof ApiError && confirm.error.status === 404) onGone();
       }}
       title={title}
       description={consequence}
@@ -794,6 +820,7 @@ function MemberChangeDialog({
             <Button disabled={confirm.isPending}>Cancel</Button>
           </DialogClose>
           <Button
+            ref={verbButton}
             type="submit"
             form={formId}
             // A role change is undone with one press, so it's not a red verb,
@@ -815,6 +842,7 @@ function MemberChangeDialog({
       }
     >
       <form
+        ref={formElement}
         id={formId}
         aria-label={replacing ? "Replacement Team owner" : verb}
         className="flex flex-col gap-3"
@@ -838,14 +866,11 @@ function MemberChangeDialog({
               orgSlug={orgSlug}
               label="Replacement Team owner"
               exclude={new Set([member.account.id])}
-              // While it's sent, and once it's done, who was sent, whatever
-              // is picked meanwhile.
-              value={
-                confirm.isPending || confirm.isSuccess ? confirm.variables.replacement : replacement
-              }
-              onChange={(a) => {
-                if (!confirm.isPending && !confirm.isSuccess) setReplacement(a);
-              }}
+              // While it's sent, and once it's done, who was sent, and no
+              // other can be picked.
+              value={sending ? confirm.variables.replacement : replacement}
+              onChange={setReplacement}
+              readOnly={sending}
             />
           </>
         )}

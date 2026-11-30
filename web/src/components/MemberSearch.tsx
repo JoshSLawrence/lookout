@@ -28,6 +28,7 @@ export function MemberSearch({
   exclude,
   value,
   onChange,
+  readOnly = false,
   className,
 }: {
   orgSlug: string;
@@ -37,6 +38,11 @@ export function MemberSearch({
   exclude?: ReadonlySet<string>;
   value: AccountSummary | undefined;
   onChange: (account: AccountSummary) => void;
+  /**
+   * Shows who's picked and the results as they are, but takes no typing and
+   * picks nobody, such as while what was picked is being sent.
+   */
+  readOnly?: boolean;
   className?: string;
 }) {
   const listId = useId();
@@ -72,6 +78,7 @@ export function MemberSearch({
   }, [activeId, listId]);
 
   const pick = (a: AccountSummary) => {
+    if (readOnly) return;
     setActiveId(a.id);
     onChange(a);
   };
@@ -80,6 +87,11 @@ export function MemberSearch({
     // Keys that compose text, such as the Enter that confirms Japanese,
     // neither pick nor move the highlight.
     if (isComposing(e)) return;
+    // Nothing moves or opens; Escape is left to what's around it.
+    if (readOnly) {
+      if (e.key === "Enter") e.preventDefault();
+      return;
+    }
     if (e.key === "Escape") {
       // Escape closes the list, then clears the text; focus stays here. The
       // Dialog around it leaves Escape to it until both are done.
@@ -136,6 +148,7 @@ export function MemberSearch({
           autoComplete="off"
           spellCheck={false}
           placeholder="Search members"
+          readOnly={readOnly}
           onChange={(e) => {
             setQuery(e.target.value);
             setActiveId(undefined);
