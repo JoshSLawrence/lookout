@@ -8,6 +8,7 @@ import {
   type AppRegistration,
   type AppRegistrationDetail,
   type ClientSecret,
+  type ClientSecretCleanup,
   type EntraTenant,
   type ManagedClientSecret,
   type Note,
@@ -837,10 +838,15 @@ function SecretPills({
  * Why a client secret's last cleanup failed, if it did, under its key ID:
  * the widest column, where a long error reads in a line or two. A binding's
  * superseded one says so in the binding's record of it; an Expired client
- * secret's is error.
+ * secret's in its cleanup. One Lookout can't tell was deleted yet isn't a
+ * failure: it says so as it is, in --warning-soft-fg, as an uncertain state
+ * the page shows elsewhere, and Lookout looks again.
  */
-function CleanupError({ role, error: expired }: { role?: BindingRole; error?: string | null }) {
-  const error = role?.secret.cleanupError ?? expired;
+function CleanupError({ role, expired }: { role?: BindingRole; expired?: ClientSecretCleanup }) {
+  if (expired?.cleanupUncertain && expired.cleanupError) {
+    return <p className="mt-0.5 text-xs text-warning-soft-fg">{expired.cleanupError}</p>;
+  }
+  const error = role?.secret.cleanupError ?? expired?.cleanupError;
   if (!error) return null;
   return <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {error}</p>;
 }
@@ -1014,7 +1020,7 @@ function ClientSecrets({
                             Key ID <code>{s.keyId}</code>
                           </div>
                           {role?.secret.interruptedRotation && <InterruptedRotationLine />}
-                          <CleanupError role={role} error={expiredCleanup?.cleanupError} />
+                          <CleanupError role={role} expired={expiredCleanup} />
                           {compact && (
                             <div className="mt-2 flex flex-col items-start gap-1.5">
                               <div>

@@ -312,11 +312,12 @@ describe("cleaning up expired client secrets", () => {
   it("says a cleanup is queued, and why the last one failed", async () => {
     const table = await show({
       clientSecretCleanups: [
-        { keyId: legacy.keyId, cleanupQueued: true, cleanupError: null },
+        { keyId: legacy.keyId, cleanupQueued: true, cleanupError: null, cleanupUncertain: false },
         {
           keyId: ciRunner.keyId,
           cleanupQueued: false,
           cleanupError: "Microsoft Graph didn't delete the client secret. Lookout tries again.",
+          cleanupUncertain: false,
         },
       ],
     });
@@ -333,6 +334,22 @@ describe("cleaning up expired client secrets", () => {
     // The queued one isn't counted again.
     await userEvent.click(header().getByRole("button", { name: "Clean up expired…" }));
     expect(screen.getByRole("button", { name: "Delete 2 client secrets" })).toBeInTheDocument();
+  });
+
+  it("says Lookout can't tell yet, not that it failed, while a decision stays", async () => {
+    const unsure =
+      "Lookout couldn't tell whether this was deleted: Microsoft Graph didn't answer when Lookout read the app registration. Lookout will look again in a few minutes and finish the cleanup if it can.";
+    const table = await show({
+      clientSecretCleanups: [
+        { keyId: legacy.keyId, cleanupQueued: true, cleanupError: unsure, cleanupUncertain: true },
+      ],
+    });
+    const row = rowOf(table, legacy);
+    const line = within(row).getByText(unsure);
+    expect(line).toHaveClass("text-warning-soft-fg");
+    expect(line).not.toHaveClass("text-danger");
+    expect(row).not.toHaveTextContent("Last cleanup failed");
+    expect(row).toHaveTextContent("Cleanup queued");
   });
 
   const readOnly: EntraTenant = {

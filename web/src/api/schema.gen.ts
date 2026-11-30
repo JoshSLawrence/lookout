@@ -6156,8 +6156,17 @@ export interface components {
             keyId: string;
             /** @description Whether it's queued, and not yet done. */
             cleanupQueued: boolean;
-            /** @description Why its last try failed, and what to do, if it did. */
+            /**
+             * @description Why its last try failed, and what to do, if it did; or, while
+             *     `cleanupUncertain`, why Lookout can't tell yet whether it was
+             *     deleted.
+             */
             cleanupError: string | null;
+            /**
+             * @description Whether Lookout decided to delete it and can't tell yet whether it
+             *     did: it looks again in a few minutes. Not a failure.
+             */
+            cleanupUncertain: boolean;
         };
         RepairRotationBindingRequest: {
             /**
