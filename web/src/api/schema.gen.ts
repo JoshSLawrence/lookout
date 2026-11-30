@@ -2327,6 +2327,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clean up expired client secrets
+         * @description Queues the deletion from Entra of some of the app registration's
+         *     Expired client secrets, named by key ID: unmanaged ones that
+         *     expired at least 5 minutes ago and aren't exempt. The worker reads
+         *     the app registration live from Entra first, and deletes only those
+         *     Entra says expired before this request; one Entra no longer has
+         *     counts as deleted. Each one deleted has an audit entry,
+         *     `client_secret.cleaned_up`, with the signed-in Account as actor, and
+         *     is counted in the next digests. Nobody is emailed. Until it's done,
+         *     `clientSecretCleanups` on the app registration says it's queued,
+         *     and says why if it fails.
+         *
+         *     Only on a claimed app registration, by Team owners of the claiming
+         *     Team and Organization admins: an unclaimed one answers 409
+         *     `not_claimed`. A connection's answers 409
+         *     `connection_app_registration`, one deleted in Entra 409
+         *     `deleted_in_entra`, and one its Entra tenant's write mode doesn't
+         *     let Lookout write to, Read-only or Owned-only without being one of
+         *     its Entra owners, 409 `no_write_access`.
+         *
+         *     Any client secret named that isn't an Expired client secret Lookout
+         *     may delete now is left, and `skipped` says why: one a Rotation
+         *     binding manages, as current, superseded or pending; an orphaned or
+         *     exempt one; one that hasn't expired, has no expiry, or expired less
+         *     than 5 minutes ago. If that's all of them, it answers 409
+         *     `nothing_to_clean_up`. Asking again for one already queued does
+         *     nothing more.
+         */
+        post: operations["cleanUpExpiredClientSecrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim": {
         parameters: {
             query?: never;
@@ -5461,6 +5506,12 @@ export interface components {
              *     member of the Team that claims it now, or an Organization admin.
              */
             canSeeActivity: boolean;
+            /**
+             * @description The cleanups of its Expired client secrets that are queued, or
+             *     whose last try failed, by key ID. A superseded client secret's
+             *     cleanup is its Rotation binding's instead.
+             */
+            clientSecretCleanups: components["schemas"]["ClientSecretCleanup"][];
         };
         ClientSecretNote: {
             /** Format: uuid */
@@ -6029,6 +6080,41 @@ export interface components {
         ForceCleanupRequest: {
             /** @description The app registration's display name, typed to confirm. */
             confirmAppRegistrationName: string;
+        };
+        CleanUpExpiredRequest: {
+            /** @description The key IDs of the Expired client secrets to delete, as the person confirmed them. */
+            keyIds: string[];
+        };
+        ExpiredCleanupQueued: {
+            /** @description The key IDs queued for deletion, in the order asked. */
+            queued: string[];
+            /** @description Those left, and why. */
+            skipped: components["schemas"]["ExpiredCleanupSkipped"][];
+        };
+        ExpiredCleanupSkipped: {
+            /** Format: uuid */
+            keyId: string;
+            /**
+             * @description Why it was left: the mirror no longer has it (`not_found`); it
+             *     never expires (`no_expiry`), hasn't expired (`not_expired`), or
+             *     expired less than 5 minutes ago (`expired_recently`); a Rotation
+             *     binding manages it (`managed`); it's orphaned (`orphaned`) or
+             *     exempt (`exempt`); or a rotation that hasn't finished may have
+             *     created it (`attempted`).
+             * @enum {string}
+             */
+            reason: "not_found" | "no_expiry" | "not_expired" | "expired_recently" | "managed" | "orphaned" | "exempt" | "attempted";
+            /** @description The same, in a sentence for the person who asked. */
+            message: string;
+        };
+        /** @description A cleanup of one of the app registration's Expired client secrets, queued or failed. */
+        ClientSecretCleanup: {
+            /** Format: uuid */
+            keyId: string;
+            /** @description Whether it's queued, and not yet done. */
+            cleanupQueued: boolean;
+            /** @description Why its last try failed, and what to do, if it did. */
+            cleanupError: string | null;
         };
         RepairRotationBindingRequest: {
             /**
@@ -9765,6 +9851,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    cleanUpExpiredClientSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanUpExpiredRequest"];
+            };
+        };
+        responses: {
+            /** @description The cleanup is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiredCleanupQueued"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     claimAppRegistration: {

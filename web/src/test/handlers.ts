@@ -1589,6 +1589,30 @@ export const handlers = {
       onRequest,
     ),
 
+  cleanUpExpiredClientSecrets: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
+      "post",
+      202
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
+      202,
+      body,
+      onRequest,
+    ),
+
+  cleanUpExpiredClientSecretsError: (status: number, code: string, message: string) =>
+    http.post(
+      apiPath(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
+      ),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
   repairRotationBinding: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair",

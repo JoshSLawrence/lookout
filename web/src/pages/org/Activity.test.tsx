@@ -63,6 +63,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: app,
     note: { body: "", version: 0, updatedAt: null, updatedBy: null },
     clientSecretNotes: [],
+    clientSecretCleanups: [],
     canEditNotes: false,
     claimRequests: [],
     bindings: [],
