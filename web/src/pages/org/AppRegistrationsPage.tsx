@@ -252,6 +252,7 @@ export function AppRegistrationList({
       total: (p) => p.total,
       describe: (added, shown, total) =>
         `${added.toLocaleString()} more ${added === 1 ? "app registration" : "app registrations"} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+      noun: { one: "app registration", many: "app registrations" },
     },
   );
   const list = paged.query;
@@ -268,6 +269,7 @@ export function AppRegistrationList({
         count={total}
         noun="app registration"
         qualifiers={[filtered && "matching these filters"]}
+        loaded={paged.status}
       >
         {besideCount}
       </ListStatus>

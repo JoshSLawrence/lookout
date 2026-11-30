@@ -24,7 +24,8 @@ interface ShownToast extends ToastOptions {
 
 /**
  * Holds the toasts useToast shows, bottom right, in a polite live region,
- * so a screen reader reads each one as it appears.
+ * so a screen reader reads each one as it appears. Dismissing one that's
+ * gone already does nothing.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ShownToast[]>([]);
@@ -42,9 +43,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       show: (toast) => {
         const id = nextId.current++;
         setToasts((ts) => [...ts, { ...toast, id, leaving: false }]);
+        return () => {
+          dismiss(id);
+        };
       },
     }),
-    [],
+    [dismiss],
   );
 
   return (
@@ -66,11 +70,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 function ToastItem({ toast, onDismiss }: { toast: ShownToast; onDismiss: (id: number) => void }) {
   const [paused, setPaused] = useState(false);
   const remaining = useRef(toastDurationMs);
-  const { id } = toast;
+  const { id, persistent = false } = toast;
 
   // Counts down only while nothing is on it, keeping what's left on pause.
+  // A persistent toast stays until it's dismissed.
   useEffect(() => {
-    if (paused) return;
+    if (paused || persistent) return;
     const started = Date.now();
     const timer = setTimeout(() => {
       onDismiss(id);
@@ -79,7 +84,7 @@ function ToastItem({ toast, onDismiss }: { toast: ShownToast; onDismiss: (id: nu
       clearTimeout(timer);
       remaining.current -= Date.now() - started;
     };
-  }, [paused, id, onDismiss]);
+  }, [paused, persistent, id, onDismiss]);
 
   const { icon: Icon, className } = icons[toast.tone ?? "success"];
   return (
@@ -105,6 +110,18 @@ function ToastItem({ toast, onDismiss }: { toast: ShownToast; onDismiss: (id: nu
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{toast.title}</p>
         {toast.description !== undefined && <p className="text-fg-2">{toast.description}</p>}
+        {toast.action && (
+          <Button
+            size="xs"
+            className="mt-2"
+            onClick={() => {
+              toast.action?.onClick();
+              onDismiss(id);
+            }}
+          >
+            {toast.action.label}
+          </Button>
+        )}
       </div>
       <Button
         variant="ghost"

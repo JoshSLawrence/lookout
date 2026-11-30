@@ -1,7 +1,9 @@
 import {
   QueryClient,
   QueryClientProvider,
+  focusManager,
   infiniteQueryOptions,
+  useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
 import {
@@ -9,18 +11,19 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
-  Outlet,
   RouterProvider,
   useSearch,
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { Cell, ListFoot, Table } from "./components/ui";
+import { Cell, ListFoot, ListStatus, Table, ToastProvider } from "./components/ui";
 import { EntryMemory, entryKey } from "./entryMemory";
+import { RouterRoot } from "./RouterRoot";
 import { trackQueryClient } from "./test/queryClients";
-import { usePagedList } from "./usePagedList";
+import { pagedListGcMs, patchPagedLists, usePagedList } from "./usePagedList";
 import { useReplaceSearch } from "./useUrlSearch";
 import { resetRowsAtATime, rowsStorageKey, setRowsAtATime } from "./useRowsAtATime";
 
@@ -48,8 +51,14 @@ let held: (() => void)[] = [];
 let failFirstPage = false;
 /** What /slow's beforeLoad waits on, as an app route's waits on the session. */
 let slowGate: Promise<void> = Promise.resolve();
+/** What the list's route's beforeLoad waits on. */
+let listGate: Promise<void> = Promise.resolve();
 /** How many items the list has. */
 let listSize = 60;
+/** Items the server has changed since, and what each is now. */
+let edits = new Map<string, string>();
+/** How many rows the list drew in its first render, each time it was mounted. */
+let drawnOnMount: (number | undefined)[] = [];
 
 function items(filter: string) {
   const width = Math.max(2, String(listSize).length);
@@ -70,7 +79,7 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
     failFirstPage = false;
     throw new Error("The first page didn’t load.");
   }
-  const all = items(filter);
+  const all = items(filter).map((i) => edits.get(i) ?? i);
   const from = cursor === "" ? 0 : Number(cursor);
   const to = Math.min(all.length, from + limit);
   return {
@@ -149,10 +158,42 @@ function List() {
       total: (p) => p.total,
       describe: (added, shown, total) =>
         `${String(added)} more items shown. Showing ${String(shown)} of ${String(total)}.`,
+      noun: { one: "item", many: "items" },
     },
   );
+  useState(() => {
+    drawnOnMount.push(list.items?.length);
+  });
+  const queryClient = useQueryClient();
+  // A change made from the list, as a claim is: the server's answer goes
+  // in place in the rows, then the list is marked out of date.
+  const change = (item: string, to: string) => {
+    edits.set(item, to);
+    patchPagedLists<Page>(queryClient, ["items"], (p) => ({
+      ...p,
+      items: p.items.map((i) => (i === item ? to : i)),
+    }));
+    void queryClient.invalidateQueries({ queryKey: ["items"] });
+  };
   return (
     <>
+      <ListStatus count={list.foot.total} noun="item" loaded={list.status} />
+      <button
+        type="button"
+        onClick={() => {
+          change(`${filter} 30`, `${filter} 30, changed`);
+        }}
+      >
+        Change item 30
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          change(`${filter} 10`, `${filter} 10, changed`);
+        }}
+      >
+        Change item 10
+      </button>
       <button
         type="button"
         onClick={() => {
@@ -178,10 +219,12 @@ function List() {
 }
 
 function renderList({ before }: { before?: (queryClient: QueryClient) => void } = {}) {
-  const root = createRootRoute({ component: Outlet });
+  // The app's root, which keeps each entry's scroll position.
+  const root = createRootRoute({ component: RouterRoot });
   const list = createRoute({
     getParentRoute: () => root,
     path: "/",
+    beforeLoad: () => listGate,
     component: List,
     validateSearch: (search: Record<string, unknown>) =>
       typeof search.f === "string" ? { f: search.f } : {},
@@ -213,7 +256,9 @@ function renderList({ before }: { before?: (queryClient: QueryClient) => void } 
   before?.(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return { history, queryClient, router };
@@ -255,7 +300,10 @@ beforeEach(() => {
   held = [];
   failFirstPage = false;
   slowGate = Promise.resolve();
+  listGate = Promise.resolve();
   listSize = 60;
+  edits = new Map();
+  drawnOnMount = [];
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
 });
@@ -702,8 +750,51 @@ describe("Rows at a time", () => {
   });
 });
 
+/** The notice that the list has changed, if it's showing. */
+const notice = () =>
+  within(screen.getByRole("region", { name: "Notifications" })).queryByText(
+    "This list has changed since it loaded.",
+  );
+
+/**
+ * The calls to window.scrollTo that RouterRoot and the list made, less the
+ * router's own, which puts a page it opens at the top and says how.
+ */
+function ownScrolls(scrollTo: { mock: { calls: unknown[][] } }) {
+  return scrollTo.mock.calls.filter(
+    ([to]) => typeof to === "object" && to !== null && !("behavior" in to),
+  );
+}
+
+/** Moves the clock on, as if ms had passed. */
+function later(ms: number) {
+  vi.setSystemTime(Date.now() + ms);
+}
+
+/** Loads the first three pages, shows them, and leaves for /other with the page after fetched ahead. */
+async function showThreePagesAndLeave(history: ReturnType<typeof renderList>["history"]) {
+  await screen.findByRole("link", { name: "Item 01" });
+  footNear();
+  for (const name of ["Show 25 more", "Show 10 more"]) {
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name }));
+  }
+  expect(rows()).toHaveLength(60);
+  act(() => {
+    history.push("/other");
+  });
+  await screen.findByText("Elsewhere");
+}
+
 describe("Coming back to a list", () => {
-  it("refetches every page it holds once they're stale: 40 requests for 1,000 rows", async () => {
+  beforeEach(() => {
+    // Only the clock that says how old the rows are: the timers stay real.
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+
+  it("asks twice, not 40 times, for 40 cached pages over a minute old", async () => {
     listSize = 1025;
     renderList({
       before: (queryClient) => {
@@ -712,9 +803,340 @@ describe("Coming back to a list", () => {
     });
     await screen.findByRole("link", { name: "Item 0001" });
     await waitFor(() => {
-      expect(asked).toHaveLength(40);
+      expect(asked).toHaveLength(2);
     });
     await settle();
-    expect(asked).toHaveLength(40);
+    // The first page, with the true total, and the page fetched ahead, which nobody has seen.
+    expect(asked).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "25", limit: 25 },
+    ]);
+    expect(rows()).toHaveLength(25);
+    expect(notice()).toBeNull();
+  });
+
+  it("asks nothing for rows under a minute old", async () => {
+    listSize = 1025;
+    renderList({
+      before: (queryClient) => {
+        seed(queryClient, 40, 30_000);
+      },
+    });
+    await screen.findByRole("link", { name: "Item 0001" });
+    await settle();
+    expect(asked).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  });
+
+  it("draws every row it showed in its first render, on Back within 30 minutes, and asks nothing within the minute", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    const before = asked.length;
+    // The list's route is slow to load, as an app route waits on the session.
+    let open: () => void = () => undefined;
+    listGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    drawnOnMount = [];
+    act(() => {
+      history.back();
+    });
+    await settle();
+    await act(async () => {
+      open();
+      await listGate;
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(drawnOnMount).toEqual([60]);
+    expect(rows()).toHaveLength(60);
+    await settle();
+    expect(asked.length).toBe(before);
+    // It's kept for 30 minutes after its page is left, where others keep 5.
+    const cached = queryClient.getQueryCache().find({ queryKey: ["items", "Item", 25] });
+    expect(cached?.gcTime).toBe(pagedListGcMs);
+    expect(pagedListGcMs).toBe(30 * 60_000);
+  });
+
+  it("says how old the rows are on Back after 12 minutes, checks them with two requests, and keeps them", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    const before = asked.length;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(60);
+    expect(screen.getAllByRole("status")[0]?.parentElement).toHaveTextContent(
+      "60 items · loaded 12 min ago Refresh",
+    );
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    // All 60 are shown, so there's no page ahead to fetch again: one request.
+    expect(asked.slice(before)).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+    expect(notice()).toBeNull();
+  });
+
+  it("puts the server's count in the status line, and says the list has changed until that's dismissed", async () => {
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Five were added meanwhile.
+    listSize = 65;
+    later(12 * 60_000);
+    const before = asked.length;
+    holding = true;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    // The cached count, with how old it is, until the check lands.
+    expect(screen.getAllByRole("status")[0]?.parentElement).toHaveTextContent(
+      "60 items · loaded 12 min ago Refresh",
+    );
+    release();
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent("65 items");
+    });
+    expect(shownLine()).toHaveTextContent("Showing 50 of 65");
+    // Two requests: the first page, and the page ahead again.
+    expect(asked.slice(before)).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "50", limit: 25 },
+    ]);
+    expect(notice()).toBeInTheDocument();
+    expect(screen.getByText("It has 5 more items now.")).toBeInTheDocument();
+    // The rows are kept.
+    expect(rows()).toHaveLength(50);
+    expect(rows()[0]).toHaveTextContent("Item 01");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("says the list has changed when its first page has, with the same total", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    edits.set("Item 03", "Item 03, renamed");
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/^It has/)).toBeNull();
+    // Kept as it was until the person refreshes.
+    expect(screen.getByRole("link", { name: "Item 03" })).toBeInTheDocument();
+  });
+
+  it("starts again at the top with Refresh list: one request, one page, focus on the status line", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(5 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    const before = asked.length;
+    scrollTo.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(rows()).toHaveLength(25);
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0 });
+    expect(screen.getAllByRole("status")[0]).toHaveFocus();
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^61 items$/);
+    });
+    expect(asked.slice(before)).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+    expect(queryClient.getQueryData<InfiniteData<Page>>(["items", "Item", 25])?.pages).toHaveLength(
+      1,
+    );
+    // The rows are new, so their age isn't said.
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  });
+
+  it("starts again at the top with the status line's Refresh", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    later(3 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(60);
+    await settle();
+    const before = asked.length;
+    scrollTo.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(rows()).toHaveLength(25);
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0 });
+    expect(screen.getAllByRole("status")[0]).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
+    expect(asked.slice(before)).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+  });
+
+  it("comes back where it was left within 30 minutes, and at its first page, at the top, once the cache has gone", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    const scrollY = vi.spyOn(window, "scrollY", "get");
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    // Left 900px down.
+    scrollY.mockReturnValue(900);
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    scrollY.mockReturnValue(0);
+    scrollTo.mockClear();
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(50);
+    await settle();
+    expect(ownScrolls(scrollTo)).toEqual([[{ left: 0, top: 900 }]]);
+
+    // Gone from the cache, as after 30 minutes away.
+    scrollY.mockReturnValue(900);
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    queryClient.removeQueries({ queryKey: ["items"] });
+    scrollTo.mockClear();
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    expect(rows()).toHaveLength(25);
+    expect(ownScrolls(scrollTo).at(-1)).toEqual([{ left: 0, top: 0 }]);
+  });
+
+  it("keeps the window where it is when a filter is turned on and off again", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    scrollTo.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("link", { name: "Fabrikam 01" });
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    expect(ownScrolls(scrollTo)).toEqual([]);
+  });
+
+  it("checks the rows when the window comes back after a minute or more in the background", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    const before = asked.length;
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    later(30_000);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    await settle();
+    expect(asked.length).toBe(before);
+
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    later(2 * 60_000);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    expect(asked.at(-1)).toEqual({ filter: "Item", cursor: "", limit: 25 });
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+  });
+});
+
+describe("A change made from a list", () => {
+  it("refetches a list that shows one page, as any query is", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    const before = asked.length;
+    await userEvent.click(screen.getByRole("button", { name: "Change item 10" }));
+    expect(screen.getByRole("link", { name: "Item 10, changed" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    expect(asked.slice(before)).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+  });
+
+  it("puts the row in place in a list that shows more, and checks it with the first page and the page ahead", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    const before = asked.length;
+    await userEvent.click(screen.getByRole("button", { name: "Change item 30" }));
+    expect(screen.getByRole("link", { name: "Item 30, changed" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    await settle();
+    // Not the three pages it holds again.
+    expect(asked.slice(before)).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "50", limit: 25 },
+    ]);
+    expect(rows()).toHaveLength(50);
+    expect(notice()).toBeNull();
   });
 });

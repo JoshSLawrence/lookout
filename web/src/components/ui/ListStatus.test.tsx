@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
 
 import { ListStatus } from "./ListStatus";
 
@@ -39,4 +40,30 @@ it("says nothing until there's a count, but is there to announce it", () => {
   );
   expect(text()).toBe("");
   expect(screen.getByText("A filter")).toBeVisible();
+});
+
+it("says how old a paged list's rows are, outside the live region, with Refresh", async () => {
+  const refresh = vi.fn();
+  const { container, rerender } = render(
+    <ListStatus
+      count={9999}
+      noun="member"
+      loaded={{ ago: undefined, refresh, ref: () => undefined }}
+    />,
+  );
+  expect(container).toHaveTextContent(/^9,999 members$/);
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+
+  rerender(
+    <ListStatus
+      count={9999}
+      noun="member"
+      loaded={{ ago: "12 min ago", refresh, ref: () => undefined }}
+    />,
+  );
+  expect(container).toHaveTextContent("9,999 members · loaded 12 min ago Refresh");
+  // Read out when the count changes, not each minute.
+  expect(text()).toBe("9,999 members");
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(refresh).toHaveBeenCalledOnce();
 });
