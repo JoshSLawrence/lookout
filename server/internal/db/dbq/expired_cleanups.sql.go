@@ -12,11 +12,36 @@ import (
 	"github.com/google/uuid"
 )
 
+const decideExpiredDeletion = `-- name: DecideExpiredDeletion :exec
+UPDATE expired_client_secret_cleanups
+SET deleting_at = now(), deleting_role = $1
+WHERE app_registration_id = $2 AND key_id = $3 AND lease = $4
+`
+
+type DecideExpiredDeletionParams struct {
+	Role              *string
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Lease             *uuid.UUID
+}
+
+// Records a job's decision to delete a client secret it holds, as its
+// asker in role, before it calls Graph.
+func (q *Queries) DecideExpiredDeletion(ctx context.Context, arg DecideExpiredDeletionParams) error {
+	_, err := q.db.Exec(ctx, decideExpiredDeletion,
+		arg.Role,
+		arg.AppRegistrationID,
+		arg.KeyID,
+		arg.Lease,
+	)
+	return err
+}
+
 const dropExpiredCleanups = `-- name: DropExpiredCleanups :exec
 DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = $1
   AND ($2::uuid IS NULL OR key_id = $2::uuid)
-  AND (lease_until IS NULL OR lease_until <= now())
+  AND (lease_until IS NULL OR lease_until <= now()) AND deleting_at IS NULL
 `
 
 type DropExpiredCleanupsParams struct {
@@ -32,13 +57,14 @@ func (q *Queries) DropExpiredCleanups(ctx context.Context, arg DropExpiredCleanu
 	return err
 }
 
-const expiredCleanupRunning = `-- name: ExpiredCleanupRunning :one
-SELECT EXISTS (
-    SELECT 1 FROM expired_client_secret_cleanups
-    WHERE app_registration_id = $1
-      AND ($2::uuid IS NULL OR key_id = $2::uuid)
-      AND lease_until > now()
-)::boolean
+const expiredCleanupRunning = `-- name: ExpiredCleanupRunning :many
+SELECT a.display_name
+FROM expired_client_secret_cleanups c
+JOIN app_registrations a ON a.id = c.app_registration_id
+WHERE c.app_registration_id = $1
+  AND ($2::uuid IS NULL OR c.key_id = $2::uuid)
+  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
+LIMIT 1
 `
 
 type ExpiredCleanupRunningParams struct {
@@ -46,20 +72,34 @@ type ExpiredCleanupRunningParams struct {
 	KeyID             *uuid.UUID
 }
 
-// Whether a cleanup job holds key_id, or with key_id NULL any of the app
-// registration's client secrets (package expiredcleanup).
-func (q *Queries) ExpiredCleanupRunning(ctx context.Context, arg ExpiredCleanupRunningParams) (bool, error) {
-	row := q.db.QueryRow(ctx, expiredCleanupRunning, arg.AppRegistrationID, arg.KeyID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+// The app registration's name, if a cleanup job holds key_id, or with
+// key_id NULL any of its client secrets, or has decided to delete it and
+// not yet recorded doing so (package expiredcleanup).
+func (q *Queries) ExpiredCleanupRunning(ctx context.Context, arg ExpiredCleanupRunningParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, expiredCleanupRunning, arg.AppRegistrationID, arg.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var display_name string
+		if err := rows.Scan(&display_name); err != nil {
+			return nil, err
+		}
+		items = append(items, display_name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const failExpiredCleanup = `-- name: FailExpiredCleanup :execrows
 UPDATE expired_client_secret_cleanups
 SET cleanup_error = $1, failed_at = now(), tries = tries + 1,
     requested_at = CASE WHEN $2::boolean THEN requested_at END,
-    lease = NULL, lease_until = NULL
+    lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL
 WHERE app_registration_id = $3 AND key_id = $4 AND lease = $5
 `
 
@@ -85,6 +125,23 @@ func (q *Queries) FailExpiredCleanup(ctx context.Context, arg FailExpiredCleanup
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const forgetExpiredCleanup = `-- name: ForgetExpiredCleanup :exec
+DELETE FROM expired_client_secret_cleanups
+WHERE app_registration_id = $1 AND key_id = $2 AND lease = $3
+`
+
+type ForgetExpiredCleanupParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Lease             *uuid.UUID
+}
+
+// Drops a cleanup this job has done, with the audit entry that records it.
+func (q *Queries) ForgetExpiredCleanup(ctx context.Context, arg ForgetExpiredCleanupParams) error {
+	_, err := q.db.Exec(ctx, forgetExpiredCleanup, arg.AppRegistrationID, arg.KeyID, arg.Lease)
+	return err
 }
 
 const getExpiredCleanupApp = `-- name: GetExpiredCleanupApp :one
@@ -267,10 +324,11 @@ func (q *Queries) ListExpiredCleanupCandidates(ctx context.Context, arg ListExpi
 }
 
 const listExpiredCleanupsOf = `-- name: ListExpiredCleanupsOf :many
-SELECT key_id, (requested_at IS NOT NULL)::boolean AS queued, cleanup_error, failed_at
-FROM expired_client_secret_cleanups
-WHERE organization_id = $1 AND app_registration_id = $2
-ORDER BY key_id
+SELECT c.key_id, (c.requested_at IS NOT NULL)::boolean AS queued, c.cleanup_error, c.failed_at
+FROM expired_client_secret_cleanups c
+JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+WHERE c.organization_id = $1 AND c.app_registration_id = $2
+ORDER BY c.key_id
 `
 
 type ListExpiredCleanupsOfParams struct {
@@ -286,7 +344,8 @@ type ListExpiredCleanupsOfRow struct {
 }
 
 // The cleanups of an app registration's Expired client secrets that are
-// queued or failed, for its page.
+// queued or failed, for its page: only those of client secrets the mirror
+// still has.
 func (q *Queries) ListExpiredCleanupsOf(ctx context.Context, arg ListExpiredCleanupsOfParams) ([]ListExpiredCleanupsOfRow, error) {
 	rows, err := q.db.Query(ctx, listExpiredCleanupsOf, arg.OrganizationID, arg.AppRegistrationID)
 	if err != nil {
@@ -312,13 +371,33 @@ func (q *Queries) ListExpiredCleanupsOf(ctx context.Context, arg ListExpiredClea
 	return items, nil
 }
 
+const purgeExpiredCleanups = `-- name: PurgeExpiredCleanups :execrows
+DELETE FROM expired_client_secret_cleanups c
+WHERE c.requested_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+  )
+`
+
+// Drops the failed cleanups of client secrets the mirror no longer has,
+// which there's nothing left to show of. A queued one is the job's: it
+// finds the client secret gone, and records that.
+func (q *Queries) PurgeExpiredCleanups(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeExpiredCleanups)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestExpiredCleanup = `-- name: RequestExpiredCleanup :execrows
 INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
 VALUES ($1, $2, $3, $4, now(), $5)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
     tries = 0, cleanup_error = NULL, failed_at = NULL
-WHERE expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now()
+WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
+  AND expired_client_secret_cleanups.deleting_at IS NULL
 `
 
 type RequestExpiredCleanupParams struct {
@@ -332,7 +411,8 @@ type RequestExpiredCleanupParams struct {
 // Queues the cleanup of one Expired client secret, for requested_by, while
 // team_id claims its app registration. One already queued is the latest
 // asker's from now on, and still one cleanup; one whose last try failed is
-// queued again, afresh. One a job holds is left to it.
+// queued again, afresh. One a job holds, or has decided to delete, is
+// left to it, and nothing is queued (0 rows).
 func (q *Queries) RequestExpiredCleanup(ctx context.Context, arg RequestExpiredCleanupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestExpiredCleanup,
 		arg.AppRegistrationID,
@@ -348,14 +428,19 @@ func (q *Queries) RequestExpiredCleanup(ctx context.Context, arg RequestExpiredC
 }
 
 const takeExpiredCleanups = `-- name: TakeExpiredCleanups :many
-UPDATE expired_client_secret_cleanups c
-SET lease = $1, lease_until = now() + make_interval(secs => $2::integer)
-FROM client_secrets s
-WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
-  AND (c.lease_until IS NULL OR c.lease_until < now())
-  AND s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.team_id, c.tries,
-    s.display_name, s.hint, s.end_at
+WITH taken AS (
+    UPDATE expired_client_secret_cleanups c
+    SET lease = $1, lease_until = now() + make_interval(secs => $2::integer)
+    WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
+      AND (c.lease_until IS NULL OR c.lease_until < now())
+    RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
+        c.deleting_at, c.deleting_role
+)
+SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
+    t.deleting_at, t.deleting_role, s.display_name, s.hint, s.end_at
+FROM taken t
+LEFT JOIN client_secrets s ON s.app_registration_id = t.app_registration_id AND s.key_id = t.key_id
+ORDER BY s.end_at NULLS LAST, t.key_id
 `
 
 type TakeExpiredCleanupsParams struct {
@@ -365,19 +450,21 @@ type TakeExpiredCleanupsParams struct {
 }
 
 type TakeExpiredCleanupsRow struct {
-	KeyID       uuid.UUID
-	RequestedBy *uuid.UUID
-	RequestedAt time.Time
-	TeamID      *uuid.UUID
-	Tries       int32
-	DisplayName *string
-	Hint        *string
-	EndAt       *time.Time
+	KeyID        uuid.UUID
+	RequestedBy  *uuid.UUID
+	RequestedAt  time.Time
+	TeamID       *uuid.UUID
+	Tries        int32
+	DeletingAt   *time.Time
+	DeletingRole *string
+	DisplayName  *string
+	Hint         *string
+	EndAt        *time.Time
 }
 
 // Takes, under lease, the queued cleanups of one app registration that no
-// other job holds, with the mirror's record of each client secret. A lease
-// left by a job that died runs out after lease_secs.
+// other job holds, with the mirror's record of each client secret, if it
+// still has one. A lease left by a job that died runs out after lease_secs.
 func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanupsParams) ([]TakeExpiredCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, takeExpiredCleanups, arg.Lease, arg.LeaseSecs, arg.AppRegistrationID)
 	if err != nil {
@@ -393,6 +480,8 @@ func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanu
 			&i.RequestedAt,
 			&i.TeamID,
 			&i.Tries,
+			&i.DeletingAt,
+			&i.DeletingRole,
 			&i.DisplayName,
 			&i.Hint,
 			&i.EndAt,

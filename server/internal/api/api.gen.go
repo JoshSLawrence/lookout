@@ -410,6 +410,7 @@ const (
 	ExpiredCleanupSkippedReasonNotExpired      ExpiredCleanupSkippedReason = "not_expired"
 	ExpiredCleanupSkippedReasonNotFound        ExpiredCleanupSkippedReason = "not_found"
 	ExpiredCleanupSkippedReasonOrphaned        ExpiredCleanupSkippedReason = "orphaned"
+	ExpiredCleanupSkippedReasonRunning         ExpiredCleanupSkippedReason = "running"
 )
 
 // Valid indicates whether the value is a known member of the ExpiredCleanupSkippedReason enum.
@@ -430,6 +431,8 @@ func (e ExpiredCleanupSkippedReason) Valid() bool {
 	case ExpiredCleanupSkippedReasonNotFound:
 		return true
 	case ExpiredCleanupSkippedReasonOrphaned:
+		return true
+	case ExpiredCleanupSkippedReasonRunning:
 		return true
 	default:
 		return false
@@ -2747,8 +2750,9 @@ type ExpiredCleanupSkipped struct {
 	// never expires (`no_expiry`), hasn't expired (`not_expired`), or
 	// expired less than 5 minutes ago (`expired_recently`); a Rotation
 	// binding manages it (`managed`); it's orphaned (`orphaned`) or
-	// exempt (`exempt`); or a rotation that hasn't finished may have
-	// created it (`attempted`).
+	// exempt (`exempt`); a rotation that hasn't finished may have
+	// created it (`attempted`); or a cleanup of it is already running
+	// (`running`).
 	Reason ExpiredCleanupSkippedReason `json:"reason"`
 }
 
@@ -2756,8 +2760,9 @@ type ExpiredCleanupSkipped struct {
 // never expires (`no_expiry`), hasn't expired (`not_expired`), or
 // expired less than 5 minutes ago (`expired_recently`); a Rotation
 // binding manages it (`managed`); it's orphaned (`orphaned`) or
-// exempt (`exempt`); or a rotation that hasn't finished may have
-// created it (`attempted`).
+// exempt (`exempt`); a rotation that hasn't finished may have
+// created it (`attempted`); or a cleanup of it is already running
+// (`running`).
 type ExpiredCleanupSkippedReason string
 
 // ExtraAddressAllowedDomains The email domains extra addresses may be in: exactly one of

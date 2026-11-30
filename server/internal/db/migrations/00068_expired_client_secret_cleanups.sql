@@ -17,8 +17,15 @@
 -- happens meanwhile (package expiredcleanup). tries counts the tries that failed in a way that may pass, such as
 -- Microsoft Graph being unavailable; after the last, it's no longer
 -- queued. cleanup_error and failed_at are why the last try failed, which
--- the client secret's row shows until it's asked for again. Once it's
--- deleted, its row goes with it from the mirror. Never a value.
+-- the client secret's row shows until it's asked for again. deleting_at
+-- and deleting_role are a job's decision, under the Organization's lock, to
+-- delete it as requested_by in that role: set before it calls Graph, and
+-- cleared once it has recorded what came of it, in the same transaction as
+-- the audit entry. Until then no change may undo the decision, and a job
+-- that died is followed by another that records it, so a deletion is never
+-- left unaudited. That's why it doesn't go with its client secret's mirror
+-- row, which a sync may drop first: the cleanup removes it itself. Never a
+-- value.
 CREATE TABLE expired_client_secret_cleanups (
     app_registration_id uuid NOT NULL,
     key_id uuid NOT NULL,
@@ -28,14 +35,19 @@ CREATE TABLE expired_client_secret_cleanups (
     team_id uuid REFERENCES teams (id) ON DELETE SET NULL,
     lease uuid,
     lease_until timestamptz,
+    deleting_at timestamptz,
+    deleting_role text CHECK (deleting_role IN ('team_owner', 'organization_admin')),
     tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
     cleanup_error text CHECK (length(cleanup_error) <= 2000),
     failed_at timestamptz,
     PRIMARY KEY (app_registration_id, key_id),
-    FOREIGN KEY (app_registration_id, key_id) REFERENCES client_secrets (app_registration_id, key_id) ON DELETE CASCADE,
+    FOREIGN KEY (app_registration_id, organization_id)
+        REFERENCES app_registrations (id, organization_id) ON DELETE CASCADE,
     -- Queued, or failed: there's nothing else to keep.
     CHECK (requested_at IS NOT NULL OR cleanup_error IS NOT NULL),
-    CHECK ((lease IS NULL) = (lease_until IS NULL))
+    CHECK ((lease IS NULL) = (lease_until IS NULL)),
+    CHECK ((deleting_at IS NULL) = (deleting_role IS NULL)),
+    CHECK (deleting_at IS NULL OR requested_at IS NOT NULL)
 );
 
 -- The scheduler's look for cleanups that are queued and that no job holds.

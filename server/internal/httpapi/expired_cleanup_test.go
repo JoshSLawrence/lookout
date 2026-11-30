@@ -8,6 +8,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -831,8 +832,8 @@ func TestCleanUpExpiredYieldsToChanges(t *testing.T) {
 			last := h.lastAuditID()
 			res := tc.change(o, prepared)
 			wantError(t, res, http.StatusConflict, "cleanup_in_progress")
-			if !strings.Contains(string(res.Body), "Try again in a minute") {
-				t.Errorf("refused, saying %s", res.Body)
+			if want := "Lookout is cleaning up an expired client secret of " + o.build.DisplayName + ". Try again in a few minutes, once it's done."; !strings.Contains(string(res.Body), want) {
+				t.Errorf("refused, saying %s; want %q", res.Body, want)
 			}
 			if entries := h.auditEntriesAfter(last); len(entries) != 0 {
 				t.Errorf("a refused change wrote %v", entries)
@@ -886,5 +887,163 @@ func TestCleanUpExpiredGraphRefusals(t *testing.T) {
 		h.exec(`DELETE FROM expired_client_secret_cleanups WHERE key_id = $1`, key)
 		h.graph.RemoveClientSecret(o.contoso, o.build.ObjectId, key)
 		h.sync(o.contoso)
+	}
+}
+
+// TestCleanUpExpiredRecordsEveryDeletion covers recording what the job did
+// failing after Graph has deleted the client secret: it's tried again at
+// once, and if it keeps failing, the job's decision to delete stays, so no
+// change may drop it and no one may ask for it again meanwhile, and the
+// next job records the deletion, as the person who asked.
+func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	owner := func(sql string) {
+		t.Helper()
+		// Only the owner role may add a trigger.
+		if _, err := h.db.Owner.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The function runs as the owner, which alone can read its counts.
+	owner(`CREATE TABLE expired_audit_failures (n integer NOT NULL);
+		INSERT INTO expired_audit_failures VALUES (0);
+		CREATE SEQUENCE expired_audit_tries;
+		CREATE FUNCTION fail_expired_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+		BEGIN
+			-- A sequence counts every try, rolled back or not.
+			IF NEW.action = 'client_secret.cleaned_up'
+				AND nextval('expired_audit_tries') <= (SELECT n FROM expired_audit_failures) THEN
+				RAISE EXCEPTION 'fake: the audit entry failed';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_expired_audit BEFORE INSERT ON audit_entries
+			FOR EACH ROW EXECUTE FUNCTION fail_expired_audit();`)
+	// failures makes the next n tries to audit a cleanup fail.
+	failures := func(n int) {
+		t.Helper()
+		owner(fmt.Sprintf(`UPDATE expired_audit_failures SET n = %d; SELECT setval('expired_audit_tries', 1, false)`, n))
+	}
+
+	// Once: the job tries again, and records it.
+	failures(1)
+	once := o.addExpired(o.build.ObjectId, "once", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, once), http.StatusAccepted)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+		t.Fatalf("with one failure to record: %+v", out)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1`, once.String()); n != 1 {
+		t.Errorf("%d audit entries of it, want 1", n)
+	}
+
+	// Every time: Graph deleted it, and the job fails.
+	failures(1000)
+	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err == nil {
+		t.Fatalf("the job recorded nothing, and says %+v", out)
+	}
+	if slices.Contains(o.inEntra(o.build.ObjectId), key) {
+		t.Fatal("Graph didn't delete it")
+	}
+	audited := func() int {
+		return h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1`, key.String())
+	}
+	if n := audited(); n != 0 {
+		t.Fatalf("%d audit entries of it, though recording failed", n)
+	}
+	// The job died, as far as anyone can tell, and a sync found it gone.
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease_until = now() - interval '1 second' WHERE key_id = $1`, key)
+	h.sync(o.contoso)
+	// No change drops the decision, nor asking again.
+	wantError(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/exemption",
+		api.SetExemptionRequest{Reason: "The vendor rotates them.", ExpiryWarnings: true}), http.StatusConflict, "cleanup_in_progress")
+	wantError(t, h.cleanUpExpired(o.avery, o.build.Id, key), http.StatusConflict, "nothing_to_clean_up")
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND deleting_at IS NOT NULL`, key); n != 1 {
+		t.Fatal("the decision to delete is gone")
+	}
+
+	// The cleanup scheduler queues the next job, which records it, as
+	// Blake.
+	failures(0)
+	h.exec(`UPDATE expired_client_secret_cleanups SET requested_at = now() - interval '10 minutes' WHERE key_id = $1`, key)
+	scheduler := &bindings.ScheduleCleanupsWorker{Queries: dbqOf(h), Log: slog.New(slog.DiscardHandler)}
+	if err := scheduler.Work(rivertest.WorkContext(t.Context(), h.jobs), &river.Job[bindings.ScheduleCleanupsArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+		t.Fatal(err)
+	}
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+		t.Fatalf("the next job: %+v", out)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("the next job called removePassword again")
+	}
+	if n := audited(); n != 1 {
+		t.Errorf("%d audit entries of it, want 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1
+		AND actor_account_id = $2 AND acting_role = 'team_owner'`, key.String(), o.blake.accountID); n != 1 {
+		t.Error("it isn't recorded as Blake, the Team owner who asked")
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
+		t.Error("the cleanup is still there")
+	}
+}
+
+// TestCleanUpExpiredSaysWhatsRunning: asking for a client secret a job
+// holds queues nothing, and says a cleanup of it is already running.
+func TestCleanUpExpiredSaysWhatsRunning(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	held := o.addExpired(o.build.ObjectId, "held", 24*time.Hour)
+	free := o.addExpired(o.build.ObjectId, "free", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, held), http.StatusAccepted)
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() + interval '5 minutes' WHERE key_id = $1`, held)
+	res := h.cleanUpExpired(o.avery, o.build.Id, held, free)
+	wantStatus(t, res, http.StatusAccepted)
+	got := decode[api.ExpiredCleanupQueued](t, res)
+	if !slices.Equal(got.Queued, []uuid.UUID{free}) || len(got.Skipped) != 1 || got.Skipped[0].KeyId != held ||
+		got.Skipped[0].Reason != api.ExpiredCleanupSkippedReasonRunning {
+		t.Errorf("asking for one held and one free: %+v", got)
+	}
+	var by uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `SELECT requested_by FROM expired_client_secret_cleanups WHERE key_id = $1`, held).Scan(&by); err != nil || by != o.blake.accountID {
+		t.Errorf("the held one is now %s's (%v), want still Blake's", by, err)
+	}
+	wantError(t, h.cleanUpExpired(o.avery, o.build.Id, held), http.StatusConflict, "nothing_to_clean_up")
+}
+
+// TestSweepYieldsToExpiredCleanup: the orphan sweep, deleting under Orphan
+// handling Delete, leaves a client secret a cleanup of Expired client
+// secrets holds, for the next sweep, and drops one only queued, so no
+// cleanup takes it once the sweep has (package expiredcleanup).
+func TestSweepYieldsToExpiredCleanup(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	orphan := h.plantOrphan(o.contoso, o.build.ObjectId, o.build.Id, "Lookout: contoso-build-pipeline-client-secret 2026-11-14")
+	// As if asked for, though the endpoint never queues an attempt's.
+	h.exec(`INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id,
+		lease, lease_until) VALUES ($1, $2, $3, $4, now(), $5, gen_random_uuid(), now() + interval '5 minutes')`,
+		o.build.Id, orphan.KeyID, o.orgID, o.blake.accountID, o.payments.Id)
+
+	h.rereadLater(o.contoso, sweepLater)
+	if !slices.Contains(o.inEntra(o.build.ObjectId), orphan.KeyID) {
+		t.Fatal("the sweep deleted a client secret a cleanup holds")
+	}
+
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = NULL, lease_until = NULL WHERE key_id = $1`, orphan.KeyID)
+	h.rereadLater(o.contoso, sweepLater)
+	if slices.Contains(o.inEntra(o.build.ObjectId), orphan.KeyID) {
+		t.Fatal("the sweep left the orphan once the cleanup was only queued")
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, orphan.KeyID); n != 0 {
+		t.Error("the queued cleanup of the orphan the sweep deleted is still there")
 	}
 }

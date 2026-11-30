@@ -43,9 +43,15 @@ const (
 	// before it's no longer queued; and how many times River tries the job.
 	ExpiredCleanupTries = 3
 	// expiredCleanupLease is how long a job holds the client secrets it
-	// took: longer than the job may run, recording included, so that only
-	// one that died lets go of them this way.
-	expiredCleanupLease = 5 * time.Minute
+	// took: longer than the job may run, its calls to Entra
+	// (ExpiredCleanupTimeout) and then a minute to record what they did, by
+	// a margin, so that only one that died lets go of them this way.
+	expiredCleanupLease = ExpiredCleanupTimeout + expiredRecordTimeout + expiredLeaseMargin
+	// expiredRecordTimeout bounds recording what a cleanup did, its tries
+	// included.
+	expiredRecordTimeout = time.Minute
+	// expiredLeaseMargin is how much longer than a job a lease lasts.
+	expiredLeaseMargin = 2 * time.Minute
 	// expiredCleanupSettle is how long a queued cleanup that no job holds
 	// waits before the cleanup scheduler queues a job for it: its own job
 	// is queued with it, and this one is for those whose job was taken
@@ -80,6 +86,8 @@ const (
 	// SkipAttempted: it has the name of an addPassword attempt that hasn't
 	// resolved, so it may be a rotation's, which that rotation settles.
 	SkipAttempted ExpiredSkip = "attempted"
+	// SkipRunning: a cleanup job is deleting it already.
+	SkipRunning ExpiredSkip = "running"
 )
 
 // Message says why, for the person who asked.
@@ -99,6 +107,8 @@ func (s ExpiredSkip) Message() string {
 		return "It's an orphaned client secret, which the Organization's Orphan handling looks after."
 	case SkipExempt:
 		return "It's exempt, so it stays. Remove the exemption first."
+	case SkipRunning:
+		return "A cleanup of it is already running. Reload the app registration in a minute."
 	case SkipAttempted:
 		return "A rotation that hasn't finished may have created it, so Lookout leaves it to that rotation. Try again once the rotation is done."
 	}
@@ -217,11 +227,18 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 				out.Skipped = append(out.Skipped, ExpiredSkipped{KeyID: k, Reason: why})
 				continue
 			}
-			if _, err := q.RequestExpiredCleanup(ctx, dbq.RequestExpiredCleanupParams{
+			n, err := q.RequestExpiredCleanup(ctx, dbq.RequestExpiredCleanupParams{
 				AppRegistrationID: appRegistrationID, KeyID: k, OrganizationID: m.OrgID, RequestedBy: &m.AccountID,
 				TeamID: locked.TeamID,
-			}); err != nil {
+			})
+			if err != nil {
 				return fmt.Errorf("queue the cleanup: %w", err)
+			}
+			if n == 0 {
+				// A job holds it, or has decided to delete it: it's that
+				// job's, and nothing more is queued.
+				out.Skipped = append(out.Skipped, ExpiredSkipped{KeyID: k, Reason: SkipRunning})
+				continue
 			}
 			out.Queued = append(out.Queued, k)
 		}
@@ -284,7 +301,10 @@ type ExpiredCleanupResult struct {
 // expiredTarget is one queued cleanup a job took, and what came of it.
 type expiredTarget struct {
 	dbq.TakeExpiredCleanupsRow
-	actor       audit.Actor
+	actor audit.Actor
+	// decided means a job before this one decided to delete it, as actor,
+	// and never recorded what came of it: it's checked no more.
+	decided     bool
 	liveEnd     *time.Time
 	alreadyGone bool
 	// err is why it wasn't deleted; again whether that may pass.
@@ -368,6 +388,17 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 		access := map[uuid.UUID]error{}
 		actors := map[uuid.UUID]audit.Actor{}
 		for _, t := range targets {
+			if t.DeletingAt != nil && t.DeletingRole != nil {
+				// Decided under this lock by a job that died before it
+				// recorded what came of it: it still runs as the asker
+				// (§10.4), and is recorded now.
+				t.decided = true
+				t.actor = audit.System()
+				if t.RequestedBy != nil {
+					t.actor = audit.Account(*t.RequestedBy, audit.Role(*t.DeletingRole))
+				}
+				continue
+			}
 			if t.RequestedBy == nil {
 				t.err = leftAlone("The Account that asked for it to be cleaned up no longer exists, so Lookout left it. Ask again.")
 				continue
@@ -400,7 +431,7 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 			return fmt.Errorf("read the client secrets: %w", err)
 		}
 		for _, t := range targets {
-			if t.err != nil {
+			if t.err != nil || t.decided {
 				continue
 			}
 			i := slices.IndexFunc(candidates, func(c dbq.ListExpiredCleanupCandidatesRow) bool { return c.KeyID == t.KeyID })
@@ -413,6 +444,20 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 			// is Entra's to say, below.
 			if why := unmanagedSkip(candidates[i]); why != "" {
 				t.err = leftAlone("Lookout left it: " + lowerFirst(why.Message()))
+			}
+		}
+		// The decision, under this lock, before any call to Graph: from
+		// here until it's recorded, no change may undo what was checked
+		// (package expiredcleanup), and a job that dies leaves it for the
+		// next to record.
+		for _, t := range targets {
+			if t.err != nil || t.decided {
+				continue
+			}
+			if err := q.DecideExpiredDeletion(ctx, dbq.DecideExpiredDeletionParams{
+				AppRegistrationID: appRegistrationID, KeyID: t.KeyID, Lease: &lease, Role: new(string(t.actor.Role)),
+			}); err != nil {
+				return fmt.Errorf("record the decision to delete: %w", err)
 			}
 		}
 		return nil
@@ -521,78 +566,84 @@ func mayPass(err error) bool {
 // digests; each one that wasn't records why.
 func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, app dbq.GetExpiredCleanupAppRow, lease uuid.UUID, targets []*expiredTarget) (ExpiredCleanupResult, error) {
 	// Record it even if the job's context ends now: Entra has changed.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expiredRecordTimeout)
 	defer cancel()
 	var res ExpiredCleanupResult
 	var failure error
-	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		res, failure = ExpiredCleanupResult{}, nil
-		for _, t := range targets {
-			if t.err != nil {
-				res.Failed++
-				failure = errors.Join(failure, t.err)
-				message := describeExpired(t.err, r.keys.Source())
-				if _, err := q.FailExpiredCleanup(ctx, dbq.FailExpiredCleanupParams{
-					AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message, Again: t.again,
-				}); err != nil {
-					return fmt.Errorf("record the failed cleanup: %w", err)
+	err := retryRecord(ctx, func() error {
+		return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+			res, failure = ExpiredCleanupResult{}, nil
+			for _, t := range targets {
+				if t.err != nil {
+					res.Failed++
+					failure = errors.Join(failure, t.err)
+					message := describeExpired(t.err, r.keys.Source())
+					if _, err := q.FailExpiredCleanup(ctx, dbq.FailExpiredCleanupParams{
+						AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message, Again: t.again,
+					}); err != nil {
+						return fmt.Errorf("record the failed cleanup: %w", err)
+					}
+					res.Again = res.Again || t.again
+					continue
 				}
-				res.Again = res.Again || t.again
-				continue
+				// Anything Lookout writes to Entra goes into the mirror at once,
+				// and what's queued for it, its Note and its exemption go with
+				// it.
+				if err := q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: app.ID, KeyID: t.KeyID}); err != nil {
+					return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
+				}
+				if err := q.ForgetExpiredCleanup(ctx, dbq.ForgetExpiredCleanupParams{AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease}); err != nil {
+					return fmt.Errorf("forget the done cleanup: %w", err)
+				}
+				res.Deleted++
+				d := map[string]any{
+					"appRegistrationId": app.ID.String(), "appRegistration": app.DisplayName,
+					"keyId": t.KeyID.String(), "expiresAt": cmpEnd(t.liveEnd, t.EndAt), "expired": true,
+					"alreadyGone": t.alreadyGone,
+				}
+				if t.DisplayName != nil {
+					d["clientSecret"] = *t.DisplayName
+				}
+				if t.Hint != nil {
+					d["hint"] = *t.Hint
+				}
+				if app.TeamName != nil {
+					d["team"] = *app.TeamName
+				}
+				if err := audit.Record(ctx, q, audit.Entry{
+					Organization: &app.OrganizationID, Actor: t.actor, Action: audit.ExpiredCleanedUp,
+					TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: d,
+					Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
+				}); err != nil {
+					return err
+				}
+				data := notify.UnmanagedClientSecretData{
+					OrganizationName: app.OrganizationName, AppRegistrationName: app.DisplayName, TeamName: deref(app.TeamName),
+					KeyID: t.KeyID.String(), DisplayName: deref(t.DisplayName), Hint: deref(t.Hint),
+					AppRegistrationURL: r.appURL(app.OrganizationSlug, app.ID),
+				}
+				if end := cmpEnd(t.liveEnd, t.EndAt); end != nil {
+					data.ExpiresAt = *end
+				}
+				if _, err := r.recorder.Record(ctx, tx, app.OrganizationID, notify.Event{
+					Kind: notify.KindExpiredCleanedUp, AppRegistrationID: &app.ID, KeyIDs: []uuid.UUID{t.KeyID},
+					Data: data, DigestOnly: true,
+				}); err != nil {
+					return err
+				}
 			}
-			// Anything Lookout writes to Entra goes into the mirror at once,
-			// and what's queued for it, its Note and its exemption go with
-			// it.
-			if err := q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: app.ID, KeyID: t.KeyID}); err != nil {
-				return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
+			if !res.Again {
+				waiting, err := q.HasWaitingExpiredCleanups(ctx, app.ID)
+				if err != nil {
+					return fmt.Errorf("look for more queued cleanups: %w", err)
+				}
+				res.Waiting = waiting
 			}
-			res.Deleted++
-			d := map[string]any{
-				"appRegistrationId": app.ID.String(), "appRegistration": app.DisplayName,
-				"keyId": t.KeyID.String(), "expiresAt": cmpEnd(t.liveEnd, t.EndAt), "expired": true,
-				"alreadyGone": t.alreadyGone,
-			}
-			if t.DisplayName != nil {
-				d["clientSecret"] = *t.DisplayName
-			}
-			if t.Hint != nil {
-				d["hint"] = *t.Hint
-			}
-			if app.TeamName != nil {
-				d["team"] = *app.TeamName
-			}
-			if err := audit.Record(ctx, q, audit.Entry{
-				Organization: &app.OrganizationID, Actor: t.actor, Action: audit.ExpiredCleanedUp,
-				TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: d,
-				Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
-			}); err != nil {
-				return err
-			}
-			data := notify.UnmanagedClientSecretData{
-				OrganizationName: app.OrganizationName, AppRegistrationName: app.DisplayName, TeamName: deref(app.TeamName),
-				KeyID: t.KeyID.String(), DisplayName: deref(t.DisplayName), Hint: deref(t.Hint),
-				AppRegistrationURL: r.appURL(app.OrganizationSlug, app.ID),
-			}
-			if end := cmpEnd(t.liveEnd, t.EndAt); end != nil {
-				data.ExpiresAt = *end
-			}
-			if _, err := r.recorder.Record(ctx, tx, app.OrganizationID, notify.Event{
-				Kind: notify.KindExpiredCleanedUp, AppRegistrationID: &app.ID, KeyIDs: []uuid.UUID{t.KeyID},
-				Data: data, DigestOnly: true,
-			}); err != nil {
-				return err
-			}
-		}
-		if !res.Again {
-			waiting, err := q.HasWaitingExpiredCleanups(ctx, app.ID)
-			if err != nil {
-				return fmt.Errorf("look for more queued cleanups: %w", err)
-			}
-			res.Waiting = waiting
-		}
-		return nil
+			return nil
+		})
 	})
 	if err != nil {
+		// Each decision to delete stays, so the next job records it.
 		return res, err
 	}
 	if res.Deleted > 0 {
@@ -605,6 +656,36 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 		return res, &CleanupError{Failed: res.Failed, Err: failure}
 	}
 	return res, nil
+}
+
+// Recording what a cleanup did is tried recordTries times, recordWait
+// apart and then twice as long each time, before the job gives up and
+// leaves each decision to delete for the next job to record.
+const (
+	recordTries = 3
+	recordWait  = 250 * time.Millisecond
+)
+
+// retryRecord runs record until it succeeds, recordTries times at most,
+// waiting between, unless ctx ends.
+func retryRecord(ctx context.Context, record func() error) error {
+	wait := recordWait
+	var err error
+	for try := range recordTries {
+		if err = record(); err == nil {
+			return nil
+		}
+		if try == recordTries-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+	return err
 }
 
 // cmpEnd is Entra's expiry if the live read had one, otherwise the mirror's.
@@ -695,7 +776,7 @@ type CleanUpExpiredWorker struct {
 // Timeout implements river.Worker: the calls to Entra, and a minute to
 // record what they did, as CleanupWorker's.
 func (w *CleanUpExpiredWorker) Timeout(*river.Job[ExpiredCleanupArgs]) time.Duration {
-	return ExpiredCleanupTimeout + time.Minute
+	return ExpiredCleanupTimeout + expiredRecordTimeout
 }
 
 // maxExpiredSnoozes is how many times in a row a job runs again for client
@@ -717,8 +798,12 @@ func (w *CleanUpExpiredWorker) Work(ctx context.Context, job *river.Job[ExpiredC
 }
 
 // dueExpiredCleanups lists the app registrations with Expired client
-// secrets queued that no job holds, for the cleanup scheduler.
+// secrets queued that no job holds, for the cleanup scheduler, once it has
+// dropped the failed ones of client secrets gone from the mirror.
 func dueExpiredCleanups(ctx context.Context, q *dbq.Queries) ([]uuid.UUID, error) {
+	if _, err := q.PurgeExpiredCleanups(ctx); err != nil {
+		return nil, fmt.Errorf("drop the failed cleanups of client secrets gone from Entra: %w", err)
+	}
 	ids, err := q.ListAppRegistrationsWithExpiredCleanups(ctx, int32(expiredCleanupSettle/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("list the app registrations with expired client secrets to clean up: %w", err)

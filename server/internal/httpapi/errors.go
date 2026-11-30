@@ -48,9 +48,9 @@ func unauthorized() apiError {
 // into its error response. notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
-	if errors.Is(err, expiredcleanup.ErrRunning) {
+	if running, ok := errors.AsType[*expiredcleanup.RunningError](err); ok {
 		return apiError{status: http.StatusConflict, code: "cleanup_in_progress",
-			message: "Lookout is deleting an expired client secret of this app registration from Entra right now, which this change would affect. Try again in a minute."}, nil
+			message: "Lookout is cleaning up an expired client secret of " + running.AppRegistration + ". Try again in a few minutes, once it's done."}, nil
 	}
 	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
 		return apiError{status: http.StatusConflict, code: "last_team_owner", message: fmt.Sprintf(

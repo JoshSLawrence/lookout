@@ -354,6 +354,8 @@ type ExpiredClientSecretCleanup struct {
 	TeamID            *uuid.UUID
 	Lease             *uuid.UUID
 	LeaseUntil        *time.Time
+	DeletingAt        *time.Time
+	DeletingRole      *string
 	Tries             int32
 	CleanupError      *string
 	FailedAt          *time.Time

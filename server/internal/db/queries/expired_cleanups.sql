@@ -36,13 +36,15 @@ ORDER BY s.end_at NULLS LAST, s.key_id;
 -- Queues the cleanup of one Expired client secret, for requested_by, while
 -- team_id claims its app registration. One already queued is the latest
 -- asker's from now on, and still one cleanup; one whose last try failed is
--- queued again, afresh. One a job holds is left to it.
+-- queued again, afresh. One a job holds, or has decided to delete, is
+-- left to it, and nothing is queued (0 rows).
 INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
 VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now(), @team_id)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
     tries = 0, cleanup_error = NULL, failed_at = NULL
-WHERE expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now();
+WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
+  AND expired_client_secret_cleanups.deleting_at IS NULL;
 
 -- name: GetExpiredCleanupApp :one
 -- What a cleanup of an app registration's Expired client secrets needs to
@@ -58,16 +60,33 @@ WHERE a.id = @id;
 
 -- name: TakeExpiredCleanups :many
 -- Takes, under lease, the queued cleanups of one app registration that no
--- other job holds, with the mirror's record of each client secret. A lease
--- left by a job that died runs out after lease_secs.
-UPDATE expired_client_secret_cleanups c
-SET lease = @lease, lease_until = now() + make_interval(secs => sqlc.arg(lease_secs)::integer)
-FROM client_secrets s
-WHERE c.app_registration_id = @app_registration_id AND c.requested_at IS NOT NULL
-  AND (c.lease_until IS NULL OR c.lease_until < now())
-  AND s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at, c.team_id, c.tries,
-    s.display_name, s.hint, s.end_at;
+-- other job holds, with the mirror's record of each client secret, if it
+-- still has one. A lease left by a job that died runs out after lease_secs.
+WITH taken AS (
+    UPDATE expired_client_secret_cleanups c
+    SET lease = @lease, lease_until = now() + make_interval(secs => sqlc.arg(lease_secs)::integer)
+    WHERE c.app_registration_id = @app_registration_id AND c.requested_at IS NOT NULL
+      AND (c.lease_until IS NULL OR c.lease_until < now())
+    RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
+        c.deleting_at, c.deleting_role
+)
+SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
+    t.deleting_at, t.deleting_role, s.display_name, s.hint, s.end_at
+FROM taken t
+LEFT JOIN client_secrets s ON s.app_registration_id = t.app_registration_id AND s.key_id = t.key_id
+ORDER BY s.end_at NULLS LAST, t.key_id;
+
+-- name: DecideExpiredDeletion :exec
+-- Records a job's decision to delete a client secret it holds, as its
+-- asker in role, before it calls Graph.
+UPDATE expired_client_secret_cleanups
+SET deleting_at = now(), deleting_role = @role
+WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
+
+-- name: ForgetExpiredCleanup :exec
+-- Drops a cleanup this job has done, with the audit entry that records it.
+DELETE FROM expired_client_secret_cleanups
+WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
 
 -- name: FailExpiredCleanup :execrows
 -- Records why a try at a cleanup this job holds failed, and lets go of it.
@@ -75,7 +94,7 @@ RETURNING c.key_id, c.requested_by, c.requested_at::timestamptz AS requested_at,
 UPDATE expired_client_secret_cleanups
 SET cleanup_error = @cleanup_error, failed_at = now(), tries = tries + 1,
     requested_at = CASE WHEN sqlc.arg(again)::boolean THEN requested_at END,
-    lease = NULL, lease_until = NULL
+    lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
 
 -- name: ListAppRegistrationsWithExpiredCleanups :many
@@ -96,21 +115,35 @@ SELECT EXISTS (
 
 -- name: ListExpiredCleanupsOf :many
 -- The cleanups of an app registration's Expired client secrets that are
--- queued or failed, for its page.
-SELECT key_id, (requested_at IS NOT NULL)::boolean AS queued, cleanup_error, failed_at
-FROM expired_client_secret_cleanups
-WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
-ORDER BY key_id;
+-- queued or failed, for its page: only those of client secrets the mirror
+-- still has.
+SELECT c.key_id, (c.requested_at IS NOT NULL)::boolean AS queued, c.cleanup_error, c.failed_at
+FROM expired_client_secret_cleanups c
+JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+WHERE c.organization_id = @organization_id AND c.app_registration_id = @app_registration_id
+ORDER BY c.key_id;
 
--- name: ExpiredCleanupRunning :one
--- Whether a cleanup job holds key_id, or with key_id NULL any of the app
--- registration's client secrets (package expiredcleanup).
-SELECT EXISTS (
-    SELECT 1 FROM expired_client_secret_cleanups
-    WHERE app_registration_id = @app_registration_id
-      AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
-      AND lease_until > now()
-)::boolean;
+-- name: PurgeExpiredCleanups :execrows
+-- Drops the failed cleanups of client secrets the mirror no longer has,
+-- which there's nothing left to show of. A queued one is the job's: it
+-- finds the client secret gone, and records that.
+DELETE FROM expired_client_secret_cleanups c
+WHERE c.requested_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+  );
+
+-- name: ExpiredCleanupRunning :many
+-- The app registration's name, if a cleanup job holds key_id, or with
+-- key_id NULL any of its client secrets, or has decided to delete it and
+-- not yet recorded doing so (package expiredcleanup).
+SELECT a.display_name
+FROM expired_client_secret_cleanups c
+JOIN app_registrations a ON a.id = c.app_registration_id
+WHERE c.app_registration_id = @app_registration_id
+  AND (sqlc.narg(key_id)::uuid IS NULL OR c.key_id = sqlc.narg(key_id)::uuid)
+  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
+LIMIT 1;
 
 -- name: DropExpiredCleanups :exec
 -- Drops the cleanups of key_id, or with key_id NULL of all the app
@@ -119,4 +152,4 @@ SELECT EXISTS (
 DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = @app_registration_id
   AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
-  AND (lease_until IS NULL OR lease_until <= now());
+  AND (lease_until IS NULL OR lease_until <= now()) AND deleting_at IS NULL;
