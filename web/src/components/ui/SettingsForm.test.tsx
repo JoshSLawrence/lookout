@@ -571,6 +571,31 @@ describe("SettingsForm", () => {
     observer.disconnect();
   });
 
+  it("lets a way out that comes the moment a full save ends join the ones waiting, so the later link goes last", async () => {
+    const save = held();
+    const parts: SettingsPart<Values>[] = [
+      { name: "a part", keys: ["a"], save: () => save.promise },
+    ];
+    const { router } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    router.history.push("/elsewhere");
+    const observer = new MutationObserver(() => {
+      if (document.body.textContent.includes("Saved 1 change.")) {
+        observer.disconnect();
+        router.history.push("/later");
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    save.settle();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/later");
+    });
+    expect(screen.getByRole("heading", { name: "Later" })).toBeInTheDocument();
+    observer.disconnect();
+  });
+
   it("waits for theirs to reload when onSettled fails, before it decides", async () => {
     const { save, parts, server } = sameAsMine();
     const { router } = renderSample({
