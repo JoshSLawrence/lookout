@@ -1,8 +1,8 @@
-import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { AuditEntry, AuditPage } from "../api/client";
+import type { AuditEntry } from "../api/client";
+import type { AuditList } from "../auditList";
 import { AuditTable } from "./AuditTable";
 
 const failed: AuditEntry = {
@@ -19,15 +19,30 @@ const failed: AuditEntry = {
   details: { appRegistration: "Payroll API", keyVaultSecretName: "payroll-api" },
 };
 
-/** A query that has loaded one page of entries, with none older. */
-function loaded(entries: AuditEntry[]) {
+/** A list that has loaded one page of entries, with none older. */
+function loaded(entries: AuditEntry[]): AuditList {
   return {
-    data: { pages: [{ entries, nextCursor: null, objects: [] }], pageParams: [""] },
-    error: null,
-    isError: false,
-    hasNextPage: false,
-    isFetchingNextPage: false,
-  } as unknown as UseInfiniteQueryResult<InfiniteData<AuditPage>>;
+    items: entries,
+    query: {
+      data: { pages: [{ entries, nextCursor: null, objects: [] }], pageParams: [""] },
+      error: null,
+      isError: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+    } as unknown as AuditList["query"],
+    foot: {
+      shown: entries.length,
+      total: undefined,
+      hasMore: false,
+      next: 25,
+      loading: false,
+      showMore: () => undefined,
+      rows: 25,
+      setRows: () => undefined,
+      announcement: "",
+      footRef: () => undefined,
+    },
+  };
 }
 
 describe("AuditTable", () => {
@@ -36,7 +51,7 @@ describe("AuditTable", () => {
   // container query, so e2e checks the layout; this checks the markup
   // that keeps it a table once its cells are blocks.
   it("is a stacked Table, whose parts state their roles", () => {
-    render(<AuditTable query={loaded([failed])} />);
+    render(<AuditTable list={loaded([failed])} />);
     const table = screen.getByRole("table", { name: "Audit log" });
     expect(table).toHaveAttribute("role", "table");
     // The headings stay, hidden from sight only once it stacks.
@@ -49,7 +64,7 @@ describe("AuditTable", () => {
   });
 
   it("puts a row's cells in the order When, Who, What", () => {
-    render(<AuditTable query={loaded([failed])} />);
+    render(<AuditTable list={loaded([failed])} />);
     const row = screen.getByRole("row", { name: /Payroll API/ });
     const cells = within(row).getAllByRole("cell");
     expect(cells).toHaveLength(3);

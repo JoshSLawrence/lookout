@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
+import { expectStacked } from "./stacked";
 import { createOrganization, csrf, orgTab, registerFakeContoso, signIn, unique } from "./helpers";
 
 // The foot under a list that pages (lists-at-scale.md §4.2, §4.4): how
@@ -88,6 +89,16 @@ test.describe("a list's foot", () => {
     await expect(auditRows(page)).toHaveCount(61);
     await expect(shownLine(page)).toHaveText("Showing all 61");
     await expect(page.getByRole("button", { name: /^Load/ })).toHaveCount(0);
+
+    // At 390px the table stacks, with the foot under it (#365).
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectStacked(
+      page,
+      page.getByRole("table", { name: "Audit log" }),
+      auditRows(page).first(),
+      "Audit log",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   });
 
   test("Rows at a time changes the rows, keeps focus, is remembered for that kind of table only, and 25 isn't stored", async ({
