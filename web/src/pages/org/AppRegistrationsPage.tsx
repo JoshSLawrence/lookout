@@ -1153,7 +1153,7 @@ function Row({
           <Cell>
             {/* One line until the list's rows change (ui-review-at-scale.md §5.1). */}
             <Name lines={1}>
-              <TenantName tenant={tenant} />
+              <TenantName tenant={tenant} titled={false} />
             </Name>
           </Cell>
         )}
@@ -1211,22 +1211,31 @@ function Row({
   );
 }
 
-/** The Entra tenant's name, whole on hover where it's shortened. */
+/**
+ * The Entra tenant's name. Cut to one line with className, it's whole in
+ * its title; in a Name, which sets the title only while it's cut, it has
+ * none of its own (titled false).
+ */
 function TenantName({
   tenant,
   className,
+  titled = true,
 }: {
   tenant: EntraTenant | undefined;
   className?: string;
+  titled?: boolean;
 }) {
   return (
-    <span title={tenant?.displayName} className={className}>
+    <span title={titled ? tenant?.displayName : undefined} className={className}>
       {tenant?.displayName ?? "—"}
     </span>
   );
 }
 
-/** The Team that claims the app registration, or Unclaimed. */
+/**
+ * The Team that claims the app registration, or Unclaimed. It's never cut
+ * but in a Name, which gives it a title while it is.
+ */
 function TeamLink({
   orgSlug,
   app,
@@ -1240,7 +1249,6 @@ function TeamLink({
     <Link
       to="/o/$orgSlug/teams/$teamId"
       params={{ orgSlug, teamId: app.teamId }}
-      title={app.teamName ?? undefined}
       className={cx(className, dataLinkStyles)}
     >
       {app.teamName ?? "A Team"}
