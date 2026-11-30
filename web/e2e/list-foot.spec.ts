@@ -32,8 +32,9 @@ const isAudit = (slug: string) => (r: Request) =>
 const auditRows = (page: Page) =>
   page.getByRole("table", { name: "Audit log" }).locator(":scope > tbody > tr");
 
-/** The foot's visible line: how many are shown. */
-const shownLine = (page: Page) => page.getByText(/^Showing /).filter({ visible: true });
+/** The foot's visible line, how many are shown, and not its hidden status line. */
+const shownLine = (page: Page) =>
+  page.getByText(/^Showing /).and(page.locator(":not([role='status'])"));
 
 test.describe("a list's foot", () => {
   test("the audit log opens with 25, fetches the next page ahead, and shows it at once", async ({
