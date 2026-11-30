@@ -109,6 +109,31 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 	return api.UpdateRotationBinding200JSONResponse(out), nil
 }
 
+// DeleteRotationBinding implements DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}.
+func (s *Server) DeleteRotationBinding(ctx context.Context, req api.DeleteRotationBindingRequestObject) (api.DeleteRotationBindingResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := s.Bindings.Delete(ctx, m, req.AppRegistrationId, req.BindingId)
+	switch {
+	case err == nil:
+		// As the audit entry counts them, so the two agree.
+		return api.DeleteRotationBinding200JSONResponse{LeftInEntra: deleted.Kept.InEntra(), Exempt: deleted.Exempt}, nil
+	case errors.Is(err, bindings.ErrBindingBusy):
+		return apiError{status: http.StatusConflict, code: "rotation_in_progress", message: "Lookout is rotating this Rotation binding's client secret, " +
+			"or cleaning up its superseded ones, right now, so nothing was deleted. Try again once it's done. A rotation can take several minutes, " +
+			"as Lookout waits for Entra before it writes to Key Vault."}, nil
+	case errors.Is(err, bindings.ErrNotClaimed):
+		return apiError{status: http.StatusConflict, code: "not_claimed", message: "This app registration was released, or claimed by another " +
+			"Team, so nothing was deleted: releasing it deletes its Rotation bindings. Reload the app registration."}, nil
+	case errors.Is(err, tenancy.ErrForbidden):
+		return apiError{status: http.StatusForbidden, code: "forbidden", message: "Only the Team owners of the Team that claims this " +
+			"app registration, and Organization admins, can delete its Rotation bindings. Ask one of them."}, nil
+	}
+	return bindingFailure(err, appRegistrationNotFound)
+}
+
 // ForceRotation implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate.
 func (s *Server) ForceRotation(ctx context.Context, req api.ForceRotationRequestObject) (api.ForceRotationResponseObject, error) {
 	m, err := membershipFrom(ctx)
@@ -233,6 +258,19 @@ func bindingWarning(b bindings.Binding) *string {
 	return &w
 }
 
+// keyVaultSecretWritten is whether a recorded rotation wrote the binding's
+// current client secret to its Key Vault secret since it was created or last
+// moved (Binding.KeyVaultSecretWritten), as the audit entry of its deletion
+// records it, for whoever may see which Registered vault it's on. For anyone else it's whether it has ever rotated, as Warning
+// is: a move clears the other, so it would tell a move onto a Registered
+// vault at the vault URI the binding had.
+func keyVaultSecretWritten(b bindings.Binding) bool {
+	if !b.SeesVault {
+		return b.LastRotatedAt != nil
+	}
+	return b.KeyVaultSecretWritten()
+}
+
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	if o == nil {
 		return rotationpolicy.Overrides{}
@@ -292,6 +330,9 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		CreatedAt:                 b.CreatedAt,
 		UpdatedAt:                 b.UpdatedAt,
 		AwaitingFirstClientSecret: b.AwaitingFirst(),
+		InterruptedClientSecrets:  b.Interrupted,
+		PendingClientSecrets:      b.Pending,
+		KeyVaultSecretWritten:     keyVaultSecretWritten(b),
 	}
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}
@@ -492,3 +533,4 @@ func (e apiError) VisitWriteRotationNowResponse(w http.ResponseWriter) error    
 func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitForceCleanupResponse(w http.ResponseWriter) error           { return e.visit(w) }
 func (e apiError) VisitRepairRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitDeleteRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }

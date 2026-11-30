@@ -313,6 +313,7 @@ const auditActionLabels: Record<string, string> = {
   "exemption.removed": "Exemption removed",
   "rotation_binding.created": "Rotation binding created",
   "rotation_binding.updated": "Rotation binding changed",
+  "rotation_binding.deleted": "Rotation binding deleted",
   "rotation_binding.extra_address_added": "Rotation binding extra address added",
   "rotation_binding.rotation_forced": "Rotation forced",
   "rotation_binding.write_now_requested": "Write now requested",
@@ -908,6 +909,45 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
     case "rotation_binding.updated":
       return s`Changed the Rotation binding ${binding(e)} of ${app(e)}${movedTo(d)}`;
+    case "rotation_binding.deleted": {
+      // It's gone, so its name is plain text (#377). Only what was still
+      // in Entra stays there: a Broken binding's current client secret isn't.
+      // Those it left link to their app registration's Client secrets tab.
+      const kept = record(d.kept);
+      const tracked = ["current", "superseded", "pending"]
+        .flatMap((role) => (Array.isArray(kept[role]) ? (kept[role] as unknown[]) : []))
+        .map(record);
+      const left = tracked.filter((cs) => cs.inEntra !== false);
+      // Its Registered vault, if it was on one and the reader may know it.
+      // That Lookout wrote to it is said only where a recorded rotation
+      // shows it; otherwise the vault is only named, as an interrupted one
+      // may have written there, or, before a move, to another.
+      const vault = text(d, "registeredVault");
+      const where =
+        vault && d.keyVaultSecretWritten === true
+          ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}`
+          : inVault(d);
+      if (tracked.length === 0) {
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}: the binding had no client secret yet`;
+      }
+      // It had some, all gone from Entra already, such as a Broken one's.
+      if (left.length === 0) {
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving nothing in Entra`;
+      }
+      const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
+      const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
+      // Words for them, not a name, heard with the app registration's.
+      const secrets =
+        typeof secret === "string"
+          ? secret
+          : {
+              ...secret,
+              words: true as const,
+              about: names(app(e)),
+              ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
+            };
+      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving ${secrets} in Entra`;
+    }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
     case "rotation_binding.rotation_forced":

@@ -415,6 +415,15 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", nil).with(func(from, to *orgFixture) []attack {
+		// Neither your own app registration nor the other's, through your
+		// own Organization, reaches another Organization's binding.
+		own := "/api/v1/orgs/" + from.slug + "/app-registrations/"
+		return []attack{
+			{path: own + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String(), want: []int{http.StatusNotFound, http.StatusForbidden}},
+			{path: own + to.appRegistrationID.String() + "/bindings/" + to.bindingID.String(), want: []int{http.StatusNotFound}},
+		}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", nil).with(func(from, to *orgFixture) []attack {
 		return []attack{{
 			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/rotate",

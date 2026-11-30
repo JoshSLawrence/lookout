@@ -2587,7 +2587,32 @@ export interface paths {
          */
         put: operations["updateRotationBinding"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Rotation binding
+         * @description Deletes one of an app registration's Rotation bindings, with its
+         *     settings and its Note. Team owners of the claiming Team, and
+         *     Organization admins, can, in every state: Active, Failing, Broken
+         *     and Paused, and whatever the Entra tenant's write mode.
+         *
+         *     Nothing changes in Entra or Key Vault. Every client secret the
+         *     binding tracked, its current one, its superseded ones and any an
+         *     interrupted rotation left pending, stays in Entra and becomes
+         *     unmanaged, or Exempt if the app registration has an exemption of
+         *     its own: Lookout no longer cleans up the superseded ones. The Key
+         *     Vault secret keeps its value. An exemption the binding ended when
+         *     it was created isn't restored. Its rotations queued and not started
+         *     are cancelled. The audit entry, `rotation_binding.deleted`, lists
+         *     the client secrets it left and its settings, and the answer says
+         *     how many of them are in Entra, as the entry counts them.
+         *
+         *     While a rotation of the binding is in progress, waiting to write to
+         *     Key Vault included, or a cleanup of it, it answers 409
+         *     `rotation_in_progress` and deletes nothing: try again once it's
+         *     done. A rotation that's only queued, or one that was interrupted,
+         *     doesn't stop it. If the app registration was released, or claimed
+         *     by another Team, meanwhile, 409 `not_claimed`.
+         */
+        delete: operations["deleteRotationBinding"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5412,8 +5437,8 @@ export interface components {
             /** @description Its Rotation bindings, oldest first. */
             bindings: components["schemas"]["RotationBinding"][];
             /**
-             * @description Whether the signed-in Account may create and edit its Rotation
-             *     bindings, and force rotations: a
+             * @description Whether the signed-in Account may create, edit and delete its
+             *     Rotation bindings, and force rotations: a
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;
@@ -5854,6 +5879,42 @@ export interface components {
             awaitingFirstClientSecret: boolean;
             /** @description Newest first. */
             supersededClientSecrets: components["schemas"]["ManagedClientSecret"][];
+            /**
+             * @description How many client secrets an interrupted rotation left pending,
+             *     never recorded as current or superseded, that are in Entra as
+             *     far as Lookout knows. A rotation records its client secret in
+             *     Lookout's mirror of Entra only once it succeeds, so one counts if
+             *     the mirror has it, or unless the Entra tenant's latest sync both
+             *     started more than 10 minutes after the client secret was created,
+             *     as Graph's reads lag its writes, and succeeded. A sync that's
+             *     running, or failed, proves nothing. The next rotation sorts them
+             *     out; deleting the binding leaves them in Entra, unmanaged. 0
+             *     while a rotation or cleanup of it is in progress.
+             */
+            interruptedClientSecrets: number;
+            /**
+             * @description How many client secrets rotations of it left pending, never
+             *     recorded as current or superseded: every one, whether or not it's
+             *     still in Entra, and including a rotation in progress's own. Any
+             *     may have been written to a Key Vault secret, so while there are
+             *     any, Lookout can't say which client secret's value the Key Vault
+             *     secret holds.
+             */
+            pendingClientSecrets: number;
+            /**
+             * @description Whether a recorded rotation wrote its current client secret to
+             *     its Key Vault secret, in its current vault and name, since it was
+             *     created or last moved. A client secret adopted as current, as the
+             *     binding was created or a Broken one repaired, wasn't written by
+             *     Lookout. False says only that no such write is recorded: an
+             *     interrupted rotation may have written, there or, before a move,
+             *     elsewhere. The audit entry of
+             *     its deletion records the same. To those who may not see
+             *     `registeredVault`, it's whether it has ever rotated, whatever
+             *     the vault, as for `warning`: that a move cleared it could tell
+             *     the binding moved onto a Registered vault.
+             */
+            keyVaultSecretWritten: boolean;
             note: components["schemas"]["Note"];
             /**
              * @description Set until a rotation has written to the binding's current vault
@@ -5869,6 +5930,20 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description What deleting a Rotation binding left, as its audit entry records it. */
+        DeletedRotationBinding: {
+            /**
+             * @description How many of the client secrets it tracked are in Entra, as far as
+             *     Lookout knows, and stay there: those its audit entry's `kept`
+             *     lists say `inEntra` of.
+             */
+            leftInEntra: number;
+            /**
+             * @description Whether the app registration has an exemption of its own, which
+             *     covers those client secrets: they're Exempt, not Unmanaged.
+             */
+            exempt: boolean;
         };
         /**
          * @description A rotation that's in progress. Lookout holds the new client secret's
@@ -9894,6 +9969,38 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    deleteRotationBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. What it left. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedRotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     forceRotation: {

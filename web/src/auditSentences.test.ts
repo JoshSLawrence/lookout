@@ -858,6 +858,225 @@ describe("the vaults and connections an audit sentence names", () => {
       2,
     ],
     [
+      "a Rotation binding deleted from a Registered vault, leaving its client secrets: its name is plain, as it's gone",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
+          kept: {
+            current: [
+              { keyId: "k1", clientSecret: "Lookout: payroll 2026-10-02", expiresAt: null },
+            ],
+            superseded: [
+              { keyId: "k2", clientSecret: "Lookout: payroll 2025-10-17", expiresAt: null },
+            ],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving [2 client secrets](client_secret ${appId}/k1) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted from an unregistered vault, or one its reader may not know",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
+      2,
+    ],
+    [
+      "a Broken Rotation binding deleted: its current client secret was gone from Entra already",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [
+              {
+                keyId: "k2",
+                clientSecret: "Lookout: payroll 2025-10-17",
+                expiresAt: null,
+                inEntra: true,
+              },
+            ],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving [1 client secret](client_secret ${appId}/k2) in Entra`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted before it had a client secret",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: { current: [], superseded: [], pending: [] },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}: the binding had no client secret yet`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted before it had a client secret, on an unregistered vault",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          keyVaultSecretWritten: false,
+          kept: { current: [], superseded: [], pending: [] },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}: the binding had no client secret yet`,
+      1,
+    ],
+    [
+      "a Rotation binding deleted whose first rotation was interrupted: no write is recorded, so its vault is only named",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: true }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted whose interrupted rotation's client secret a sync proved gone: its vault is only named",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: false }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving nothing in Entra`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted that wrote to its vault, leaving an interrupted rotation's client secret too",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "a", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: true }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving [2 client secrets](client_secret ${appId}/k1) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted on a Registered vault, from before entries said whether it wrote: its vault is only named",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "a", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted that adopted its client secret, and never wrote to the vault",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "hr-portal", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
+      3,
+    ],
+    [
+      "a Broken Rotation binding deleted, whose only client secret was gone from Entra already",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving nothing in Entra`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted, whose interrupted rotation's client secret a sync proved gone",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: false }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving nothing in Entra`,
+      1,
+    ],
+    [
       "a Team's default Key Vault changed",
       entry({
         action: "team.rotation_defaults_changed",
@@ -1223,5 +1442,36 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
   ])("names them in %s", (_, e, want, n) => {
     expect(marked(e)).toBe(want);
     expect(links(e)).toBe(n);
+  });
+});
+
+describe("the client secrets a deleted Rotation binding left", () => {
+  it("link, unmarked, to their tab when there are several, and only those still in Entra", () => {
+    const sentence = auditSentence(
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [
+              { keyId: "k2", clientSecret: "a", expiresAt: null, inEntra: true },
+              { keyId: "k3", clientSecret: "b", expiresAt: null, inEntra: true },
+            ],
+            pending: [],
+          },
+        },
+      }),
+    );
+    expect(sentence).toContainEqual({
+      type: "client_secret",
+      id: "k2",
+      name: "2 client secrets",
+      appRegistrationId: appId,
+      // Words for them, heard with the app registration's name.
+      words: true,
+      about: [app],
+      anyOf: ["k2", "k3"],
+    });
   });
 });

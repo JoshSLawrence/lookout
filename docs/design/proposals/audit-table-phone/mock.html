@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audit table on a phone mockup</title>
+<!--
+  A mockup for ../audit-table-phone.md (#365). Self-contained: no network, and one
+  small script that copies the same rows into each frame. The tokens are copied from
+  web/src/index.css (Tidewater). The page follows the system theme; the frames marked
+  Light and Dark keep their own, so both show at once. Every name is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only colour values in this file. */
+:root,.light{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--shadow-sm:0 1px 2px rgba(20,32,29,.06);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--shadow-sm:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}}
+.dark{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--shadow-sm:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body,.light,.dark{background:var(--bg);color:var(--fg)}
+body{font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+/* A data link (dataLinkStyles): the text's own colour, a thin --fg-3 underline. */
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+
+/* The mockup's own chrome. */
+.doc{max-width:1120px;margin:0 auto;padding:24px 16px 72px}
+.doc>h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc>p{margin:0;color:var(--fg-2);max-width:76ch}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:84ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.cap{margin:0 0 6px;font-size:12px;line-height:16px;font-weight:500;color:var(--fg-3)}
+.wide{overflow-x:auto}
+
+/* A phone: 390px wide, with the app's 16px gutter. */
+.phone{width:390px;max-width:100%;flex:none;border:1px solid var(--border-strong);border-radius:14px;overflow:hidden}
+.phone .bar{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--border);font-size:13px;color:var(--fg-3)}
+.phone .bar b{color:var(--fg);font-weight:500}
+.burger{width:16px;height:2px;background:var(--fg-2);box-shadow:0 5px 0 var(--fg-2),0 -5px 0 var(--fg-2)}
+.page{padding:16px 16px 20px}
+.page h3{margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.tabs{display:flex;gap:16px;margin:0 0 14px;border-bottom:1px solid var(--border);font-size:13.5px;font-weight:500;color:var(--fg-2)}
+.tabs span{padding:0 0 8px}
+.tabs .on{color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+.status{margin:0 0 8px;font-size:12px;line-height:16px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+.desktop{min-width:900px;padding:24px 32px;border:1px solid var(--border-strong);border-radius:14px}
+.more{display:flex;justify-content:center;margin-top:14px}
+.btn{font:500 13px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:28px;padding:0 10px;border-radius:6px}
+
+/* Pill: 22px, 11.5px/500, soft fill, a 6px dot for a status. */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;line-height:1;font-weight:500;white-space:nowrap;margin-right:8px;vertical-align:1px}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+
+/* Table, as web/src/components/ui/Table.tsx: the container measures its own width. */
+.tbl{container-type:inline-size;position:relative;overflow-x:auto;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow-sm)}
+.tbl table{width:100%;border-collapse:collapse;text-align:left;font-size:13.5px}
+.tbl th{padding:10px 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--fg-3);background:var(--surface-2);border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{padding:9px 10px;vertical-align:top}
+.tbl tr+tr>td{border-top:1px solid var(--border)}
+.tbl tbody tr:hover>td{background:color-mix(in srgb,var(--surface-2) 60%,transparent)}
+.when{white-space:nowrap;color:var(--fg-2);font-variant-numeric:tabular-nums}
+.who{min-width:164px}
+.who .name{font-weight:500}
+.who .role{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+.what{min-width:276px;overflow-wrap:anywhere}
+
+/* Option A, the recommendation: below 640px of the table's own width, each
+   row's cells stack in column order. It is still a table: the headings are
+   clipped, not removed, and the mock's markup carries the explicit roles
+   the builder adds. */
+@container (width < 40rem){
+  .stack table,.stack tbody,.stack tr,.stack td{display:block}
+  .stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .stack tr{padding:10px 12px}
+  .stack tr+tr{border-top:1px solid var(--border)}
+  .stack td,.stack tr+tr>td{padding:0;border:0;min-width:0}
+  .stack tbody tr:hover>td{background:transparent}
+  .stack tbody tr:hover{background:color-mix(in srgb,var(--surface-2) 60%,transparent)}
+  .stack .when{font-size:12px;line-height:16px}
+  .stack .who{margin-top:2px;line-height:24px}
+  .stack .who .role{display:inline}
+  .stack .who .role::before{content:" · "}
+  .stack .what{font-size:14px;line-height:24px}
+  /* A link's box is the 24px line, so two wrapped links never share a target. */
+  .stack td a.d{padding-block:3px}
+}
+
+/* Option B: two columns, the time under the name. */
+.optb .when-col{display:none}
+.optb .who{min-width:0;width:118px}
+.optb .who .t{display:block;font-size:12px;line-height:16px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.optb .what{min-width:0}
+/* Option C: only What, the rest behind an expander. */
+.optc .what{min-width:0}
+.optc .exp{width:36px;padding-right:0}
+.chev{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg-3);font-size:16px;line-height:1}
+.optc .detail td{background:var(--surface-2);font-size:12px;line-height:16px;color:var(--fg-2);padding-left:46px}
+/* Today: the three columns at their minimum widths, scrolling in the card. */
+.today table{min-width:600px}
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>The audit table on a phone</h1>
+  <p>Mockup for <span class="mono">audit-table-phone.md</span> (#365). Below 640px of its own width, the audit log's and each Activity's table stacks When and Who over What in every row. Above that, nothing changes. Each row's links are real links: Tab through them.</p>
+
+  <h2 class="frame-h">1. Recommended: stacked cells, at 390px <span class="tag">Option A</span></h2>
+  <p class="frame-p">The Organization's audit log, as an Organization admin sees it. The first row has three links in its sentence and Who as a fourth. The third and fourth are by Lookout, the system actor, which is never a link. The fifth has a Key Vault secret's long name, which breaks rather than widening the table. Jordan Blake is no longer a member, so the name is plain.</p>
+  <div class="row">
+    <div>
+      <p class="cap">Light</p>
+      <div class="phone light">
+        <div class="bar"><span class="burger"></span><span>Contoso › <b>Audit log</b></span></div>
+        <div class="page">
+          <h3>Audit log</h3>
+          <p class="status"><b>6</b> entries · the newest, with older ones below</p>
+          <div class="tbl stack" data-rows="audit"></div>
+          <div class="more"><span class="btn">Load older entries</span></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="cap">Dark</p>
+      <div class="phone dark">
+        <div class="bar"><span class="burger"></span><span>Contoso › <b>Audit log</b></span></div>
+        <div class="page">
+          <h3>Audit log</h3>
+          <p class="status"><b>6</b> entries · the newest, with older ones below</p>
+          <div class="tbl stack" data-rows="audit"></div>
+          <div class="more"><span class="btn">Load older entries</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">2. An Activity tab, at 390px</h2>
+  <p class="frame-p">The same table on a Team's page, as a Team member sees it. The Team itself isn't linked, as it's the page's own, and Who is plain, as a member's page is for Organization admins.</p>
+  <div class="row">
+    <div>
+      <p class="cap">Light</p>
+      <div class="phone light">
+        <div class="bar"><span class="burger"></span><span>Teams › <b>Payments</b></span></div>
+        <div class="page">
+          <h3>Payments</h3>
+          <div class="tabs"><span>App registrations</span><span>Members</span><span class="on">Activity</span></div>
+          <p class="status"><b>3</b> entries</p>
+          <div class="tbl stack" data-rows="activity"></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="cap">Dark</p>
+      <div class="phone dark">
+        <div class="bar"><span class="burger"></span><span>Teams › <b>Payments</b></span></div>
+        <div class="page">
+          <h3>Payments</h3>
+          <div class="tabs"><span>App registrations</span><span>Members</span><span class="on">Activity</span></div>
+          <p class="status"><b>3</b> entries</p>
+          <div class="tbl stack" data-rows="activity"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. Desktop, for comparison: unchanged</h2>
+  <p class="frame-p">The same markup at 640px of table width or more: three columns under their headings, as today. This frame is 900px wide and scrolls here if your window is narrower.</p>
+  <p class="cap">Light</p>
+  <div class="wide"><div class="desktop light">
+    <p class="status"><b>6</b> entries · the newest, with older ones below</p>
+    <div class="tbl stack" data-rows="audit"></div>
+  </div></div>
+  <p class="cap" style="margin-top:16px">Dark</p>
+  <div class="wide"><div class="desktop dark">
+    <p class="status"><b>6</b> entries · the newest, with older ones below</p>
+    <div class="tbl stack" data-rows="audit"></div>
+  </div></div>
+
+  <h2 class="frame-h">4. Today, and the alternatives</h2>
+  <p class="frame-p">In the page's own theme. Today's table is 600px wide in a 358px card, so What starts at the card's right edge: scroll it sideways to read a sentence. Option B keeps two columns, which leaves the sentence about 215px. Option C shows only the sentence, and puts who and when behind a button on every row.</p>
+  <div class="row">
+    <div>
+      <p class="cap">Today: scrolls sideways</p>
+      <div class="phone"><div class="page">
+        <div class="tbl today" data-rows="audit" data-limit="3"></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap">Option B: two columns</p>
+      <div class="phone"><div class="page">
+        <div class="tbl optb" data-rows="audit" data-limit="3"></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap">Option C: What only, the rest on a tap</p>
+      <div class="phone"><div class="page">
+        <div class="tbl optc" data-rows="audit" data-limit="3"></div>
+      </div></div>
+    </div>
+  </div>
+</div>
+
+<!-- The rows, written once. The roles are the ones the builder adds, so the
+     table stays a table to a screen reader when its cells are blocks. -->
+<template id="audit">
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-29T09:46:00Z">29 Nov 2026, 09:46</time></td>
+    <td role="cell" class="who"><a class="d name" href="#" aria-label="Avery Operator, member">Avery Operator</a><span class="role">Organization admin</span></td>
+    <td role="cell" class="what">Moved the Registered vault <a class="d" href="#" aria-label="Payments production, Registered vault">Payments production</a> from the Key Vault connection <a class="d" href="#" aria-label="Spare writer, Key Vault connection">Spare writer</a> to the Key Vault connection <a class="d" href="#" aria-label="Vault writer, Key Vault connection">Vault writer</a></td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-29T09:31:00Z">29 Nov 2026, 09:31</time></td>
+    <td role="cell" class="who"><a class="d name" href="#" aria-label="Avery Operator, member">Avery Operator</a><span class="role">Organization admin</span></td>
+    <td role="cell" class="what">Locking the <a class="d" href="#" aria-label="Billing, Team">Billing</a> Team’s <a class="d" href="#" aria-label="defaults, Billing">defaults</a> cleared overrides on <a class="d" href="#" aria-label="Contoso HR Portal, app registration">Contoso HR Portal</a></td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-29T03:00:00Z">29 Nov 2026, 03:00</time></td>
+    <td role="cell" class="who"><span class="name">Lookout</span><span class="role">System</span></td>
+    <td role="cell" class="what"><span class="pill danger">Failed</span>Rotating the Rotation binding <a class="d mono" href="#" aria-label="payroll-api-client-secret, Rotation binding">payroll-api-client-secret</a> of <a class="d" href="#" aria-label="Contoso Payroll API, app registration">Contoso Payroll API</a> failed: the Key Vault refused the write</td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-28T03:00:00Z">28 Nov 2026, 03:00</time></td>
+    <td role="cell" class="who"><span class="name">Lookout</span><span class="role">System</span></td>
+    <td role="cell" class="what">Rotated the client secret of <a class="d" href="#" aria-label="billing-api, app registration">billing-api</a></td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-27T16:08:00Z">27 Nov 2026, 16:08</time></td>
+    <td role="cell" class="who"><span class="name">Jordan Blake</span><span class="role">Team owner</span></td>
+    <td role="cell" class="what">Created the Rotation binding <a class="d mono" href="#" aria-label="contoso-payroll-api-production-client-secret-westeurope-primary, Rotation binding">contoso-payroll-api-production-client-secret-westeurope-primary</a> for <a class="d" href="#" aria-label="Contoso Payroll API, app registration">Contoso Payroll API</a></td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-06T11:20:00Z">6 Nov 2026, 11:20</time></td>
+    <td role="cell" class="who"><a class="d name" href="#" aria-label="Alexandria Montgomery-Fitzgerald, member">Alexandria Montgomery-Fitzgerald</a><span class="role">Organization admin</span></td>
+    <td role="cell" class="what">Invited <a class="d" href="#" aria-label="ana@fabrikam.example, Invitation">ana@fabrikam.example</a></td>
+  </tr>
+</template>
+<template id="activity">
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-29T10:02:00Z">29 Nov 2026, 10:02</time></td>
+    <td role="cell" class="who"><span class="name">Avery Operator</span><span class="role">Organization admin</span></td>
+    <td role="cell" class="what">Changed the Payments Team’s <a class="d" href="#" aria-label="defaults, Payments">defaults</a></td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-28T14:40:00Z">28 Nov 2026, 14:40</time></td>
+    <td role="cell" class="who"><span class="name">Dana Reyes</span><span class="role">Team owner</span></td>
+    <td role="cell" class="what">Claimed <a class="d" href="#" aria-label="billing-api, app registration">billing-api</a> for Payments</td>
+  </tr>
+  <tr role="row">
+    <td role="cell" class="when"><time datetime="2026-11-28T03:00:00Z">28 Nov 2026, 03:00</time></td>
+    <td role="cell" class="who"><span class="name">Lookout</span><span class="role">System</span></td>
+    <td role="cell" class="what"><span class="pill warning">Paused</span>Paused the Rotation binding <a class="d mono" href="#" aria-label="billing-api-client-secret, Rotation binding">billing-api-client-secret</a> of <a class="d" href="#" aria-label="billing-api, app registration">billing-api</a></td>
+  </tr>
+</template>
+
+<script>
+  // Copies the rows into each frame, and shapes them for options B and C.
+  document.querySelectorAll(".tbl[data-rows]").forEach(function (box) {
+    var table = document.createElement("table");
+    table.setAttribute("role", "table");
+    table.setAttribute("aria-label", box.dataset.rows === "audit" ? "Audit log" : "Activity of Payments");
+    table.innerHTML =
+      '<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col" class="when-col">When</th>' +
+      '<th role="columnheader" scope="col">Who</th><th role="columnheader" scope="col">What</th></tr></thead>' +
+      '<tbody role="rowgroup"></tbody>';
+    var body = table.tBodies[0];
+    body.appendChild(document.getElementById(box.dataset.rows).content.cloneNode(true));
+    var limit = Number(box.dataset.limit || 0);
+    while (limit && body.rows.length > limit) body.deleteRow(-1);
+    if (box.classList.contains("optb")) {
+      Array.prototype.forEach.call(body.rows, function (tr) {
+        var t = tr.cells[0].firstChild;
+        t.className = "t";
+        tr.cells[1].appendChild(t);
+        tr.deleteCell(0);
+      });
+    }
+    if (box.classList.contains("optc")) {
+      table.tHead.rows[0].innerHTML = '<th scope="col"></th><th scope="col">What</th>';
+      Array.prototype.slice.call(body.rows).forEach(function (tr, i) {
+        var when = tr.cells[0].textContent, who = tr.cells[1].firstChild.textContent,
+          role = tr.cells[1].lastChild.textContent;
+        tr.deleteCell(0);
+        tr.cells[0].className = "exp";
+        tr.cells[0].innerHTML = '<span class="chev">' + (i === 0 ? "⌄" : "›") + "</span>";
+        if (i === 0) {
+          var detail = body.insertRow(tr.sectionRowIndex + 1);
+          detail.className = "detail";
+          detail.innerHTML = '<td colspan="2">' + when + " · " + who + " · " + role + "</td>";
+        }
+      });
+    }
+    box.appendChild(table);
+  });
+</script>
+</body>
+</html>

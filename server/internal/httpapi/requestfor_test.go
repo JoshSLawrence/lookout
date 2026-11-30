@@ -1075,6 +1075,10 @@ var requestBuilders = map[string]requestBuilder{
 		app, b := tg.o.freshBinding()
 		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"})
 	},
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
+		app, b := tg.o.freshBinding()
+		return tg.at(http.MethodDelete, bindingPathOf(app, b), nil)
+	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": func(tg target) opRequest {
 		return tg.at(http.MethodPost, bindingPathOf(tg.o.app, tg.o.binding)+"/rotate", nil)
 	},

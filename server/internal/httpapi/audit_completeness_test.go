@@ -230,6 +230,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings (a vault shared with the Team)":             writes(actsAsTeamManager, audit.BindingCreated),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a new Key Vault secret name)":   writes(actsAsTeamManager, audit.BindingUpdated),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a vault shared with the Team)":  writes(actsAsTeamManager, audit.BindingUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}":                              writes(actsAsTeamManager, audit.BindingDeleted),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate":                         writes(actsAsTeamManager, audit.RotationForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate (writing at once)":       writes(actsAsTeamManager, audit.RotationForced, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),

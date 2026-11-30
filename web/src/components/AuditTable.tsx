@@ -1,6 +1,7 @@
 import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ScrollText, SearchX } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { AuditEntry, AuditObject, AuditPage } from "../api/client";
 import { OpenableObjects, actorLink, sentenceLinks } from "../auditLinks";
@@ -12,14 +13,70 @@ import {
   ErrorAlert,
   ListStatus,
   Pill,
+  Row,
   SkeletonRows,
   Table,
   Time,
   dataLinkStyles,
   type Column,
+  type PillTone,
 } from "./ui";
 
 const columns: Column[] = ["When", "Who", "What"];
+
+// Each column's cells. Stacked, under 640px of the table's width: When at
+// 12px; Who 2px under it, on a 24px line, with the role after the name;
+// What at 14px on 24px lines. A link's box is then its whole line, so two
+// on wrapped lines never share a tap area: Inter's text box is 16px tall at
+// 13.5px, 4px under the line's top, and 17px at 14px, 3px under it.
+
+/** An entry's When cell. */
+export function WhenCell({ children }: { children: ReactNode }) {
+  return (
+    <Cell className="align-top whitespace-nowrap text-fg-2 tabular-nums @max-[40rem]:text-xs">
+      {children}
+    </Cell>
+  );
+}
+
+/**
+ * An entry's Who cell: who, then the role they acted in, under the name,
+ * or after it and " · " once the table is stacked.
+ */
+export function WhoCell({ children, actingRole }: { children: ReactNode; actingRole: string }) {
+  return (
+    <Cell className="min-w-36 align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6 @max-[40rem]:[&_a]:py-1">
+      {children}
+      {/* A screen reader hears the spaces, not the dot. */}
+      <span className="hidden text-xs text-fg-3 @max-[40rem]:inline">
+        {" "}
+        <span aria-hidden>·</span>{" "}
+      </span>
+      <span className="block text-xs text-fg-3 @max-[40rem]:inline">{actingRole}</span>
+    </Cell>
+  );
+}
+
+/** An entry's What cell: its outcome's Pill, if it has one, then its sentence. */
+export function WhatCell({
+  outcome,
+  children,
+}: {
+  outcome?: { tone: PillTone; label: string } | null;
+  children: ReactNode;
+}) {
+  return (
+    // A long name, such as a Key Vault secret's, breaks rather than widening the table.
+    <Cell className="min-w-64 align-top [overflow-wrap:anywhere] @max-[40rem]:text-body @max-[40rem]:leading-6 @max-[40rem]:[&_a]:pt-[3px] @max-[40rem]:[&_a]:pb-1">
+      {outcome && (
+        <Pill tone={outcome.tone} dot className="mr-2 align-[1px]">
+          {outcome.label}
+        </Pill>
+      )}
+      {children}
+    </Cell>
+  );
+}
 
 /**
  * An entry's sentence, with each object it names that has a page as a data
@@ -142,31 +199,24 @@ export function AuditTable({
           </EmptyState>
         ))}
       {(loading || (entries !== undefined && entries.length > 0)) && (
-        <Table head={columns} label={label}>
+        // Stacked where it's narrower than 640px, as on a phone: When, then
+        // Who with the role after the name, then What at the full width
+        // (docs/design/proposals/audit-table-phone.md).
+        <Table head={columns} label={label} stack>
           {loading && <SkeletonRows columns={columns.length} />}
-          {entries?.map((e) => {
-            const outcome = auditOutcome(e.action);
-            return (
-              <tr key={e.id}>
-                <Cell className="align-top whitespace-nowrap text-fg-2 tabular-nums">
-                  <Time at={e.at} />
-                </Cell>
-                <Cell className="min-w-36 align-top">
-                  <Who entry={e} orgSlug={orgSlug} objects={objects} />
-                  <span className="block text-xs text-fg-3">{actingRoleLabel[e.actingRole]}</span>
-                </Cell>
-                {/* A long name, such as a Key Vault secret's, breaks rather than widening the table. */}
-                <Cell className="min-w-64 align-top [overflow-wrap:anywhere]">
-                  {outcome && (
-                    <Pill tone={outcome.tone} dot className="mr-2 align-[1px]">
-                      {outcome.label}
-                    </Pill>
-                  )}
-                  <Sentence entry={e} orgSlug={orgSlug} objects={objects} own={own} />
-                </Cell>
-              </tr>
-            );
-          })}
+          {entries?.map((e) => (
+            <Row key={e.id}>
+              <WhenCell>
+                <Time at={e.at} />
+              </WhenCell>
+              <WhoCell actingRole={actingRoleLabel[e.actingRole]}>
+                <Who entry={e} orgSlug={orgSlug} objects={objects} />
+              </WhoCell>
+              <WhatCell outcome={auditOutcome(e.action)}>
+                <Sentence entry={e} orgSlug={orgSlug} objects={objects} own={own} />
+              </WhatCell>
+            </Row>
+          ))}
         </Table>
       )}
       {query.hasNextPage && (

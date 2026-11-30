@@ -220,6 +220,10 @@ type ManagedClientSecret struct {
 	CleanupRequestedAt *time.Time
 	// CleanupError is why its last cleanup failed, if it did.
 	CleanupError *string
+	// Written is whether a recorded rotation wrote its value to the
+	// binding's Key Vault secret. One adopted, as the binding was created or
+	// a Broken one repaired, wasn't.
+	Written bool
 }
 
 // Binding is a Rotation binding as people see it.
@@ -256,6 +260,14 @@ type Binding struct {
 	VaultConnectionChangedAt *time.Time
 	// Rotation is the rotation of it that's in progress, or nil.
 	Rotation *RotationInProgress
+	// Interrupted is how many client secrets an interrupted rotation of it
+	// left pending, never recorded, that are in Entra as far as Lookout
+	// knows (CountInterruptedClientSecrets), while none is in progress.
+	Interrupted int
+	// Pending is how many client secrets rotations of it left pending, never
+	// recorded: every one, whether or not it's still in Entra, and whatever
+	// holds the lease. Any may have been written to a Key Vault secret.
+	Pending int
 }
 
 // RotationInProgress is a rotation of a binding that's in progress. It says
@@ -501,6 +513,12 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	interrupted, err := q.CountInterruptedClientSecrets(ctx, dbq.CountInterruptedClientSecretsParams{
+		BindingIds: ids, GraceSecs: int32(BrokenGrace / time.Second),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count the client secrets interrupted rotations left: %w", err)
+	}
 	for i, r := range rows {
 		b := Binding{RotationBinding: r, Rotation: rotations[r.ID], SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if r.RegisteredVaultID != nil {
@@ -524,6 +542,11 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 		for _, a := range b.ExtraRecipients {
 			if !allowed.Allows(a) {
 				b.BlockedRecipients = append(b.BlockedRecipients, a)
+			}
+		}
+		for _, c := range interrupted {
+			if c.BindingID == r.ID {
+				b.Interrupted, b.Pending = int(c.Interrupted), int(c.Pending)
 			}
 		}
 		for _, cs := range secrets {
@@ -655,8 +678,17 @@ func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecr
 	return ManagedClientSecret{
 		KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
-		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError,
+		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError, Written: cs.Written,
 	}
+}
+
+// KeyVaultSecretWritten reports whether a recorded rotation wrote the
+// binding's Key Vault secret, in its vault and name, since it was created or
+// last moved (VaultVerifiedAt), and wrote its current client secret there:
+// a repair that adopts another keeps VaultVerifiedAt, as checkVaultSecret
+// relies on it, but Lookout never wrote that one.
+func (b Binding) KeyVaultSecretWritten() bool {
+	return b.VaultVerifiedAt != nil && b.Current != nil && b.Current.Written
 }
 
 // rotationsInProgress are the rotations in progress of the bindings ids, by
@@ -880,6 +912,8 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if secret != nil {
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
+				// Adopted: Lookout never wrote its value.
+				Written: false,
 			})
 			if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
 				return ErrAlreadyManaged
@@ -1291,6 +1325,22 @@ func (s *Service) checkManageable(ctx context.Context, m tenancy.Membership, app
 // registration, that the same Team still claims it, and that Lookout may
 // rotate it.
 func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
+	access, app, err := lockClaimed(ctx, q, m, appRegistrationID, teamID)
+	if err != nil {
+		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, err
+	}
+	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
+	if err != nil {
+		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
+	}
+	return access, app, Rotatable(app, pol.WriteMode)
+}
+
+// lockClaimed is lockManageable without asking whether Lookout may rotate
+// the app registration: the Organization's lock, then the app
+// registration's, that the Account manages the Team that claims it, and
+// that the same Team still does.
+func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
 	access, err := tenancy.LockTeam(ctx, q, m, teamID)
 	if errors.Is(err, tenancy.ErrTeamNotFound) {
 		// Deleted meanwhile, releasing its claims.
@@ -1315,11 +1365,7 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 	if app.TeamID == nil || *app.TeamID != teamID {
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, ErrNotClaimed
 	}
-	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
-	if err != nil {
-		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
-	}
-	return access, app, Rotatable(app, pol.WriteMode)
+	return access, app, nil
 }
 
 // resolve checks overrides against the defaults of the Team that claims

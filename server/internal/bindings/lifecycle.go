@@ -187,6 +187,8 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 			}
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: b.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
+				// Adopted by the repair: Lookout never wrote its value.
+				Written: false,
 			})
 			if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
 				return ErrAlreadyManaged
