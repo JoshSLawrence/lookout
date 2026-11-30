@@ -325,7 +325,7 @@ The audit filters' app registration search (`AppRegistrationPicker` in `componen
 
 A setting on a page changes nothing until it's saved: **change several, then Save them all, or Discard them and nothing happened.**
 
-This is the rule pages are moving to (#388). Defaults follows it today; the others move in #388's slices, and until each does, it saves as Forms and fields and Switches describe.
+This is the rule pages are moving to (#388). Defaults, a Team's Defaults tab and the Mail connection follow it today; the others move in #388's slices, and until each does, it saves as Forms and fields and Switches describe.
 
 - **One Save for what's on screen**: a page, or the open tab of a tabbed page. Never a Save in each card, and never a control that saves as it's pressed. Its form is a `SettingsForm`, given `useSettingsForm`'s state: what's saved, with the person's changes laid over it, so a reload moves every setting nobody touched.
 - **The save bar** (`SaveBar`) is the form's last child, and is on the page only while something isn't saved, so no Save is ever greyed out. It sticks to the bottom of the window while the form is on screen, at every width, and rests at the form's end once that's reached: `--surface`, a 1px `--border-strong`, `--radius-lg`, `--shadow-md`, 12px from the bottom (8px under 640px) and clear of the home indicator. It has a 6px `--fg` dot and the count ("3 unsaved changes"), then Discard (secondary) and Save (primary), with those two labels everywhere; the count describes Save. It's a `region` named "Unsaved changes", so Tab reaches it after the settings. It arrives with a fade and an 8px rise (§4), and focus doesn't move when it does. Save is the view's primary while it shows, beside any primary in the page's header. While it shows, the page's `scroll-padding-bottom` keeps a setting that takes focus clear of it.
@@ -339,7 +339,7 @@ This is the rule pages are moving to (#388). Defaults follows it today; the othe
 - **What isn't a setting on a page keeps its own way.** A dialog's footer is its Save and Cancel, and an open dialog isn't guarded. Adding or removing an object happens in its dialog. An action, such as Force rotation, Test or Make default, happens on the press, or after its dialog if one press can't undo it. Changing someone's Team role or Organization role, and turning a connection's self-rotation on or off, ask first in a dialog even though one press undoes them (#388, D11). A consequence the person should read before saving is a warning `Callout` under the setting, not a dialog.
 - **Appearance is the one exception**: Theme and Colour scheme apply as they're chosen, as they change only what this browser shows, and seeing them is how they're chosen.
 
-The test: does it stay as it's set, and is its control on the page? Then its form's Save saves it. `web/e2e/settings-save.spec.ts` checks each form as it moves onto a `SettingsForm` (#388); so far Defaults has. The others still save as Forms and fields and Switches describe, until theirs do.
+The test: does it stay as it's set, and is its control on the page? Then its form's Save saves it. `web/e2e/settings-save.spec.ts` checks each form as it moves onto a `SettingsForm` (#388); so far Defaults, a Team's Defaults tab and the Mail connection have. The others still save as Forms and fields and Switches describe, until theirs do.
 
 ### Switches
 
