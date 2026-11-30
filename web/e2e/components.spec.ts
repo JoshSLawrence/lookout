@@ -535,16 +535,34 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
       const edge = list.getBoundingClientRect().right;
       return [...list.querySelectorAll<HTMLElement>("[data-name]")].map((name) => {
         const lineHeight = parseFloat(getComputedStyle(name).lineHeight);
+        const limit = Number(name.dataset.lines);
+        // What's cut: the one element in it, such as a link, or the name.
+        const c = (name.firstElementChild ?? name) as HTMLElement;
+        // One line is cut at the side: when the text on one line, measured in
+        // a hidden copy beside it, is wider than the box it's in. Other names
+        // are cut below, at their lines.
+        const atSide = () => {
+          const copy = c.cloneNode(true) as HTMLElement;
+          copy.style.cssText =
+            "position:absolute;visibility:hidden;display:inline-block;width:max-content;max-width:none;white-space:nowrap;overflow:visible";
+          c.parentElement?.append(copy);
+          const text = copy.getBoundingClientRect().width;
+          copy.remove();
+          const s = getComputedStyle(c);
+          const inner =
+            c.getBoundingClientRect().width -
+            parseFloat(s.paddingLeft) -
+            parseFloat(s.paddingRight) -
+            parseFloat(s.borderLeftWidth) -
+            parseFloat(s.borderRightWidth);
+          return text > inner + 1 / 64;
+        };
         return {
           text: name.textContent,
-          limit: Number(name.dataset.lines),
+          limit,
           lines: Math.round(name.getBoundingClientRect().height / lineHeight),
           inside: name.getBoundingClientRect().right <= edge,
-          // What's cut: the one element in it, such as a link, or the name.
-          // Cut below, at its lines, or at the side, as one line is.
-          cut: ((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1)(
-            name.firstElementChild ?? name,
-          ),
+          cut: limit === 1 ? atSide() : c.scrollHeight > c.clientHeight + 1,
           title: name.getAttribute("title"),
         };
       });
@@ -603,10 +621,12 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
 }) => {
   await openGallery(page);
   const names = page.getByTestId("names-narrow");
-  for (const link of [
-    names.getByRole("link", { name: "Payments" }),
-    names.getByRole("link", { name: /^Enterprise Site Reliability/ }),
-  ]) {
+  for (const [link, cut] of [
+    [names.getByRole("link", { name: "Payments" }), false],
+    [names.getByRole("link", { name: /^Enterprise Site Reliability/ }), true],
+    // One line, as the App registration lists' Team.
+    [page.getByTestId("names-one-line").getByRole("link"), true],
+  ] as const) {
     // From the keyboard, so the ring is :focus-visible's.
     await link.focus();
     await page.keyboard.press("Shift+Tab");
@@ -642,31 +662,53 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
           clippedBy.push(what);
         }
       }
-      // The link is as wide as its text, up to the box, so the ring and what
-      // can be clicked end where the name does.
       const text = document.createRange();
       text.selectNodeContents(a);
-      const asWideAsText =
-        Math.abs(box.width - text.getBoundingClientRect().width) <= 1 ||
-        Math.abs(box.width - (a.parentElement?.clientWidth ?? 0)) <= 1;
       return {
         style: style.outlineStyle,
         width: style.outlineWidth,
         clippedBy,
         scrolled,
-        asWideAsText,
-        narrower: box.width < (a.parentElement?.clientWidth ?? 0) - 1,
+        link: box.width,
+        text: text.getBoundingClientRect().width,
+        column: a.parentElement?.clientWidth ?? 0,
       };
     });
-    expect(ring).toMatchObject({
-      style: "solid",
-      width: "2px",
-      clippedBy: [],
-      scrolled: [],
-      asWideAsText: true,
-    });
-    // "Payments" is shorter than its box: the link ends where it does.
-    if ((await link.textContent()) === "Payments") expect(ring.narrower).toBe(true);
+    expect(ring).toMatchObject({ style: "solid", width: "2px", clippedBy: [], scrolled: [] });
+    // The link is as wide as its text, so the ring and what can be clicked
+    // end where the name does: narrower than its column when the name is
+    // short, and as wide as the column, no wider, when it's cut.
+    if (cut) {
+      expect(Math.abs(ring.link - ring.column)).toBeLessThanOrEqual(1);
+    } else {
+      expect(Math.abs(ring.link - ring.text)).toBeLessThanOrEqual(1);
+      expect(ring.link).toBeLessThan(ring.column - 1);
+    }
+  }
+});
+
+test("a name cut at the side by less than a pixel still has its title", async ({ page }) => {
+  await openGallery(page);
+  const name = page.getByTestId("names-one-line").locator("[data-name]");
+  const text = await name.getByRole("link").evaluate((a) => {
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    return range.getBoundingClientRect().width;
+  });
+  const fit = (width: number) =>
+    name.evaluate((n, w) => {
+      n.style.width = `${String(w)}px`;
+      n.style.maxWidth = "none";
+    }, width);
+  // Whole, with a pixel to spare: no title.
+  await fit(text + 1);
+  await expect(name).not.toHaveAttribute("title");
+  // Short of its text by half a pixel, then a quarter: cut, with its title.
+  for (const short of [0.5, 0.25]) {
+    await fit(text - short);
+    await expect(name, `short by ${String(short)}px`).toHaveAttribute("title", "Payments Platform");
+    await fit(text + 1);
+    await expect(name).not.toHaveAttribute("title");
   }
 });
 

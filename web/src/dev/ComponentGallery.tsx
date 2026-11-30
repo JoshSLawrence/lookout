@@ -373,6 +373,18 @@ function Names() {
           </div>
         </div>
       </div>
+      <div className="mt-4">
+        <span className="text-xs text-fg-3">
+          One line, at most 96px, as the App registration lists’ Team
+        </span>
+        <div data-testid="names-one-line" className="mt-1.5">
+          <Name lines={1} className="w-max max-w-24">
+            <a href="#names" className={dataLinkStyles}>
+              Payments Platform
+            </a>
+          </Name>
+        </div>
+      </div>
       <div className="mt-4 w-96 max-w-full">
         <span className="text-xs text-fg-3">
           In a table short of room: min-w-32 on the Name, and anywhere
