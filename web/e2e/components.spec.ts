@@ -833,12 +833,11 @@ async function drawnWithEllipsis(page: Page, name: Locator) {
  * Never an ellipsis with no title, and an ellipsis at 4 units short, so the
  * checks can't pass with none ever drawn.
  *
- * In Chromium, also no title and no ellipsis when it fits; and at a
- * density that's a whole number, an ellipsis from 2 units short, and with
- * no padding a title from 1: Chromium draws no ellipsis at 1 unit over,
- * where Name, for WebKit and Firefox, which draw one for any overflow,
- * already gives a title. That's the only way the two may differ. In WebKit
- * and Firefox, a title exactly when there's an ellipsis.
+ * In Chromium, also no title and no ellipsis when it fits, a title from 1
+ * unit short, and an ellipsis from 2: Chromium draws no ellipsis at 1 unit
+ * over, where Name, for WebKit and Firefox, which draw one for any
+ * overflow, already gives a title. That's the only way the two may differ.
+ * In WebKit and Firefox, a title exactly when there's an ellipsis.
  */
 async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean) {
   const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
@@ -849,9 +848,12 @@ async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean
   for (const team of oneLineTeams) {
     await change(name, { text: team });
     // As wide as the link with its text whole, in whole layout units, up.
+    // With a thousandth of a unit of slack: devicePixelRatio at 1.1 is the
+    // float 1.100000023841858, so a whole number of units can come out a
+    // hair over, and rounding up would make the box a unit too wide.
     await change(name, { width: 1000 });
     const natural = await name.getByRole("link").evaluate((a) => a.getBoundingClientRect().width);
-    const whole = Math.ceil(natural * perPx - 1e-6);
+    const whole = Math.ceil(natural * perPx - 1e-3);
     for (const short of [0, 1, 2, 3, 4]) {
       // From a wider box each time: a ResizeObserver doesn't report a
       // change of under 1/64px, and one device unit at 2x is 1/128px.
@@ -864,13 +866,12 @@ async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean
       if (short === 4) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
       if (chromium) {
         if (short === 0) expect({ ellipsis, title }, at).toEqual({ ellipsis: false, title: null });
-        // At a density that's a whole number, the box and the link's width
-        // are whole numbers of units, so k units short is k over; at 1.1,
-        // where the box is placed on units of its own, it's less.
-        if (Number.isInteger(perPx)) {
-          if (short >= 1 && !padded) expect(title, at).toBe(team);
-          if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
-        }
+        // From 1 unit short a title, but for the padded sample at a density
+        // that isn't a whole number: there each side's padding is allowed a
+        // unit, and its padding as laid out leaves the text only about 0.2
+        // of a unit past that at 1 unit short, too thin to count on.
+        if (short >= 1 && !(padded && !Number.isInteger(perPx))) expect(title, at).toBe(team);
+        if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
       } else {
         expect(title, `${at}, ${ellipsis ? "with" : "without"} an ellipsis`).toBe(
           ellipsis ? team : null,
