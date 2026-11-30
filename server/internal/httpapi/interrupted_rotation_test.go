@@ -155,6 +155,28 @@ func (o *waitingOrg) supersedes(key uuid.UUID) bool {
 	return slices.Contains(keysOf(o.binding().SupersededClientSecrets), key)
 }
 
+// marked are the binding's superseded client secrets that its answer says an
+// interrupted rotation left (interruptedRotation), by key ID. Its current one
+// never is.
+func (o *waitingOrg) marked() []uuid.UUID {
+	o.h.t.Helper()
+	return markedOf(o.h.t, o.binding())
+}
+
+func markedOf(t *testing.T, b api.RotationBinding) []uuid.UUID {
+	t.Helper()
+	if c := b.CurrentClientSecret; c != nil && c.InterruptedRotation {
+		t.Errorf("its current client secret %s is marked as left by an interrupted rotation", c.KeyId)
+	}
+	out := []uuid.UUID{}
+	for _, s := range b.SupersededClientSecrets {
+		if s.InterruptedRotation {
+			out = append(out, s.KeyId)
+		}
+	}
+	return out
+}
+
 func (o *waitingOrg) exists(key uuid.UUID) bool {
 	o.h.t.Helper()
 	return slices.Contains(o.bindingsOrg.inEntra(o.hr.ObjectId), key)
@@ -222,6 +244,11 @@ func TestInterruptedRotationWroteItsClientSecret(t *testing.T) {
 	if b.CurrentClientSecret == nil || b.CurrentClientSecret.KeyId != key || !o.supersedes(old) || o.supersedes(key) || o.leftover() != 0 {
 		t.Errorf("current %+v, superseded %v, left over %d; want %s current and %s superseded", b.CurrentClientSecret, keysOf(b.SupersededClientSecrets), o.leftover(), key, old)
 	}
+	// Recorded as current, it was never left by an interrupted rotation, and
+	// what it replaced was current.
+	if m := markedOf(t, b); len(m) != 0 {
+		t.Errorf("marked as left by an interrupted rotation: %v", m)
+	}
 	if b.State != api.Active || b.RotationQueued || b.ConsecutiveFailures != 0 || b.LastError != nil || b.LastRotatedAt == nil || !b.LastRotatedAt.Equal(createdAt) {
 		t.Errorf("binding = %+v, want it active, and rotated when its client secret was created, %s", b, createdAt)
 	}
@@ -260,6 +287,10 @@ func TestInterruptedRotationWroteItsClientSecret(t *testing.T) {
 	if o.added() != added+1 || h.keyVault.Checks() != checks+2 || !o.supersedes(key) {
 		t.Errorf("the next rotation created %d client secrets, with %d tag checks", o.added()-added, h.keyVault.Checks()-checks)
 	}
+	// Superseded in its turn, it's as any it replaced.
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("once superseded, marked as left by an interrupted rotation: %v", m)
+	}
 }
 
 // TestInterruptedFirstRotation covers a worker that dies once it has written a
@@ -292,31 +323,36 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 		what   string
 		at     crashAt
 		change func(o *waitingOrg)
+		// named is whether the next rotation's tag check finds it in the Key
+		// Vault secret, though it doesn't record it, so it isn't marked as
+		// left by an interrupted rotation: Lookout found a sign it reached
+		// Key Vault.
+		named bool
 	}{
-		{"Lookout never recorded it", crashCreated, nil},
-		{"never written", crashWaiting, nil},
-		{"never written, at the last moment", crashWriting, nil},
-		{"a person wrote a version over it since", crashWritten, func(o *waitingOrg) { o.seed(nil) }},
+		{"Lookout never recorded it", crashCreated, nil, false},
+		{"never written", crashWaiting, nil, false},
+		{"never written, at the last moment", crashWriting, nil, false},
+		{"a person wrote a version over it since", crashWritten, func(o *waitingOrg) { o.seed(nil) }, false},
 		{"another deployment wrote a version over it since", crashWritten, func(o *waitingOrg) {
 			o.seed(map[string]string{azure.TagKeyID: uuid.NewString()})
-		}},
-		{"the tag is missing", crashWaiting, func(o *waitingOrg) { o.seed(nil) }},
-		{"the tag is empty", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: " "}) }},
-		{"the tag isn't a key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: "contoso"}) }},
-		{"the tag is the nil key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: uuid.Nil.String()}) }},
+		}, false},
+		{"the tag is missing", crashWaiting, func(o *waitingOrg) { o.seed(nil) }, false},
+		{"the tag is empty", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: " "}) }, false},
+		{"the tag isn't a key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: "contoso"}) }, false},
+		{"the tag is the nil key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: uuid.Nil.String()}) }, false},
 		{"the Key Vault secret was purged", crashWritten, func(o *waitingOrg) {
 			v := vaultURI(o.h.t, testVault)
 			o.h.keyVault.SoftDeleteSecret(v, o.b.KeyVaultSecretName)
 			o.h.keyVault.PurgeSecret(v, o.b.KeyVaultSecretName)
-		}},
+		}, false},
 		{"its version is disabled", crashWritten, func(o *waitingOrg) {
 			o.h.keyVault.SetLatestDisabled(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, true)
-		}},
+		}, true},
 		{"it's so recent that it may be being removed", crashWritten, func(o *waitingOrg) {
 			o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = now() - make_interval(secs => $1)`,
 				(bindings.RotateTimeout(propagationWait) + time.Minute).Seconds())
-		}},
-		{"its binding moved, with its client secret written to the old one", crashWritten, func(o *waitingOrg) { o.move() }},
+		}, true},
+		{"its binding moved, with its client secret written to the old one", crashWritten, func(o *waitingOrg) { o.move() }, false},
 		{"its binding moved, to one that a copy of it is in", crashWritten, func(o *waitingOrg) {
 			var key string
 			if err := o.h.pool.QueryRow(o.h.t.Context(), `SELECT key_id::text FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
@@ -324,7 +360,7 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 			}
 			o.move()
 			o.h.keyVault.SeedSecret(vaultURI(o.h.t, testVault), movedName, map[string]string{azure.TagAppID: o.hr.AppId.String(), azure.TagKeyID: key})
-		}},
+		}, true},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
@@ -341,6 +377,15 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 			}
 			if o.recorded(key) {
 				t.Error("it was recorded as current first")
+			}
+			// Marked as left by an interrupted rotation, unless the tag check
+			// found it; what the rotation replaced never is.
+			want := []uuid.UUID{key}
+			if tc.named {
+				want = []uuid.UUID{}
+			}
+			if m := o.marked(); !slices.Equal(m, want) {
+				t.Errorf("marked as left by an interrupted rotation: %v, want %v (old %s)", m, want, old)
 			}
 			o.h.rereadLater(o.contoso, sweepLater)
 			if !o.exists(key) || o.h.count(`SELECT count(*) FROM orphaned_client_secrets`) != 0 {
@@ -375,6 +420,9 @@ func TestInterruptedRotationFoundByItsName(t *testing.T) {
 	}
 	if !o.supersedes(key) || o.recorded(key) || o.leftover() != 0 {
 		t.Errorf("superseded %v, recorded %v, left over %d", o.supersedes(key), o.recorded(key), o.leftover())
+	}
+	if m := o.marked(); !slices.Equal(m, []uuid.UUID{key}) {
+		t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, key)
 	}
 }
 
@@ -522,6 +570,11 @@ func TestInterruptedRotationDeadClientSecret(t *testing.T) {
 			}
 			if o.recorded(key) {
 				t.Error("it was recorded as current first")
+			}
+			// The tag check found it in the Key Vault secret, so it isn't
+			// marked as left with no sign of reaching it.
+			if m := o.marked(); len(m) != 0 {
+				t.Errorf("marked as left by an interrupted rotation: %v", m)
 			}
 		})
 	}
@@ -1178,6 +1231,9 @@ func TestInterruptedRotationsTwice(t *testing.T) {
 			if o.added() != added || o.binding().CurrentClientSecret.KeyId != second || !o.supersedes(first) || o.leftover() != 0 {
 				t.Errorf("binding %+v, %d created", o.binding(), o.added()-added)
 			}
+			if m := o.marked(); !slices.Equal(m, []uuid.UUID{first}) {
+				t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, first)
+			}
 		})
 	}
 	t.Run("none wrote, then one did", func(t *testing.T) {
@@ -1188,6 +1244,9 @@ func TestInterruptedRotationsTwice(t *testing.T) {
 		o.next(bindings.OutcomeRotated)
 		if o.binding().CurrentClientSecret.KeyId != second || !o.supersedes(first) || o.leftover() != 0 {
 			t.Errorf("binding %+v", o.binding())
+		}
+		if m := o.marked(); !slices.Equal(m, []uuid.UUID{first}) {
+			t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, first)
 		}
 	})
 }
@@ -1372,6 +1431,11 @@ func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
 			o.next(bindings.OutcomeRotated)
 			if o.recorded(key) != settled || o.supersedes(key) == settled {
 				t.Errorf("recorded: %v, superseded: %v", o.recorded(key), o.supersedes(key))
+			}
+			// Superseded at once, it's in the Key Vault secret's latest
+			// version, as the tag check found, so it isn't marked.
+			if m := o.marked(); len(m) != 0 {
+				t.Errorf("marked as left by an interrupted rotation: %v", m)
 			}
 		})
 	}

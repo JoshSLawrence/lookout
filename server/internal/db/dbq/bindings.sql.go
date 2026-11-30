@@ -502,7 +502,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 
 const getBindingClientSecret = `-- name: GetBindingClientSecret :one
 
-SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
+SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written, interrupted FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
 `
 
 type GetBindingClientSecretParams struct {
@@ -527,6 +527,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 		&i.CleanupAttemptedAt,
 		&i.CleanupError,
 		&i.Written,
+		&i.Interrupted,
 	)
 	return i, err
 }
@@ -972,7 +973,7 @@ func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, 
 
 const listBindingClientSecretsOf = `-- name: ListBindingClientSecretsOf :many
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written, m.interrupted,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -991,6 +992,7 @@ type ListBindingClientSecretsOfRow struct {
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
 	Written            bool
+	Interrupted        bool
 	ClientSecretID     *uuid.UUID
 	DisplayName        *string
 	Hint               *string
@@ -1018,6 +1020,7 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 			&i.CleanupAttemptedAt,
 			&i.CleanupError,
 			&i.Written,
+			&i.Interrupted,
 			&i.ClientSecretID,
 			&i.DisplayName,
 			&i.Hint,
@@ -2572,8 +2575,8 @@ func (q *Queries) TakeRotationLease(ctx context.Context, arg TakeRotationLeasePa
 }
 
 const trackSupersededClientSecret = `-- name: TrackSupersededClientSecret :exec
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
-VALUES ($1, $2, $3, 'superseded', $4::timestamptz, now())
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, interrupted)
+VALUES ($1, $2, $3, 'superseded', $4::timestamptz, now(), $5)
 ON CONFLICT DO NOTHING
 `
 
@@ -2582,16 +2585,20 @@ type TrackSupersededClientSecretParams struct {
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
 	EndAt             *time.Time
+	Interrupted       bool
 }
 
 // Tracks a client secret an interrupted rotation left behind as
-// superseded, unless something already tracks it.
+// superseded, unless something already tracks it. interrupted marks it as
+// left by one: it was never current, and Lookout found no sign its value
+// reached the Key Vault secret (#272).
 func (q *Queries) TrackSupersededClientSecret(ctx context.Context, arg TrackSupersededClientSecretParams) error {
 	_, err := q.db.Exec(ctx, trackSupersededClientSecret,
 		arg.BindingID,
 		arg.AppRegistrationID,
 		arg.KeyID,
 		arg.EndAt,
+		arg.Interrupted,
 	)
 	return err
 }

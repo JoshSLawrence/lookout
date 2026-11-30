@@ -424,7 +424,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	if written != nil {
-		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written)
+		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written, state)
 		if err != nil || jobCtx.Err() != nil {
 			return out, err
 		}
@@ -582,7 +582,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		case writeFound:
 			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
 				"key_id", newSecret.KeyID, "error", err)
-			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil)
+			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, state)
 		case writeUnknown:
 			return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout couldn't read the Key Vault secret's tags to find out, so it left the client secret it had just created "+
 				"(key ID %s) in Entra: a later rotation records it as current, if it's the one in Key Vault, or tracks it as superseded.", newSecret.KeyID), err)
@@ -602,7 +602,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		}
 		return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, message, err)
 	}
-	return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil)
+	return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, state)
 }
 
 // vaultConnection is the connection the binding's vault is reached with now.
@@ -1018,9 +1018,16 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 // interrupted, if set, is secret as an earlier rotation, which was
 // interrupted after it wrote it, left it. Lookout knows neither which
 // connection that wrote with nor how it waited.
+//
+// checked is what this rotation's overwrite-tag check found in the Key Vault
+// secret before it wrote. A pending client secret it supersedes is marked as
+// left by an interrupted rotation unless that check's lookout-key-id tag
+// named it: then its value did reach the Key Vault secret, though findWritten
+// didn't record it, such as one expired, disabled or too recent (#272).
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
-	how waited, interrupted *left,
+	how waited, interrupted *left, checked azure.SecretState,
 ) (Outcome, error) {
+	seen, sawOne := checked.KeyID()
 	var interruptedAt, interruptedLease *time.Time
 	if interrupted != nil {
 		interruptedAt, interruptedLease = &interrupted.createdAt, &interrupted.leaseStartedAt
@@ -1050,6 +1057,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			if p.KeyID != secret.KeyID {
 				if err := q.TrackSupersededClientSecret(ctx, dbq.TrackSupersededClientSecretParams{
 					BindingID: cur.ID, AppRegistrationID: cur.AppRegistrationID, KeyID: p.KeyID, EndAt: p.EndAt,
+					Interrupted: !sawOne || seen != p.KeyID,
 				}); err != nil {
 					return fmt.Errorf("track an interrupted rotation's client secret: %w", err)
 				}

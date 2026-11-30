@@ -37,7 +37,7 @@ FOR NO KEY UPDATE;
 -- The client secrets some bindings manage, each with Lookout's mirror of
 -- it if the mirror has it: current first, then superseded, newest first.
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written, m.interrupted,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -170,9 +170,11 @@ VALUES (@binding_id, @app_registration_id, @key_id, @role,
 
 -- name: TrackSupersededClientSecret :exec
 -- Tracks a client secret an interrupted rotation left behind as
--- superseded, unless something already tracks it.
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
-VALUES (@binding_id, @app_registration_id, @key_id, 'superseded', sqlc.narg(end_at)::timestamptz, now())
+-- superseded, unless something already tracks it. interrupted marks it as
+-- left by one: it was never current, and Lookout found no sign its value
+-- reached the Key Vault secret (#272).
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, interrupted)
+VALUES (@binding_id, @app_registration_id, @key_id, 'superseded', sqlc.narg(end_at)::timestamptz, now(), @interrupted)
 ON CONFLICT DO NOTHING;
 
 -- name: SupersedeCurrentClientSecret :execrows

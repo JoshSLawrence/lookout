@@ -224,6 +224,10 @@ type ManagedClientSecret struct {
 	// binding's Key Vault secret. One adopted, as the binding was created or
 	// a Broken one repaired, wasn't.
 	Written bool
+	// Interrupted is whether an interrupted rotation left it: it was never
+	// current, and the rotation that tracked it as superseded found no sign
+	// its value reached the Key Vault secret. Only a superseded one can be.
+	Interrupted bool
 }
 
 // Binding is a Rotation binding as people see it.
@@ -679,6 +683,7 @@ func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecr
 		KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
 		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError, Written: cs.Written,
+		Interrupted: cs.Interrupted,
 	}
 }
 
