@@ -297,8 +297,18 @@ describe("Name, at the side, to a fraction of a pixel", () => {
     expect(link()).toHaveAttribute("title", "Payments Platform");
   });
 
-  it("isn't cut when its text is wider by one layout unit, 1/64px, as the browser draws no ellipsis", () => {
+  it("is cut when its text is wider by one layout unit, 1/64px, as WebKit and Firefox draw an ellipsis for it", () => {
     textWidths.set("Payments Platform", 96 + 1 / 64);
+    expect(link()).toHaveAttribute("title", "Payments Platform");
+  });
+
+  it("is cut by a fraction of a layout unit, as WebKit draws an ellipsis for it", () => {
+    textWidths.set("Payments Platform", 96 + 0.3 / 64);
+    expect(link()).toHaveAttribute("title", "Payments Platform");
+  });
+
+  it("isn't cut when its text is exactly as wide as its box", () => {
+    textWidths.set("Payments Platform", 96);
     expect(link()).not.toHaveAttribute("title");
   });
 
@@ -308,27 +318,46 @@ describe("Name, at the side, to a fraction of a pixel", () => {
     expect(link()).toHaveAttribute("title", "Payments Platform");
   });
 
-  it("isn't cut one device layout unit over on a display of twice the density, 1/128px", () => {
+  it("is cut one device layout unit over on a display of twice the density, 1/128px", () => {
     vi.stubGlobal("devicePixelRatio", 2);
     textWidths.set("Payments Platform", 96 + 1 / 128);
+    expect(link()).toHaveAttribute("title", "Payments Platform");
+  });
+
+  it("isn't cut exactly as wide on a display of twice the density", () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    textWidths.set("Payments Platform", 96);
     expect(link()).not.toHaveAttribute("title");
   });
 
-  it("isn't cut one unit over when its computed width is a rounded string", () => {
-    // Chromium writes 121.59375px as "121.594px".
+  it("isn't cut when it exactly fits and its computed width is a rounded string", () => {
+    // Chromium writes 121.59375px as "121.594px", which is a little over.
     drawnWidth = 121.59375;
-    textWidths.set("Payments Platform", 121.609375);
+    textWidths.set("Payments Platform", 121.59375);
     expect(link({ width: 121.594 })).not.toHaveAttribute("title");
+  });
+
+  it("is cut one unit over when its computed width is a rounded string", () => {
+    // And 121.578125px as "121.578px", which is a little under.
+    drawnWidth = 121.578125;
+    textWidths.set("Payments Platform", 121.59375);
+    expect(link({ width: 121.578 })).toHaveAttribute("title", "Payments Platform");
+  });
+
+  it("isn't cut when it exactly fits and its computed width is rounded down", () => {
+    drawnWidth = 121.578125;
+    textWidths.set("Payments Platform", 121.578125);
+    expect(link({ width: 121.578 })).not.toHaveAttribute("title");
   });
 
   it("measures a border box, as Tailwind's preflight makes every element, less its padding", () => {
     // 103.5px wide with box-sizing: border-box and 4px of padding a side:
     // 95.5px for the text.
     drawnWidth = 103.5;
-    textWidths.set("Payments Platform", 95.5 + 1 / 64);
+    textWidths.set("Payments Platform", 95.5);
     expect(link({ width: 103.5, padding: 4, borderBox: true })).not.toHaveAttribute("title");
     cleanup();
-    textWidths.set("Payments Platform", 95.5 + 2 / 64);
+    textWidths.set("Payments Platform", 95.5 + 1 / 64);
     expect(link({ width: 103.5, padding: 4, borderBox: true })).toHaveAttribute(
       "title",
       "Payments Platform",
@@ -391,4 +420,32 @@ it("leaves words only a screen reader hears, and an icon's, out of its title", (
     </Name>,
   );
   expect(screen.getByRole("link").parentElement).toHaveAttribute("title", long);
+});
+
+it("measures again when the display's density changes, and watches the new one", () => {
+  const listeners: (() => void)[] = [];
+  const queries: string[] = [];
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => {
+      queries.push(query);
+      return {
+        addEventListener: (_: string, listener: () => void) => listeners.push(listener),
+        removeEventListener: () => undefined,
+      };
+    }),
+  );
+  render(<Name>{long}</Name>);
+  const name = screen.getByText(long);
+  expect(name).not.toHaveAttribute("title");
+  expect(queries).toEqual(["(resolution: 1dppx)"]);
+
+  // Moved to a display of twice the density, where it no longer fits.
+  vi.stubGlobal("devicePixelRatio", 2);
+  contentHeight = 60;
+  act(() => {
+    listeners.at(-1)?.();
+  });
+  expect(name).toHaveAttribute("title", long);
+  expect(queries).toEqual(["(resolution: 1dppx)", "(resolution: 2dppx)"]);
 });

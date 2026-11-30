@@ -152,11 +152,15 @@ function seenText(box: HTMLElement): string {
  * Ranges, against the box's width less its padding and border. Both are in
  * layout pixels, from the computed width, which a transform doesn't change,
  * so a box drawn scaled, as a dialog is as it opens, isn't taken for cut.
- * They're compared in the browser's layout units, 1/64 of a device pixel,
- * so 1/128px on a display of twice the density, or zoomed to 200%: the
- * computed width is a rounded string ("121.594px" for 121.59375), which
- * leaves noise of a fraction of a unit, and a text one unit over isn't cut,
- * as the browser draws no ellipsis for it. So two units over is cut.
+ * Without a transform, the drawn widths are exact, and any overflow is a
+ * cut: WebKit, which lays out in 1/64 of a CSS pixel whatever the density,
+ * and Firefox, in 1/60, draw an ellipsis for any overflow at all, even a
+ * fraction of a unit. Chromium, which lays out in 1/64 of a device pixel,
+ * draws one only from two units over, so there a name one unit over has a
+ * title and no ellipsis: a title no ellipsis needs is harmless, and an
+ * ellipsis with no title isn't. Under a transform, the computed width, a
+ * rounded string ("121.594px" for 121.59375), undoes it, and the widths are
+ * rounded to Chromium's layout units, one unit over being a cut.
  * jsdom has no Range rectangles, so there it's whole pixels alone.
  */
 function widerThan(el: Element): boolean {
@@ -186,16 +190,31 @@ function widerThan(el: Element): boolean {
   // What's measured is always a block, or a line clamp's -webkit-box, so
   // its width is never auto; if it were, the drawn width would stand in.
   const width = parseFloat(style.width);
-  const outer = Number.isNaN(width)
+  const laidOut = Number.isNaN(width)
     ? drawn
     : style.boxSizing === "border-box"
       ? width
       : width + sides;
-  const scale = outer > 0 ? drawn / outer : 1;
-  // devicePixelRatio counts the display's density and the browser's zoom.
-  const perPx = 64 * (window.devicePixelRatio || 1);
-  const units = (x: number) => Math.round(x * perPx);
-  return units((right - left) / scale) - units(outer - sides) >= 2;
+  const text = right - left;
+  // A transform, such as a dialog's scale(0.98) as it opens, draws the box
+  // at another width than it's laid out at, by far more than the computed
+  // width's rounding to 6 significant digits, about 5e-6 of it.
+  if (laidOut > 0 && Math.abs(drawn - laidOut) > laidOut * 1e-4) {
+    // Undone with the computed width, whose rounding leaves noise of a
+    // fraction of a layout unit, 1/64 of a device pixel in Chromium
+    // (devicePixelRatio counts the display's density and the browser's
+    // zoom): so it's cut at a whole unit over, after rounding.
+    const scale = drawn / laidOut;
+    const perPx = 64 * (window.devicePixelRatio || 1);
+    const units = (x: number) => Math.round(x * perPx);
+    return units(text / scale) - units(laidOut - sides) >= 1;
+  }
+  // Otherwise both widths are the browser's own, with no noise: any overflow
+  // is a cut, past a float's error. WebKit and Firefox draw an ellipsis for
+  // any overflow, even a fraction of a layout unit; Chromium only from two
+  // units, 1/64 of a device pixel, over, so there a name one unit over has a
+  // title and no ellipsis, which is harmless where a missing one isn't.
+  return text - (drawn - sides) > 1e-4;
 }
 
 /**
@@ -226,7 +245,7 @@ function useCutTitle(
       }
       // Below, a pixel of slack: a line's height can round up by a fraction.
       // At the side, widerThan: one line cut by a fraction of a pixel still
-      // shows its ellipsis, so it's measured to two of the browser's layout
+      // shows its ellipsis, so it's measured to one of the browser's layout
       // units, 1/64 of a device pixel.
       const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
       setTitle(more ? seenText(box) : undefined);
@@ -242,10 +261,27 @@ function useCutTitle(
     // Text can reflow when a font arrives without the box changing size.
     // jsdom has no document.fonts.
     if ("fonts" in document) void document.fonts.ready.then(measure);
+    // And a layout unit is smaller or larger when the window moves to a
+    // display of another density, or the browser zooms, which needn't
+    // resize the box: a media query for the density it has now says when
+    // it changes, and is set again for the new one.
+    let density: MediaQueryList | undefined;
+    const watchDensity = () => {
+      density?.removeEventListener("change", densityChanged);
+      if (typeof window.matchMedia !== "function") return;
+      density = window.matchMedia(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
+      density.addEventListener("change", densityChanged);
+    };
+    function densityChanged() {
+      measure();
+      watchDensity();
+    }
+    watchDensity();
     return () => {
       live = false;
       resized?.disconnect();
       changed.disconnect();
+      density?.removeEventListener("change", densityChanged);
     };
   }, [ref, enabled, element]);
   return title;
