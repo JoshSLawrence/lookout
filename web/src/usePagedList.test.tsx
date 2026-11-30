@@ -2601,11 +2601,11 @@ describe("Coming back to a list", () => {
     // A claim on a list of the unclaimed while Back's check is out: put in
     // place, but not yet on the server.
     act(() => {
-      edits.set("Item 10", "Item 10, claimed");
       patchPagedLists(queryClient, ["items"], "Item 10, claimed", itemRows, { own: true });
       void queryClient.invalidateQueries({ queryKey: ["items"] });
     });
-    // Back's check answers: the list as the rows on screen have it.
+    // Back's check answers before the claim reaches the server: the list as
+    // it was when the check started.
     await act(async () => {
       held[0]?.();
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -2613,7 +2613,8 @@ describe("Coming back to a list", () => {
     await waitFor(() => {
       expect(asked.length).toBe(before + 2);
     });
-    // The claim reaches the server, and takes the row out of the list.
+    // Then the claim reaches the server, and takes the row out of the list.
+    edits.set("Item 10", "Item 10, claimed");
     taken.add("Item 10, claimed");
     release();
     await waitFor(() => {
