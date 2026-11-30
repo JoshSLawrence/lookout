@@ -419,45 +419,85 @@ CREATE INDEX accounts_sort_name_idx ON accounts (search_fold(display_name), id);
 and the same pair, a `search_text` column and its GIN index, on `teams` (the name) and `app_registrations` (the name and the application ID).
 
 - **A generated column**, so no write path has to remember it, and no backfill script: the migration fills it.
-- The migration's two `CREATE EXTENSION IF NOT EXISTS` lines do nothing where an administrator has already created them, which is how every setup gets them (below).
+- The migration's two `CREATE EXTENSION IF NOT EXISTS` lines do nothing where the setup's bootstrap has already created them, which is how every setup gets them (below).
 - The index serves a search of 3 letters or more, and all typo matching. One or two letters scan the Organization's rows, which §2 shows is fine.
 
-**The extensions, in every setup**
+**The extensions, in every setup** (D6, decided)
 
-Both ship with PostgreSQL, in the image Lookout uses, and both are *trusted* on 17.12 (`trusted = true` in `pg_available_extension_versions`, `pg_trgm` 1.6 and `unaccent` 1.1). Trusted means a role needs no superuser to create them, but it does need `CREATE` on the database.
+**The short version: a fresh install needs no extra step. Each setup's bootstrap creates both extensions itself. A person acts only on an install whose bootstrap has already run, and then it's one command.**
 
-**`lookout_owner` doesn't have that, so the migration alone fails.** Every setup grants the owner role `USAGE, CREATE ON SCHEMA public` and nothing on the database (`compose/postgres/init-roles.sh:27`, `charts/lookout/templates/role-setup-job.yaml:61`, `docs/self-hosting.md:332`). On 17.12 with exactly those grants *(measured)*:
+**Why the migration can't do it alone.** Both extensions ship with PostgreSQL, in the image Lookout uses, and both are *trusted* on 17.12 (`trusted = true` in `pg_available_extension_versions`, `pg_trgm` 1.6 and `unaccent` 1.1). Trusted means no superuser is needed to create them, but `CREATE` on the database is. `lookout_owner`, the role `lookout migrate` connects as, doesn't have that: every setup grants it `USAGE, CREATE ON SCHEMA public` and nothing on the database (`compose/postgres/init-roles.sh:27`, `charts/lookout/templates/role-setup-job.yaml:61`, `docs/self-hosting.md:332`). On 17.12 with exactly those grants *(measured)*:
 
 ```
 ERROR:  permission denied to create extension "pg_trgm"
 HINT:  Must have CREATE privilege on current database to create this extension.
 ```
 
-Two ways to fix it. Both worked on 17.12.
+**The owner's choice: the bootstrap creates them, as the database superuser.** `lookout_owner` keeps the grants it has today and gets nothing new. There's no `GRANT CREATE ON DATABASE`, which would also have let it create schemas, for good.
 
-| | A. The administrator creates them (recommended) | B. Grant the owner role `CREATE` on the database |
+**Who does what**
+
+- **"The database superuser" is a role, not a person.** It's the role each setup's bootstrap already runs as to create `lookout_owner` and `lookout_app`: `POSTGRES_USER` in Compose (`compose.yaml:65`), the administrator of the Helm chart's role-setup Job, the test stack's `lookout`. The bootstrap is a script the repo ships, and it runs by itself.
+- **Slice 2 adds two lines to each of those bootstraps**, beside the `CREATE ROLE` lines:
+
+  ```sql
+  CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  CREATE EXTENSION IF NOT EXISTS unaccent;
+  ```
+
+- **Migration `00066` has the same two lines.** Where the bootstrap has run, they find the extensions and do nothing, and the owner role then builds `search_fold`, the columns and the indexes on them *(measured on 17.12)*.
+- **So a fresh install of anything this repo ships needs no extra step**, and nobody types a command.
+
+| Setup | What ships in the repo (slice 2) | What a person must do |
 |---|---|---|
-| The setup step | `CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;` as the administrator, beside the roles | `GRANT CREATE ON DATABASE lookout TO lookout_owner;` |
-| The owner role's privileges | Unchanged. It may still create nothing but what's in `public` | Wider for good: it can also create schemas |
-| The migration | Its `IF NOT EXISTS` finds them and goes on. The owner role then builds `search_fold`, the columns and the indexes on them *(measured)* | Creates them itself |
+| Docker Compose, a new volume: a new production install, the local demo, the scale demo, the e2e stacks | `compose/postgres/init-roles.sh` creates both, as `POSTGRES_USER`, when the volume is first made | Nothing |
+| **Docker Compose, a volume that exists** | The init script doesn't run again on a volume that exists. `migrate` stops and prints the command | **One command, once, before upgrading** (below) |
+| Helm, with `database.roleSetup.enabled` | `role-setup-job.yaml` creates both. It runs before `migrate` on every install and upgrade, so an existing release gets them on its next upgrade | Nothing |
+| **Helm, with role setup off**, its default, where the roles were made by hand | `migrate` stops and prints the command | **One command, once**, or turn role setup on for one upgrade |
+| **Your own PostgreSQL, set up by hand** from `docs/self-hosting.md` | A new install: the guide's SQL block, "With your own Postgres", gains the two lines, so they're run with the roles | New: nothing more than the guide already asks. **Existing: one command, once** |
+| **A managed PostgreSQL**, such as Azure Database for PostgreSQL | The same guide, with a note | **Allow both extensions first** where the service asks for it (on Azure, add `PG_TRGM` and `UNACCENT` to the `azure.extensions` server parameter), **then the one command**, as the service's administrator role |
+| Go tests, locally and in CI | `dbtest` creates both wherever it makes a database. `compose.go-test.yaml`'s Postgres is the same image, and the tests connect as its superuser (`mise-tasks/test/go:64`) | Nothing |
+| A contributor's own test server, through `LOOKOUT_TEST_DATABASE_URL` | `CONTRIBUTING.md` says the server needs both extensions installed. The official image has them | Nothing with the official image |
 
-A, by the rule of least privilege: the step is one line either way, and A gives the owner role nothing new.
+**The one command**, for an install whose bootstrap has already run. It's safe to run twice.
 
-Slice 2 puts that line in **every** place a database is set up, and none may be missed:
+With Docker Compose, from the directory with `compose.yaml`:
 
-| Setup | Where |
-|---|---|
-| Docker Compose, a new volume: production, the local demo, the scale demo, the e2e stacks | `compose/postgres/init-roles.sh`, which the superuser runs once |
-| Docker Compose, a volume that exists | An upgrade step in `docs/self-hosting.md`: one `docker compose exec postgres psql` line, run before upgrading. The release notes say so |
-| Helm | `charts/lookout/templates/role-setup-job.yaml`, which runs as the administrator on every install and upgrade, so it needs no manual step |
-| Your own or a managed PostgreSQL | The SQL block in `docs/self-hosting.md`, "With your own Postgres". A managed one may need both allowed first, such as Azure's `azure.extensions` setting |
-| Go tests and CI | `compose.go-test.yaml`'s Postgres is the same image, and the tests connect as its superuser (`mise-tasks/test/go:64`), so creating them works. `dbtest` must create them wherever it makes a database, as templates don't carry them unless it's told to |
-| `LOOKOUT_TEST_DATABASE_URL`, someone's own server | `CONTRIBUTING.md` says the server needs both extensions available |
+```sh
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U lookout -d lookout \
+  -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+```
 
-And two guards:
+With any other PostgreSQL, connected to Lookout's database as a superuser, or as the role that owns the database:
 
-- **`lookout migrate` checks first.** Before migration `00066`, if either extension is missing and can't be created, it stops with what to run and where to read: "The database needs the pg_trgm and unaccent extensions. As an administrator, run: CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent; See docs/self-hosting.md#…". Not PostgreSQL's bare "permission denied".
-- **A test for each setup's script**: the role-setup SQL of Compose, Helm and the docs, run on an empty 17.12, leaves both extensions there, and `migrate` as the owner role then succeeds.
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+```
+
+`-U lookout` is Compose's `POSTGRES_USER`; a deployment that changed it uses its own.
+
+**Where that's written**, all in slice 2:
+
+- **`docs/self-hosting.md`**, a new part of "Upgrading": "Upgrading to the search extensions", with who needs it, the command for each case, and the managed-PostgreSQL note. Its "Database roles" SQL gains the two lines for new installs.
+- **The release notes** of the release that carries migration `00066`, at the top: existing installs run one command before upgrading, with the command.
+- **`lookout migrate`'s own error.** Before migration `00066`, it checks for both extensions. If one is missing and it can't create it, it changes nothing and stops with:
+
+  ```
+  The database needs the pg_trgm and unaccent extensions, and lookout_owner may not create them.
+  Run this once, as a database superuser, then run migrate again:
+
+    CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;
+
+  With Docker Compose:
+    docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+
+  On a managed PostgreSQL, allow both extensions first. See docs/self-hosting.md, "Upgrading to the search extensions".
+  ```
+
+  Never PostgreSQL's bare "permission denied". `api` and `worker` don't start on a database `migrate` hasn't finished, as today, so nothing runs half-upgraded.
+
+**A test for each bootstrap:** the role-setup SQL of Compose, of Helm and of the guide, run on an empty 17.12, leaves both extensions there, and `migrate` as the owner role then succeeds. On a database set up the old way, `migrate` stops with the message above and changes nothing.
 
 **One Go package**, `internal/search`, that every list uses:
 
@@ -656,7 +696,7 @@ One pull request each, in this order.
 |---|---|---|---|
 | 1 | **The foot, the fetch ahead and Rows at a time**, on the two lists that page today. `ListFoot`, `usePagedList`, `useRowsAtATime`. The master list and `AuditTable` move onto them, and open with 25. `direction.md` gets "Lists and search", less its search half. The API's `limit` becomes 25 by default and 100 at most | M | |
 | 1b | **Coming back to a list.** Its own pull request, after 1. The 30-minute cache for paged lists, the rows shown kept with the entry, the exact scroll, the first page at the top once the cache has gone, the one-request check, the age in the status line, the notice that stays, and a change made from a list no longer refetching every page. `direction.md` and `back-forward.md` get §7's wording | M | |
-| 2 | **The search's foundation.** Migration `00066`. **Both extensions in every setup** (§5.8): the Compose init script, the upgrade step for a volume that exists, the Helm job, the self-hosting SQL, `dbtest` and CI, with `migrate`'s check and the test of each setup's script. `internal/search`. `web/src/search.ts`. The shared cases file. `SearchBox` and `Highlight`, in the gallery. Nothing a person sees yet, except in the gallery | L | |
+| 2 | **The search's foundation.** Migration `00066`. **Both extensions in every setup** (§5.8): each bootstrap creates them as the database superuser (the Compose init script, the Helm job, the self-hosting SQL, `dbtest`), with the one command for an install that exists in the guide's "Upgrading", the release notes and `migrate`'s error, and the test of each bootstrap. `internal/search`. `web/src/search.ts`. The shared cases file. `SearchBox` and `Highlight`, in the gallery. Nothing a person sees yet, except in the gallery | L | |
 | 3 | **Teams.** Cursor paging, ranked search, two owners and "+N", the phone layout. The first list on all of it, and the smallest | M | #392 |
 | 4 | **The Actor filter becomes a Member search**, on the audit log and every Activity. Member search moves onto the shared rules | S | |
 | 5 | **Members.** The endpoint pages and searches; the page uses it | M | #390 |
@@ -720,9 +760,9 @@ Decided by the owner on 29 Nov 2026. Fifteen as recommended; D2 and D10 changed.
 | D3 | Where the two numbers go | **The line above counts the list, as now. The foot says how many are shown** ("Showing 25 of 9,999") | As recommended |
 | D4 | Where search runs | **On the server, which ranks. The browser narrows what's on screen meanwhile, marks matches, and searches alone only a list it holds whole** (§5.1) | As recommended |
 | D5 | How fuzzy | **Words in any order, accents and case ignored. Typos only when nothing else matches: the 20 closest, said to be close.** Pickers fill their few rows with close matches | As recommended |
-| D6 | Add `pg_trgm` and `unaccent` to the database | **Yes, and in every setup**: the production install, the demo, the test stacks and CI (§5.8) | As recommended. The owner asked that no setup be left without them |
-| D7 | A Team's members: order | **Team owners first, then by name. Your row marked "You"** | Approved for now. Sorting and filtering by column is a follow-up (§13) |
-| D8 | Teams: the owners column | **Two names, then "+12"**, which opens the rest | Approved for now. Filtering by Team owner is in the same follow-up (§13) |
+| D6 | Add `pg_trgm` and `unaccent` to the database | **Yes, and in every setup**: the production install, the demo, the test stacks and CI. **Each setup's bootstrap creates them as the database superuser; `lookout_owner` keeps only the grants it has, with no `GRANT CREATE ON DATABASE`** (§5.8) | As recommended. The owner asked that no setup be left without them, and chose the bootstrap over a wider grant |
+| D7 | A Team's members: order | **Team owners first, then by name. Your row marked "You"** | Approved for now. Sorting and filtering by column is #404 (§13) |
+| D8 | Teams: the owners column | **Two names, then "+12"**, which opens the rest | Approved for now. Filtering by Team owner is in #404 too (§13) |
 | D9 | A search box on Requests | **Yes**: who asked, the Team or the app registration | As recommended |
 | D10 | Back, after Show more | **Exactly as left, rows and window, while the list is cached: 30 minutes. After that, the first page, at the top** (§4.5) | **Changed** from "as many rows as were shown, up to 200". "I either want to return them exactly to where they were, or just show the initial view." |
 | D11 | Leave Team…: where and how | **In the header, a red ghost after the primary; off your own row** (§6.2). For a plain member it's the last action | As recommended |
@@ -733,17 +773,17 @@ Decided by the owner on 29 Nov 2026. Fifteen as recommended; D2 and D10 changed.
 | D16 | The wait before searching | **150 ms** for lists; Member search stays at 300 ms | As recommended |
 | D17 | How far to go | **All the slices** | As recommended |
 
-Three choices inside D2, D10 and D6 were mine, made to carry them out. Each can be changed without touching the rest:
+Two choices inside D2 and D10 were mine, made to carry them out, and the owner approved the revision that has them. Each can be changed without touching the rest:
 
 - **30 minutes** of cache for a paged list (§4.5).
 - **One request checks old rows, and a notice that stays says when they've changed** (§4.5), in place of refetching every page.
-- **The administrator creates the extensions**, in each setup's script, in place of a wider grant to the owner role (§5.8).
 
 ## 13. Out of scope
 
-- **Sortable column headings and filters on every table.** The owner wants each table's columns to sort, ascending and descending, and each table to have filters, among them Teams by Team owner. That's a follow-up issue, not part of this design. Until then the orders are §6's: Team owners first on a Team's members (D7), by name elsewhere, and a search's ranking.
+- **Sortable column headings and filters on every table.** The owner wants each table's columns to sort, ascending and descending, and each table to have filters, among them Teams by Team owner. That's #404, not part of this design. Until then the orders are §6's: Team owners first on a Team's members (D7), by name elsewhere, and a search's ranking.
   - What this design leaves ready for it: every list takes its order from the server, by a keyset cursor that already carries the sort, as the master list's does. A chosen sort wins over a search's ranking (§5.3).
 - **The app registration list's columns and phone card**: #395.
+- **The App registrations "More filters" panel not lining up**: #405.
 - **Compressing the API's responses.** Paging makes it moot for these lists.
 - **A free-text search of the audit log.**
 
@@ -756,8 +796,9 @@ Three choices inside D2, D10 and D6 were mine, made to carry them out. Each can 
 - **The notice is a `Toast` that doesn't go away.** `direction.md` keeps toasts for successes that don't change the page, and things that need reading inline. I used one because nothing inline is on screen 600 rows down, and anything put in above the rows moves them. It's the one exception, and §7 writes it into the rule.
 - **Rows at a time and the storage tests.** I read that the default isn't stored, so `sign-in.spec.ts` and `history.spec.ts` still find storage empty. A test that changes the size and then checks for empty storage would fail, rightly.
 - **`dbtest` and the extensions.** I didn't read how it makes each test's database. If it copies a template, the template needs the extensions; if it runs the migrations as a superuser, they create them. Slice 2 finds out.
-- **A managed PostgreSQL.** I tested the official image only. Azure, for one, wants each extension allowed in a server setting first. The self-hosting guide should say so, and I haven't checked the others.
-- **A volume that exists** is the one setup that needs a person: the init script doesn't run again, and `migrate` can't create the extensions. §5.8's check makes it fail safely, with what to run. It's still a manual step in an upgrade, the first since the roles were split.
+- **A managed PostgreSQL.** I tested the official image only. I haven't checked how any service other than Azure allows extensions.
+- **An install that exists needs a person, once.** A Compose volume that exists, a database set up by hand, a Helm release with role setup off, or a managed server: the bootstrap won't run again, and `migrate` can't create the extensions. §5.8's check makes it fail safely and prints the command. Production is one of these.
+- **The Azure setting's name and values** (`azure.extensions`, `PG_TRGM`, `UNACCENT`) are from memory of its documentation, not checked against it. Slice 2 should confirm them before they go in the guide.
 - **#390 says about 3 s to render; I measured 5.2 s.** Mine is from navigation to the last row drawn, in an automated Chromium with the query cache cold. Either way it's the drawing, not the server.
 - **The timings ran in a container on a Mac.** They're slower than the PostgreSQL 19 figures taken outside one, and a server may be faster or slower than both. They're sizes, not promises.
 - **The two foldings differ a little.** `unaccent` turns "ß" into "ss" and "æ" into "ae" *(measured on 17.12)*; the browser's (Unicode decomposition) doesn't. So a row can come back right and unmarked. The cases file should list the letters that matter and the browser's fold should carry a small table for them.
@@ -765,7 +806,7 @@ Three choices inside D2, D10 and D6 were mine, made to carry them out. Each can 
 - **The close-match threshold.** I used `pg_trgm`'s default for word similarity, 0.6. "andersn" found the Anderssons. It may be too loose or too tight on real names, and should be tried on the demo.
 - **Short searches by name order.** "a" returns the first 25 of nearly everyone, ranked, in about 40 ms. It's within budget, and it isn't useful. I left it, as asking for 2 characters makes a one-letter Team name unfindable.
 - **The narrowing on screen can flicker.** The browser narrows the rows on screen, then the server's answer replaces them, usually with other rows. In the mockup it reads as "filling in". If it reads as a jump in the real app, searching on the server only is one line of code away.
-- **Team owners first costs the keyset a column.** The cursor becomes (role, name, ID). It's cheap, and the follow-up on sorting (§13) may replace it.
+- **Team owners first costs the keyset a column.** The cursor becomes (role, name, ID). It's cheap, and #404, on sorting (§13), may replace it.
 - **The Requests union.** Claim and Membership requests have different scopes for someone who isn't an admin (`claims/claims.go:803`, `tenancy/membership_requests.go:533`). One query has to keep both rules exactly. It's the largest slice for that reason, and wants the most careful review.
 - **Fetching ahead and rate limits.** Nothing limits list requests today that I found. If something does later, the fetch ahead doubles a reader's requests.
 - **The mockup** imitates the rules in a script: its data, its close matching and its "12 min ago" aren't the SQL or the cache.
