@@ -1,0 +1,278 @@
+import { randomUUID } from "node:crypto";
+
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { axeInEachTheme } from "./axe";
+import {
+  createOrganization,
+  createTeam,
+  csrf,
+  fakeContoso,
+  inviteDana,
+  orgTab,
+  pickMember,
+  signIn,
+  unique,
+} from "./helpers";
+
+// Actions that used to happen at one press, and now ask first in a dialog
+// (#388, D11): turning self-rotation on or off, on the three pages it's on,
+// and changing someone's Team role or Organization role, which then says so
+// in a toast. Each dialog is checked with axe in both themes, and at a
+// phone's width.
+
+const phone = { width: 390, height: 844 };
+const desktop = { width: 1280, height: 900 };
+
+/** Records the PUTs whose path ends with suffix, as they're sent. */
+function recordPuts(page: Page, suffix: RegExp) {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && suffix.test(new URL(request.url()).pathname)) {
+      sent.push(request.url());
+    }
+  });
+  return sent;
+}
+
+/** Long enough for a request that was sent to have reached the page's listeners. */
+const settle = (page: Page) => page.waitForTimeout(300);
+
+/** No axe violations in the open dialog, in either theme. */
+async function expectAccessible(page: Page) {
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+}
+
+/** At a phone's width, the dialog fits the window, and its buttons can be seen. */
+async function expectFitsAPhone(dialog: Locator) {
+  const box = await dialog.boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) return;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(phone.width);
+  for (const button of await dialog.getByRole("button").all()) {
+    await expect(button).toBeInViewport();
+  }
+}
+
+test("self-rotation asks first, on the Mail connection, an Entra tenant and a Key Vault connection", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const org = unique("E2E Ask first");
+  const api = `/api/v1/orgs/${org.slug}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+
+  const tenantName = `Contoso ${org.suffix}`;
+  const tenantId = randomUUID();
+  const tenant = await page.request.post(`${api}/entra-tenants`, {
+    headers,
+    data: { tenantId, displayName: tenantName, ...fakeContoso },
+  });
+  expect(tenant.status()).toBe(201);
+  const kv = await page.request.post(`${api}/key-vault-connections`, {
+    headers,
+    data: {
+      displayName: "Vault writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(kv.status()).toBe(201);
+  const kvId = ((await kv.json()) as { id: string }).id;
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId,
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok()).toBe(true);
+
+  const sent = recordPuts(page, /\/self-rotation$/);
+  const places = [
+    { page: "the Mail connection", path: `/o/${org.slug}/email`, label: "the Mail connection" },
+    {
+      page: "an Entra tenant",
+      path: `/o/${org.slug}/entra-tenants/${tenantId}`,
+      label: `the Entra connection of ${tenantName}`,
+    },
+    {
+      page: "a Key Vault connection",
+      path: `/o/${org.slug}/key-vaults/connections/${kvId}`,
+      label: "the Key Vault connection Vault writer",
+    },
+  ];
+
+  for (const place of places) {
+    await test.step(`on ${place.page}, turning it off and on asks first`, async () => {
+      await page.setViewportSize(desktop);
+      await page.goto(place.path);
+      const off = page.getByRole("button", {
+        name: `Turn off self-rotation of ${place.label}`,
+      });
+      const on = page.getByRole("button", { name: `Turn on self-rotation of ${place.label}` });
+
+      // Off: the way out keeps it on, and sends nothing.
+      await off.click();
+      const turnOff = page.getByRole("dialog", { name: "Turn off self-rotation?" });
+      await expect(turnOff).toContainText(
+        "email Organization admins Expiry warnings before it expires instead",
+      );
+      await expectAccessible(page);
+      await turnOff.getByRole("button", { name: "Keep self-rotation on" }).click();
+      await expect(turnOff).toBeHidden();
+      await expect(off).toBeFocused();
+      await settle(page);
+      expect(sent).toEqual([]);
+
+      // At a phone's width too.
+      await page.setViewportSize(phone);
+      await off.click();
+      await expectFitsAPhone(turnOff);
+      await turnOff.getByRole("button", { name: "Turn off self-rotation" }).click();
+      await expect(turnOff).toBeHidden();
+      await expect(on).toBeFocused();
+      await settle(page);
+      expect(sent).toHaveLength(1);
+
+      // On, which asks the same way.
+      await on.click();
+      const turnOn = page.getByRole("dialog", { name: "Turn on self-rotation?" });
+      await expect(turnOn).toContainText(
+        `Lookout will replace the client secret of ${place.label}`,
+      );
+      await expectFitsAPhone(turnOn);
+      await page.setViewportSize(desktop);
+      await expectAccessible(page);
+      await turnOn.getByRole("button", { name: "Turn on self-rotation" }).click();
+      await expect(turnOn).toBeHidden();
+      await expect(off).toBeFocused();
+      await settle(page);
+      expect(sent).toHaveLength(2);
+      sent.length = 0;
+    });
+  }
+});
+
+test("a Team role change and an Organization role change ask first, and say they're done", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const org = unique("E2E Ask first roles");
+  const team = `Payments ${org.suffix}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+  await createTeam(page, team);
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
+  await page.getByRole("button", { name: "Add to Team" }).click();
+  const role = page
+    .getByRole("row", { name: /Dana Invitee/ })
+    .getByRole("cell")
+    .nth(1);
+  await expect(role).toHaveText("Team member");
+  const toasts = page.getByRole("region", { name: "Notifications" });
+
+  await test.step("making Dana a Team owner asks first, then says it's done", async () => {
+    const sent = recordPuts(page, /\/teams\/[^/]+\/members\/[^/]+\/role$/);
+    await page.setViewportSize(desktop);
+    const promote = page.getByRole("button", { name: "Make Team owner: Dana Invitee" });
+    await promote.click();
+    const dialog = page.getByRole("dialog", {
+      name: `Make Dana Invitee a Team owner of ${team}?`,
+    });
+    await expect(dialog).toContainText("claim and release app registrations");
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(promote).toBeFocused();
+    await settle(page);
+    expect(sent).toEqual([]);
+    await expect(role).toHaveText("Team member");
+
+    await page.setViewportSize(phone);
+    await promote.click();
+    await expectFitsAPhone(dialog);
+    await dialog.getByRole("button", { name: "Make Dana Invitee a Team owner" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(toasts).toContainText(`Made Dana Invitee a Team owner of the ${team} Team.`);
+    await expect(role).toHaveText("Team owner");
+    await settle(page);
+    expect(sent).toHaveLength(1);
+  });
+
+  await test.step("making her a Team member again asks first, then says it's done", async () => {
+    const sent = recordPuts(page, /\/teams\/[^/]+\/members\/[^/]+\/role$/);
+    const demote = page.getByRole("button", { name: "Make Team member: Dana Invitee" });
+    await demote.click();
+    const dialog = page.getByRole("dialog", { name: "Make Dana Invitee a Team member?" });
+    await expectFitsAPhone(dialog);
+    await page.setViewportSize(desktop);
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Make Dana Invitee a Team member" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(toasts).toContainText(`Made Dana Invitee a Team member of the ${team} Team.`);
+    await expect(role).toHaveText("Team member");
+    await settle(page);
+    expect(sent).toHaveLength(1);
+  });
+
+  await test.step("making Dana an Organization admin asks first, then says it's done", async () => {
+    const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
+    await orgTab(page, "Members").click();
+    const orgRole = page
+      .getByRole("row", { name: /Dana Invitee/ })
+      .getByRole("cell")
+      .nth(1);
+    await expect(orgRole).toHaveText("Member");
+    const promote = page.getByRole("button", { name: "Make Organization admin: Dana Invitee" });
+    await promote.click();
+    const dialog = page.getByRole("dialog", { name: "Make Dana Invitee an Organization admin?" });
+    await expect(dialog).toContainText("act as a Team owner of any Team in this Organization");
+    await expectAccessible(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(promote).toBeFocused();
+    await settle(page);
+    expect(sent).toEqual([]);
+
+    await page.setViewportSize(phone);
+    await promote.click();
+    await expectFitsAPhone(dialog);
+    await dialog.getByRole("button", { name: "Make Dana Invitee an Organization admin" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(toasts).toContainText("Made Dana Invitee an Organization admin.");
+    await expect(orgRole).toHaveText("Organization admin");
+    await settle(page);
+    expect(sent).toHaveLength(1);
+  });
+
+  await test.step("making her a member again asks first, then says it's done", async () => {
+    const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
+    const demote = page.getByRole("button", { name: "Make member: Dana Invitee" });
+    await demote.click();
+    const dialog = page.getByRole("dialog", { name: "Make Dana Invitee a member?" });
+    await expectFitsAPhone(dialog);
+    await page.setViewportSize(desktop);
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Make Dana Invitee a member" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(toasts).toContainText("Made Dana Invitee a member.");
+    await expect(
+      page
+        .getByRole("row", { name: /Dana Invitee/ })
+        .getByRole("cell")
+        .nth(1),
+    ).toHaveText("Member");
+    await settle(page);
+    expect(sent).toHaveLength(1);
+  });
+});
