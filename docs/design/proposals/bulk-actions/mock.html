@@ -207,7 +207,7 @@ p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-
   </header>
 
   <h2 class="frame-h">1. App registrations, with selection <span class="tag">Recommended</span> <span class="tag alt">Works</span></h2>
-  <p class="frame-p">The list opened from the Overview's "Expired, unmanaged" card: 886 app registrations. The status line and the selection bar share one 40px row, so the table doesn't move when the bar comes. Every row can be ticked; an action skips what it can't do and says why. Switch persona to see what a Team owner is skipped for. There's no limit: turn the filter off and "Select all 5,000 app registrations" selects all 5,000, and the dialog says about how long it will take and asks for a phrase. <b>The owner's workflow:</b> turn the filter off, search <b>ledger</b>, tick the heading's box, press Select all that match, Claim, then "Open the Team’s app registrations" in the result line, select all, and Clean up expired.</p>
+  <p class="frame-p">The list opened from the Overview's "Expired, unmanaged" card: 886 app registrations. The status line and the selection bar share one 40px row, so the table doesn't move when the bar comes. Every row can be ticked; an action skips what it can't do and says why. Switch persona to see what a Team owner is skipped for. There's no limit: turn the filter off and "Select all 5,000 app registrations" selects all 5,000. Every bulk dialog asks for its phrase to be typed, at any size, and says about how long a long run will take. As Blake, a Claim takes the rows Lookout's last sync has Blake owning in Entra, and skips the rest. <b>The owner's workflow:</b> turn the filter off, search <b>ledger</b>, tick the heading's box, press Select all that match, Claim, then "Open the Team’s app registrations" in the result line, select all, and Clean up expired.</p>
   <div class="rowf" style="margin-bottom:10px">
     <div class="seg" role="group" aria-label="Persona">
       <button type="button" data-persona="admin" aria-pressed="true">Avery Operator, Organization admin</button><button type="button" data-persona="owner" aria-pressed="false">Blake Member, Team owner of Payments</button>
@@ -224,7 +224,7 @@ p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-
   <div class="stack" id="f3"></div>
 
   <h2 class="frame-h">4. The confirm dialogs</h2>
-  <p class="frame-p">Every bulk action asks. The title and the verb give the number that will be acted on, not the number selected. Skipped rows are counted by reason, and each count opens the names. An action whose single form asks for a name to be typed asks for one phrase with the count in it. A run of more than a minute says about how long, and one of more than 1,000 rows asks for its phrase too (D27, still open).</p>
+  <p class="frame-p">Every bulk action asks. The title and the verb give the number that will be acted on, not the number selected. Skipped rows are counted by reason, and each count opens the names. Every one asks for a phrase to be typed, the verb with the count and the noun, at any size from two rows, and the verb can't be pressed until it's there. A run of more than a minute says about how long.</p>
   <div class="rowf" id="f4"></div>
 
   <h2 class="frame-h">5. Progress and the result, above the table</h2>
@@ -281,7 +281,7 @@ for (let i = 0; i < 5000; i++) {
     name: `${A[i % A.length]} ${B[Math.floor(i / A.length) % B.length]} ${C[Math.floor(i / 200) % C.length]}`.trim() + (i >= 1600 ? ` ${Math.floor(i / 1600) + 1}` : ""),
     tenant, team: claimed ? TEAMS[Math.floor(rnd() * TEAMS.length)] : null,
     secrets: 1 + Math.floor(rnd() * 5), expired: 0, exempt: false,
-    owner: tenant.mode !== "owned" || rnd() < 0.6, connection: false,
+    owner: tenant.mode !== "owned" || rnd() < 0.6, connection: false, mine: rnd() < 0.7,
   };
   ALL.push(row);
 }
@@ -293,7 +293,7 @@ for (let i = 0; i < ALL.length && left > 0; i++) {
 const conn = ALL.find(r => !r.expired); conn.connection = true; conn.team = null;
 
 /* ---------- The rules, as the server would check them ---------- */
-const P = { admin: { admin: true, team: "Payments", who: "Avery Operator" }, owner: { admin: false, team: "Payments", who: "Blake Member" } };
+const P = { admin: { admin: true, team: "Payments", who: "Avery Operator" }, owner: { admin: false, check: true, team: "Payments", who: "Blake Member" } };
 const whyNot = {
   clean(r, p) {
     if (r.connection) return "A connection’s: Lookout manages its client secrets itself";
@@ -308,10 +308,11 @@ const whyNot = {
   claim(r, p) {
     if (r.connection) return "A connection’s app registration can’t be claimed";
     if (r.team) return r.team === p.team ? "Already claimed by the Payments Team" : "Already claimed by another Team";
+    if (p && !p.admin && p.check && !r.mine) return "You aren’t one of its Entra owners, as of the last sync. Request it instead.";
     return null;
   },
 };
-whyNot.request = whyNot.claim;
+whyNot.request = (r, p) => whyNot.claim(r, { ...p, check: false });
 const ACTIONS = [
   { key: "claim", label: "Claim", noun: "app registration" },
   { key: "request", label: "Request", noun: "app registration" },
@@ -409,19 +410,21 @@ function prepare(key) {
   const rows = S.all ? m.filter(r => !S.except.has(r.id)) : m.filter(r => S.ids.has(r.id));
   const skipped = new Map(); const todo = [];
   for (const r of rows) { const w = whyNot[key](r, p); if (w) skipped.set(w, (skipped.get(w) || 0) + 1); else todo.push(r); }
-  /* Entra work for each Entra tenant: deletes at 300 a minute, or a Team owner's ownership checks at 120. Tenants are worked side by side. */
+  /* Entra work for each Entra tenant: deletes at 300 a minute. Tenants are worked side by side. A claim reads nothing from Entra. */
   const perTenant = new Map();
   for (const r of todo) perTenant.set(r.tenant.name, (perTenant.get(r.tenant.name) || 0) + (key === "clean" ? r.expired : 1));
   const most = Math.max(0, ...perTenant.values());
-  const est = key === "clean" ? most / 300 : key === "claim" && !p.admin ? most / 120 : 0;
+  const est = key === "clean" ? most / 300 : 0;
   return { key, selected: rows.length, todo, skipped: [...skipped].sort((a, b) => b[1] - a[1]), secrets: todo.reduce((s, r) => s + r.expired, 0), admin: p.admin, est };
 }
 const skippedHtml = d => d.skipped.length ? `<div class="skipped"><b>${n(d.selected - d.todo.length)} of the ${n(d.selected)} selected ${d.selected - d.todo.length === 1 ? "is" : "are"} skipped</b><ul>${d.skipped.map(([w, c]) => `<li><button type="button" class="more-here" title="Opens their names">${n(c)}</button><span>${esc(w)}</span></li>`).join("")}</ul></div>` : "";
 const teamField = '<label class="f">Team<span class="ctl"><span>Payments</span><span aria-hidden="true" style="color:var(--fg-3)">▾</span></span></label>';
 const estHtml = d => about(d.est) ? `<p>${about(d.est)}. You can leave this page while it runs.</p>` : "";
-const phraseOf = d => `${d.key === "clean" ? "clean up" : d.key} ${n(d.todo.length)} app registrations`;
-const phraseHtml = d => d.todo.length > 1000 ? `<label class="f">Type <b>${phraseOf(d)}</b> to confirm<input class="ctl" data-phrase autocomplete="off" spellcheck="false" aria-label="Type ${phraseOf(d)} to confirm"></label>` : "";
-const lock = d => d.todo.length > 1000 ? "disabled" : "";
+const phraseOf = d => d.key === "clean" ? `clean up ${n(d.secrets)} expired client secrets` : `${d.key} ${n(d.todo.length)} app registrations`;
+const asked = d => d.todo.length >= 2;
+const same = (a, b) => { const f = x => x.toLowerCase().replace(/,/g, "").replace(/\s+/g, " ").trim(); return f(a) === f(b); };
+const phraseHtml = d => asked(d) ? `<label class="f">Type <b>${phraseOf(d)}</b> to confirm<input class="ctl" data-phrase autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type ${phraseOf(d)} to confirm"></label>` : "";
+const lock = d => asked(d) ? "disabled" : "";
 function dialogHtml(d) {
   const k = d.todo.length, apps = pl(k, "app registration");
   if (!k) return `<div class="dlg" role="dialog" aria-modal="true"><h4>None of the ${n(d.selected)} selected can be ${d.key === "clean" ? "cleaned up" : d.key === "claim" ? "claimed" : "requested"}</h4>${skippedHtml(d)}<footer><button class="btn" type="button" data-cancel>Close</button></footer></div>`;
@@ -429,7 +432,7 @@ function dialogHtml(d) {
     <p>Lookout deletes ${pl(d.secrets, "expired client secret")} from ${apps} in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p>
     ${estHtml(d)}${skippedHtml(d)}${phraseHtml(d)}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn danger-solid" type="button" data-go ${lock(d)}>Delete ${pl(d.secrets, "client secret")}</button></footer></div>`;
   if (d.key === "claim") return `<div class="dlg" role="dialog" aria-modal="true"><h4>Claim ${apps}</h4>
-    <p>${d.admin ? "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied." : `Lookout checks with Entra that you’re one of each one’s Entra owners, and claims those for the Team. At the last sync you were an owner of ${n(Math.ceil(k * 0.75))} of them. Afterwards you can request the rest.`}</p>
+    <p>${d.admin ? "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied." : `Lookout’s last sync, 6 minutes ago, has you as an Entra owner of ${k === 1 ? "this one" : `these ${n(k)}`}, so ${k === 1 ? "it’s" : "they’re"} claimed for the Team directly. You can request the others afterwards.`}</p>
     ${estHtml(d)}${teamField}${skippedHtml(d)}${phraseHtml(d)}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn primary" type="button" data-go ${lock(d)}>Claim ${apps}</button></footer></div>`;
   return `<div class="dlg" role="dialog" aria-modal="true"><h4>Request ${apps}</h4>
     <p>Organization admins get one email about ${k === 1 ? "it" : `all ${n(k)}`}, and decide each one.</p>
@@ -478,7 +481,7 @@ live.addEventListener("click", e => {
   if (t.closest("[data-teamchip]")) { S.team = !S.team; S.shown = 25; clearSel(); return render(); }
   if (t.closest("[data-openteam]")) { S.team = true; S.expired = false; S.q = ""; S.shown = 25; S.done = null; clearSel(); return render(); }
   if (t.closest("[data-menu]")) { S.menu = !S.menu; return render(); }
-  const act = t.closest("[data-act]"); if (act) { S.menu = false; S.dialog = prepare(act.dataset.act); return render(); }
+  const act = t.closest("[data-act]"); if (act) { S.menu = false; S.dialog = prepare(act.dataset.act); render(); const f = $("[data-phrase]", live); if (f) f.focus({ preventScroll: true }); return; }
   if (t.closest("[data-cancel]") || t.classList.contains("scrim")) { S.dialog = null; return render(); }
   if (t.closest("[data-go]")) return t.closest("[data-go]").disabled ? undefined : start(S.dialog);
   if (t.closest("[data-stop]")) { finish(true); return render(); }
@@ -486,7 +489,7 @@ live.addEventListener("click", e => {
   if (t.closest("[data-see]")) $("#f6").scrollIntoView({ behavior: "smooth", block: "center" });
 });
 live.addEventListener("input", e => {
-  if (e.target.matches("[data-phrase]")) { $("[data-go]", live).disabled = e.target.value.trim() !== phraseOf(S.dialog); return; }
+  if (e.target.matches("[data-phrase]")) { $("[data-go]", live).disabled = !same(e.target.value, phraseOf(S.dialog)); return; }
   if (e.target.type !== "search") return;
   S.q = e.target.value; S.shown = 25; clearSel(); render();
   const i = $("input[type=search]", live); i.focus(); i.setSelectionRange(S.q.length, S.q.length);
@@ -496,7 +499,10 @@ document.querySelectorAll("[data-persona]").forEach(b => b.addEventListener("cli
   document.querySelectorAll("[data-persona]").forEach(o => o.setAttribute("aria-pressed", String(o === b)));
   render();
 }));
-document.addEventListener("keydown", e => { if (e.key === "Escape" && (S.dialog || S.menu)) { S.dialog = null; S.menu = false; render(); } });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && (S.dialog || S.menu)) { S.dialog = null; S.menu = false; render(); }
+  if (e.key === "Enter" && S.dialog && e.target.matches("[data-phrase]") && !$("[data-go]", live).disabled) start(S.dialog);
+});
 let lastW = innerWidth; addEventListener("resize", () => { if (innerWidth !== lastW && !S.dialog) { lastW = innerWidth; render(); } });
 render();
 
@@ -534,12 +540,14 @@ $("#f3").innerHTML = states.map(([cap, html]) => `<div><p class="cap">${cap}</p>
 
 /* 4. Dialogs. */
 const skippedBlock = (text, lines) => `<div class="skipped"><b>${text}</b><ul>${lines.map(([c, w]) => `<li><button type="button" class="more-here">${c}</button><span>${w}</span></li>`).join("")}</ul></div>`;
+const typed = (phrase, sofar) => `<label class="f">Type <b>${phrase}</b> to confirm<span class="ctl"><span${sofar === phrase ? "" : ' style="color:var(--fg-2)"'}>${sofar}</span></span></label>`;
 const dlgs = [
-  ["Clean up expired, from the list", `<div class="dlg"><h4>Clean up expired client secrets</h4><p>Lookout deletes 668 expired client secrets from 596 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p><p>About 2 minutes. You can leave this page while it runs.</p>${skippedBlock("290 of the 886 selected are skipped", [[274, "Not claimed by a Team. Claim it first."], [9, "Lookout can only read Fabrikam (Read-only)"], [4, "Its expired client secrets are exempt"], [3, "Lookout isn’t one of its Entra owners (Owned-only)"]])}<footer>${'<button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete 668 client secrets</button>'}</footer></div>`],
-  ["A long and large run: about how long, and a phrase to type (D27, open)", `<div class="dlg"><h4>Clean up expired client secrets</h4><p>Lookout deletes 10,297 expired client secrets from 9,112 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p><p>About 35 minutes. You can leave this page while it runs.</p><label class="f">Type <b>clean up 9,112 app registrations</b> to confirm<span class="ctl"><span style="color:var(--fg-3)">clean up 9,1</span></span></label><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete 10,297 client secrets</button></footer></div>`],
-  ["Claim, as a Team owner who isn't an Organization admin", `<div class="dlg"><h4>Claim 12 app registrations</h4><p>Lookout checks with Entra that you’re one of each one’s Entra owners, and claims those for the Team. At the last sync you were an owner of 9 of them. Afterwards you can request the rest.</p>${teamField}${skippedBlock("3 of the 15 selected are skipped", [[2, "Already claimed by another Team"], [1, "A connection’s app registration can’t be claimed"]])}<footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Claim 12 app registrations</button></footer></div>`],
-  ["Request: one justification, one email", `<div class="dlg"><h4>Request 6 app registrations</h4><p>Organization admins get one email about all 6, and decide each one.</p>${teamField}<label class="f">Justification<textarea class="ctl">We run these six for the checkout migration, and need to rotate their client secrets.</textarea></label><footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Request 6 app registrations</button></footer></div>`],
-  ["Delete Teams: what goes, and one phrase to type", `<div class="dlg"><h4>Delete 3 Teams</h4><p>Their 61 claims are released, and the 14 Rotation bindings on those app registrations are deleted. Nothing changes in Entra or Key Vault. This can’t be undone.</p><div class="mini"><table><thead><tr><th>Team</th><th class="num">Members</th><th class="num">Claims</th><th class="num">Rotation bindings</th></tr></thead><tbody><tr><td>Checkout</td><td class="num">12</td><td class="num">40</td><td class="num">9</td></tr><tr><td>Legacy Billing</td><td class="num">3</td><td class="num">21</td><td class="num">5</td></tr><tr><td>Sandbox</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><label class="f">Type <b>delete 3 Teams</b> to confirm<span class="ctl"><span style="color:var(--fg-3)">delete 3 T</span></span></label><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete 3 Teams</button></footer></div>`],
+  ["Clean up expired, from the list", `<div class="dlg"><h4>Clean up expired client secrets</h4><p>Lookout deletes 668 expired client secrets from 596 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p><p>About 2 minutes. You can leave this page while it runs.</p>${skippedBlock("290 of the 886 selected are skipped", [[274, "Not claimed by a Team. Claim it first."], [9, "Lookout can only read Fabrikam (Read-only)"], [4, "Its expired client secrets are exempt"], [3, "Lookout isn’t one of its Entra owners (Owned-only)"]])}${typed("clean up 668 expired client secrets", "clean up 668 expired client secrets")}<footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete 668 client secrets</button></footer></div>`],
+  ["A long run: about how long. The verb waits for the phrase", `<div class="dlg"><h4>Clean up expired client secrets</h4><p>Lookout deletes 10,297 expired client secrets from 9,112 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.</p><p>About 35 minutes. You can leave this page while it runs.</p>${typed("clean up 10,297 expired client secrets", "clean up 10,2")}<footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete 10,297 client secrets</button></footer></div>`],
+  ["Claim, as a Team owner: checked against the owners Lookout has mirrored", `<div class="dlg"><h4>Claim 9 app registrations</h4><p>Lookout’s last sync, 6 minutes ago, has you as an Entra owner of these 9, so they’re claimed for the Team directly. You can request the others afterwards.</p>${teamField}${skippedBlock("6 of the 15 selected are skipped", [[3, "You aren’t one of its Entra owners, as of the last sync. Request it instead."], [2, "Already claimed by another Team"], [1, "A connection’s app registration can’t be claimed"]])}${typed("claim 9 app registrations", "claim 9 app registrations")}<footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Claim 9 app registrations</button></footer></div>`],
+  ["Claim, when Lookout's copy of the owners is too old to go by", `<div class="dlg"><h4>None of the 15 selected can be claimed</h4>${skippedBlock("15 of the 15 selected are skipped", [[15, "Lookout’s copy of its Entra owners is out of date. Try again after the next sync."]])}<footer><button class="btn" type="button">Close</button></footer></div>`],
+  ["Request: one justification, one email", `<div class="dlg"><h4>Request 6 app registrations</h4><p>Organization admins get one email about all 6, and decide each one.</p>${teamField}<label class="f">Justification<textarea class="ctl">We run these six for the checkout migration, and need to rotate their client secrets.</textarea></label>${typed("request 6 app registrations", "request 6 app")}<footer><button class="btn" type="button">Cancel</button><button class="btn primary" type="button" disabled>Request 6 app registrations</button></footer></div>`],
+  ["Delete Teams: what goes, then its phrase", `<div class="dlg"><h4>Delete 3 Teams</h4><p>Their 61 claims are released, and the 14 Rotation bindings on those app registrations are deleted. Nothing changes in Entra or Key Vault. This can’t be undone.</p><div class="mini"><table><thead><tr><th>Team</th><th class="num">Members</th><th class="num">Claims</th><th class="num">Rotation bindings</th></tr></thead><tbody><tr><td>Checkout</td><td class="num">12</td><td class="num">40</td><td class="num">9</td></tr><tr><td>Legacy Billing</td><td class="num">3</td><td class="num">21</td><td class="num">5</td></tr><tr><td>Sandbox</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><label class="f">Type <b>delete 3 Teams</b> to confirm<span class="ctl"><span style="color:var(--fg-3)">delete 3 T</span></span></label><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete 3 Teams</button></footer></div>`],
   ["While the server counts: about a second", `<div class="dlg"><h4>Clean up expired client secrets</h4><div class="skel" style="width:92%"></div><div class="skel" style="width:78%"></div><div class="skel" style="width:40%"></div><footer><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete client secrets</button></footer></div>`],
   ["Nothing can be done: no verb", `<div class="dlg"><h4>None of the 4 selected can be claimed</h4>${skippedBlock("4 of the 4 selected are skipped", [[4, "Already claimed by another Team"]])}<footer><button class="btn" type="button">Close</button></footer></div>`],
 ];
@@ -555,7 +563,7 @@ $("#f5").innerHTML = [
   ["Some failed", line("warning", '<span class="grow"><b>Cleaned up 665 expired client secrets on 593 app registrations.</b> 3 failed.</span><button type="button" class="t">See the 3 that failed</button><button type="button" class="t">Dismiss</button>')],
   ["Stopped", line("neutral", '<span class="grow"><b>Stopped.</b> 412 of 596 were done, and stay done. 184 weren’t started.</span><button type="button" class="t">See each result</button><button type="button" class="t">Dismiss</button>')],
   ["A bulk Claim, done: the next step of the owner's workflow", line("success", '<span class="grow"><b>Claimed 62 app registrations for the Payments Team.</b></span><button type="button" class="t">Open the Team’s app registrations</button><button type="button" class="t">See each result</button><button type="button" class="t">Dismiss</button>')],
-  ["A Team owner's claims, some of which need a request", line("warning", '<span class="grow"><b>Claimed 9 app registrations for the Payments Team.</b> You aren’t an Entra owner of the other 3.</span><button type="button" class="t">Request those 3…</button><button type="button" class="t">Dismiss</button>')],
+  ["A Team owner's claims, with some skipped for ownership", line("success", '<span class="grow"><b>Claimed 9 app registrations for the Payments Team.</b> 3 were skipped: you aren’t one of their Entra owners.</span><button type="button" class="t">Request those 3…</button><button type="button" class="t">Dismiss</button>')],
 ].map(([cap, html]) => `<div><p class="cap">${cap}</p>${html}</div>`).join("");
 
 /* 6. The result page. */

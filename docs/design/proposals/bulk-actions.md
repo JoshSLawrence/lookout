@@ -1,6 +1,6 @@
 # Bulk actions, and cleaning up expired client secrets
 
-**Status: decided by the owner on 29 Nov 2026, except three new decisions (§15).** D1 to D26 are decided: D7 and D18 changed, the rest as recommended. D27 to D29 are new, and open. Design for #399 and #400. Slice 1 is built (§10.9); the rest isn't.
+**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slice 1 is built (§10.9); the rest isn't.
 
 **Mockup:** [`bulk-actions/mock.html`](bulk-actions/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. Its first frame works: tick rows, tick the heading's box, press "Select all 886 that match", press an action, confirm it, and watch it run. It also runs the owner's workflow of §10.3: search, select all that match, claim for a Team, clean up. The rest shows the selection bar state by state, the confirm dialogs, the result page, one app registration's Client secrets tab, two more tables, 390px, and the alternatives.
 
@@ -19,7 +19,7 @@ It builds on three proposals, and uses their words: lists at scale (#390–#394,
 **Recommended:**
 
 - **A selection bar** takes the place of the table's status line while rows are ticked, so nothing moves. It has the count, Clear, and the actions that apply (§3, option B).
-- **Every bulk action is the same three steps**: a dialog that says exactly what will happen and what's skipped, a line above the table that counts progress and can be stopped, and a result page that lists every row (§7, §9).
+- **Every bulk action is the same three steps**: a dialog that says exactly what will happen and what's skipped, and asks for a phrase with the count to be typed; a line above the table that counts progress and can be stopped; and a result page that lists every row (§7, §9).
 - **A row that fails doesn't stop the others**, and nothing is rolled back. "Try the failed ones again" takes only those (§8.5).
 - **First tables** (§2): the three app registration lists (Clean up expired, Claim, Request), Requests (Approve, Deny, Cancel), Teams (Delete), a Team's members and Members (Remove), Invitations (Revoke, Resend).
 - **Clean up expired client secrets (#400)** deletes exactly what GLOSSARY calls an Expired client secret: unmanaged, expired, still in Entra, on an app registration a Team has claimed. It never touches one a Rotation binding has, a superseded, pending or orphaned one, or a connection's. Entra is read live before each delete (§10).
@@ -58,14 +58,14 @@ A table gets selection when both are true:
 
 | Action | Asks for | Calls Entra | Can't be undone | Emails |
 |---|---|---|---|---|
-| Clean up expired | Nothing | Yes: one read and up to 5 deletes an app registration | Yes | None (D22) |
-| Claim | A Team | For a Team owner who isn't an Organization admin: one read each, to check Entra ownership (ADR-0004) | No: Release | The Teams whose pending requests it decides |
-| Request | A Team and a justification | No | No: Cancel | Every Organization admin, once (§8.7) |
-| Approve, Deny | A reason, optional as today | No | Approve: Release. Deny: request again | The Team's owners, once for each Team |
-| Cancel a request | Nothing | No | Request again | None |
+| Clean up expired | Its phrase | Yes: one read and up to 5 deletes an app registration | Yes | None (D22) |
+| Claim | A Team, and its phrase | No. A Team owner's Entra ownership is checked against Lookout's mirrored owners (§8.6, ADR-0004) | No: Release | The Teams whose pending requests it decides |
+| Request | A Team, a justification and its phrase | No | No: Cancel | Every Organization admin, once (§8.7) |
+| Approve, Deny | A reason, optional as today, and its phrase | No | Approve: Release. Deny: request again | The Team's owners, once for each Team |
+| Cancel a request | Its phrase | No | Request again | None |
 | Delete a Team | A typed phrase | No | Yes | None today |
-| Remove a member | Nothing | No | Add them again | None today |
-| Revoke, Resend an Invitation | Nothing | No | Invite again | Resend: the invited address |
+| Remove a member | Its phrase | No | Add them again | None today |
+| Revoke, Resend an Invitation | Its phrase | No | Invite again | Resend: the invited address |
 
 ## 3. The selection bar: options
 
@@ -119,7 +119,7 @@ A large action is safe because of what the rest of the design already does:
 - **One stored list.** The list is worked out and written by the database in one statement. The server never holds it in memory, and what was confirmed is exactly what runs (§8.2).
 - **Paced work.** The worker takes rows as fast as Entra's write limit allows and no faster, on a queue of its own, so rotations and syncs aren't delayed (§8.4, §8.6).
 - **Exact counts first.** The dialog says how many will be acted on, how many are skipped and why, and about how long it will take (§7.4).
-- **A typed phrase** for an action that removes things, and, if D27 is taken, for any action on more than 1,000 rows.
+- **A typed phrase**, with the count in it, before any bulk action starts (§7.3).
 - **Stop**, which halts within one row (§9.1).
 
 **What 10,000 rows looks like**, end to end. *Measured* on a throwaway PostgreSQL 17.12 with 120,000 app registrations in the Organization and 2.7 client secrets each, on one laptop: read them as sizes, not promises.
@@ -184,7 +184,7 @@ This design doesn't design them. It only needs one thing from them, and gives on
 | When | Who checks | Against | What it's for |
 |---|---|---|---|
 | As rows are ticked | The browser | The row's data, by the same functions that decide which buttons a row shows (`canBeClaimed`, `components/Claims.tsx:143`) | The count on the bar's button: `Claim 12 of 15…` |
-| As the dialog opens | The server, from the database only | The person's roles and each row's state, now | The dialog's exact counts, and the skipped rows by reason |
+| As the dialog opens | The server, from the database only | The person's roles and each row's state, now, and for a Team owner's Claim, the mirrored Entra owners | The dialog's exact counts, and the skipped rows by reason |
 | As each row is done | The worker, in the transaction that changes it | The same, again, and Entra where the action needs it | **The one that counts.** It's the same function the single action calls, as the person, with the roles they hold at that moment |
 
 The worker never has more authority than the person. Someone who stops being a Team owner while their bulk action runs sees the remaining rows fail with that reason.
@@ -198,7 +198,8 @@ One line each, in the dialog and the result. Each says what to do when there's s
 | Claim, Request | A Team claims it | "Already claimed by Billing" |
 | | It's a connection's | "A connection’s app registration can’t be claimed" |
 | | It's gone from Entra | "Deleted in Entra" |
-| Claim, as it runs | The person isn't an Entra owner of it | "You aren’t one of its Entra owners. Request it instead." |
+| Claim, by a Team owner | The person isn't among its Entra owners in Lookout's copy | "You aren’t one of its Entra owners, as of the last sync. Request it instead." |
+| | Lookout's copy of its Entra tenant's owners isn't fresh (§8.6) | "Lookout’s copy of its Entra owners is out of date. Try again after the next sync." |
 | Request, as it runs | The Team already asked | "The Payments Team already has a pending request for it" |
 | Clean up expired | Nothing on it has expired | "No expired client secrets" |
 | | The person doesn't manage its Team | "Claimed by Billing. Only its Team owners and Organization admins can clean it up." |
@@ -223,9 +224,10 @@ Mockup frame 4. It's the Dialogs rule (`direction.md` §3) with one part added, 
 2. **One paragraph of consequence**, with the numbers.
 3. **Fields**, where the action needs an answer: a Team (`TeamSearch`, the Teams the person manages), a justification or a reason.
 4. **Skipped**, when any are: a neutral block, "3 of the 15 selected are skipped", then a line for each reason with its count. A count is a "more here" link that opens the names, as `ui-review-at-scale.md` §6.3 proposes for any count that stands for a list.
-5. **Footer:** `Cancel`, then the verb with its count: "Claim 12 app registrations" (primary), or "Delete 668 client secrets" (danger-solid).
+5. **The phrase**: one field, last, "Type **claim 12 app registrations** to confirm" (§7.3).
+6. **Footer:** `Cancel`, then the verb with its count: "Claim 12 app registrations" (primary), or "Delete 668 client secrets" (danger-solid). The verb can't be pressed until the phrase is typed, as Delete Team's can't until its name is.
 
-While the server works the counts out, the dialog shows its title without a count, skeleton lines, and a disabled verb. That's the one disabled button in this design, and it's for about a second.
+While the server works the counts out, the dialog shows its title without a count and skeleton lines, for about a second.
 
 If nothing can be acted on, there's no verb: "None of the 15 selected can be claimed", the reasons, and `Close`.
 
@@ -245,23 +247,28 @@ If nothing can be acted on, there's no verb: "None of the 15 selected can be cla
 > - 4 · Its expired client secrets are exempt
 > - 3 · Lookout isn’t one of its Entra owners (Owned-only)
 >
+> Type **clean up 668 expired client secrets** to confirm `……`
+>
 > `Cancel` · `Delete 668 client secrets`
 
 **Claim**, for a Team owner who isn't an Organization admin:
 
-> **Claim 12 app registrations**
+> **Claim 9 app registrations**
 >
-> Lookout checks with Entra that you’re one of each one’s Entra owners, and claims those for the Team. At the last sync you were an owner of 9 of them. Afterwards you can request the rest.
+> Lookout’s last sync, 6 minutes ago, has you as an Entra owner of these 9, so they’re claimed for the Team directly. You can request the others afterwards.
 >
 > Team `Payments ▾`
 >
-> **3 of the 15 selected are skipped**
+> **6 of the 15 selected are skipped**
+> - 3 · You aren’t one of its Entra owners, as of the last sync. Request it instead.
 > - 2 · Already claimed by another Team
 > - 1 · A connection’s app registration can’t be claimed
 >
-> `Cancel` · `Claim 12 app registrations`
+> Type **claim 9 app registrations** to confirm `……`
+>
+> `Cancel` · `Claim 9 app registrations`
 
-For an Organization admin the paragraph is "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied."
+For an Organization admin the paragraph is "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.", and nobody's ownership is checked.
 
 **Request:**
 
@@ -272,13 +279,36 @@ For an Organization admin the paragraph is "They’re claimed for the Team direc
 > Team `Payments ▾`
 > Justification `One reason for all of them…`
 >
+> Type **request 6 app registrations** to confirm `……`
+>
 > `Cancel` · `Request 6 app registrations`
 
-**Approve** and **Deny**: "Approve 40 requests", "The Teams’ owners are emailed once for each Team.", a Reason field, optional as today.
+**Approve** and **Deny**: "Approve 40 requests", "The Teams’ owners are emailed once for each Team.", a Reason field, optional as today, and "Type **approve 40 requests** to confirm".
 
-### 7.3 An action that asks for a name today
+### 7.3 The phrase
 
-Deleting one Team asks for its name to be typed, because it releases every claim and deletes every Rotation binding the Team has. Typing three names is a chore, and typing none drops the guard. So a bulk delete lists what goes, and asks for one phrase (D10):
+**Every bulk action asks for a phrase to be typed before its verb can be pressed, whatever the action and however many rows** (D27, changed: I had proposed it only above 1,000 rows, and the owner asked for one experience at every size).
+
+- **The phrase is the verb, the count and the noun**, in the words of the dialog's own button, so it can't be typed from habit: the count is different every time.
+
+| Action | The phrase |
+|---|---|
+| Claim, Request | "claim 9 app registrations", "request 6 app registrations" |
+| Clean up expired | "clean up 668 expired client secrets" |
+| Approve, Deny, Cancel | "approve 40 requests", "deny 40 requests", "cancel 5 requests" |
+| Delete Teams | "delete 3 Teams" |
+| Remove members | "remove 12 members" |
+| Revoke, Resend | "revoke 8 Invitations", "resend 8 Invitations" |
+
+- **The count is what will be acted on**, the number in the title and on the verb, not the number selected.
+- **It's forgiving about how it's typed.** Capitals, extra spaces and the comma in "9,112" don't matter. The words and the number do.
+- **It's the dialog's last field**, under the skipped rows, so the person has read past them. Its label is the instruction: "Type **claim 9 app registrations** to confirm". The verb is disabled until it matches, and Enter in the field presses the verb once it does.
+- **The server checks it too.** `start` takes the phrase as `confirm`, and answers 422 `confirmation_mismatch` if it isn't the one for the count it stored.
+- **It starts at two rows.** A bulk action that will act on exactly one row asks what the single action asks: nothing for Claim, Request and Clean up expired, and the Team's name for Delete.
+
+**Single actions don't change.** Clean up expired on one app registration types nothing (D21). Delete Team, on a Team's page, still asks for its name. The forced Clean up of a superseded client secret still asks for the app registration's name.
+
+**An action that already asks for a name** gets one more thing in bulk, the table of what goes (D10). Deleting one Team asks for its name because it releases every claim and deletes every Rotation binding the Team has, so a bulk delete lists each Team with what it takes with it:
 
 > **Delete 3 Teams**
 >
@@ -294,36 +324,18 @@ Deleting one Team asks for its name to be typed, because it releases every claim
 >
 > `Cancel` · `Delete 3 Teams`
 
-The table scrolls inside the dialog past eight rows. The phrase has the count in it, so it can't be typed from habit.
+The table scrolls inside the dialog past eight rows.
 
-**Clean up expired asks for nothing to be typed** (D21). The forced Clean up of a superseded client secret does ask for the app registration's name, because that client secret may still be in use. An expired one can't be.
+### 7.4 A long run
 
-### 7.4 A long run, and a large one
-
-With no limit (§4.2), the dialog has two more things to say.
-
-**About how long.** When the work will take more than a minute, the dialog says so, on a line of its own under the consequence:
+With no limit (§4.2), the dialog says about how long the work will take, when that's more than a minute, on a line of its own under the consequence:
 
 > About 40 minutes. You can leave this page while it runs.
 
 - It's worked out when the dialog opens, from what the server just counted: the writes each Entra tenant needs, at the pace of §8.6, taking the slowest tenant, since tenants are worked side by side.
 - It's rounded to what a person would say: "About 2 minutes", "About 40 minutes", "About 3 hours".
-- An action that doesn't call Entra has no line. It's done in seconds, or about a minute at 10,000 rows.
+- An action that doesn't call Entra has no line. It's done in seconds, or about a minute at 10,000 rows. Only Clean up expired calls Entra (§8.6).
 - The progress line then counts down from it (§9.1).
-
-**A phrase for more than 1,000 rows** (D27, new, open). The cap at 1,000 was also a guard against one wrong press. Without it, an Organization admin can claim 5,000 app registrations for the wrong Team with two presses, and there's no bulk Release to undo it (D9). So I propose that **any bulk action on more than 1,000 rows asks for its phrase**, as Delete does at any size:
-
-> **Clean up expired client secrets**
->
-> Lookout deletes 10,297 expired client secrets from 9,112 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.
->
-> About 35 minutes. You can leave this page while it runs.
->
-> Type **clean up 9,112 app registrations** to confirm `……`
->
-> `Cancel` · `Delete 10,297 client secrets`
-
-It limits nothing: select all still selects all. It costs one line of typing on an action that takes half an hour.
 
 ## 8. How it's sent, and how the worker does it
 
@@ -359,7 +371,7 @@ All under `/api/v1/orgs/{orgSlug}`. All new, so nothing existing changes.
 - **A prepared one that isn't started is deleted after 15 minutes.** Starting it later answers 409 `bulk_action_expired`: "This was prepared more than 15 minutes ago, and the list may have changed. Close this and choose the action again."
 - **Who may read one:** the person who started it, and Organization admins. Anyone else gets 404, as for anything that isn't theirs.
 - **Preparing is one statement in the database**, however many rows: 0.15 s for 10,000 *(measured, §4.2)*. There's no "too many rows" refusal.
-- Other refusals, each saying what to do: 429 `bulk_actions_running` ("You have 3 bulk actions running. Wait for one to finish, or stop one."); 422 `confirmation_mismatch` for the typed phrase.
+- Other refusals, each saying what to do: 429 `bulk_actions_running` ("You have 3 bulk actions running. Wait for one to finish, or stop one."); 422 `confirmation_mismatch` ("That isn’t the phrase for this action. Type “claim 9 app registrations”.").
 
 ### 8.3 What's stored
 
@@ -380,14 +392,14 @@ Two tables.
 - **A queue of its own**, `bulk`, with 4 workers, so 4 bulk actions are worked at once. Rotations have their own queue of 25 and everything else shares 10 (`worker/worker.go:364`). A 10,000-row action can't delay a rotation or a sync.
 - **What it does**, over and over: take the next waiting row, in the list's order, whose Entra tenant has budget (§8.6); do it; record its outcome. It works a few rows at once, 4 to start with.
 - **It works for 2 minutes, then queues itself again** at the back, or for the moment the next budget comes back if every row left is waiting on Entra. So several long actions take turns, a deploy or a restart loses nothing, and no job runs for hours. Everything it needs to carry on is in the rows.
-- **Each row**: it checks that the action wasn't stopped, loads the person's membership as it is now, and calls the action's handler. The handler is the existing service function: `claims.Claim` (`claims/claims.go:197`), `claims.Request` (`:449`), `tenancy.DeleteTeam` (`tenancy/teams.go:594`) and so on. So the permission checks, the locks and the audit entry are the single action's, not a copy.
+- **Each row**: it checks that the action wasn't stopped, loads the person's membership as it is now, and calls the action's handler. The handler is the existing service function: `claims.Claim` (`claims/claims.go:197`), `claims.Request` (`:449`), `tenancy.DeleteTeam` (`tenancy/teams.go:594`) and so on. So the permission checks, the locks and the audit entry are the single action's, not a copy. One thing differs: a Team owner's bulk Claim is given the app registration's owners from Lookout's mirror, where a single claim reads them from Entra (§8.6).
 - **It needs no browser.** The action runs as the person's Account, with the roles it holds as each row is done. Their session can end, and the page can be closed.
 
 ### 8.5 A row that fails, and doing it twice
 
 - **Each row succeeds or fails alone.** There's no rollback of the rows already done: a claim that's made stays made. All-or-nothing isn't possible for anything that calls Entra, and one rule for all is easier to trust (D6).
 - **A failure that may pass**, such as Entra throttling or a timeout, is tried again 3 times, after 1, 5 and 15 minutes, while the rest of the rows go on. Then the row is `failed`, with a message that says what to do.
-- **A failure that won't pass**, such as "You aren’t one of its Entra owners", fails the row at once.
+- **A failure that won't pass**, such as a Team that was deleted meanwhile, fails the row at once.
 - **"Try the failed ones again"**, on the result page, prepares a new bulk action from the failed rows only.
 
 **Doing it twice does nothing the second time.**
@@ -400,33 +412,50 @@ Two tables.
 | Two people act on the same row | The second finds it already so, and its row says "Already claimed by Payments" |
 | An answer from Entra that's lost | The retry asks again. For a delete, "it isn't there" is success, once a read confirms it |
 
-### 8.6 Entra throttling
+### 8.6 Entra: throttling, and a bulk Claim's ownership check
 
-Only two bulk actions call Entra: Clean up expired, and Claim by a Team owner who isn't an Organization admin.
+**Only one bulk action calls Entra: Clean up expired.**
 
 **Entra's limits**, as Microsoft documents them for identity and access ([Microsoft Graph service-specific throttling limits](https://learn.microsoft.com/en-us/graph/throttling-limits)): for one app in one tenant, which is one Entra connection, **3,000 writes every 2 minutes 30 seconds**, so 1,200 a minute; and for a tenant across all its apps, 18,000 writes every 5 minutes. Reads are counted separately and are far from the limit here.
 
-**What's there today:**
-
-- **The Graph client retries a write Entra says it didn't make** (429, or a directory concurrency conflict), up to 5 times, waiting as long as `Retry-After` says, up to 2 minutes, and counts each throttling (`azure/graphclient.go:413`, `:445`).
-- **A claim's ownership check takes from the refresh budgets**: 30 a minute for an Entra tenant, 10 a minute for an Account (`entra/refresh.go:21`). They're for people pressing buttons.
+**What's there today:** the Graph client retries a write Entra says it didn't make (429, or a directory concurrency conflict), up to 5 times, waiting as long as `Retry-After` says, up to 2 minutes, and counts each throttling (`azure/graphclient.go:413`, `:445`).
 
 **What bulk adds:**
 
-- **A write budget for bulk, for each Entra tenant: 300 writes a minute** (D28, new, open). That's a quarter of what Entra allows the connection, and leaves the rest to rotations, cleanups and self-rotation. It's kept in Postgres, as the refresh budgets are (`ratelimit`), and each delete takes one from it. A row whose tenant has none left waits, and the worker goes on with rows of other tenants.
-- **A read budget for a bulk Claim's ownership checks: 120 a minute for each Entra tenant** (D29, new, open), in place of the Account's 10 a minute. Each check still reads Entra live. With the Account's own budget, 1,000 claims by a Team owner would take 1 hour 40 minutes; with this, about 9 minutes. The first version of this proposal used the Account's budget, which was fair for the 100 it had in mind.
+- **A write budget for bulk, for each Entra tenant: 300 writes a minute** (D28, decided). That's a quarter of what Entra allows the connection, and leaves the rest to rotations, cleanups and self-rotation. It's kept in Postgres, as the refresh budgets are (`ratelimit`), and each delete takes one from it. A row whose tenant has none left waits, and the worker goes on with rows of other tenants.
 - **A throttled answer pauses that tenant's budget** for as long as `Retry-After` says, so the other rows don't each find out for themselves.
 - **Rotations come first.** They're on another queue, and they don't take from the bulk budget.
 
-**How long that makes things:**
+**A bulk Claim reads nothing from Entra** (D29, changed: I had proposed a live read for each row, from a budget of its own).
+
+- **A single claim** by a Team owner who isn't an Organization admin reads the app registration's Entra owners live, within the refresh budgets (ADR-0004; `OwnersForClaim`, `entra/claimowners.go:90`). That stays as it is.
+- **A bulk Claim checks each row against the owners Lookout has mirrored.** Every sync of an Entra tenant reads its app registrations' owners, every 15 minutes (`OwnersRefreshInterval`, `entra/sync.go:39`).
+- **Only while the mirror is fresh**, by the rule a single claim already uses when it falls back to the mirror (`mirroredOwners`, `entra/claimowners.go:127`): the Entra tenant's last sync succeeded, and its owners were read within 17 minutes (`MirroredOwnersMaxAge`, `entra/claimowners.go:39`).
+- **If it isn't fresh, those rows are skipped**, in the dialog before anything happens: "Lookout’s copy of its Entra owners is out of date. Try again after the next sync." Freshness is the Entra tenant's, so it's every row of that tenant or none.
+- **It's checked again as each row is claimed**, in the claim's own transaction, so a sync that fails in between stops the rows left.
+- **The audit entry says which check it was**: `ownerCheck: "mirrored"` and when the owners were read, as a single claim's entry already does when it used the mirror.
+- **What it costs.** In bulk, ownership is as of the last sync, not as of the claim. Someone removed as an Entra owner in the last 15 minutes or so can still claim in bulk until the next sync sees it. That's the security side of this choice, and the owner accepted it. Someone just added as an owner can't claim in bulk until the next sync, and can claim that one app registration singly at once.
+- **What it buys.** No Graph reads, so no budget, no waiting and no estimate: a Team owner's 1,000 claims are done as fast as an Organization admin's.
+- **It amends ADR-0004**, in the slice that builds it (slice 4). The wording is in §12.
+
+**How long things take:**
 
 | Bulk action | Entra work | Takes |
 |---|---|---|
 | Clean up expired on the demo's 596 app registrations that qualify | 668 deletes, across 5 Entra tenants | About 2 minutes |
 | Clean up expired on 10,000 app registrations, one Entra tenant | 11,300 deletes | About 40 minutes |
-| A Team owner claims 1,000 | 1,000 reads | About 9 minutes |
-| An Organization admin claims 10,000 | None | About a minute *(inference)* |
+| A Team owner, or an Organization admin, claims 10,000 | None | About a minute *(inference)* |
 | "About 3 hours" | 54,000 deletes in one Entra tenant | About 48,000 app registrations' worth, at the demo's rate |
+
+**A worked example, from a production deployment.** The numbers are from a read-only count the owner had made; I didn't run it. About 4,400 expired, unmanaged, non-exempt client secrets, on about 4,190 app registrations, across 5 Entra tenants. About 4,350 of them are in one tenant. None of the app registrations is claimed.
+
+| Step | Work | Takes |
+|---|---|---|
+| 1. An Organization admin searches, selects all that match, and claims them for a Team | About 4,190 claims. No Entra | About a minute |
+| 2. From the Team's app registrations: select all, Clean up expired | About 4,350 deletes in the large tenant, at 300 a minute, and one live read for each app registration | **15 to 20 minutes** |
+| | The other four tenants, some 50 deletes between them, worked side by side | Under a minute |
+
+So the dialog would say "About 15 minutes", and the person could leave the page.
 
 The progress line says when it's waiting on Entra: "Waiting for Entra: 412 of 596 done."
 
@@ -435,6 +464,15 @@ The progress line says when it's waiting on Entra: "Waiting for Entra: 412 of 59
 A bulk action must not turn into a hundred emails.
 
 - **A bulk Request emails every Organization admin once**: "The Payments Team asks for 6 app registrations", with the justification and the list. A long list names the first 20 and counts the rest, with a link to Requests. It counts **once** against the 10 Requests an hour that an Account may submit (`tenancy/membership_requests.go:41`). That budget exists because each request emails every admin (`claims/claims.go:89`); with one email, one is the honest count (D11).
+- **A bulk Request has no row limit either** (D30, recommended). Limits belong where something is scarce, and each scarce thing here has its own:
+
+  | What's scarce | What protects it |
+  |---|---|
+  | Entra's write limit | Pacing (D28). A Request writes nothing to Entra |
+  | People's attention | One email for the whole action (D12), counted once against the budget (D11), and bulk Approve and Deny (slice 6) |
+  | Lookout's server | The stored list, the 1 MB body, and three bulk actions at once for an Account (§4.2) |
+
+  A cap would guard only against a Team owner filling To decide. One bulk Deny empties it again, and the audit log names who filled it.
 - **A bulk Approve or Deny emails each Team's owners once**: "Sam Rivera approved 40 claim requests for the Payments Team."
 - **A bulk Claim** emails a Team whose pending request it decided once, however many of theirs it decided.
 - **How.** The recorder gets the bulk action's ID with each event. Events with the same ID, kind and recipient are sent as one email when the action finishes or stops. It's the one new thing the notifier needs, and it isn't needed until slice 5.
@@ -469,7 +507,7 @@ The line becomes its result:
 |---|---|
 | Everything done | Success: "Cleaned up 668 expired client secrets on 596 app registrations." · `See each result` · `Dismiss` |
 | Some failed | Warning: "Cleaned up 665 expired client secrets on 593 app registrations. 3 failed." · `See the 3 that failed` · `Dismiss` |
-| A Team owner's claims, some refused | Warning: "Claimed 9 app registrations for the Payments Team. You aren’t an Entra owner of the other 3." · `Request those 3…` · `Dismiss`. The link opens the Request dialog for those rows |
+| A Team owner's claims, some skipped for ownership | Success: "Claimed 9 app registrations for the Payments Team. 3 were skipped: you aren’t one of their Entra owners." · `Request those 3…` · `Dismiss`. The link opens the Request dialog for those rows |
 | A bulk Claim, all done | Success: "Claimed 42 app registrations for the Payments Team." · `Open the Team’s app registrations` · `Dismiss`. The link is the next step of the owner's workflow (§10.3) |
 | Nothing done | Danger: "Nothing was cleaned up. Entra refused every one: Lookout’s Entra connection for Contoso may not write. Check its write mode on its page." |
 | Stopped | Info, as above |
@@ -639,7 +677,7 @@ Slice 1 follows §10 but for what's said here.
 - **The bar is a `role="toolbar"`** named "Actions for the selected app registrations", the next thing after the filters in Tab order and before the table. One Tab stop, with the arrow keys between its buttons.
 - **Focus doesn't move when the bar appears.** The person is in the table, choosing. It moves only when they go to it.
 - **No shortcut is bound.** Escape belongs to dialogs and menus, and Ctrl+A to the browser. `Clear` is a button.
-- **The dialog** is the Dialogs rule: focus to its first field, or to `Cancel` when it has none and the verb deletes, so Enter doesn't delete. It returns to the bar's button on Cancel, and to the table's heading once the action starts, as the bar has gone.
+- **The dialog** is the Dialogs rule: focus to its first field, which is the phrase where the action asks nothing else. The verb is `aria-disabled` until the phrase matches, and described by the phrase's label, so a screen reader hears why. Enter does nothing until then. Focus returns to the bar's button on Cancel, and to the table's heading once the action starts, as the bar has gone.
 - **The progress line** is `role="status"`, and says its count when it changes by a tenth, not every 2 seconds. Its result is an alert only if something failed.
 - **Colour is never the only sign.** A selected row has its ticked box, and each outcome `Pill` its word.
 - **Contrast.** The bar and a selected row use pairs that are already tested: `--fg` and `--fg-2` on `--surface`, `--fg-3` on `--surface-2`, `--danger` on `--surface`. The box is the existing `Checkbox`'s (`components/ui/Field.tsx:149`): the browser's own, 16px, with `accent-color: var(--accent)`, so its border and tick are the browser's and follow the theme. No pair is added.
@@ -670,20 +708,26 @@ Mockup frames 2 and 7.
 > - **The selection bar** (`SelectionBar`) takes the status line's place while anything is selected: the count, `Clear`, and one action group of small buttons, the one that deletes last, as a red ghost. The row is 40px tall with or without it, so the table doesn't move. It's `--surface` with a `--border-strong` border, sticks under the top bar, and has no primary. An action is there only if it applies to a selected row, each ends in "…", and one that applies to fewer says so ("Claim 12 of 15…"). Nothing in it is disabled.
 > - **All that match.** Once every shown row is ticked, the bar offers the rest by number: "All **25** shown are selected. Select all 886 that match". The selection is then the list's search and filters, less any row unticked after, and is worked out by the server when the action is chosen. There's no limit on how many: select all selects all.
 > - **A change of search, filter, sort or page size clears the selection**, and so does leaving. Show more keeps it. It's not in the URL and never comes back with Back (Back and Forward): it's what you were doing.
-> - **A bulk action always asks**, in a `Dialog`: its title is the verb and the number it will act on ("Claim 12 app registrations"), then one paragraph of consequence with the numbers, any fields, and the rows that are skipped, counted by reason. The verb repeats the count. One whose single action asks for a name to be typed asks for a phrase with the count in it ("delete 3 Teams"), and so does any action on more than 1,000 rows. One that will take more than a minute says about how long ("About 40 minutes").
+> - **A bulk action always asks**, in a `Dialog`: its title is the verb and the number it will act on ("Claim 12 app registrations"), then one paragraph of consequence with the numbers, any fields, and the rows that are skipped, counted by reason. The verb repeats the count. Its last field is a phrase to type, the verb with the count and the noun ("claim 12 app registrations", "delete 3 Teams"), at any size from two rows, and the verb can't be pressed until it's typed; capitals, spaces and the comma in a number don't matter. One that will take more than a minute says about how long ("About 40 minutes").
 > - **Rows the person can't act on are skipped, with the reason**, in the dialog before and in the result after. They're never unselectable, the action is never refused for them, and they're never dropped silently.
 > - **It's one request.** The server stores the rows and the worker does each one as the person, with its own check, outcome and audit entry. A row that fails doesn't stop the rest, and nothing is undone.
 > - **Progress** is a `Callout` above the table, in a `role="status"` region, with the count, "See each result" and `Stop`. It becomes the result when the action ends, and stays until dismissed. Each row's outcome is on the action's result page.
 
-The phrase for more than 1,000 rows is D27's. If the owner turns D27 down, those words leave this section.
-
 **§3, Tables**, after the sentence about `ListStatus`: "On a table with selection the line is 40px tall, and the selection bar takes its place while rows are ticked (Selection and bulk actions)."
 
-**§3, Dialogs**, in "Used for": add "and every bulk action".
+**§3, Dialogs**, in "Used for": add "and every bulk action". And after "asks for its name to be typed, inside the dialog": "A bulk action asks for a phrase with its count instead (Selection and bulk actions)."
 
 **§3, Back and Forward**, in "What you were doing is never restored": add "a selection".
 
 **§3, Detail page layout**, the app registration page's paragraph, after "Create a Rotation binding (primary, while its tab is open)": add "Clean up expired… (red ghost, while Client secrets is open and two or more can be cleaned up)". And in the Client secrets sentences: "An expired, unmanaged row has Clean up under its Pills, as a superseded one has."
+
+**ADR-0004**, an amendment, added by slice 4. Draft:
+
+> ## Amendment: bulk claims check the mirrored owners (#399)
+>
+> A single claim still reads the app registration's Entra owners live, as above. A bulk claim, many app registrations for one Team in one action, checks each against the owners Lookout has mirrored, and makes no call to Microsoft Graph. It does so only while the mirror is fresh: the Entra tenant's last sync succeeded and read its owners within the last 17 minutes, the rule a single claim already uses when it can't read Entra live. Otherwise the app registration isn't claimed, and the person is told to try again after the next sync.
+>
+> So for a bulk claim, ownership is as of the last sync, up to 17 minutes ago, and not as of the claim. Someone removed as an owner in Entra within that time can still claim in bulk, and someone just added can't yet. We accept that: a claim was never undone by losing ownership later, the window is short, the audit entry records that the mirror was used and when it was read, and reading Entra for each of thousands of rows would make a bulk claim wait on Graph's limits for something a sync already knows. An Organization admin's claims, single or bulk, check nobody's ownership, as before.
 
 **GLOSSARY.md:**
 
@@ -704,14 +748,14 @@ One pull request each, in this order.
 |---|---|---|---|
 | 1 | **Clean up expired, on one app registration.** The function of §10.4, its job and its endpoint. The row's `Clean up`, the tab's `Clean up expired…`, the dialog. Audit, GLOSSARY, `direction.md`'s two sentences. No selection, no bulk | M | #400's first half |
 | 2 | **Bulk actions on the server.** The two tables, the six endpoints, the `bulk` queue and its one job an action, the per-tenant write budget, the daily purge, the audit entries. One action: `app_registrations.clean_up_expired`, calling slice 1's function. The master list's parameters parsed in one place for the list and for a selection. Proved at 10,000 rows. Nothing a person sees | L | |
-| 3 | **Selection in the web app.** `Table`'s box column, `useSelection`, `SelectionBar`, the confirm dialog with its estimate and its phrase, the progress line, the result page with its foot, in the gallery. On the three app registration lists, with Clean up expired. `direction.md`'s new section | L | #400 |
-| 4 | **Claim, in bulk.** The action, its dialog, the ownership estimate from the mirror, the read budget for its checks, the "Request the rest" step, and "Open the Team’s app registrations" in its result line, which completes the owner's workflow (§10.3) | M | |
-| 5 | **Request, in bulk.** One justification. The notifier sends one email for a bulk action's events. The budget counts it once | M | |
+| 3 | **Selection in the web app.** `Table`'s box column, `useSelection`, `SelectionBar`, the confirm dialog with its phrase and its estimate, the progress line, the result page with its foot, in the gallery. On the three app registration lists, with Clean up expired. `direction.md`'s new section | L | #400 |
+| 4 | **Claim, in bulk.** The action and its dialog. A Team owner's rows checked against the mirrored owners while they're fresh, with ADR-0004's amendment (§12). "Request those 3…" for the rows skipped for ownership, and "Open the Team’s app registrations" in its result line, which completes the owner's workflow (§10.3) | M | |
+| 5 | **Request, in bulk.** One justification, no row limit. The notifier sends one email for a bulk action's events. The budget counts it once | M | |
 | 6 | **Requests: Approve, Deny and Cancel in bulk.** Selection on To decide and Yours. One email for each Team | M | |
-| 7 | **Teams: Delete in bulk.** Selection on Teams, the typed phrase, the table of what goes | M | |
+| 7 | **Teams: Delete in bulk.** Selection on Teams, its phrase, the table of what goes | M | |
 | 8 | **Members.** Remove from a Team, Remove from the Organization, Revoke and Resend Invitations | M | #399 |
 
-- **Slice 1 needs nothing else**, and can ship first, alone.
+- **Slice 1 needs nothing else**, and can ship first, alone. Nothing decided since changes it: one app registration's Clean up expired types nothing, and works only where a Team has claimed it.
 - **The owner's workflow**, search, select all, claim to a Team, clean up, works once slices 1 to 4 are in.
 - **Slice 3 needs `ListFoot` and `usePagedList`** from `lists-at-scale.md`'s slice 1, since "the rows shown" is theirs. Slices 6, 7 and 8 need that proposal's slices for Requests, Teams and Members, which is why they're last.
 - Slices 4 to 8 each add an action to what 2 and 3 built, and don't depend on each other, except that 6 should follow 5.
@@ -732,9 +776,12 @@ One pull request each, in this order.
 - The job works for 2 minutes, queues itself again, and a second bulk action gets a turn meanwhile.
 - Each row is authorized as the person, now: revoke their Team owner role mid-run and the remaining rows fail with that reason.
 - Stop leaves done rows done and marks the rest. A job run twice does each row's work once.
-- The budget: a row whose tenant's budget is spent waits while rows of other tenants go on, and it doesn't fail; a 429 pauses the tenant's budget for `Retry-After`; a bulk Claim's checks take from the bulk read budget and leave the Account's refresh budget alone. Checked with the fake clock, not the wall clock.
+- The budget: a row whose tenant's budget is spent waits while rows of other tenants go on, and it doesn't fail; a 429 pauses the tenant's budget for `Retry-After`. Checked with the fake clock, not the wall clock.
+- **A Team owner's bulk Claim** makes no Graph call (the fake Graph counts none) and takes nothing from the refresh budgets. With a fresh mirror: a row they own is claimed, with `ownerCheck: "mirrored"` and the time in its audit entry; a row they don't is skipped. With a failed last sync, or owners read more than 17 minutes ago: every row of that Entra tenant is skipped as out of date, and rows of a fresh tenant still go. A sync that fails between prepare and a row's turn stops that row. An Organization admin's rows are claimed whatever the mirror's age. A single claim still reads Entra live.
+- The documented lag, as a test that states it: an owner removed in Entra after the last sync is still claimed in bulk, and isn't after the next sync.
 - Rotations aren't delayed: with a 10,000-row bulk action running, a rotation job starts at once (`jobtimeouts_test.go`'s shape).
-- A bulk Request records one email to the admins and takes one from the budget. A bulk Approve records one for each Team.
+- A bulk Request records one email to the admins and takes one from the budget, at 2 rows and at 2,000. A bulk Approve records one for each Team.
+- `start` refuses a missing or wrong phrase with 422 and starts nothing; the right phrase in other capitals, with extra spaces or without the comma is accepted; a bulk action of one row needs none.
 - Only the starter and Organization admins can read a bulk action; anyone else gets 404.
 - Nothing a row records can hold a client secret's value (`secret_leak_test.go`).
 
@@ -742,7 +789,7 @@ One pull request each, in this order.
 
 - `useSelection`: ticking, the heading's three states, Shift range, all-that-match with exceptions, cleared by a change of query and kept by Show more and by a reload.
 - `SelectionBar`: each state of §4.1; an action that applies to none isn't there; the count on a button; no count when all that match.
-- The confirm dialog: the counts from the server, the skipped block, no verb when nothing can be done, the typed phrase, and the estimate's wording at 30 seconds (none), 2 minutes, 40 minutes and 3 hours.
+- The confirm dialog: the counts from the server, the skipped block, no verb when nothing can be done, the phrase at 2 rows and at 9,112, the verb disabled until it matches, Enter pressing it once it does, and the estimate's wording at 30 seconds (none), 2 minutes, 40 minutes and 3 hours.
 - The progress line: running, each ending of §9.2, Stop.
 - The Client secrets tab: `Clean up` on expired unmanaged rows only; the tab's action at two or more; neither where Lookout can't write or where no Team claims the app registration, and the line that says why in each case.
 - `tokens.test.ts` needs nothing: no token is added.
@@ -756,9 +803,10 @@ One pull request each, in this order.
   - Stop midway: the done rows stay done.
   - As a Team owner: the rows of another Team are skipped with the reason.
   - The owner's workflow, as an Organization admin: search, select all that match, claim for a Team, open the Team's app registrations from the result line, select all, clean up. The unclaimed rows were skipped before the claim and are cleaned up after it.
-  - A selection of more than 1,000 rows shows the estimate, and asks for the phrase before its verb can be pressed.
+  - Every bulk dialog asks for its phrase before its verb can be pressed, at 3 rows as at 30. One app registration's own Clean up expired asks for nothing typed.
+  - As a Team owner: a bulk Claim claims the rows the mirror has them owning, skips the rest with the reason, and "Request those 3…" opens Request for them.
   - At 390px and 320px the list, the bar and the dialog don't scroll sideways.
-  - Keyboard only: Space ticks, Tab reaches the bar, Enter in the dialog doesn't delete.
+  - Keyboard only: Space ticks, Tab reaches the bar, and Enter in the dialog does nothing until the phrase is typed.
   - axe on the list with the bar, on each dialog, and on the result page, in both themes.
 - `components.spec.ts`: `SelectionBar`, the box column and the progress line in the gallery, screenshotted in every scheme and both themes.
 
@@ -766,7 +814,7 @@ One pull request each, in this order.
 
 ## 15. Decisions for the owner
 
-**D1 to D26 were decided by the owner on 29 Nov 2026.** All are as recommended except **D7** and **D18**, which changed; the table keeps what was recommended and says what was decided. **D27 to D29 are new**: they follow from D7's change, and are open.
+**D1 to D29 are decided by the owner**, D1 to D26 on 29 Nov 2026 and D27 to D29 after the first revision. Four changed from what was recommended: **D7**, **D18**, **D27** and **D29**. The table keeps what was recommended and says what was decided. **D30** is a recommendation the owner hasn't ruled on.
 
 ### 15.1 Decided
 
@@ -792,34 +840,41 @@ One pull request each, in this order.
 | D18 | Who may clean up | **Team owners of the claiming Team, and Organization admins. On an unclaimed app registration, Organization admins only** (§10.3) | Claimed app registrations only, so an admin claims first | **Changed: claimed app registrations only**, for Team owners of the claiming Team and Organization admins. An unclaimed one is skipped: "Not claimed by a Team. Claim it first." (§10.3) |
 | D19 | Where Lookout can't write (Read-only, or Owned-only without ownership) | **Skipped in bulk with the reason; not offered on the app registration's page, which says why** (§10.3) | Offered and refused, with the reason in an error | As recommended |
 | D20 | Deleting a client secret that still works | **Not in scope.** If wanted later: one at a time, with the name typed, as its own issue (§10.7) | Add it now as a row action | As recommended |
-| D21 | Confirming Clean up expired | **A dialog that lists or counts them. Nothing typed** (§7.3) | The app registration's name typed, as forced Clean up asks | As recommended |
+| D21 | Confirming Clean up expired | **A dialog that lists or counts them. Nothing typed** (§7.3) | The app registration's name typed, as forced Clean up asks | As recommended, for one app registration. In bulk, D27's phrase is typed |
 | D22 | Email when expired client secrets are cleaned up | **None.** It's in Activity and counted in the next digest (§10.4) | A Deleted email to the Team, as for a superseded one | As recommended |
 | D23 | The word | **"Clean up"**, with GLOSSARY's Cleanup widened (§10.6) | "Delete expired client secrets", keeping Cleanup for superseded ones | As recommended |
 | D24 | On an app registration's Client secrets tab | **`Clean up` on each expired row, and `Clean up expired…` in the header for two or more** (§10.5) | Only the header's action, with a box for each in its dialog | As recommended |
 | D25 | Bulk actions that never call Entra, such as an admin's claims | **Go through the worker too**, for one mechanism (§8.1) | Done in the request, so they're instant and have no progress line | As recommended |
 | D26 | How far to go | **All eight slices** | Slices 1 to 3, which close #400 and prove the mechanism. Or 1 to 6, the owner's own examples less Teams | As recommended |
 
-### 15.2 New, and open
+### 15.2 Decided after the first revision
+
+| # | Decision | Recommended | Other options | Decided |
+|---|---|---|---|---|
+| D27 | A typed phrase before a bulk action starts | A phrase with the count, for any bulk action on more than 1,000 rows, as the guard the cap was | Nothing typed unless the action removes things. Or a higher line, such as 5,000 | **Changed: every bulk action asks for its phrase, at any size from two rows**, so the experience is the same every time (§7.3). Single actions stay as they are |
+| D28 | How fast bulk writes to Entra | **300 writes a minute for each Entra tenant**, a quarter of the 1,200 Entra allows one connection, so rotations always have room (§8.6). 10,000 app registrations' expired client secrets take about 40 minutes | 600, half: about 20 minutes, with less room. 120, a tenth: about 1 hour 35 minutes | As recommended |
+| D29 | How a Team owner's bulk Claim checks Entra ownership | A live read for each row, from a read budget of its own, 120 a minute for each Entra tenant | The Account's own 10 a minute, as a single claim uses | **Changed: against Lookout's mirrored owners, with no call to Entra**, while the mirror is fresh by the rule a single claim uses; otherwise the rows are skipped. The owner accepted the lag of up to 17 minutes. It amends ADR-0004 in slice 4 (§8.6, §12) |
+
+### 15.3 Recommended, and the owner's to change
 
 | # | Decision | Recommended | Other options |
 |---|---|---|---|
-| D27 | A bulk action on more than 1,000 rows | **It asks for its phrase to be typed, whatever the action** ("claim 5,000 app registrations"), as Delete does at any size (§7.4). With no limit, this is the guard the cap was, and it limits nothing | Nothing typed unless the action removes things. Or a higher line, such as 5,000 |
-| D28 | How fast bulk writes to Entra | **300 writes a minute for each Entra tenant**, a quarter of the 1,200 Entra allows one connection, so rotations always have room (§8.6). 10,000 app registrations' expired client secrets take about 40 minutes | 600, half: about 20 minutes, with less room. 120, a tenth: about 1 hour 35 minutes |
-| D29 | A Team owner's bulk Claim: which budget its Entra ownership checks take from | **A read budget of its own, 120 a minute for each Entra tenant**, each check still read live from Entra (§8.6). 1,000 claims take about 9 minutes | The Account's own 10 a minute, as a single claim uses and as the first version said: 1,000 claims take 1 hour 40 minutes |
+| D30 | The most rows in one bulk Request | **No limit**, as for every bulk action. It counts once against the 10 Requests an hour (D11), emails the Organization admins once with the count (D12), and admins approve or deny in bulk (slice 6). A Request writes nothing to Entra, so a cap would guard only against a Team owner filling To decide, which one bulk Deny empties, with the audit log naming who filled it (§8.7) | A cap on bulk Requests alone, such as 200 rows. Or each row counted against the budget, which stops a bulk Request at 10 |
 
 ## 16. Unsure of
 
 - **Entra's write limits in practice.** The numbers in §8.6 are Microsoft's documented ones, which its page says can change. I didn't call Entra. Slice 2 should run a few hundred deletes against a test tenant (`live_cleanup_test.go` has the shape), watch the throttling count, and check that 300 a minute is as quiet as it looks on paper.
 - **The estimate's accuracy.** It assumes the budget is what limits the work. If Entra answers slowly, 4 rows at once may not reach 300 writes a minute, and the run takes longer than the dialog said. The progress line's "about 20 minutes left" is from the real pace, so it corrects itself; the dialog's first figure may need a margin.
 - **4 rows at once** is a guess, to be set by that same test.
-- **The line at 1,000 for the phrase (D27)** is the old cap reused. It has no better reason than that.
 - **10,000 claims in "about a minute".** Each claim takes the Organization's lock, briefly. I didn't run 10,000 of them, and other changes in the Organization wait their turn between them.
 - **The measurements of §4.2** are from made-up rows in an empty database on a laptop. They show there's no cliff, not what production will take. The tables there are my sketch of §8.3, not a migration.
 - **Whether a client secret's expiry can change in Entra.** I believe a client secret's end date can't be edited once it's created, so an expired one stays expired. *(Inference, from memory of Graph's `addPassword` and `removePassword`; I didn't check the documentation.)* The design doesn't lean on it: the worker reads Entra live and goes by the date it finds.
 - **"An expired client secret can't sign in."** The dialog says so. It's true of Entra's token endpoint as I understand it. If any Microsoft service honours an expired one, the wording is wrong, though deleting it would then be the right thing to do anyway.
 - **Exempt and expired (D16).** I've read an exemption as "hands off". 25 of the 1,003 are exempt *(measured)*, so it's a small set either way.
 - **What a superseded client secret reads as after #377.** `client_secrets.superseded` is a stored flag (`db/migrations/00021_superseded_client_secrets.sql`). §10.8 assumes that deleting a binding clears it, as `delete-binding.md` §5 says ("They stop reading Superseded"). If #377 leaves it set, those client secrets never count as Expired and this design wouldn't reach them.
-- **A bulk Request with no limit.** A Team owner can now ask for 5,000 app registrations in one request, which counts once against the budget (D11) and puts 5,000 rows in To decide. Organization admins can deny them all with one bulk Deny, and the phrase of D27 stands in the way of doing it by accident. If that's still too open, the fix is a limit on bulk Requests alone, and it's the owner's call.
+- **The mirrored owners (D29).** I read the freshness rule in the code and didn't run a claim against a stale mirror. I also didn't check that a sync mirrors every owner of an app registration with a very long owner list. If it reads only a first page of them, a real owner could be skipped in bulk; they could still claim that one singly.
+- **The phrase on a phone.** Typing "clean up 668 expired client secrets" on a phone keyboard is slower than at a desk. It's what was decided, and the forgiving match helps; if it grates, the phrase could shorten to the verb and the count.
+- **The production example of §8.6** uses a count I was given. Its 15 to 20 minutes assumes Entra answers each call in a few tenths of a second.
 - **The 16px taller status line** (D1). On a page with several tables with selection it adds up. If it reads as a gap, the bar can instead overlay the line and the table's first 16px, which moves nothing either but covers the top of the heading.
 - **One email for a bulk action** (§8.7) is the largest unknown in size. The notifier sends an event an email today. I sized slice 5 as M on the strength of the digest already building one email from many events, without reading how much of that can be shared.
 - **The result page's place.** A page with no list that leads to it is unusual here. I think the line and the audit log are enough, and D13 has the alternative.
