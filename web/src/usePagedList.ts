@@ -91,8 +91,7 @@ interface Check {
   /** The list's key, and when the rows it checked were loaded. */
   key: string;
   loadedAt: number;
-  /** The total loaded, and the server's now. */
-  was: number | undefined;
+  /** The server's total now. */
   total: number | undefined;
   /** Whether the total or the first page's rows differ from those loaded. */
   changed: boolean;
@@ -413,6 +412,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     }
     return { shown: 1, top: true, exact: false };
   };
+  // The check of the rows, while it's of these: a new key drops it.
+  const [check, setCheck] = useState<Check>();
   // Mounted mid-navigation, the entry isn't settled: the first idle render restores.
   const [state, setState] = useState(() => ({
     key,
@@ -427,6 +428,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       const next = state.entry !== entry ? restore() : { shown: 1, top: false, exact: false };
       shown = next.shown;
       setState({ key, entry, ...next });
+      // So a filter turned on and off again doesn't bring back the notice.
+      if (state.key !== key) setCheck(undefined);
     }
   }
   const settledIn = state.key === key ? state.entry : undefined;
@@ -461,7 +464,6 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const outOfDate = known?.outOfDate === true;
   // A render on an invalidation, which changes nothing the query's result says.
   const [, setMarks] = useState(0);
-  const [check, setCheck] = useState<Check>();
   const checked = check?.key === key && check.loadedAt === loadedAt ? check : undefined;
 
   const items = pages?.slice(0, shown).flatMap(itemsOf);
@@ -716,12 +718,11 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
           return;
         }
         if (shownNow.current <= 1) {
-          // Not over rows loaded since, as by a refetch.
-          if (listQuery.state.dataUpdatedAt !== updatedWhen) return;
-          queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, (d) =>
-            d && listQuery.state.dataUpdatedAt === updatedWhen
-              ? { pages: [page], pageParams: d.pageParams.slice(0, 1) }
-              : d,
+          // Rows loaded since, as by a refetch, were ruled out above; a page
+          // fetched ahead meanwhile goes with the rest.
+          queryClient.setQueryData<InfiniteData<TPage, string>>(
+            base.queryKey,
+            (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
           );
           rowsLoaded(listQuery, Date.now());
           setCheck(undefined);
@@ -741,15 +742,19 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       const quietTotal =
         baseTotal === now ||
         (baseTotal !== undefined && now !== undefined && Math.abs(now - baseTotal) <= own.size);
-      const changed = before?.changed === true || !quietTotal || differs(baseline, page, own);
+      // Found now, by this check, as against found by an earlier one.
+      const found = !quietTotal || differs(baseline, page, own);
+      const changed = before?.changed === true || found;
       // The next check compares with this one, and the person's changes,
       // and the mark that the rows were out of date, are answered.
       rows.checked = { first: page, total: now, changed };
       rows.own = new Set();
       rows.outOfDate = false;
-      // Worded once, by the check that found the change.
-      if (changed) rows.notice ??= { change: changeOf(was, now, noun), dismissed: false };
-      setCheck({ key: at, loadedAt: loadedWhen, was, total: now, changed });
+      // Worded by the check that found a change, and shown again only for a
+      // change found since: one that only answers the person's own changes
+      // neither rewords it nor brings it back once dismissed.
+      if (found) rows.notice = { change: changeOf(was, now, noun), dismissed: false };
+      setCheck({ key: at, loadedAt: loadedWhen, total: now, changed });
     })();
   });
   /** Whether the rows are a minute old or more, or something has marked them out of date. */

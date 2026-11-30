@@ -1712,6 +1712,136 @@ describe("Coming back to a list", () => {
     await settle();
     expect(notice()).toBeNull();
   });
+  it("shows a new notice for a change found after the last was dismissed (S1)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 65;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    // Five more meanwhile, since the change already said.
+    listSize = 70;
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getByText("It has 10 more items now.")).toBeInTheDocument();
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^70 items$/);
+  });
+
+  it("rewords a notice still on screen for a change found since (S1)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 65;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(screen.getByText("It has 5 more items now.")).toBeInTheDocument();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    listSize = 70;
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(screen.getByText("It has 10 more items now.")).toBeInTheDocument();
+    });
+    // The old one goes, as it leaves.
+    await waitFor(() => {
+      expect(screen.queryByText("It has 5 more items now.")).toBeNull();
+    });
+    expect(
+      within(screen.getByRole("region", { name: "Notifications" })).getAllByText(
+        "This list has changed since it loaded.",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("replaces the rows quietly on a new visit even when the fetch ahead lands during its check (S2)", async () => {
+    renderList({
+      before: (client) => {
+        seed(client, 1, 20_000);
+      },
+    });
+    edits.set("Item 02", "Item 02, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // The foot comes near, and the page after is fetched ahead meanwhile.
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    expect(asked[1]).toEqual({ filter: "Item", cursor: "25", limit: 25 });
+    await act(async () => {
+      held[1]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    // Then the check answers: the first page has changed.
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    held = [];
+    holding = false;
+    expect(await screen.findByRole("link", { name: "Item 02, renamed" })).toBeInTheDocument();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("doesn't bring the notice back when a filter is turned on and off again (N2)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 65;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("link", { name: "Fabrikam 01" });
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // Its new visit's check is held, so only an old notice could show meanwhile.
+    holding = true;
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    expect(notice()).toBeNull();
+  });
 });
 
 describe("A change made from a list", () => {
