@@ -827,28 +827,31 @@ async function drawnWithEllipsis(page: Page, name: Locator) {
 }
 
 /**
- * For each of the names in the one-line sample, in a box as wide as its
- * text and then 1 to 4 layout units, 1/64 of a device pixel, short, checks
- * its title against the ellipsis the browser draws. Never an ellipsis with
- * no title; no title and no ellipsis when it fits; an ellipsis at 4 units
- * short, so the checks can't pass with no ellipsis ever drawn.
+ * For each of the names, in the one-line sample whose test ID is sample, in
+ * a box as wide as its link and then 1 to 4 layout units, 1/64 of a device
+ * pixel, short, checks its title against the ellipsis the browser draws.
+ * Never an ellipsis with no title, and an ellipsis at 4 units short, so the
+ * checks can't pass with none ever drawn.
  *
- * In Chromium, also no title and no ellipsis when it fits, a title from 1
- * unit short, and an ellipsis from 2: Chromium draws none at 1 unit over,
+ * In Chromium, also no title and no ellipsis when it fits; and at a
+ * density that's a whole number, an ellipsis from 2 units short, and with
+ * no padding a title from 1: Chromium draws no ellipsis at 1 unit over,
  * where Name, for WebKit and Firefox, which draw one for any overflow,
- * already gives a title. That's the only way the two may differ. WebKit
- * and Firefox lay out in their own units, 1/64 and 1/60 of a CSS pixel, so
- * a width in Chromium's may round either way there: past the checks for
- * all, the title is checked only against the ellipsis.
+ * already gives a title. That's the only way the two may differ. In WebKit
+ * and Firefox, a title exactly when there's an ellipsis.
  */
-async function titlesMatchEllipses(page: Page, chromium: boolean) {
+async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean) {
   const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
-  const name = page.getByTestId("names-one-line").locator("[data-name]");
+  const name = page.getByTestId(sample).locator("[data-name]");
+  const padded = await name
+    .getByRole("link")
+    .evaluate((a) => parseFloat(getComputedStyle(a).paddingLeft) > 0);
   for (const team of oneLineTeams) {
     await change(name, { text: team });
-    // In whole layout units, up: as wide as the text, or a little wider,
-    // where the text's width isn't a whole number of units, as in WebKit.
-    const whole = Math.ceil((await textWidth(name)) * perPx - 1e-6);
+    // As wide as the link with its text whole, in whole layout units, up.
+    await change(name, { width: 1000 });
+    const natural = await name.getByRole("link").evaluate((a) => a.getBoundingClientRect().width);
+    const whole = Math.ceil(natural * perPx - 1e-6);
     for (const short of [0, 1, 2, 3, 4]) {
       // From a wider box each time: a ResizeObserver doesn't report a
       // change of under 1/64px, and one device unit at 2x is 1/128px.
@@ -856,46 +859,60 @@ async function titlesMatchEllipses(page: Page, chromium: boolean) {
       await change(name, { width: (whole - short) / perPx });
       const ellipsis = await drawnWithEllipsis(page, name);
       const title = await name.getAttribute("title");
-      const at = `${team}, ${String(short)} layout units short`;
+      const at = `${sample}: ${team}, ${String(short)} layout units short`;
       if (ellipsis) expect(title, `${at}: an ellipsis with no title`).toBe(team);
       if (short === 4) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
       if (chromium) {
         if (short === 0) expect({ ellipsis, title }, at).toEqual({ ellipsis: false, title: null });
-        if (short >= 1) expect(title, at).toBe(team);
-        if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
+        // At a density that's a whole number, the box and the link's width
+        // are whole numbers of units, so k units short is k over; at 1.1,
+        // where the box is placed on units of its own, it's less.
+        if (Number.isInteger(perPx)) {
+          if (short >= 1 && !padded) expect(title, at).toBe(team);
+          if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
+        }
+      } else {
+        expect(title, `${at}, ${ellipsis ? "with" : "without"} an ellipsis`).toBe(
+          ellipsis ? team : null,
+        );
       }
     }
   }
 }
 
-test("a one-line name has a title whenever it's drawn with an ellipsis", async ({ page }) => {
-  test.setTimeout(120_000);
-  await openGallery(page);
-  await titlesMatchEllipses(page, true);
-});
+/** The density this project's browser was started at. */
+const densities: Record<string, number> = { "components-2x": 2, "components-1.1x": 1.1 };
 
 test(
-  "on a display of twice the density, a one-line name has a title whenever it's drawn with an ellipsis",
-  { tag: "@2x" },
-  async ({ page }) => {
-    test.setTimeout(120_000);
-    await openGallery(page);
-    expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
-    await titlesMatchEllipses(page, true);
-  },
-);
-
-test(
-  "in WebKit and Firefox, a one-line name has a title whenever it's drawn with an ellipsis",
-  { tag: "@engines" },
+  "a one-line name has a title whenever it's drawn with an ellipsis",
+  { tag: "@density" },
   async ({ page }, testInfo) => {
-    // In the pinned container's browsers, which mise run test:e2e starts.
-    requireScreenshotBrowser(testInfo);
     test.setTimeout(180_000);
     await openGallery(page);
-    await titlesMatchEllipses(page, false);
+    // At 1x, and in the projects that start the browser at 2 and at 1.1.
+    expect(await page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(
+      densities[testInfo.project.name] ?? 1,
+      5,
+    );
+    await titlesMatchEllipses(page, "names-one-line", true);
+    await titlesMatchEllipses(page, "names-one-line-padded", true);
   },
 );
+
+test.describe("in WebKit and Firefox", { tag: "@engines" }, () => {
+  // In the pinned container's browsers, which mise run test:e2e starts:
+  // without them, say so before a page asks for a browser to install.
+  test.beforeAll(({ browserName }, testInfo) => {
+    expect(["webkit", "firefox"]).toContain(browserName);
+    requireScreenshotBrowser(testInfo);
+  });
+
+  test("a one-line name has a title exactly when it's drawn with an ellipsis", async ({ page }) => {
+    test.setTimeout(240_000);
+    await openGallery(page);
+    await titlesMatchEllipses(page, "names-one-line", false);
+  });
+});
 
 test("a two-line name as wide as its text, or two layout units short, is whole and has no title", async ({
   page,

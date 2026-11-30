@@ -55,6 +55,7 @@ function runsComponents(argv: string[]) {
     projects.length === 0 ||
     projects.includes("components") ||
     projects.includes("components-2x") ||
+    projects.includes("components-1.1x") ||
     projects.includes("engines-webkit") ||
     projects.includes("engines-firefox") ||
     projects.includes("components-visual")
@@ -115,26 +116,32 @@ export default defineConfig({
     {
       name: "components",
       testMatch: "components.spec.ts",
-      grepInvert: /@visual|@2x|@engines/,
+      grepInvert: /@visual|@engines/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
-    // The gallery's tests tagged @2x, on a display of twice the density. The
-    // browser has to start at that density, which a page's deviceScaleFactor
-    // doesn't do: the text is laid out in device pixels only then. So it's a
-    // browser launched here, not the pinned container's, which is started
-    // elsewhere; its tests compare the page with itself, not with baselines.
-    {
-      name: "components-2x",
+    // The gallery's tests tagged @density, also on a display of twice the
+    // density, and at 1.1, as a browser zoomed to 110%. The browser has to
+    // start at that density, which a page's deviceScaleFactor doesn't do:
+    // the text is laid out in device pixels only then. So it's a browser
+    // launched here, not the pinned container's, which is started elsewhere;
+    // its tests compare the page with itself, not with baselines.
+    ...(
+      [
+        ["components-2x", "2"],
+        ["components-1.1x", "1.1"],
+      ] as const
+    ).map(([name, density]) => ({
+      name,
       testMatch: "components.spec.ts",
-      grep: /@2x/,
+      grep: /@density/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: null,
         deviceScaleFactor: undefined,
-        launchOptions: { args: ["--force-device-scale-factor=2"] },
+        launchOptions: { args: [`--force-device-scale-factor=${density}`] },
         baseURL: `http://localhost:${String(galleryPort)}`,
       },
-    },
+    })),
     ...(emailSamples
       ? [
           {
