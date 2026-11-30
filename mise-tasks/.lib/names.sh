@@ -19,6 +19,11 @@ NAMES_PATHS=(
   '^web/src/palettes(\.ts$|/)'
   # Imports the font, Inter, and index.css.
   '^web/src/main\.tsx$'
+  # The page the gallery is served in: its viewport, and where main.tsx is
+  # loaded.
+  '^web/index\.html$'
+  # Serves the gallery, at /dev/components, in development.
+  '^web/src/router\.tsx$'
   # The gallery page, and its Names section, which the tests measure.
   '^web/src/dev/ComponentGallery\.tsx$'
   # Builds the gallery's CSS, with Tailwind's plugin.
