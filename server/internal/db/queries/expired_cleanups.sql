@@ -60,27 +60,47 @@ WHERE a.id = @id;
 
 -- name: TakeExpiredCleanups :many
 -- Takes, under lease, the queued cleanups of one app registration that no
--- other job holds, with the mirror's record of each client secret, if it
--- still has one. A lease left by a job that died runs out after lease_secs.
+-- other job holds, with each client secret's display name, hint and expiry
+-- as the mirror has them, or else as they were when a job decided to delete
+-- it, and whether the mirror still has it. A lease left by a job that died
+-- runs out after lease_secs.
 WITH taken AS (
     UPDATE expired_client_secret_cleanups c
     SET lease = @lease, lease_until = now() + make_interval(secs => sqlc.arg(lease_secs)::integer)
     WHERE c.app_registration_id = @app_registration_id AND c.requested_at IS NOT NULL
       AND (c.lease_until IS NULL OR c.lease_until < now())
     RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
-        c.deleting_at, c.deleting_role
+        c.deleting_at, c.deleting_role, c.recoveries, c.display_name, c.hint, c.end_at
 )
 SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
-    t.deleting_at, t.deleting_role, s.display_name, s.hint, s.end_at
+    t.deleting_at, t.deleting_role, t.recoveries,
+    coalesce(s.display_name, t.display_name) AS display_name, coalesce(s.hint, t.hint) AS hint,
+    coalesce(s.end_at, t.end_at) AS end_at, (s.key_id IS NOT NULL)::boolean AS mirrored
 FROM taken t
 LEFT JOIN client_secrets s ON s.app_registration_id = t.app_registration_id AND s.key_id = t.key_id
 ORDER BY s.end_at NULLS LAST, t.key_id;
 
 -- name: DecideExpiredDeletion :exec
 -- Records a job's decision to delete a client secret it holds, as its
--- asker in role, before it calls Graph.
+-- asker in role, before it calls Graph, with the client secret as the
+-- mirror has it now, so its audit entry can name it once the mirror
+-- doesn't. A decision already recorded keeps its time.
+UPDATE expired_client_secret_cleanups c
+SET deleting_at = coalesce(c.deleting_at, now()), deleting_role = @role,
+    display_name = coalesce(s.display_name, c.display_name), hint = coalesce(s.hint, c.hint),
+    end_at = coalesce(s.end_at, c.end_at)
+FROM expired_client_secret_cleanups x
+LEFT JOIN client_secrets s ON s.app_registration_id = x.app_registration_id AND s.key_id = x.key_id
+WHERE x.app_registration_id = c.app_registration_id AND x.key_id = c.key_id
+  AND c.app_registration_id = @app_registration_id AND c.key_id = @key_id AND c.lease = @lease;
+
+-- name: KeepExpiredDecision :execrows
+-- Lets go of a cleanup this job holds whose client secret Lookout can't
+-- tell was deleted or not, keeping the decision for the next job, which
+-- reads Entra again: one more recovery, and why, not a try.
 UPDATE expired_client_secret_cleanups
-SET deleting_at = now(), deleting_role = @role
+SET lease = NULL, lease_until = NULL, recoveries = recoveries + 1,
+    cleanup_error = @cleanup_error, failed_at = now()
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
 
 -- name: ForgetExpiredCleanup :exec
@@ -153,3 +173,14 @@ DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = @app_registration_id
   AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
   AND (lease_until IS NULL OR lease_until <= now()) AND deleting_at IS NULL;
+
+-- name: ExpiredCleanupRunningInTenant :many
+-- The name of an app registration of the Entra tenant whose cleanup a job
+-- holds, or has decided and not yet recorded, if there is one: removing
+-- the tenant waits for it (package expiredcleanup).
+SELECT a.display_name
+FROM expired_client_secret_cleanups c
+JOIN app_registrations a ON a.id = c.app_registration_id
+WHERE c.organization_id = @organization_id AND a.entra_tenant_id = @entra_tenant_id
+  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
+LIMIT 1;

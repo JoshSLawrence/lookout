@@ -60,3 +60,19 @@ func Yield(ctx context.Context, q *dbq.Queries, appRegistrationID uuid.UUID, key
 	}
 	return nil
 }
+
+// YieldTenant is called, under the Organization's lock, by removing an
+// Entra tenant, which takes every cleanup of its app registrations with it.
+// It fails with a RunningError while a cleanup job holds one, or has
+// decided to delete one and not recorded it yet: removing the tenant then
+// would leave a deletion unaudited. Those only queued go with the tenant.
+func YieldTenant(ctx context.Context, q *dbq.Queries, orgID, entraTenantID uuid.UUID) error {
+	running, err := q.ExpiredCleanupRunningInTenant(ctx, dbq.ExpiredCleanupRunningInTenantParams{OrganizationID: orgID, EntraTenantID: entraTenantID})
+	if err != nil {
+		return fmt.Errorf("look for a cleanup of an expired client secret: %w", err)
+	}
+	if len(running) > 0 {
+		return &RunningError{AppRegistration: running[0]}
+	}
+	return nil
+}

@@ -13,9 +13,14 @@ import (
 )
 
 const decideExpiredDeletion = `-- name: DecideExpiredDeletion :exec
-UPDATE expired_client_secret_cleanups
-SET deleting_at = now(), deleting_role = $1
-WHERE app_registration_id = $2 AND key_id = $3 AND lease = $4
+UPDATE expired_client_secret_cleanups c
+SET deleting_at = coalesce(c.deleting_at, now()), deleting_role = $1,
+    display_name = coalesce(s.display_name, c.display_name), hint = coalesce(s.hint, c.hint),
+    end_at = coalesce(s.end_at, c.end_at)
+FROM expired_client_secret_cleanups x
+LEFT JOIN client_secrets s ON s.app_registration_id = x.app_registration_id AND s.key_id = x.key_id
+WHERE x.app_registration_id = c.app_registration_id AND x.key_id = c.key_id
+  AND c.app_registration_id = $2 AND c.key_id = $3 AND c.lease = $4
 `
 
 type DecideExpiredDeletionParams struct {
@@ -26,7 +31,9 @@ type DecideExpiredDeletionParams struct {
 }
 
 // Records a job's decision to delete a client secret it holds, as its
-// asker in role, before it calls Graph.
+// asker in role, before it calls Graph, with the client secret as the
+// mirror has it now, so its audit entry can name it once the mirror
+// doesn't. A decision already recorded keeps its time.
 func (q *Queries) DecideExpiredDeletion(ctx context.Context, arg DecideExpiredDeletionParams) error {
 	_, err := q.db.Exec(ctx, decideExpiredDeletion,
 		arg.Role,
@@ -77,6 +84,43 @@ type ExpiredCleanupRunningParams struct {
 // not yet recorded doing so (package expiredcleanup).
 func (q *Queries) ExpiredCleanupRunning(ctx context.Context, arg ExpiredCleanupRunningParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, expiredCleanupRunning, arg.AppRegistrationID, arg.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var display_name string
+		if err := rows.Scan(&display_name); err != nil {
+			return nil, err
+		}
+		items = append(items, display_name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expiredCleanupRunningInTenant = `-- name: ExpiredCleanupRunningInTenant :many
+SELECT a.display_name
+FROM expired_client_secret_cleanups c
+JOIN app_registrations a ON a.id = c.app_registration_id
+WHERE c.organization_id = $1 AND a.entra_tenant_id = $2
+  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
+LIMIT 1
+`
+
+type ExpiredCleanupRunningInTenantParams struct {
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+}
+
+// The name of an app registration of the Entra tenant whose cleanup a job
+// holds, or has decided and not yet recorded, if there is one: removing
+// the tenant waits for it (package expiredcleanup).
+func (q *Queries) ExpiredCleanupRunningInTenant(ctx context.Context, arg ExpiredCleanupRunningInTenantParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, expiredCleanupRunningInTenant, arg.OrganizationID, arg.EntraTenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +252,36 @@ func (q *Queries) HasWaitingExpiredCleanups(ctx context.Context, appRegistration
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const keepExpiredDecision = `-- name: KeepExpiredDecision :execrows
+UPDATE expired_client_secret_cleanups
+SET lease = NULL, lease_until = NULL, recoveries = recoveries + 1,
+    cleanup_error = $1, failed_at = now()
+WHERE app_registration_id = $2 AND key_id = $3 AND lease = $4
+`
+
+type KeepExpiredDecisionParams struct {
+	CleanupError      *string
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Lease             *uuid.UUID
+}
+
+// Lets go of a cleanup this job holds whose client secret Lookout can't
+// tell was deleted or not, keeping the decision for the next job, which
+// reads Entra again: one more recovery, and why, not a try.
+func (q *Queries) KeepExpiredDecision(ctx context.Context, arg KeepExpiredDecisionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keepExpiredDecision,
+		arg.CleanupError,
+		arg.AppRegistrationID,
+		arg.KeyID,
+		arg.Lease,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listAppRegistrationsWithExpiredCleanups = `-- name: ListAppRegistrationsWithExpiredCleanups :many
@@ -434,10 +508,12 @@ WITH taken AS (
     WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
       AND (c.lease_until IS NULL OR c.lease_until < now())
     RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
-        c.deleting_at, c.deleting_role
+        c.deleting_at, c.deleting_role, c.recoveries, c.display_name, c.hint, c.end_at
 )
 SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
-    t.deleting_at, t.deleting_role, s.display_name, s.hint, s.end_at
+    t.deleting_at, t.deleting_role, t.recoveries,
+    coalesce(s.display_name, t.display_name) AS display_name, coalesce(s.hint, t.hint) AS hint,
+    coalesce(s.end_at, t.end_at) AS end_at, (s.key_id IS NOT NULL)::boolean AS mirrored
 FROM taken t
 LEFT JOIN client_secrets s ON s.app_registration_id = t.app_registration_id AND s.key_id = t.key_id
 ORDER BY s.end_at NULLS LAST, t.key_id
@@ -457,14 +533,18 @@ type TakeExpiredCleanupsRow struct {
 	Tries        int32
 	DeletingAt   *time.Time
 	DeletingRole *string
+	Recoveries   int32
 	DisplayName  *string
 	Hint         *string
 	EndAt        *time.Time
+	Mirrored     bool
 }
 
 // Takes, under lease, the queued cleanups of one app registration that no
-// other job holds, with the mirror's record of each client secret, if it
-// still has one. A lease left by a job that died runs out after lease_secs.
+// other job holds, with each client secret's display name, hint and expiry
+// as the mirror has them, or else as they were when a job decided to delete
+// it, and whether the mirror still has it. A lease left by a job that died
+// runs out after lease_secs.
 func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanupsParams) ([]TakeExpiredCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, takeExpiredCleanups, arg.Lease, arg.LeaseSecs, arg.AppRegistrationID)
 	if err != nil {
@@ -482,9 +562,11 @@ func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanu
 			&i.Tries,
 			&i.DeletingAt,
 			&i.DeletingRole,
+			&i.Recoveries,
 			&i.DisplayName,
 			&i.Hint,
 			&i.EndAt,
+			&i.Mirrored,
 		); err != nil {
 			return nil, err
 		}

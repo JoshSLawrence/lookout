@@ -356,6 +356,10 @@ type ExpiredClientSecretCleanup struct {
 	LeaseUntil        *time.Time
 	DeletingAt        *time.Time
 	DeletingRole      *string
+	DisplayName       *string
+	Hint              *string
+	EndAt             *time.Time
+	Recoveries        int32
 	Tries             int32
 	CleanupError      *string
 	FailedAt          *time.Time

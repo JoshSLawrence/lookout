@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -944,8 +945,10 @@ func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
 	h.sync(o.contoso)
 	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
-	if out := h.cleanExpiredAll()[o.build.Id]; out.err == nil {
-		t.Fatalf("the job recorded nothing, and says %+v", out)
+	// The worker comes back once its lease has run out, to record it.
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+	if wait := expiredSnooze(t, h, o.build.Id); wait <= 5*time.Minute || wait > 6*time.Minute {
+		t.Errorf("the worker comes back in %s, want once its 5-minute lease has run out", wait)
 	}
 	if slices.Contains(o.inEntra(o.build.ObjectId), key) {
 		t.Fatal("Graph didn't delete it")
@@ -956,8 +959,22 @@ func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 	if n := audited(); n != 0 {
 		t.Fatalf("%d audit entries of it, though recording failed", n)
 	}
-	// The job died, as far as anyone can tell, and a sync found it gone.
+	// The job died, as far as anyone can tell. Before any sync, the mirror
+	// still has it: asking again queues nothing, and leaves the decision
+	// as it was, Blake's, as a Team owner.
 	h.exec(`UPDATE expired_client_secret_cleanups SET lease_until = now() - interval '1 second' WHERE key_id = $1`, key)
+	res := h.cleanUpExpired(o.avery, o.build.Id, key)
+	wantError(t, res, http.StatusConflict, "nothing_to_clean_up")
+	if !strings.Contains(string(res.Body), "already running") {
+		t.Errorf("asking again before a sync says %s", res.Body)
+	}
+	var by uuid.UUID
+	var role string
+	if err := h.pool.QueryRow(t.Context(), `SELECT requested_by, deleting_role FROM expired_client_secret_cleanups WHERE key_id = $1`,
+		key).Scan(&by, &role); err != nil || by != o.blake.accountID || role != "team_owner" {
+		t.Errorf("after asking again, the decision is %s's as %s (%v); want Blake's as team_owner", by, role, err)
+	}
+	// And a sync finds it gone.
 	h.sync(o.contoso)
 	// No change drops the decision, nor asking again.
 	wantError(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/exemption",
@@ -988,6 +1005,12 @@ func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1
 		AND actor_account_id = $2 AND acting_role = 'team_owner'`, key.String(), o.blake.accountID); n != 1 {
 		t.Error("it isn't recorded as Blake, the Team owner who asked")
+	}
+	// It names the client secret, though the sync dropped it from the
+	// mirror: the decision kept its name, hint and expiry.
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1
+		AND details->>'clientSecret' = 'old' AND details->>'hint' IS NOT NULL AND details->>'expiresAt' IS NOT NULL`, key.String()); n != 1 {
+		t.Error("its audit entry doesn't name the client secret")
 	}
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
 		t.Error("the cleanup is still there")
@@ -1046,4 +1069,231 @@ func TestSweepYieldsToExpiredCleanup(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, orphan.KeyID); n != 0 {
 		t.Error("the queued cleanup of the orphan the sweep deleted is still there")
 	}
+}
+
+// expiredDecision leaves what a job that died after deciding to delete key,
+// and before calling Graph or recording anything, leaves: the decision, as
+// a Team owner, and no lease.
+func (h *harness) expiredDecision(key uuid.UUID) {
+	h.t.Helper()
+	h.exec(`UPDATE expired_client_secret_cleanups SET deleting_at = now(), deleting_role = 'team_owner',
+		display_name = 'from the decision', lease = NULL, lease_until = NULL WHERE key_id = $1`, key)
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+}
+
+// TestCleanUpExpiredRecoversADecision covers a job taking up a decision to
+// delete that an earlier job left: checked again, it's deleted as now if it
+// passes; if it doesn't, it's only recorded, as the earlier job's, should
+// Entra no longer list it, and otherwise it fails, and Graph isn't called.
+func TestCleanUpExpiredRecoversADecision(t *testing.T) {
+	// Each case makes its own harness.
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		demoted bool
+		gone    bool
+	}{
+		{name: "still listed, the asker still a Team owner"},
+		{name: "still listed, the asker no longer a Team owner", demoted: true},
+		{name: "gone, the asker no longer a Team owner", demoted: true, gone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			o.addDana()
+			h := o.h
+			role := func(r api.TeamRole) {
+				t.Helper()
+				wantStatus(t, h.call(o.blake, http.MethodPut, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/members/"+o.dana.accountID.String()+"/role",
+					api.SetTeamMemberRoleRequest{Role: r}), http.StatusOK)
+			}
+			role(api.TeamRoleOwner)
+			key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+			h.sync(o.contoso)
+			wantStatus(t, h.cleanUpExpired(o.dana, o.build.Id, key), http.StatusAccepted)
+			h.expiredDecision(key)
+			if tc.demoted {
+				role(api.TeamRoleMember)
+			}
+			if tc.gone {
+				// Gone from Entra, and from the mirror, as a sync finds it:
+				// the decision still names it.
+				h.graph.RemoveClientSecretUnreported(o.contoso, o.build.ObjectId, key)
+				h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.build.Id, key)
+			}
+			removed, last := h.graph.PasswordsRemoved(o.contoso), h.lastAuditID()
+			res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := h.graph.PasswordsRemoved(o.contoso) - removed
+			entries := h.auditEntriesAfter(last)
+			switch {
+			case !tc.demoted:
+				if res.Deleted != 1 || calls != 1 || len(entries) != 1 || !sameID(entries[0].actor, &o.dana.accountID) {
+					t.Errorf("deleted %d with %d calls, audited %v; want it deleted as Dana", res.Deleted, calls, entries)
+				}
+			case tc.gone:
+				if res.Deleted != 1 || calls != 0 || len(entries) != 1 || !sameID(entries[0].actor, &o.dana.accountID) ||
+					entries[0].role != string(audit.RoleTeamOwner) || !strings.Contains(string(entries[0].details), `"alreadyGone": true`) ||
+					!strings.Contains(string(entries[0].details), "from the decision") {
+					t.Errorf("recorded %d with %d calls, audited %v; want the earlier job's deletion recorded, as Dana, a Team owner then", res.Deleted, calls, entries)
+				}
+			default:
+				if res.Failed != 1 || calls != 0 || len(entries) != 0 || !slices.Contains(o.inEntra(o.build.ObjectId), key) {
+					t.Errorf("failed %d with %d calls, audited %v; want it left, and Graph not called", res.Failed, calls, entries)
+				}
+				var marked bool
+				var why *string
+				if err := h.pool.QueryRow(t.Context(), `SELECT deleting_at IS NOT NULL, cleanup_error FROM expired_client_secret_cleanups WHERE key_id = $1`,
+					key).Scan(&marked, &why); err != nil {
+					t.Fatal(err)
+				}
+				if marked || why == nil || !strings.Contains(*why, "no longer a Team owner") {
+					t.Errorf("decision kept %v, saying %q", marked, deref(why))
+				}
+			}
+			if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND deleting_at IS NOT NULL`, key); n != 0 {
+				t.Error("the decision is still there")
+			}
+		})
+	}
+}
+
+// TestCleanUpExpiredKeepsWhatItCantTell covers Lookout not knowing whether
+// a client secret was deleted: a decision a job left, with Entra unreadable,
+// and a removePassword whose answer is lost and whose read afterwards fails.
+// Each keeps its decision, with no try counted, so no change may drop it,
+// and the next job that can read Entra settles it; after
+// expiredMaxRecoveries jobs that can't, the last audits that it may have
+// been deleted, and lets go.
+func TestCleanUpExpiredKeepsWhatItCantTell(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	kept := func(key uuid.UUID) (marked bool, recoveries int) {
+		t.Helper()
+		if err := h.pool.QueryRow(t.Context(), `SELECT deleting_at IS NOT NULL AND lease IS NULL AND requested_at IS NOT NULL AND tries = 0, recoveries
+			FROM expired_client_secret_cleanups WHERE key_id = $1`, key).Scan(&marked, &recoveries); err != nil {
+			t.Fatal(err)
+		}
+		return marked, recoveries
+	}
+
+	// The first job's removePassword: Graph deletes it and the answer is
+	// lost, and the read that would tell fails.
+	lost := o.addExpired(o.build.ObjectId, "lost", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, lost), http.StatusAccepted)
+	h.hooks.beforeRemovePassword = func(key uuid.UUID) {
+		h.graph.RemoveClientSecretUnreported(o.contoso, o.build.ObjectId, key)
+		h.graph.FailApplicationReads(o.contoso, o.build.ObjectId, true)
+	}
+	res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id)
+	h.hooks.beforeRemovePassword = nil
+	h.graph.FailApplicationReads(o.contoso, o.build.ObjectId, false)
+	if err != nil || res.Unconfirmed != 1 || res.Deleted+res.Failed != 0 {
+		t.Fatalf("with removePassword's answer lost: %+v, %v", res, err)
+	}
+	if marked, n := kept(lost); !marked || n != 1 {
+		t.Fatalf("the decision kept %v, after %d recoveries; want kept, after 1", marked, n)
+	}
+	wantError(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/exemption",
+		api.SetExemptionRequest{Reason: "The vendor rotates them.", ExpiryWarnings: true}), http.StatusConflict, "cleanup_in_progress")
+	// The next job reads Entra: gone, so it records the deletion.
+	last := h.lastAuditID()
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Deleted != 1 {
+		t.Fatalf("the next job: %+v, %v", res, err)
+	}
+	if entries := h.auditEntriesAfter(last); len(entries) != 1 || !strings.Contains(string(entries[0].details), `"alreadyGone": true`) {
+		t.Errorf("audited %v", entries)
+	}
+
+	// A decision a job left, with Entra unreadable every time.
+	stuck := o.addExpired(o.build.ObjectId, "stuck", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, stuck), http.StatusAccepted)
+	h.expiredDecision(stuck)
+	h.graph.FailApplicationReads(o.contoso, o.build.ObjectId, true)
+	defer h.graph.FailApplicationReads(o.contoso, o.build.ObjectId, false)
+	removed, last := h.graph.PasswordsRemoved(o.contoso), h.lastAuditID()
+	for i := 1; i < bindings.ExpiredMaxRecoveries; i++ {
+		if i == 1 {
+			// The worker comes back in a minute, to read Entra again.
+			if wait := expiredSnooze(t, h, o.build.Id); wait != time.Minute {
+				t.Errorf("the worker comes back in %s, want a minute", wait)
+			}
+		} else if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Unconfirmed != 1 {
+			t.Fatalf("job %d: %+v, %v", i, res, err)
+		}
+		if marked, n := kept(stuck); !marked || n != i {
+			t.Fatalf("after job %d, the decision kept %v, after %d recoveries", i, marked, n)
+		}
+	}
+	if entries := h.auditEntriesAfter(last); len(entries) != 0 {
+		t.Fatalf("audited %v before giving up", entries)
+	}
+	// The last gives up: it says what Lookout knows, and lets go.
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Unconfirmed != 1 {
+		t.Fatalf("the last job: %+v, %v", res, err)
+	}
+	entries := h.auditEntriesAfter(last)
+	if len(entries) != 1 || !strings.Contains(string(entries[0].details), `"unconfirmed": true`) ||
+		!sameID(entries[0].actor, &o.blake.accountID) {
+		t.Errorf("giving up audited %v; want one entry, unconfirmed, as Blake", entries)
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, stuck); n != 0 {
+		t.Error("the decision is still there after giving up")
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("a job that couldn't read Entra called removePassword")
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/exemption",
+		api.SetExemptionRequest{Reason: "The vendor rotates them.", ExpiryWarnings: true}), http.StatusOK)
+}
+
+// TestRemovingAnEntraTenantWaitsForACleanup: an Entra tenant isn't removed
+// while a cleanup of one of its app registrations' Expired client secrets
+// runs, or has a decision it hasn't recorded, which removing the tenant
+// would take with it; only queued, it goes with the tenant.
+func TestRemovingAnEntraTenantWaitsForACleanup(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+	h.expiredDecision(key)
+	var name string
+	if err := h.pool.QueryRow(t.Context(), `SELECT display_name FROM entra_tenants WHERE tenant_id = $1`, o.contoso).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	remove := func() *response {
+		return h.call(o.avery, http.MethodDelete, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String()+"?confirm="+url.QueryEscape(name), nil)
+	}
+	res := remove()
+	wantError(t, res, http.StatusConflict, "cleanup_in_progress")
+	if !strings.Contains(string(res.Body), o.build.DisplayName) {
+		t.Errorf("refused, saying %s", res.Body)
+	}
+	h.exec(`UPDATE expired_client_secret_cleanups SET deleting_at = NULL, deleting_role = NULL WHERE key_id = $1`, key)
+	if res := remove(); res.StatusCode >= 300 {
+		t.Fatalf("with the cleanup only queued: %d %s", res.StatusCode, res.Body)
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups`); n != 0 {
+		t.Error("the queued cleanup outlived its Entra tenant")
+	}
+}
+
+// expiredSnooze runs the cleanup worker for the app registration once, as
+// River would, and returns how long it snoozed for.
+func expiredSnooze(t *testing.T, h *harness, appID uuid.UUID) time.Duration {
+	t.Helper()
+	w := &bindings.CleanUpExpiredWorker{Rotator: h.rotator}
+	err := w.Work(t.Context(), &river.Job[bindings.ExpiredCleanupArgs]{JobRow: &rivertype.JobRow{}, Args: bindings.ExpiredCleanupArgs{AppRegistrationID: appID}})
+	var snooze *rivertype.JobSnoozeError
+	if !errors.As(err, &snooze) {
+		t.Fatalf("the worker answered %v, want a snooze", err)
+	}
+	return snooze.Duration
 }
