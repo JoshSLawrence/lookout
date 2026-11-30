@@ -35,3 +35,10 @@ const (
 // if set, is the bulk action it was part of. Asking, and a try that fails,
 // change nothing, so they have no entry of their own.
 const ExpiredCleanedUp Action = "client_secret.cleaned_up"
+
+// ExpiredCleanupUnconfirmed is a cleanup of an Expired client secret
+// (ExpiredCleanedUp) that Lookout gave up on without knowing what came of
+// it: it may have deleted it from Entra, but couldn't confirm it (#400).
+// As ExpiredCleanedUp, as the person who asked, with details.error saying
+// why Lookout couldn't tell, or stopped.
+const ExpiredCleanupUnconfirmed Action = "client_secret.cleanup_unconfirmed"

@@ -2744,7 +2744,7 @@ type ExpiredCleanupQueued struct {
 	// Skipped Those left, and why.
 	Skipped []ExpiredCleanupSkipped `json:"skipped"`
 
-	// SkippedSummary Why those left were left, for the person who asked: how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left.
+	// SkippedSummary Why those left were left, for the person who asked, to follow what Lookout is deleting: "The other one …" if one was left, or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left.
 	SkippedSummary string `json:"skippedSummary"`
 }
 

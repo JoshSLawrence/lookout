@@ -196,7 +196,7 @@ func (s *Server) CleanUpExpiredClientSecrets(ctx context.Context, req api.CleanU
 	if err != nil {
 		return expiredCleanupFailure(err)
 	}
-	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped), SkippedSummary: bindings.SkippedSummary(res.Skipped)}
+	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped), SkippedSummary: bindings.QueuedSkippedSummary(res.Skipped)}
 	return api.CleanUpExpiredClientSecrets202JSONResponse(out), nil
 }
 
@@ -221,10 +221,10 @@ func expiredCleanupFailure(err error) (apiError, error) {
 			message: "Lookout cleans up expired client secrets once a Team has claimed the app registration. Claim it first."}, nil
 	case errors.Is(err, bindings.ErrConnectionApp):
 		return apiError{status: http.StatusConflict, code: "connection_app_registration",
-			message: "This is the app registration of an Entra connection, the Mail connection or a Key Vault connection. Lookout cleans up its client secrets itself."}, nil
+			message: bindings.ExpiredConnectionAppMessage}, nil
 	case errors.Is(err, bindings.ErrDeletedInEntra):
 		return apiError{status: http.StatusConflict, code: "deleted_in_entra",
-			message: "This app registration was deleted in Entra, so Lookout can't delete its client secrets. If it's restored in Entra, clean them up then."}, nil
+			message: bindings.ExpiredDeletedInEntraMessage}, nil
 	case errors.Is(err, tenancy.ErrForbidden):
 		return apiError{status: http.StatusForbidden, code: "forbidden",
 			message: "Only the Team owners of the Team that claims this app registration, and Organization admins, can clean up its expired client secrets. Ask one of them."}, nil

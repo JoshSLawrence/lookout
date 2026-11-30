@@ -7,7 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // TestExpiredCleanupLeaseOutlastsTheJob: a cleanup job's lease on what it
@@ -128,6 +132,92 @@ func TestNothingToCleanUpSaysWhy(t *testing.T) {
 				"1 expired less than 5 minutes ago: try again in a few minutes."},
 	} {
 		if got := tc.err.Message(); got != tc.want {
+			t.Errorf("says %q, want %q", got, tc.want)
+		}
+	}
+}
+
+// TestEveryCheckSaysWhy: every error the job's checks can fail with, each
+// that Rotatable returns for any app registration and write mode, and those
+// of the person's access, says why in its own words, both on the row and
+// as why Lookout stopped, and neither blames Microsoft Graph, which a check
+// never asks, nor falls through to the words for an unexpected error.
+func TestEveryCheckSaysWhy(t *testing.T) {
+	team, now := uuid.New(), time.Now()
+	modes := []*string{nil}
+	for _, m := range []azure.WriteMode{azure.WriteModeTenantWide, azure.WriteModeOwnedOnly, azure.WriteModeReadOnly, azure.WriteModeInsufficient} {
+		modes = append(modes, new(string(m)))
+	}
+	errs := []error{
+		tenancy.ErrForbidden, tenancy.ErrNotFound, ErrNotClaimed,
+		leftAlone(SkipExempt.Rechecked(), SkipExempt.because()), leftAlone(SkipGone.Message(), SkipGone.because()),
+	}
+	for connection := range 4 {
+		for _, claimed := range []*uuid.UUID{nil, &team} {
+			for _, deleted := range []*time.Time{nil, &now} {
+				for _, mode := range modes {
+					for _, owner := range []bool{false, true} {
+						app := dbq.AppRegistrationView{
+							IsEntraConnection: connection == 1, IsMailConnection: connection == 2, IsKeyVaultConnection: connection == 3,
+							TeamID: claimed, DeletedInEntraAt: deleted, LookoutIsOwner: owner,
+						}
+						if err := Rotatable(app, mode); err != nil {
+							errs = append(errs, err)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, err := range errs {
+		target := &expiredTarget{err: err}
+		if why := stopReason(target); why == whyUnexpected || strings.Contains(why, "Microsoft Graph") {
+			t.Errorf("%v: stopping says %q", err, why)
+		}
+		if message := describeExpired(target, "LOOKOUT_MASTER_KEYS"); strings.Contains(message, whyUnexpected) ||
+			strings.Contains(message, "Microsoft Graph didn't") || strings.Contains(message, "Microsoft Graph refused") {
+			t.Errorf("%v: the row says %q", err, message)
+		}
+	}
+	// One the mirror no longer has says so as of the sync, which the job's
+	// own read, still listing it, may be newer than.
+	if why := stopReason(&expiredTarget{err: leftAlone(SkipGone.Message(), SkipGone.because())}); why != "Lookout's last sync no longer lists it" {
+		t.Errorf("gone from the mirror: stopping says %q", why)
+	}
+	// Anything else, before any removePassword, says so, and blames no one.
+	other := &expiredTarget{err: errors.New("read the Entra tenant: connection reset")}
+	if why := stopReason(other); why != whyUnexpected {
+		t.Errorf("an unexpected error: stopping says %q, want %q", why, whyUnexpected)
+	}
+	if message, want := describeExpired(other, "LOOKOUT_MASTER_KEYS"), whyUnexpected+", so Lookout left it. Check Lookout's logs."; message != want {
+		t.Errorf("an unexpected error: the row says %q, want %q", message, want)
+	}
+}
+
+// TestQueuedSkippedSummary: after what a request queued, the answer says
+// why "the other one" was left, or "of the others" how many for each
+// reason, and one already being cleaned up needs no reload of its own.
+func TestQueuedSkippedSummary(t *testing.T) {
+	skipped := func(reasons ...ExpiredSkip) []ExpiredSkipped {
+		var out []ExpiredSkipped
+		for _, r := range reasons {
+			out = append(out, ExpiredSkipped{Reason: r})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		skipped []ExpiredSkipped
+		want    string
+	}{
+		{nil, ""},
+		{skipped(SkipExempt), "The other one is exempt: remove the exemption, then ask again."},
+		{skipped(SkipRunning), "The other one is already being cleaned up."},
+		{skipped(SkipGone), "The other one is no longer in Entra, as of Lookout's last read."},
+		{skipped(SkipAttempted), "The other one may belong to an unfinished rotation: try again once it's done."},
+		{skipped(SkipRunning, SkipRunning, SkipExempt),
+			"Of the others, 2 are already being cleaned up. 1 is exempt: remove the exemption, then ask again."},
+	} {
+		if got := QueuedSkippedSummary(tc.skipped); got != tc.want {
 			t.Errorf("says %q, want %q", got, tc.want)
 		}
 	}

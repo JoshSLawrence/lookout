@@ -750,6 +750,13 @@ func TestCleanUpExpiredChecksAgainAsTheJobRuns(t *testing.T) {
 		{"claimed by another Team", func(o *bindingsOrg, _ uuid.UUID) {
 			o.h.exec(`UPDATE claims SET team_id = $2 WHERE app_registration_id = $1`, o.build.Id, o.ops.Id)
 		}, "now claimed by another Team", false},
+		{"deleted in Entra", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`UPDATE app_registrations SET deleted_in_entra_at = now() WHERE id = $1`, o.build.Id)
+		}, bindings.ExpiredDeletedInEntraMessage, true},
+		{"a connection's", func(o *bindingsOrg, _ uuid.UUID) {
+			o.h.exec(`INSERT INTO key_vault_connections (organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version)
+				SELECT organization_id, 'Writer', gen_random_uuid(), app_id, '\x00', 1 FROM app_registrations WHERE id = $1`, o.build.Id)
+		}, bindings.ExpiredConnectionAppMessage, true},
 		{"Read-only", func(o *bindingsOrg, _ uuid.UUID) {
 			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
 		}, "so Lookout can't delete client secrets in it", false},
@@ -914,7 +921,9 @@ func TestCleanUpExpiredGraphRefusals(t *testing.T) {
 // failing after Graph has deleted the client secret: it's tried again at
 // once, and if it keeps failing, the job's decision to delete stays, so no
 // change may drop it and no one may ask for it again meanwhile, and the
-// next job records the deletion, as the person who asked.
+// next job records the deletion, as the person who asked. Tried again, it
+// records what it would have the first time: a decision it gives up on
+// stays given up on.
 func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -933,7 +942,7 @@ func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 		CREATE FUNCTION fail_expired_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 		BEGIN
 			-- A sequence counts every try, rolled back or not.
-			IF NEW.action = 'client_secret.cleaned_up'
+			IF NEW.action IN ('client_secret.cleaned_up', 'client_secret.cleanup_unconfirmed')
 				AND nextval('expired_audit_tries') <= (SELECT n FROM expired_audit_failures) THEN
 				RAISE EXCEPTION 'fake: the audit entry failed';
 			END IF;
@@ -1035,6 +1044,25 @@ func TestCleanUpExpiredRecordsEveryDeletion(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
 		t.Error("the cleanup is still there")
 	}
+
+	// A decision a job left, now exempt: it gives up, and recording that
+	// fails once; the second try gives up too, rather than keep it.
+	stopped := o.addExpired(o.build.ObjectId, "stopped", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, stopped), http.StatusAccepted)
+	h.expiredDecision(stopped)
+	h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
+		VALUES ($1, $2, $3, $4, 'The vendor rotates it.')`, o.orgID, o.build.Id, stopped, o.payments.Id)
+	failures(1)
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Unconfirmed != 1 || res.Kept != 0 {
+		t.Fatalf("giving up, with one failure to record: %+v, %v; want it given up", res, err)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleanup_unconfirmed' AND details->>'keyId' = $1`, stopped.String()); n != 1 {
+		t.Errorf("%d entries of giving up, want 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, stopped); n != 0 {
+		t.Error("the decision is still there")
+	}
 }
 
 // TestCleanUpExpiredSaysWhatsRunning: asking for a client secret a job
@@ -1055,7 +1083,7 @@ func TestCleanUpExpiredSaysWhatsRunning(t *testing.T) {
 		got.Skipped[0].Reason != api.ExpiredCleanupSkippedReasonRunning {
 		t.Errorf("asking for one held and one free: %+v", got)
 	}
-	if want := "1 is already being cleaned up: reload the app registration in a minute."; got.SkippedSummary != want {
+	if want := "The other one is already being cleaned up."; got.SkippedSummary != want {
 		t.Errorf("the summary of those left says %q, want %q", got.SkippedSummary, want)
 	}
 	var by uuid.UUID
@@ -1106,8 +1134,9 @@ func (h *harness) expiredDecision(key uuid.UUID) {
 
 // TestCleanUpExpiredRecoversADecision covers a job taking up a decision to
 // delete that an earlier job left: checked again, it's deleted as now if it
-// passes; if it doesn't, it's only recorded, as the earlier job's, should
-// Entra no longer list it, and otherwise it fails, and Graph isn't called.
+// passes; if it doesn't, Graph isn't called: it's only recorded, as the
+// earlier job's, should Entra no longer list it, and otherwise, as the
+// earlier job may have deleted it all the same, it ends unconfirmed.
 func TestCleanUpExpiredRecoversADecision(t *testing.T) {
 	// Each case makes its own harness.
 	t.Parallel()
@@ -1163,17 +1192,15 @@ func TestCleanUpExpiredRecoversADecision(t *testing.T) {
 					t.Errorf("recorded %d with %d calls, audited %v; want the earlier job's deletion recorded, as Dana, a Team owner then", res.Deleted, calls, entries)
 				}
 			default:
-				if res.Failed != 1 || calls != 0 || len(entries) != 0 || !slices.Contains(o.inEntra(o.build.ObjectId), key) {
-					t.Errorf("failed %d with %d calls, audited %v; want it left, and Graph not called", res.Failed, calls, entries)
+				if res.Unconfirmed != 1 || res.Failed != 0 || calls != 0 || !slices.Contains(o.inEntra(o.build.ObjectId), key) {
+					t.Errorf("%+v with %d calls; want it unconfirmed, and Graph not called", res, calls)
 				}
-				var marked bool
-				var why *string
-				if err := h.pool.QueryRow(t.Context(), `SELECT deleting_at IS NOT NULL, cleanup_error FROM expired_client_secret_cleanups WHERE key_id = $1`,
-					key).Scan(&marked, &why); err != nil {
-					t.Fatal(err)
+				if len(entries) != 1 || entries[0].action != string(audit.ExpiredCleanupUnconfirmed) || !sameID(entries[0].actor, &o.dana.accountID) {
+					t.Fatalf("audited %v; want it unconfirmed, as Dana", entries)
 				}
-				if marked || why == nil || !strings.Contains(*why, "no longer a Team owner") {
-					t.Errorf("decision kept %v, saying %q", marked, deref(why))
+				if want := "The person who asked is no longer a Team owner of the Team that claims it, or an Organization admin, " +
+					"so Lookout stopped. It may already have deleted it."; !strings.Contains(string(entries[0].details), want) {
+					t.Errorf("audited %s; want it to say %q", entries[0].details, want)
 				}
 			}
 			if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND deleting_at IS NOT NULL`, key); n != 0 {
@@ -1286,10 +1313,9 @@ func TestCleanUpExpiredKeepsWhatItCantTell(t *testing.T) {
 	}
 	entries := h.auditEntriesAfter(last)
 	var given struct {
-		Unconfirmed bool   `json:"unconfirmed"`
-		Error       string `json:"error"`
+		Error string `json:"error"`
 	}
-	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || !given.Unconfirmed ||
+	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || entries[0].action != string(audit.ExpiredCleanupUnconfirmed) ||
 		!sameID(entries[0].actor, &o.blake.accountID) {
 		t.Fatalf("giving up audited %v; want one entry, unconfirmed, as Blake", entries)
 	}
@@ -1640,7 +1666,7 @@ func TestCleanUpExpiredCountsAndWords(t *testing.T) {
 	}
 	h.graph.RefuseNextRemovePasswords(o.contoso, 0, nil)
 	if got, want := audited(last), "Lookout couldn't tell whether this was deleted: Microsoft Graph didn't confirm that it deleted it, "+
-		"and Entra may not show it yet. Graph said: 400 Request_BadRequest: fake: Invalid keyId."; len(got) != 1 || got[0]["unconfirmed"] != true || got[0]["error"] != want {
+		"and Entra may not show it yet. Graph said: 400 Request_BadRequest: fake: Invalid keyId."; len(got) != 1 || got[0]["error"] != want || h.auditEntriesAfter(last)[0].action != string(audit.ExpiredCleanupUnconfirmed) {
 		t.Errorf("audited %v; want it unconfirmed, saying %q", got, want)
 	}
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, bad); n != 0 {
@@ -1771,10 +1797,9 @@ func TestCleanUpExpiredTakesA400AsMaybeDeleted(t *testing.T) {
 	}
 	entries := h.auditEntriesAfter(last)
 	var given struct {
-		Unconfirmed bool   `json:"unconfirmed"`
-		Error       string `json:"error"`
+		Error string `json:"error"`
 	}
-	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || !given.Unconfirmed {
+	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || entries[0].action != string(audit.ExpiredCleanupUnconfirmed) {
 		t.Fatalf("audited %v; want one entry, unconfirmed", entries)
 	}
 	if want := "Lookout couldn't tell whether this was deleted: Microsoft Graph didn't confirm that it deleted it, and Entra may not show it yet. " +
@@ -1805,7 +1830,7 @@ func TestCleanUpExpiredTakesA400AsMaybeDeleted(t *testing.T) {
 		t.Fatalf("job 3, a 503 after a 400: %+v, %v; want it unconfirmed", res, err)
 	}
 	entries = h.auditEntriesAfter(last)
-	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || !given.Unconfirmed {
+	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || entries[0].action != string(audit.ExpiredCleanupUnconfirmed) {
 		t.Fatalf("audited %v; want one entry, unconfirmed", entries)
 	}
 	// It quotes both answers.
@@ -1822,10 +1847,9 @@ func (h *harness) expiredGivenUp(last int64, key uuid.UUID) string {
 	h.t.Helper()
 	entries := h.auditEntriesAfter(last)
 	var given struct {
-		Unconfirmed bool   `json:"unconfirmed"`
-		Error       string `json:"error"`
+		Error string `json:"error"`
 	}
-	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || !given.Unconfirmed {
+	if len(entries) != 1 || json.Unmarshal(entries[0].details, &given) != nil || entries[0].action != string(audit.ExpiredCleanupUnconfirmed) {
 		h.t.Fatalf("audited %v; want one entry, unconfirmed", entries)
 	}
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1`, key); n != 0 {
@@ -2130,10 +2154,14 @@ func TestCleanUpExpiredGivesUpNamingEachCall(t *testing.T) {
 // unconfirmed, audited as the person who asked, saying it stopped.
 //   - A lost answer, a 400, then the asker no longer a Team owner;
 //   - a 400, then Graph refusing;
-//   - a lost answer, with no 400, then the client secret exempt.
+//   - a lost answer, with no 400, then the client secret exempt;
+//   - a decision a job left, kept after a read that failed, then the asker
+//     no longer a Team owner;
+//   - a decision a job left, then each other check that can fail: the
+//     write mode, consent withdrawn as Graph refuses, the app registration
+//     deleted in Entra, or a connection's, or no longer claimed.
 //
-// A decision with no unconfirmed try before is left as ever
-// (TestCleanUpExpiredRecoversADecision).
+// Each says why, never blaming Graph for a check it wasn't asked.
 func TestCleanUpExpiredStopsWhatMayBeDone(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -2217,6 +2245,67 @@ func TestCleanUpExpiredStopsWhatMayBeDone(t *testing.T) {
 	if got, want := h.expiredGivenUp(last, exempt), "It's exempt now, so Lookout stopped. It may already have deleted it."; got != want {
 		t.Errorf("its error is %q, want %q", got, want)
 	}
+
+	// A decision a job left on appID, then change; the next job stops.
+	const may = ", so Lookout stopped. It may already have deleted it."
+	left := func(appID, objectID uuid.UUID, b *browser, name string) uuid.UUID {
+		t.Helper()
+		key := o.addExpired(objectID, name, 24*time.Hour)
+		h.sync(o.contoso)
+		wantStatus(t, h.cleanUpExpired(b, appID, key), http.StatusAccepted)
+		h.expiredDecision(key)
+		return key
+	}
+	stops := func(name string, appID, key uuid.UUID, want string) {
+		t.Helper()
+		removed, last := h.graph.PasswordsRemoved(o.contoso), h.lastAuditID()
+		if res, err := h.rotator.CleanUpExpired(t.Context(), appID); err != nil || res.Unconfirmed != 1 || res.Failed != 0 {
+			t.Fatalf("%s: %+v, %v; want it unconfirmed", name, res, err)
+		}
+		if got := h.expiredGivenUp(last, key); got != want {
+			t.Errorf("%s: its error is %q, want %q", name, got, want)
+		}
+		if h.graph.PasswordsRemoved(o.contoso) != removed {
+			t.Errorf("%s: Graph deleted a client secret", name)
+		}
+	}
+
+	role(api.TeamRoleOwner)
+	recovered := left(o.build.Id, obj, o.dana, "recovered")
+	h.graph.FailApplicationReads(o.contoso, obj, true)
+	job("Entra unreadable", kept)
+	h.graph.FailApplicationReads(o.contoso, obj, false)
+	if got, want := h.expiredCounts(recovered), (expiredCounts{recoveries: 1}); got != want {
+		t.Fatalf("after a failed read: %+v, want %+v", got, want)
+	}
+	role(api.TeamRoleMember)
+	stops("demoted after a recovery", o.build.Id, recovered,
+		"The person who asked is no longer a Team owner of the Team that claims it, or an Organization admin"+may)
+
+	readOnly := left(o.build.Id, obj, o.blake, "read-only")
+	h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
+	stops("Read-only", o.build.Id, readOnly, "The Entra connection's write mode no longer lets Lookout delete client secrets in this app registration"+may)
+	h.exec(`UPDATE entra_tenants SET write_mode = 'tenant_wide' WHERE tenant_id = $1`, o.contoso)
+
+	consent := left(o.build.Id, obj, o.blake, "consent")
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.ConnectionError{Problem: azure.ProblemConsentMissing,
+		Err: &azure.GraphError{Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges."}})
+	stops("consent withdrawn", o.build.Id, consent, "Microsoft Graph refused to delete the client secret: the Entra connection may not write to this app registration"+
+		may+" Graph said: 403 Authorization_RequestDenied: fake: Insufficient privileges.")
+
+	deleted := left(o.build.Id, obj, o.blake, "deleted")
+	h.exec(`UPDATE app_registrations SET deleted_in_entra_at = now() WHERE id = $1`, o.build.Id)
+	stops("deleted in Entra", o.build.Id, deleted, "Lookout's last sync found the app registration deleted in Entra"+may)
+	h.exec(`UPDATE app_registrations SET deleted_in_entra_at = NULL WHERE id = $1`, o.build.Id)
+
+	connection := left(o.hr.Id, o.hr.ObjectId, o.blake, "connection")
+	h.exec(`INSERT INTO key_vault_connections (organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version)
+		SELECT organization_id, 'Writer', gen_random_uuid(), app_id, '\x00', 1 FROM app_registrations WHERE id = $1`, o.hr.Id)
+	stops("a connection's", o.hr.Id, connection, "It's now the app registration of an Entra connection, the Mail connection or a Key Vault connection"+may)
+
+	unclaimed := left(o.build.Id, obj, o.blake, "unclaimed")
+	h.exec(`DELETE FROM claims WHERE app_registration_id = $1`, o.build.Id)
+	stops("unclaimed", o.build.Id, unclaimed, "No Team claims the app registration any more"+may)
 }
 
 // TestCleanUpExpiredBadRequestNeedsADecision: what Graph said to a 400 is

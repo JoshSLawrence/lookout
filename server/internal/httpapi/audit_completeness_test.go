@@ -297,9 +297,11 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
 	// The worker's, as the person who asked.
 	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
-	audit.BindingRecovered: "TestFalseBrokenClearsItself",
-	audit.BindingPaused:    "TestDeletedInEntraPausesBindings",
-	audit.BindingResumed:   "TestDeletedInEntraPausesBindings",
+	// The worker's, as the person who asked, giving up without knowing.
+	audit.ExpiredCleanupUnconfirmed: "TestCleanUpExpiredKeepsWhatItCantTell",
+	audit.BindingRecovered:          "TestFalseBrokenClearsItself",
+	audit.BindingPaused:             "TestDeletedInEntraPausesBindings",
+	audit.BindingResumed:            "TestDeletedInEntraPausesBindings",
 	// Locking a default clears its overrides (#131), and migration 00029
 	// cleared those a Lock had already overridden.
 	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",

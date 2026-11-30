@@ -147,7 +147,7 @@ func (s ExpiredSkip) because() string {
 	case SkipAttempted:
 		return "A rotation that hasn't finished may have created it"
 	case SkipGone:
-		return "It's no longer in Entra, as of Lookout's last read"
+		return "Lookout's last sync no longer lists it"
 	}
 	return "Lookout can't clean it up any more"
 }
@@ -234,6 +234,24 @@ func (e *NothingToCleanUpError) Message() string {
 // reason, the most first, each with what to do about it, if anything; ""
 // if none were.
 func SkippedSummary(skipped []ExpiredSkipped) string {
+	return skippedSummary(skipped, false)
+}
+
+// QueuedSkippedSummary is SkippedSummary after what a request queued, and
+// after "Reload the app registration in a minute": "The other one …" if one
+// was left, "Of the others, …" if more were, and "" if none were. One
+// already being cleaned up needs no reload of its own.
+func QueuedSkippedSummary(skipped []ExpiredSkipped) string {
+	switch len(skipped) {
+	case 0:
+		return ""
+	case 1:
+		return "The other one " + skipped[0].Reason.are(1, true)
+	}
+	return "Of the others, " + skippedSummary(skipped, true)
+}
+
+func skippedSummary(skipped []ExpiredSkipped, queued bool) string {
 	counts := map[ExpiredSkip]int{}
 	var reasons []ExpiredSkip
 	for _, k := range skipped {
@@ -250,7 +268,7 @@ func SkippedSummary(skipped []ExpiredSkipped) string {
 	})
 	parts := make([]string, len(reasons))
 	for i, r := range reasons {
-		parts[i] = fmt.Sprintf("%d %s", counts[r], r.are(counts[r]))
+		parts[i] = fmt.Sprintf("%d %s", counts[r], r.are(counts[r], queued))
 	}
 	return strings.Join(parts, " ")
 }
@@ -263,8 +281,9 @@ var skipOrder = []ExpiredSkip{
 
 // are says, after their count, what n client secrets left for s are, and
 // what to do about it, if anything, as a sentence: Message's next step,
-// cut to fit.
-func (s ExpiredSkip) are(n int) string {
+// cut to fit. With queued, after a request that queued some, one already
+// being cleaned up has no step of its own.
+func (s ExpiredSkip) are(n int, queued bool) string {
 	pick := func(one, many string) string {
 		if n == 1 {
 			return one
@@ -289,6 +308,9 @@ func (s ExpiredSkip) are(n int) string {
 	case SkipAttempted:
 		return pick("may belong to an unfinished rotation: try again once it's done.", "may belong to unfinished rotations: try again once they're done.")
 	case SkipRunning:
+		if queued {
+			return pick("is", "are") + " already being cleaned up."
+		}
 		return pick("is", "are") + " already being cleaned up: reload the app registration in a minute."
 	}
 	return "can't be cleaned up."
@@ -461,6 +483,11 @@ type expiredTarget struct {
 	// stopped means a check or a refusal ends a decision an earlier try
 	// may already have carried out: it may have been deleted.
 	stopped bool
+	// last means Lookout gives up telling what came of it, and audits that
+	// it may have been deleted; badRequestSaid is what Graph said, if
+	// removePassword answered 400 (settle).
+	last           bool
+	badRequestSaid *string
 }
 
 // errLeftAlone wraps why the job left a client secret it was asked to
@@ -477,7 +504,42 @@ const (
 	whyForbidden  = "The person who asked is no longer a Team owner of the Team that claims it, or an Organization admin"
 	whyNotClaimed = "No Team claims the app registration any more"
 	whyRefused    = "Microsoft Graph refused to delete the client secret"
+	// whyUnexpected is a failure no case covers, before any removePassword:
+	// TestEveryCheckSaysWhy keeps the checks' own errors from it.
+	whyUnexpected = "The cleanup hit an error Lookout didn't expect, before it asked Microsoft Graph to delete the client secret"
 )
+
+// What Clean up expired says of an app registration that's a connection's,
+// or deleted in Entra, when it's asked for and when the job checks again.
+const (
+	ExpiredConnectionAppMessage  = "This is the app registration of an Entra connection, the Mail connection or a Key Vault connection. Lookout cleans up its client secrets itself."
+	ExpiredDeletedInEntraMessage = "This app registration was deleted in Entra, so Lookout can't delete its client secrets. If it's restored in Entra, clean them up then."
+)
+
+// checkFailure is what the row says, and why, as a clause for stopReason,
+// when one of the job's checks fails with err: every error checkExpired,
+// lockManageable and Rotatable return, and none that Graph does.
+func checkFailure(err error) (message, why string, ok bool) {
+	var left *errLeftAlone
+	var wm *WriteModeError
+	switch {
+	case errors.As(err, &left):
+		return left.message, left.why, true
+	case errors.Is(err, tenancy.ErrForbidden):
+		return whyForbidden + ", so Lookout left it. Ask one of them.", whyForbidden, true
+	case errors.Is(err, ErrNotClaimed):
+		return whyNotClaimed + ", so Lookout left it. Lookout cleans up expired client secrets once a Team has claimed the app registration.", whyNotClaimed, true
+	case errors.As(err, &wm):
+		return ExpiredWriteModeAdvice(wm.Mode), "The Entra connection's write mode no longer lets Lookout delete client secrets in this app registration", true
+	case errors.Is(err, ErrConnectionApp):
+		return ExpiredConnectionAppMessage, "It's now the app registration of an Entra connection, the Mail connection or a Key Vault connection", true
+	case errors.Is(err, ErrDeletedInEntra):
+		return ExpiredDeletedInEntraMessage, "Lookout's last sync found the app registration deleted in Entra", true
+	case errors.Is(err, tenancy.ErrNotFound):
+		return "The app registration is no longer in Lookout, so Lookout left it.", "The app registration is no longer in Lookout", true
+	}
+	return "", "", false
+}
 
 // ExpiredMaxRecoveries is how many jobs may find they can't tell whether a
 // client secret was deleted before the last of them gives up, and audits
@@ -860,41 +922,16 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 	var res ExpiredCleanupResult
 	var failure error
 	var gaveUp []uuid.UUID
+	// What each comes to, settled once: recording may be tried again, and
+	// must record the same.
+	for _, t := range targets {
+		t.settle()
+	}
 	err := retryRecord(ctx, func() error {
 		return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 			res, failure, gaveUp = ExpiredCleanupResult{}, nil, nil
 			for _, t := range targets {
-				// The decision stays, for a later job, while Lookout can't
-				// tell what came of it, until its last recovery or try.
-				last := t.unsure && int(t.Recoveries)+1 >= ExpiredMaxRecoveries
-				// A 400 from removePassword, whatever the read after it
-				// showed; never a read's.
-				var badRequestSaid *string
-				if badRequest(t.removeErr) {
-					said := azure.GraphErrorOf(t.removeErr).Said()
-					badRequestSaid = &said
-				}
-				if t.unclear && int(t.UnclearTries)+1 >= ExpiredCleanupTries {
-					if t.BadRequestSaid != nil || badRequestSaid != nil {
-						// A 400 may have been Graph not knowing the key ID,
-						// as after an earlier try deleted it, and Entra
-						// listing it a stale read: it may have been
-						// deleted.
-						t.unclear, t.unsure, t.wasUnclear, last = false, true, true, true
-					} else {
-						// Graph kept answering otherwise, and Entra still
-						// lists it: an ordinary failure, with what Graph
-						// said, not tried again.
-						t.unclear, t.exhausted, t.again = false, true, false
-					}
-				}
-				if t.err != nil && !t.unsure && !t.unclear && !t.exhausted && t.mayHaveDeleted() {
-					// A check that fails now, or Graph refusing now, ends a
-					// decision an earlier removePassword may have carried
-					// out, whose answer it never confirmed: Lookout can't
-					// say it left it.
-					t.unsure, t.stopped, last = true, true, true
-				}
+				last, badRequestSaid := t.last, t.badRequestSaid
 				switch {
 				case (t.unsure || t.unclear) && !last:
 					res.Kept++
@@ -919,9 +956,8 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 						return err
 					}
 					d := expiredDetails(app, t)
-					d["unconfirmed"] = true
 					d["error"] = cantTell(t, r.keys.Source(), "")
-					if err := r.auditExpired(ctx, q, app, t, d); err != nil {
+					if err := r.auditExpired(ctx, q, app, t, audit.ExpiredCleanupUnconfirmed, d); err != nil {
 						return err
 					}
 					continue
@@ -957,7 +993,7 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					// A decision an earlier job left, settled now.
 					d["recovered"] = true
 				}
-				if err := r.auditExpired(ctx, q, app, t, d); err != nil {
+				if err := r.auditExpired(ctx, q, app, t, audit.ExpiredCleanedUp, d); err != nil {
 					return err
 				}
 				data := notify.UnmanagedClientSecretData{
@@ -1009,6 +1045,40 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 	return res, nil
 }
 
+// settle works out what t comes to, from what this job found and what
+// earlier jobs counted: whether this is the last recovery or unclear try,
+// or a decision an earlier try may have carried out that a check or Graph
+// ends now, and what Graph said to a 400 from removePassword.
+func (t *expiredTarget) settle() {
+	// The decision stays, for a later job, while Lookout can't tell what
+	// came of it, until its last recovery or try.
+	t.last = t.unsure && int(t.Recoveries)+1 >= ExpiredMaxRecoveries
+	// A 400 from removePassword, whatever the read after it showed; never
+	// a read's.
+	if badRequest(t.removeErr) {
+		said := azure.GraphErrorOf(t.removeErr).Said()
+		t.badRequestSaid = &said
+	}
+	if t.unclear && int(t.UnclearTries)+1 >= ExpiredCleanupTries {
+		if t.BadRequestSaid != nil || t.badRequestSaid != nil {
+			// A 400 may have been Graph not knowing the key ID, as after an
+			// earlier try deleted it, and Entra listing it a stale read: it
+			// may have been deleted.
+			t.unclear, t.unsure, t.wasUnclear, t.last = false, true, true, true
+		} else {
+			// Graph kept answering otherwise, and Entra still lists it: an
+			// ordinary failure, with what Graph said, not tried again.
+			t.unclear, t.exhausted, t.again = false, true, false
+		}
+	}
+	if t.err != nil && !t.unsure && !t.unclear && !t.exhausted && t.mayHaveDeleted() {
+		// A check that fails now, or Graph refusing now, ends a decision an
+		// earlier try may have carried out, whose answer it never
+		// confirmed: Lookout can't say it left it.
+		t.unsure, t.stopped, t.last = true, true, true
+	}
+}
+
 // held fails unless a query on a cleanup this job holds touched its row,
 // as one whose lease ran out, and that another job took, isn't this job's
 // to record: the transaction rolls back, and the decisions stay.
@@ -1049,32 +1119,28 @@ func cantTell(t *expiredTarget, keySource, then string) string {
 	return endWithSaid(message, t.graphSaid(then == ""), maxErrorLength)
 }
 
-// mayHaveDeleted reports whether an earlier removePassword for t's
-// decision went out and its answer didn't confirm what came of it: an
-// unclear try, a 400, or a recovery, which only a decision has.
+// mayHaveDeleted reports whether an earlier job may have deleted t: it
+// decided to, and never recorded what came of it. A job records its
+// decision before it calls removePassword, so any decision it left may have
+// been carried out, whatever followed.
 func (t *expiredTarget) mayHaveDeleted() bool {
-	return t.decided && (t.UnclearTries > 0 || t.Recoveries > 0 || t.BadRequestSaid != nil)
+	return t.decided
 }
 
 // stopReason is why a check or Graph ended t's decision, as a clause:
-// describeExpired's reason, without saying Lookout left it.
+// describeExpired's reason, without saying Lookout left it. It names
+// Microsoft Graph only when removePassword answered.
 func stopReason(t *expiredTarget) string {
-	err := t.err
-	var left *errLeftAlone
-	var wm *WriteModeError
+	if _, why, ok := checkFailure(t.err); ok {
+		return why
+	}
 	var ce *azure.ConnectionError
 	switch {
-	case errors.As(err, &left):
-		return left.why
-	case errors.Is(err, tenancy.ErrForbidden):
-		return whyForbidden
-	case errors.Is(err, ErrNotClaimed):
-		return whyNotClaimed
-	case errors.As(err, &wm):
-		return "The Entra connection's write mode no longer lets Lookout delete client secrets in this app registration"
-	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
+	case t.removeErr == nil:
+		return whyUnexpected
+	case errors.As(t.err, &ce) && ce.Problem == azure.ProblemConsentMissing:
 		return whyRefused + ": the Entra connection may not write to this app registration"
-	case azure.GraphErrorOf(err) != nil && refused(err):
+	case azure.GraphErrorOf(t.err) != nil && refused(t.err):
 		return whyRefused
 	}
 	return "Microsoft Graph didn't delete the client secret"
@@ -1174,13 +1240,18 @@ func expiredDetails(app dbq.GetExpiredCleanupAppRow, t *expiredTarget) map[strin
 	return d
 }
 
-// auditExpired writes t's audit entry, with details d, as the person who
-// asked.
-func (r *Rotator) auditExpired(ctx context.Context, q *dbq.Queries, app dbq.GetExpiredCleanupAppRow, t *expiredTarget, d map[string]any) error {
+// auditExpired writes t's audit entry, of action, with details d, as the
+// person who asked, related to the Team that claims the app registration,
+// or else to the one that claimed it when they asked.
+func (r *Rotator) auditExpired(ctx context.Context, q *dbq.Queries, app dbq.GetExpiredCleanupAppRow, t *expiredTarget, action audit.Action, d map[string]any) error {
+	team := app.TeamID
+	if team == nil {
+		team = t.TeamID
+	}
 	return audit.Record(ctx, q, audit.Entry{
-		Organization: &app.OrganizationID, Actor: t.actor, Action: audit.ExpiredCleanedUp,
+		Organization: &app.OrganizationID, Actor: t.actor, Action: action,
 		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: d,
-		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, team),
 	})
 }
 
@@ -1238,21 +1309,14 @@ func (r *Rotator) appURL(orgSlug string, id uuid.UUID) string {
 // never holds a value.
 func describeExpired(t *expiredTarget, keySource string) string {
 	err := t.err
-	var left *errLeftAlone
-	var wm *WriteModeError
 	var ce *azure.ConnectionError
 	var read *readError
 	graph := azure.GraphErrorOf(err)
 	var message string
+	checked, _, isCheck := checkFailure(err)
 	switch {
-	case errors.As(err, &left):
-		message = left.message
-	case errors.Is(err, tenancy.ErrForbidden):
-		message = whyForbidden + ", so Lookout left it. Ask one of them."
-	case errors.Is(err, ErrNotClaimed):
-		message = whyNotClaimed + ", so Lookout left it. Lookout cleans up expired client secrets once a Team has claimed the app registration."
-	case errors.As(err, &wm):
-		message = ExpiredWriteModeAdvice(wm.Mode)
+	case isCheck:
+		message = checked
 	case errors.Is(err, errMasterKey):
 		message = "Lookout can't open the Entra connection's client secret with its master key, so it left it. Check that " + keySource + " lists every key version in use."
 	case errors.As(err, &read) && t.again:
@@ -1266,6 +1330,8 @@ func describeExpired(t *expiredTarget, keySource string) string {
 		message = "Microsoft Graph refused to delete the client secret: the Entra connection may not write to this app registration. Check the connection's write mode, and in Owned-only mode that it's one of the app registration's Entra owners."
 	case graph != nil && refused(err):
 		message = whyRefused + ", so Lookout left it."
+	case t.removeErr == nil && graph == nil:
+		message = whyUnexpected + ", so Lookout left it. Check Lookout's logs."
 	default:
 		message = "Microsoft Graph didn't delete the client secret."
 		if !t.again && graph == nil {
