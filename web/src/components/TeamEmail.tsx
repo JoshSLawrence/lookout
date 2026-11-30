@@ -1,4 +1,5 @@
 import {
+  type Mutation,
   type MutationKey,
   type QueryClient,
   useMutation,
@@ -343,6 +344,37 @@ function pendingReceives(
 }
 
 /**
+ * The saves under exactly this key that were out before change, oldest
+ * first, for onMutate, where change is the save being made: they finish
+ * first, one at a time.
+ */
+function savesAhead(
+  queryClient: QueryClient,
+  mutationKey: MutationKey,
+  change: Change,
+): readonly Mutation[] {
+  const pending = queryClient
+    .getMutationCache()
+    .findAll({ mutationKey, exact: true, status: "pending" });
+  const at = pending.findIndex((m) => m.state.variables === change);
+  return at === -1 ? pending : pending.slice(0, at);
+}
+
+/**
+ * What a refused save puts back: what the newest of the saves ahead of it
+ * that succeeded saved, since what it read from the cache before may be
+ * older, put there by a load while they were out; otherwise what the
+ * page showed before it.
+ */
+function rollbackTo(
+  ahead: readonly Mutation[],
+  before: TeamEmailReceives | undefined,
+): TeamEmailReceives | undefined {
+  const saved = ahead.filter((m) => m.state.status === "success").at(-1);
+  return (saved?.state.variables as Change | undefined)?.receives ?? before;
+}
+
+/**
  * Runs reload once no mutation under key is out, for a mutation's
  * onSettled: a load while another is out would bring back what that one
  * replaced. It checks a turn later, once this one has finished, since two
@@ -409,17 +441,19 @@ function TeamEmailRow({
     // the last press is what's saved however the requests race.
     scope: { id: `team-email-${teamId}` },
     mutationFn: ({ receives }: Change) => setMyTeamEmail(orgSlug, teamId, receives),
-    onMutate: async ({ receives }) => {
+    onMutate: async (change) => {
+      const ahead = savesAhead(queryClient, mutationKey, change);
       // A load in flight would put back what was there before.
       await queryClient.cancelQueries({ queryKey: listKey });
       const before = queryClient
         .getQueryData<MyTeamEmailList>(listKey)
         ?.teams.find((t) => t.team.id === teamId)?.receives;
-      show(receives);
-      return { before };
+      show(change.receives);
+      return { before, ahead };
     },
     onError: (_error, _change, context) => {
-      if (context?.before) show(context.before);
+      const back = context && rollbackTo(context.ahead, context.before);
+      if (back) show(back);
     },
     onSuccess: async (_saved, { group, receives }) => {
       // A load still in flight may have read the list before this was
@@ -985,16 +1019,18 @@ function ExtraAddressRow({
     scope: { id: `team-extra-address-${address.id}` },
     mutationFn: ({ receives }: ExtraChange) =>
       setTeamExtraAddress(orgSlug, teamId, address.id, receives),
-    onMutate: async ({ receives }) => {
+    onMutate: async (change) => {
+      const ahead = savesAhead(queryClient, mutationKey, change);
       await queryClient.cancelQueries({ queryKey: emailKey });
       const before = queryClient
         .getQueryData<TeamEmail>(emailKey)
         ?.extraAddresses?.find((x) => x.id === address.id)?.receives;
-      show(receives);
-      return { before };
+      show(change.receives);
+      return { before, ahead };
     },
     onError: (_error, _change, context) => {
-      if (context?.before) show(context.before);
+      const back = context && rollbackTo(context.ahead, context.before);
+      if (back) show(back);
     },
     onSuccess: async (_saved, { group, receives }) => {
       // As on the Notifications page: a load still in flight may have read

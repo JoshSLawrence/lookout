@@ -443,6 +443,49 @@ describe("A Team's extra addresses", () => {
       expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
     });
 
+    // A load while the first save was out left the address as it was in
+    // the cache, which the second save read as what to put back if it's
+    // refused, though the first saved over it.
+    it("puts back what the save ahead saved when the next is refused", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders], [1], [2]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      // The second waits behind the first, and is refused.
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await within(card).findByText("Lookout couldn’t save that. Try again."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(switchTo(card, "Routine updates", stakeholders.address)).not.toBeChecked();
+      });
+      // The first was saved, so Needs attention stays on.
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Team digest", stakeholders.address));
+      expect(
+        await screen.findByText("Team digest to it-stakeholders@contoso.example turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+        { id: stakeholders.id, body: { digest: false, routine: false, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Team digest", stakeholders.address)).not.toBeChecked();
+    });
+
     it("shows the save after a failed one once both are in, before the reload is", async () => {
       useTeam(managed([stakeholders]));
       const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders], [1], [1]);
@@ -530,7 +573,7 @@ describe("A Team's extra addresses", () => {
       expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
     });
 
-    it("drops a load that read it before it was saved, and lands before the reload after", async () => {
+    it("drops a load that read it before it was saved, which could land before the reload after", async () => {
       useTeam(managed([stakeholders]));
       const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders]);
       const { card, loaded, queryClient } = await openCardWithClient(loads);
@@ -544,8 +587,9 @@ describe("A Team's extra addresses", () => {
       await waitFor(() => {
         expect(loads).toHaveLength(2);
       });
-      // The reload after the save waits; the one in flight answers as soon
-      // as the save has, before that reload starts.
+      // The reload after the save waits. The one in flight is let go once
+      // the save has answered, before that reload starts: dropped by then,
+      // it can't land, but without the drop it would, in that gap.
       const releaseLater = holdLoads();
       const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
         if (event.type === "updated" && event.action.type === "success") {

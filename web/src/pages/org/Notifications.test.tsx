@@ -662,6 +662,50 @@ describe("From your Teams", () => {
       expect(switchFrom(identityRow, "Team digest", "Identity")).toBeChecked();
     });
 
+    // A load while the first save was out left the Team as it was in the
+    // cache, which the second save read as what to put back if it's
+    // refused, though the first saved over it.
+    it("puts back what the save ahead saved when the next is refused", async () => {
+      const { loads, release, holdLoads, answer, onLoad } = holdSaves([1], [2]);
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      // The second waits behind the first, and is refused.
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await within(identityRow).findByText("Lookout couldn’t save that. Try again."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(switchFrom(identityRow, "Team digest", "Identity")).not.toBeChecked();
+      });
+      // The first was saved, so Needs attention stays off.
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Routine updates", "Identity"));
+      expect(
+        await screen.findByText("Routine updates from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+        { teamId: identity, body: { digest: false, routine: true, attention: false } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Routine updates", "Identity")).toBeChecked();
+    });
+
     it("shows the save after a failed one once both are in, before the reload is", async () => {
       const { loads, release, holdLoads, answer, onLoad } = holdSaves([1], [1]);
       usePage();
@@ -748,7 +792,7 @@ describe("From your Teams", () => {
       expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
     });
 
-    it("drops a load that read it before it was saved, and lands before the reload after", async () => {
+    it("drops a load that read it before it was saved, which could land before the reload after", async () => {
       const { loads, release, holdLoads, answer, onLoad } = holdSaves();
       usePage();
       const sent = useServerTeamEmail(answer, onLoad);
@@ -764,8 +808,9 @@ describe("From your Teams", () => {
       await waitFor(() => {
         expect(loads).toHaveLength(shown + 1);
       });
-      // The reload after the save waits; the one in flight answers as soon
-      // as the save has, before that reload starts.
+      // The reload after the save waits. The one in flight is let go once
+      // the save has answered, before that reload starts: dropped by then,
+      // it can't land, but without the drop it would, in that gap.
       const releaseLater = holdLoads();
       const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
         if (event.type === "updated" && event.action.type === "success") {
