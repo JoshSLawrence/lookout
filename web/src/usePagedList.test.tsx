@@ -1098,6 +1098,40 @@ describe("Coming back to a list", () => {
 });
 
 describe("A change made from a list", () => {
+  it("is refetched after a change, once a check has answered one made elsewhere", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Changed elsewhere meanwhile, so it's out of date: Back checks it.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    // Then a change made from it, which only marks it out of date.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    expect(asked.slice(before)).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "", limit: 25 },
+    ]);
+  });
+
   it("refetches a list that shows one page, as any query is", async () => {
     renderList();
     await screen.findByRole("link", { name: "Item 01" });

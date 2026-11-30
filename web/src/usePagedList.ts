@@ -495,6 +495,15 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       }
       // A check that fails changes nothing: the age still says how old they are.
       if (fresh.status === "rejected" || fresh.value === undefined) return;
+      // Checked, the list is no longer marked out of date, keeping when its
+      // rows loaded: TanStack Query tells of an invalidation only of a query
+      // that wasn't already, so the next change made from it still refetches
+      // or checks it.
+      if (queryClient.getQueryState(base.queryKey)?.isInvalidated === true) {
+        queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, (d) => d, {
+          updatedAt: loadedWhen,
+        });
+      }
       const page = fresh.value;
       const was = totalOf?.(first);
       const now = totalOf?.(page);
