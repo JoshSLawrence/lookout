@@ -35,7 +35,6 @@ const knownFailures = new Map<string, string>([
   // Found by this test: a member's name in Team members' choices.
   ["Team, Notifications at 1280px: a table scrolls sideways", "new: Name for the member"],
   ["Team, Notifications at 1280px: a row is taller than 120px", "new: Name for the member"],
-  ["Team, Activity at 1280px: a table scrolls sideways", "F24, slice 8"],
   ["Team, Activity at 1280px: a row is taller than 120px", "F24, slice 8"],
   ["Registered vault at 1280px: a row is taller than 120px", "F20, slice 7"],
   // Found by this test: a delivery's subject names the Team in full.
