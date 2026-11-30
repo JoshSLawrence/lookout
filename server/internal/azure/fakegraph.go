@@ -130,6 +130,9 @@ type fakeTenant struct {
 	// addErr and removeErr are what those failures are, or nil for Graph
 	// being unavailable.
 	addErr, removeErr error
+	// lostRemove is how many more removePassword calls delete the client
+	// secret but answer with an error, as if the answer were lost.
+	lostRemove int
 	// lostAdd is how many more addPassword calls create the client secret
 	// but lose the answer.
 	lostAdd int
@@ -176,6 +179,9 @@ type fakeApp struct {
 	// readErr, with the error Graph refused it with.
 	failReads bool
 	readErr   error
+	// stale, if set, is what the next read of it answers: the app
+	// registration as it was, as a Graph replica that hasn't caught up does.
+	stale *Application
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -563,6 +569,11 @@ func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (
 	}
 	if a.failReads {
 		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
+	}
+	if a.stale != nil {
+		stale := *a.stale
+		a.stale = nil
+		return stale, nil
 	}
 	return cloneApp(a.app), nil
 }
@@ -1061,10 +1072,19 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	defer f.g.mu.Unlock()
 	a, ok := t.apps[objectID]
 	if !ok || a.deleted {
-		return ErrNotFound
+		// As the Graph client answers: the app registration being gone is
+		// fine.
+		return nil
 	}
 	if err := t.mayWrite(a); err != nil {
 		return err
+	}
+	if t.lostRemove > 0 && slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
+		t.lostRemove--
+		a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
+		t.changed(a)
+		t.removed++
+		return &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: removePassword acted, but its answer was lost"}}
 	}
 	if t.failRemove > 0 {
 		t.failRemove--
@@ -1182,6 +1202,26 @@ func (g *FakeGraph) RefuseNextRemovePasswords(tenantID uuid.UUID, n int, err err
 	defer g.mu.Unlock()
 	t := g.mustTenant(tenantID)
 	t.failRemove, t.removeErr = n, err
+}
+
+// LoseNextRemovePasswordAnswers makes the next n removePassword calls to a
+// tenant delete the client secret but answer with an error, as a timeout
+// after Graph acted would.
+func (g *FakeGraph) LoseNextRemovePasswordAnswers(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).lostRemove = n
+}
+
+// StaleNextApplicationRead makes the next read of one app registration
+// answer with it as it is now, whatever changes meanwhile, as a Graph
+// replica that hasn't caught up would.
+func (g *FakeGraph) StaleNextApplicationRead(tenantID, objectID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.mustApp(g.mustTenant(tenantID), objectID)
+	snapshot := cloneApp(a.app)
+	a.stale = &snapshot
 }
 
 // PasswordsAdded counts the addPassword calls a tenant has answered.
