@@ -1,0 +1,432 @@
+# One way to save settings
+
+**Status: proposal, awaiting the owner's decisions (§12).** Spike for #388.
+
+**Mockup:** [`settings-save/mock.html`](settings-save/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. Its first frame works: press the switches, then Save, Discard, or a link in its dashed row. The rest shows the save bar's states, a Team's Notifications tab after a save that partly failed, three views at 390px, the question on leaving, and the alternatives.
+
+Code references are `path:line` under `web/src/`, at `0046d5dc` (`origin/main`). The audit is from reading the code, not from pressing each control in a browser. A sentence marked *(inference)* is my reasoning, not something I read in the code.
+
+## 1. Summary
+
+**The goal**, as the owner put it: a setting doesn't apply the moment it's toggled. A person changes several, then commits them all with one Save, or abandons them, and then nothing happened.
+
+**What the audit found** (§2): 27 places change a setting, in five different ways.
+
+- 10 save the moment they're pressed. No two of them report it the same way.
+- 6 have a Save in their own card. Two cards on one page can each have one.
+- 1 page, Defaults, has one Save for the page. It's the only one.
+- 8 are a dialog or a form of their own, with Save and Cancel.
+- 2 are kept in the browser only: Theme and Colour scheme.
+- Nothing asks before unsaved changes are lost. No page has a Discard.
+
+**The rule I propose**, in one line:
+
+> **A setting on a page changes nothing until it's saved. A page, or a tab, has one save bar, which is there only while something isn't saved: it counts the changes, and has Discard and Save. Leaving with changes unsaved asks first.**
+
+**Recommended** (§3, option A): a save bar that sticks to the bottom of the window, and isn't there at all while nothing has changed. So there's no greyed-out Save anywhere.
+
+**What doesn't change:** a dialog is already "change several, then Save or Cancel". An action, such as Force rotation or Clean up, keeps its own dialog. Theme and Colour scheme still apply as they're chosen (§6).
+
+**The API needs nothing new** (§8). One Save sends a request for each resource that changed, and says plainly if some didn't save.
+
+**The plan:** seven slices, one pull request each (§10).
+
+## 2. The audit
+
+Every place a person changes a setting or preference. "Instant" means the request is sent on the press or the change.
+
+### 2.1 Settings
+
+| # | Where | Component | Controls | Saves today |
+|---|---|---|---|---|
+| 1 | Notifications › Organization digest (your own) | `OrganizationDigestForm`, `components/Digests.tsx:695` | How often, time, day, time zone | **Save in the card.** Secondary, at the end of the fields row, disabled until changed. "Not saved yet." beside its line. No Discard |
+| 2 | Notifications › From your Teams | `TeamEmailRow`, `components/TeamEmail.tsx:313` | 3 switches for each Team | **Instant.** The card says "Changes save as you make them" (`:124`). A toast for each |
+| 3 | Notifications › Your Subscriptions | `SubscriptionForm`, `components/Subscriptions.tsx:438` | Events, Entra tenants, Teams, app registrations | **A form of its own**, opened in the page: Cancel and Subscribe or Save. Delete asks first |
+| 4 | Account › Appearance › Theme | `ThemeToggle`, `components/ThemeToggle.tsx:39` | System, Light, Dark | **Instant, in the browser only** |
+| 5 | Account › Appearance › Colour scheme | `PalettePicker`, `components/PalettePicker.tsx:54` | A radio for each scheme | **Instant, in the browser only** |
+| 6 | Account › Your Organizations, and the Organization switcher | `useMakeDefault`, `components/MakeDefault.ts:12` | "Make default" button | **Instant.** A button, with a toast |
+| 7 | Team › Notifications › Team digest | `TeamDigestForm`, `components/Digests.tsx:517` | How often, time, day | **Save in the card**, as row 1 |
+| 8 | Team › Notifications › Extra addresses | `ExtraAddressRow`, `components/TeamEmail.tsx:837` | 3 switches for each address | **Instant.** A toast for each. Add is a dialog; Remove asks first |
+| 9 | Team › Defaults | `TeamDefaultsForm`, `components/TeamDefaults.tsx:246` | Key Vault, Lifetime, 3 day fields, a Lock for each | **Save in the card's footer.** Primary "Save Team defaults", disabled until changed and while invalid. No Discard |
+| 10 | Team › Members › role | `MemberRow`, `pages/org/TeamPage.tsx:508` | "Make Team owner" / "Make member" | **Instant**, with no question and no toast. Demoting the last Team owner, and Remove, are dialogs |
+| 11 | Defaults (the Organization's settings) | `DefaultsForm` and `SaveBar`, `pages/org/DefaultsPage.tsx:230`, `:666` | 4 cards: client secrets, notification timing, sync and schedule, orphaned client secrets | **One Save for the page.** A bar stuck to the bottom of the window, always there, its Save disabled until changed. No Discard |
+| 12 | Email › Mail connection › Connection | `ConnectionCard`, `pages/org/MailConnectionPage.tsx:91` | Tenant ID, client ID, sender mailbox, client secret | **Save in the card's footer.** Always enabled |
+| 13 | Email › Mail connection › self-rotation | `SelfRotationToggle`, `components/SelfRotation.tsx:69` | "Turn on self-rotation" button | **Instant**, with no question and no toast |
+| 14 | Email › Extra addresses › schedule | `EditSchedule`, `pages/org/ExtraAddressesPage.tsx:142` | How often, time, day | **Dialog** |
+| 15 | Email › Extra addresses › an address's version | `AddressRow`, `pages/org/ExtraAddressesPage.tsx:237` | A `Select`: Member or Admin | **Instant** to Member. To Admin it asks first |
+| 16 | Email › Extra addresses › Allowed domains | `Domains`, `pages/org/ExtraAddressSettings.tsx:255` | Chips, "Add a domain", an "Any domain" switch | **Instant.** A change that would block addresses asks first, after a dry run |
+| 17 | Email › Extra addresses › Notification contact | `NotificationContact`, `pages/org/ExtraAddressSettings.tsx:362` | One address | **Save in the card**, disabled until changed |
+| 18 | Entra tenant › Edit | `EditEntraTenantDialog`, `components/EntraTenants.tsx:159` | Name, client ID, client secret, "Users may sign in" | **Dialog** |
+| 19 | Entra tenant › self-rotation | `SelfRotationStatus`, `pages/org/EntraTenantPage.tsx:371` | Button | **Instant**, as row 13 |
+| 20 | Key Vaults › New bindings to unregistered vaults | `SettingsDialog`, `pages/org/UnregisteredVaults.tsx:307` | 2 radios, a connection | **Dialog** |
+| 21 | Registered vault › Edit | `EditDialog`, `pages/org/RegisteredVaultPage.tsx:412` | Name, connection, sharing | **Dialog** |
+| 22 | Key Vault connection › Edit | `EditDialog`, `components/KeyVaultConnections.tsx:186` | Name, client secret | **Dialog** |
+| 23 | Key Vault connection › self-rotation | `pages/org/KeyVaultConnectionPage.tsx:355` | Button | **Instant**, as row 13 |
+| 24 | Rotation binding › Edit, and Create | `EditBindingDialog`, `components/Bindings.tsx:924`; `BindingForm`, `:1139` | Key Vault, secret name, Lifetime, 3 day fields, extra addresses | **Dialog** |
+| 25 | A Note, on an app registration, a client secret or a binding | `NoteForm`, `components/NoteEditor.tsx:64` | Markdown | **Save in the card**: Save Note and Cancel, once Edit is pressed |
+| 26 | An exemption | `ExemptDialog`, `components/Exemptions.tsx:58` | Reason, "Keep expiry warnings" | **Dialog** |
+| 27 | Members › role | `MemberActions`, `pages/org/MembersPage.tsx:371` | "Make Organization admin" / "Make member" | **Instant**, with no question and no toast. Remove is a dialog |
+
+The dialogs that add something (Register an Entra tenant, Register a vault, Add a Key Vault connection, Add a member, Add an address, Invite) are all a dialog with Cancel and its verb, and aren't listed.
+
+### 2.2 By style
+
+| Style | Count | Rows |
+|---|---|---|
+| Instant, to the server | 10 | 2, 6, 8, 10, 13, 15, 16, 19, 23, 27 |
+| Instant, in the browser only | 2 | 4, 5 |
+| A Save in its card | 6 | 1, 7, 9, 12, 17, 25 |
+| One Save for the page | 1 | 11 |
+| A dialog, or a form of its own | 8 | 3, 14, 18, 20, 21, 22, 24, 26 |
+
+### 2.3 The outliers
+
+- **Two pages mix styles on one screen.** Notifications has a card with a Save over a card that saves instantly (rows 1 and 2). So has a Team's Notifications tab (rows 7 and 8). This is the issue's example.
+- **Email › Extra addresses mixes four**: a dialog, an instant `Select`, instant chips and a switch, and a card with a Save (rows 14 to 17).
+- **Three of the ten instant ones grant or start something** and ask nothing: the two role changes and self-rotation (rows 10, 13, 19, 23, 27). They also say nothing when they've worked.
+- **The Mail connection's Save is always enabled**; every other card's is disabled until something changes (row 12).
+- **Defaults is the only page that says "You have unsaved changes."** (`DefaultsPage.tsx:697`).
+- **No page has a Discard.** The only way to abandon changes is to leave, or reload.
+- **Nothing asks before changes are lost.** There's no `useBlocker` and no `beforeunload` in `web/src`.
+- **Nothing is shared.** Each form compares its draft with what's saved in its own way, and `SaveBar` (`DefaultsPage.tsx:666`) and `FormStatus` (`TeamDefaults.tsx:594`) are each local to one file.
+
+### 2.4 What instant saves cost
+
+Every instant control is its own request, so two can be out at once. #385 was that: a reload that arrived while another save was out brought back old values, and the next press saved them, undoing what the person had turned on. Its fix isn't on `main` yet (`a31f3251`, on `fix/extra-address-lost-update`). It adds a shared key, a count of saves still out, and a rule to build each change from the cache.
+
+With one Save for a form there's one save at a time, and the settings can't be changed while it runs. That whole class of bug has nowhere to happen.
+
+## 3. The options
+
+All four have one Save for the page or tab and a Discard. They differ in where it is.
+
+| Option | How it looks | For | Against |
+|---|---|---|---|
+| **A. A save bar at the bottom of the window** (recommended) | A bar that sticks to the bottom of the window while the form is on screen. It isn't there until something changes. It counts the changes, and has Discard and Save. Errors open in it | In reach from every setting, however long the form. It comes after the settings in reading and Tab order, where a form's Save is expected. Its arrival is the answer to "did that save?". Nothing is greyed out. Defaults already has most of it. Under the thumb on a phone | Something appears that wasn't there. It covers a strip of the page while it shows |
+| B. A ribbon at the top | The same bar, stuck under the top bar | Near where the eye starts, and near the page's other actions. It's what the owner wondered about | Appearing, it either pushes the page down under the pointer, or covers the title and the tabs. The top bar is already stuck there, so a phone loses two strips. It's first in Tab order, before anything is changed. Its errors are a screen away from a long form's last settings |
+| C. Save in the page header | "Save changes" and Discard in the header's action group | One place for actions, as the header rule says | The header isn't sticky, so on Defaults Save is four cards away. Save sits beside Delete Team. On a tabbed page it saves one tab but looks like the whole page's. With an action group's primary too, there are two |
+| D. A Save in each card | What rows 1, 7, 9, 12 and 17 do | Each Save is beside what it saves. Smallest change | Not one Save: the owner asked for a singular one. Change two cards and press one Save, and the other card is neither saved nor discarded |
+
+**Recommended: A.** The mockup's frame 6 draws B, C and D.
+
+The owner's two complaints are both about the Save that's there before it's needed: it's at the bottom, and it's greyed out. A answers them by not showing a Save until there's something to save, and by then keeping it on screen wherever the person is in the form. B is the fallback if the owner still wants it at the top once they've tried the mockup: it's the same component with one line of difference, so D1 can change late.
+
+## 4. The details
+
+### 4.1 What one Save covers
+
+**What's on screen.** A page, or the open tab of a tabbed page.
+
+- **Notifications**: the Organization digest and From your Teams. Not the Subscriptions, which are objects (§5).
+- **A Team's Notifications tab**: the Team digest and every extra address's switches.
+- **A Team's Defaults tab**, **Defaults**, **Mail connection**, **Extra addresses**: everything on it that's a setting.
+
+A tab has its own bar because a tab is what a person looks at and judges before pressing Save. Opening another tab with changes unsaved is leaving (§4.6).
+
+### 4.2 The save bar
+
+One component, `SaveBar`, in `components/ui/`. Mockup frames 1 and 2.
+
+| State | What it shows |
+|---|---|
+| **Clean** | Nothing. The bar isn't on the page. No control is disabled because nothing changed |
+| **Changed** | A dot, "3 unsaved changes", then Discard (secondary) and Save (primary) |
+| **Saving** | "Saving 3 changes…". Save has its spinner and "Saving…", and stays focusable (`keepFocus`). Discard is disabled. The form's settings are disabled until it ends, so a second save can't start |
+| **Saved** | A check and "Saved 3 changes.", in `--success-soft-fg`, with no buttons. It leaves after 4 seconds, or at the next change |
+| **Can't save yet** | A danger `Callout` in the bar, over the count: "1 setting needs fixing before this can save." and a link to each (§4.7) |
+| **Partly saved**, **nothing saved**, **changed by someone else** | A `Callout` in the bar, over what's left (§4.8) |
+
+- **Where.** `position: sticky; bottom`, inside the form. It sticks to the bottom of the window while the form is on screen, and rests at the form's end once that's reached, so at the end of the page it covers nothing.
+- **How it looks.** `--surface`, a 1px `--border-strong`, `--radius-lg`, `--shadow-md`: level 2, as a toast is.
+- **Save is the view's primary while the bar shows.** A page whose header has a primary too, such as "Add a member", then has two. I've accepted that: they're a screen apart, and the bar is only there in the middle of an edit. It's said in the rule (§9).
+- **Save is never greyed out.** If it's on the page it can be pressed. Pressed with a setting that can't be saved, it goes to that setting.
+- **It arrives and leaves in 160ms**, a fade and 8px of movement, and with none under reduced motion.
+- **The labels are "Save" and "Discard" everywhere.** Today's are "Save", "Save defaults", "Save Team defaults" and "Save changes". The count beside them says what, and describes Save (`aria-describedby`).
+
+### 4.3 How "unsaved" shows
+
+Three ways, which agree:
+
+1. **The bar**, with its count.
+2. **A dot on each setting that differs from what's saved**: 6px, `--fg`, before its label, or before a switch that has no visible label. A screen reader hears "not saved" after the label. It's the text colour, not the accent: the accent is for the primary and for links, and red and amber have meanings.
+3. **"Not saved yet."**, where a form has a line that says what's saved, such as a digest's "Weekly on Monday at 08:00 GMT." That's today's wording, kept.
+
+**A change is a setting that differs from what's saved**, so the count is of settings, not of presses. Put a setting back and it's no longer a change. Put them all back and the bar goes.
+
+**The draft is the changes, not a copy of the form.** The form shows what's saved, with the person's changes laid over it. So if the page reloads its data while they edit, the settings they haven't touched take the new values, and the ones they have keep theirs. A copy would go stale, which is the shape of #385.
+
+### 4.4 Save
+
+- Sends a request for each resource that changed, and nothing for one that didn't (§8).
+- **Enter in a text field saves**, as the form is a `<form>` and Save its submit button. A search box inside a form still only picks, as `MemberSearch` and `TeamSearch` do.
+- A change whose consequence the person should read first says it in a warning `Callout` under the setting, before Save, as a Lock that clears overrides does today. So changing an extra address to the Admin version shows today's warning under the table, in place of today's dialog: the Save is the confirmation.
+- A change whose consequence only the server knows still asks after Save is pressed: narrowing the Allowed domains does its dry run, and if it would block addresses, today's dialog asks ("Block 3 extra addresses"). Cancel there returns to the form with the changes still unsaved.
+- **Afterwards**, focus goes back to the setting that last had it, or to the form's heading. The bar says "Saved 3 changes." in its `role="status"` line. There's no toast as well: the bar is the one place a form reports its save.
+
+### 4.5 Discard
+
+- Puts every setting back to what's saved. The bar goes.
+- **It doesn't ask.** It's the abort the owner described, and a question on the way out of a mistake is one too many.
+- It's secondary, not red. Nothing that exists is removed.
+- A screen reader hears "Discarded 3 changes." Focus goes where it does after a save.
+
+### 4.6 Leaving with unsaved changes
+
+| Leaving by | What happens |
+|---|---|
+| A link in the app: the sidebar, a breadcrumb, a name in a table | The dialog below |
+| Another tab of the same page | The dialog. A tab is its own form (§4.1) |
+| Back or Forward | The dialog. "Keep editing" leaves the person on the entry they were on |
+| Closing the browser tab, a reload, typing an address | The browser's own question. Lookout can turn it on, and can't word it |
+| Signing out | The dialog |
+| The session ending | Nothing. Lookout goes to sign-in as it does today, and the changes are lost: nothing could save them |
+
+**The dialog** (mockup frame 5):
+
+> **Leave without saving?**
+> You have 3 unsaved changes on Notifications. If you leave, they're discarded.
+>
+> `Discard changes` (red ghost, at the left) · `Keep editing` (secondary) · `Save and leave` (primary)
+
+- **Focus starts on "Keep editing"**, so Enter stays, and so does Escape.
+- **"Save and leave"** saves, then goes where the person was going. If the save fails, or a setting can't be saved, it stays, the dialog closes, and the bar says why.
+- **Three buttons is an exception to the Dialogs rule**, whose footer is Cancel and one verb. Whoever meets this dialog has usually just forgotten to save. With two buttons that's four steps: Keep editing, find Save, press it, go again. D5 has the two-button version.
+- **A dialog that's open isn't guarded.** Closing Edit Rotation binding with Escape drops what's typed, as today. That's a wider question than this issue (§13).
+
+**How this fits Back and Forward** (`back-forward.md` §4.3). That rule says unsaved input is never restored, and it stays so. This adds one thing in front of it: Lookout asks before a draft is abandoned. Whatever the answer, a draft never comes back with Back or Forward, and a page reached that way always shows what's saved. `history.spec.ts` has a test of exactly that on Defaults (`web/e2e/history.spec.ts:1500`), which will now meet the dialog and press "Discard changes" (§11).
+
+**How it's built.** TanStack Router's `useBlocker`, which blocks links and history moves and can turn on the browser's own question. *(Inference: from its documentation. The packages aren't installed in my checkout, so I didn't read 1.170's types.)*
+
+### 4.7 Validation
+
+- **Where:** under the setting, as `Field`'s and `Setting`'s error is today. Never only in the bar.
+- **When:** once a setting has been left, or once Save has been pressed. Not on each keystroke.
+- **Pressing Save with a setting that can't be saved** sends nothing. Focus goes to the first such setting. The bar shows "2 settings need fixing before this can save." and a link to each by its label.
+- **What the server refuses** (a 422's violations, or a code about one field) goes under its setting the same way, with the same line in the bar. What it refuses about no one setting goes in the bar's `Callout`, with the API's message.
+- A setting that can't be saved is still a change, and still counted.
+
+### 4.8 A save that partly fails
+
+A page may write several resources: Notifications writes one for each Team changed, and one for the digest. Without a new endpoint they can't all succeed or all fail together (§8). So the page says exactly what happened (mockup frame 3).
+
+- **What saved is saved.** It loses its dot and leaves the count.
+- **What didn't keeps its dot**, and says why under itself, in `--danger`.
+- **The bar says both**: "Saved 2 of 3 changes. Routine updates to payments-oncall@fabrikam.example wasn't saved: …", with the API's message, which says what to do. Then "1 unsaved change", Discard and Save. Save sends only what's left.
+- **If nothing saved**: "Nothing was saved. Lookout couldn't be reached. Check your connection, then save again. Your changes are still here."
+- **If someone else changed it first** (a resource with a `version`: a Team's defaults, the extra-address settings): a warning `Callout`, "Sam Rivera changed the Team defaults at 10:14, after you opened them. Your 2 changes weren't saved." The one button is "Discard mine and show theirs", the Note editor's wording. Lookout doesn't merge two people's settings.
+- These `Callout`s are alerts (`role="alert"`): each is the result of what the person just did.
+
+### 4.9 Keyboard and screen readers
+
+- The form is a `<form>` named for the page or tab. The bar is its last child, a `role="region"` named "Unsaved changes", so Tab reaches it after the settings, and a screen reader can jump to it.
+- A `role="status"` line is always in the page, empty while clean, as `ListStatus` is. It says "1 unsaved change" when the first is made, the new count as it changes, then "Saving…", "Saved 3 changes." or "Discarded 3 changes."
+- **Focus doesn't move when the bar appears.** The person is in the middle of the form.
+- Each changed setting's name ends "not saved". A `Switch` still states On or Off itself.
+- While saving, Save keeps focus (`aria-disabled`, not `disabled`), and the settings are `disabled`.
+- An error moves focus to the first setting that needs fixing. The bar's `Callout` is read as an alert.
+- Escape does nothing in the form. It doesn't discard.
+- No shortcut for Save. Ctrl+S and ⌘S belong to the browser, and Enter in a field already saves.
+- The bar's buttons are 34px tall, and it never covers the setting that has focus: the form has `scroll-padding-bottom` of the bar's height.
+
+### 4.10 Phone width
+
+Mockup frame 4.
+
+- **The bar is one row** at 390px: the count, Discard, Save. An error opens above the row.
+- **It sticks to the bottom at every width.** Today Defaults' bar ends the form under 640px "so it never covers a setting". That was for a bar that's always there. This one is there only during an edit, rests at the form's end, and a phone is where a long form most needs Save in reach.
+- It clears the home indicator (`env(safe-area-inset-bottom)`).
+- From your Teams, and the extra addresses, are a block for each row as today, with the dot before each changed switch.
+- The dialog's buttons stack, each the full width, "Save and leave" first.
+
+## 5. What stays a dialog, or an action
+
+The rule is for **a setting on a page**: a value that stays as it's set, shown in a control that's on the page at rest. Three other things look like settings and aren't.
+
+| Kind | Examples | How it saves | Why |
+|---|---|---|---|
+| **An object's dialog** | Edit an Entra tenant, a Registered vault, a Key Vault connection, a Rotation binding; the setting for unregistered vaults; the extra addresses' schedule; an exemption | In its dialog: Cancel and Save | It's already the pattern: change several fields, then Save, or Cancel and nothing happened |
+| **Adding or removing an object** | Add an address, Add a member, Register a vault; Remove, Delete, Revoke | In its dialog, at once | An object exists or doesn't. A draft of "this row is going to be removed" would be a new idea to teach |
+| **An action** | Force rotation, Write now, Repair, Clean up, Send now, Test, Refresh from Entra, Resend, Accept, Decline, Make default | On the press, or after its own dialog where it can't be undone with one press or reaches outside Lookout | It does something once. There's nothing to hold unsaved |
+| **A Subscription, a Note** | The Subscription form, the Note editor | Their own Save and Cancel | Each is one object's editor, opened on purpose. See D10 for the Subscription form |
+
+**An object dialog saved inside a form that has unsaved changes** saves only itself. Adding an address while two switches are unsaved adds the address and leaves the two changes as they were, as the draft is the changes (§4.3). Removing an address takes its unsaved changes with it.
+
+**Two things change here**, because today they happen at one press and tell nobody:
+
+1. **Self-rotation** (rows 13, 19, 23) asks in a `Dialog`: "Turn on self-rotation?", a paragraph of what Lookout will then do, Cancel and "Turn on self-rotation" (primary). The same to turn it off. Mockup frame 7.
+2. **A role change** (rows 10, 27) asks in a `ConfirmDialog`: "Make Sam Rivera a Team owner of Payments?", with what a Team owner can do. A success shows a toast.
+
+Both are the owner's "we want the user to have a confirmation", for something that's an action and so has no Save.
+
+**An email's stop link** still saves from its own dialog ("Turn off"). The dialog is the confirmation, and the page it opens has no changes yet.
+
+## 6. Should any page keep instant saves?
+
+**One: Appearance**, the Theme and Colour scheme on the Account page and in the Account menu.
+
+- Seeing it is how a person chooses it. A Save would make them pick a colour scheme blind, or would need a preview that is the instant change by another name.
+- It changes only what this browser shows. Nothing is sent, nobody else is affected, and there's no request to fail or to race.
+- One press undoes it.
+
+**Nothing else.** The best case otherwise is From your Teams: a switch is expected to act when it's pressed, and today's does. I don't think it holds:
+
+- The same page has a card that needs a Save, which is the inconsistency the issue is about.
+- Each press is its own request, which is how #385 happened.
+- The owner's own example, "tweak 5 different settings and then decide I don't want to", is this grid.
+
+So `Switch` changes its meaning (§9): it's an on-or-off setting, saved by its form's Save like any other. The bar appearing at the first press is what tells a person so. D6 has the alternative, which is to turn those switches into checkboxes.
+
+## 7. What changes, page by page
+
+| Where | Change |
+|---|---|
+| Notifications | The Organization digest's Save goes. From your Teams no longer saves at once; its footer line and toasts go. One bar for both |
+| A Team's Notifications tab | The Team digest's Save goes. The extra addresses' switches no longer save at once. One bar for both |
+| A Team's Defaults tab | Its footer's "Save Team defaults" becomes the bar. "Last changed by …" stays in the footer |
+| Defaults | Its bar becomes the shared one: gone while clean, with a Discard |
+| Email › Mail connection | The card footer's Save becomes the bar. The first-time setup is the same form |
+| Email › Extra addresses | Allowed domains, Any domain, the Notification contact and each address's version become one form with one bar. The schedule's dialog stays |
+| Self-rotation, on three pages | Asks first |
+| Role changes, Team and Organization | Ask first, and show a toast |
+| Every form above | Asks before leaving with unsaved changes |
+| Dialogs, actions, Subscriptions, Notes, Appearance | Nothing |
+
+## 8. API impact
+
+**No new endpoint is needed.** One Save sends a request for each resource that changed.
+
+| Save on | Requests | Today |
+|---|---|---|
+| Notifications | `PUT /orgs/{org}/organization-digest` if it changed, and `PUT /orgs/{org}/teams/{t}/email/me` for each Team changed | The same requests, one at each press |
+| A Team's Notifications tab | `PUT /teams/{t}/digest` if it changed, and `PATCH /teams/{t}/email/addresses/{id}` for each address changed | The same |
+| A Team's Defaults tab | `PUT /teams/{t}/rotation-defaults`, with its `version` | The same |
+| Defaults | Up to three: `PUT /defaults`, `/time-zone`, `/orphan-handling` | The same, already in one Save (`DefaultsPage.tsx:362`) |
+| Mail connection | `PUT /mail-connection` | The same |
+| Extra addresses | `PUT /extra-address-settings` (a dry run first if it narrows the domains), and `PATCH /organization-digest/extra/addresses/{id}` for each version changed | The same |
+
+- **Order.** The resources on one page don't depend on each other, so the requests go together, at most four at a time. The one sequence is the dry run before the settings it tests.
+- **One reload, after the last request ends.** Not one after each. That, and the form being disabled while it saves, is what makes #385's race impossible here.
+- **Each request's body is built from what's saved now, with the changes laid over it** (§4.3), as most of these replace a whole resource. So a Save never sends back an old value for a setting the person didn't touch.
+- **Atomicity.** Each request is atomic. The Save as a whole isn't, which is why §4.8 exists. In practice a partial failure needs one resource to be refused while another is accepted: a domain that's no longer allowed, a `version` that moved, a Team the person just left. A network failure fails them all.
+- **The audit log** is unchanged: an entry for each resource changed, as today. Fewer in practice, as a setting flipped and flipped back is no longer two entries.
+- **A batch endpoint is the alternative** (D9): for example `PUT /orgs/{org}/notifications/me`, taking the digest and every Team's choices in one transaction, and the like for a Team's Notifications tab and for Defaults. It makes the Save all or nothing, and "partly saved" can't happen. It costs three new endpoints, their authorization for each part, and a decision on how one request becomes several audit entries. I'd build it only if partial failures turn out to happen.
+
+## 9. The `direction.md` wording
+
+**Page rules** (§3) names the new rule in its list: "… Dialogs, Tabs, **Saving settings**, Back and Forward, …".
+
+**A new section, after Forms and fields:**
+
+> ### Saving settings
+>
+> A setting on a page changes nothing until it's saved: **change several, then Save them all, or Discard them and nothing happened.**
+>
+> - **One Save for what's on screen**: a page, or the open tab of a tabbed page. Never a Save in each card, and never a control that saves as it's pressed. Its form is a `SettingsForm`.
+> - **The save bar** (`SaveBar`) is the form's last child, and is on the page only while something isn't saved, so no Save is ever greyed out. It sticks to the bottom of the window while the form is on screen, at every width: `--surface`, a 1px `--border-strong`, `--radius-lg`, `--shadow-md`. It has a 6px `--fg` dot and the count ("3 unsaved changes"), then Discard (secondary) and Save (primary), with those two labels everywhere. Save is the view's primary while it shows, beside any primary in the page's header.
+> - **A change is a setting that differs from what's saved**, so putting one back takes it out of the count. Each has a 6px `--fg` dot before its label, read as "not saved". A form with a line about what's saved adds "Not saved yet." (500, `--fg`) to it.
+> - **Save** sends each resource that changed. While it runs the bar says "Saving 3 changes…", Save keeps focus (`keepFocus`) and the settings are disabled. Then the bar says "Saved 3 changes." (`--success-soft-fg`, `role="status"`) for 4 seconds, with no toast. Enter in a text field saves.
+> - **Discard** puts every setting back, without asking.
+> - **A setting that can't be saved** says why under itself. Save then sends nothing, moves focus to the first one, and the bar names each in a danger `Callout`.
+> - **A save that partly fails** keeps what saved, leaves the rest marked with why under each, and says both in the bar ("Saved 2 of 3 changes. …"). A resource someone else changed first isn't merged: the bar says who and when, over "Discard mine and show theirs".
+> - **Leaving with unsaved changes asks first**: a link, another tab of the page, Back, Forward and signing out open "Leave without saving?", with Discard changes (red ghost), Keep editing (secondary, focused first) and Save and leave (primary). Closing or reloading the browser tab gets the browser's own question. A draft is never restored (Back and Forward).
+> - **What isn't a setting on a page keeps its own way.** A dialog's footer is its Save and Cancel. Adding or removing an object happens in its dialog. An action, such as Force rotation, Test or Make default, happens on the press, or after its dialog if one press can't undo it, as turning self-rotation on and changing a role do. A consequence the person should read before saving is a warning `Callout` under the setting, not a dialog.
+> - **Appearance is the one exception**: Theme and Colour scheme apply as they're chosen, as they change only what this browser shows, and seeing them is how they're chosen.
+>
+> The test: does it stay as it's set, and is its control on the page? Then its form's Save saves it. ESLint fails on a `Switch`, `Select`, `Checkbox`, `Radio` or `Input` whose change handler sends a request, outside `SettingsForm`. `web/e2e/settings-save.spec.ts` checks each form.
+
+**Forms and fields.** Replace "Settings forms group into cards with a single sticky-bottom save bar when the form is long (Defaults), which under 640px ends the form instead, so it never covers a setting; short forms save inline. While a form that saves with a button differs from what's saved, it says "Not saved yet." (500, `--fg`) beside its line about what's saved, such as a digest's "It's off.", and that line describes its Save (`aria-describedby`), as its Save may be secondary." with:
+
+> Settings forms group into cards, with one save bar for the page or tab (Saving settings).
+
+**Switches.** Replace the first sentence's "a setting that takes effect the moment it's pressed, with no Save, such as which groups of a Team's email you get" with:
+
+> an on-or-off setting, saved with its form's Save like any other (Saving settings), such as which groups of a Team's email you get
+
+and replace the bullet "A change saves at once and shows at once; if saving fails, the switch goes back and an `ErrorAlert` under its row says why. A success shows a toast (…)." with:
+
+> A switch that differs from what's saved has the 6px dot before it. If its save fails it stays as the person set it, with why under its row.
+
+**Also to change in the same pull requests**, as they describe today's behaviour: App shell's "each saving as it's pressed"; the Extra addresses paragraph's "Each change saves at once, as a `Switch` does, with a toast", "a `Select` (Member, Admin) that saves as it changes to Member, and asks first before it changes to Admin" and "one `Field` and a Save `Button`, disabled until it changes"; Back and Forward's "unsaved input", which gains "(Lookout asks before it's abandoned: Saving settings)"; Dialogs' list of uses, which gains the leave question, self-rotation and a role change; and `CLAUDE.md`'s "Most easily broken" list, which gains "a setting saves with its page's one Save, never as it's pressed".
+
+## 10. Build order
+
+One pull request each. Each leaves every page working, and each page moves in one piece.
+
+| # | Slice | Size | Touches |
+|---|---|---|---|
+| 1 | **The rule and its parts, on Defaults.** `SettingsForm` (the draft as changes, the count, saving in parts, the leave guard), `SaveBar`, the changed dot on `Field`, `Setting` and `Switch`, the leave dialog, all in `/dev/components`. `direction.md` gets §9. Defaults moves onto them: its bar goes while clean, and gains Discard and the question on leaving | L | `components/ui/`, `pages/org/DefaultsPage.tsx`, `router.tsx`, `direction.md`, `CLAUDE.md` |
+| 2 | **Notifications.** The Organization digest and From your Teams become one form. The email stop link's dialog still saves at once | M | `pages/org/NotificationsPage.tsx`, `components/Digests.tsx`, `components/TeamEmail.tsx` |
+| 3 | **A Team's Notifications tab.** The Team digest and the extra addresses' switches become one form. Add and Remove keep their dialogs | M | `components/Digests.tsx`, `components/TeamEmail.tsx`, `pages/org/TeamPage.tsx` |
+| 4 | **A Team's Defaults tab, and the Mail connection.** Two cards with a footer Save move to the bar | S | `components/TeamDefaults.tsx`, `pages/org/MailConnectionPage.tsx` |
+| 5 | **Email › Extra addresses.** Allowed domains, Any domain, the Notification contact and each address's version become one form. The Admin version's warning moves under the table. The dry run happens at Save | M | `pages/org/ExtraAddressSettings.tsx`, `pages/org/ExtraAddressesPage.tsx` |
+| 6 | **Actions that ask first.** Self-rotation on three pages; Team and Organization role changes, with a toast | S | `components/SelfRotation.tsx`, `pages/org/TeamPage.tsx`, `pages/org/MembersPage.tsx` |
+| 7 | **The guard.** The ESLint rule of §9, with no exceptions left. `Switch`'s own text in `direction.md`. Remove what's left of the per-control saving: the shared mutation keys and counts that #385's fix added | S | `web/eslint.config.js`, `components/TeamEmail.tsx`, `direction.md` |
+
+Order: 1, then 2 to 6 in any order, then 7. Slice 2 alone closes the issue's example. Slice 6 doesn't depend on slice 1.
+
+**#385's fix should merge first**, as it's a fix for what's live. Slices 2 and 3 then delete most of it, and slice 7 the rest.
+
+Two more, only if the owner chooses them: the Subscription form as a `Dialog` (D10), and batch endpoints (D9).
+
+## 11. Tests
+
+**Unit (Vitest), with slice 1:**
+
+- `SettingsForm`: a setting put back to its saved value isn't a change. The count is of settings. A reload of the saved values while editing updates untouched settings and keeps touched ones. One that reloads to the value the person chose stops being a change.
+- Saving in parts: only changed resources are sent. One failure of three leaves that one changed and the other two clean. Every part is built from the newest saved values. A second Save can't start while one runs. One reload follows the last request, not each.
+- `SaveBar`: each state's text. Save is never `disabled`. The status line is in the page while clean, and empty.
+- Validation: Save with an invalid setting sends nothing and focuses it. A 422's violations land under their settings.
+- The leave guard: on while changed, off while clean, off after Discard and after a save.
+- `tokens.test.ts` and `contrast.test.ts` pass with no new token. The dot is `--fg` on `--surface`.
+
+**Component gallery (`web/e2e/components.spec.ts`):** `SaveBar` in every state, a changed `Field`, `Setting` and `Switch`, and the leave dialog, screenshotted and run through axe in every scheme and both themes.
+
+**End to end, a new `web/e2e/settings-save.spec.ts`, each form as its slice lands:**
+
+- Change three settings: nothing is sent, and a reload shows the old values. Save: the requests go, the bar says "Saved 3 changes.", and a reload shows the new values.
+- Change three, Discard: nothing was sent, the settings are back, the bar is gone.
+- Change one and change it back: the bar goes.
+- Leave by a sidebar link, by another tab, and by Back: the dialog opens each time. "Keep editing" stays, with the changes. "Discard changes" goes, and coming back shows what's saved. "Save and leave" saves and goes.
+- "Save and leave" with an invalid setting stays, with focus on the setting.
+- Reload with changes: the browser's own question (`page.on("dialog")`, type `beforeunload`).
+- A save that partly fails, with one request refused: the bar says "Saved 2 of 3", the failed setting keeps its dot and its reason, and Save sends only that one.
+- A `version` conflict on a Team's defaults: the warning, and "Discard mine and show theirs" shows the other person's values.
+- **#385's case, kept**: turn two groups on for one extra address, Save, and both are on after a reload.
+- With the keyboard only: Tab from the last setting reaches Discard, then Save. Enter in a text field saves.
+- At 390px: the bar is one row, and the last setting is visible above it at the end of the page.
+
+**Existing tests that change meaning, not strength:**
+
+- `history.spec.ts:1500`, "unsaved input is gone on Back": it now meets the dialog and presses "Discard changes", then checks what it checked before.
+- The specs that press a From your Teams switch, or an extra address's, and expect a toast: they press Save and expect the bar's "Saved". Each pull request should say so.
+
+## 12. Decisions for the owner
+
+| # | Decision | Recommended | Other options |
+|---|---|---|---|
+| D1 | Where the one Save is | **A save bar stuck to the bottom of the window** (§3, A) | A ribbon at the top, under the top bar (B); in the page header (C) |
+| D2 | The bar while nothing has changed | **Not there at all**, so nothing is greyed out (§4.2) | Always there, with Save disabled and "No unsaved changes.", as Defaults is today |
+| D3 | What one Save covers on a tabbed page | **The open tab.** Opening another tab with changes unsaved asks (§4.1) | The whole page: changes are kept as tabs change, a dot marks each tab that has some, and the bar shows on every tab |
+| D4 | Leaving with unsaved changes | **Ask**, for links, tabs, Back, Forward and signing out, and turn on the browser's own question for closing the tab (§4.6) | Don't ask: leaving discards silently, as today |
+| D5 | The question's buttons | **Three**: Discard changes, Keep editing, Save and leave | Two: Keep editing, and Discard and leave |
+| D6 | An on-or-off setting in a form | **Stays a `Switch`**, which no longer saves by itself (§6) | Becomes a `Checkbox`, as a switch usually means "acts now". From your Teams and the extra addresses would be grids of checkboxes |
+| D7 | Discard | **Doesn't ask** (§4.5) | Asks when more than a few settings changed |
+| D8 | What keeps applying at once | **Only Theme and Colour scheme** (§6) | Those, and From your Teams |
+| D9 | A save that touches several resources | **A request for each, and say plainly what didn't save** (§4.8). No new endpoint | Batch endpoints, so a Save is all or nothing (§8) |
+| D10 | The Subscription form, which opens in the page with its own Save | **Leave it for now.** Raise its move to a `Dialog` as its own issue: Principles 3 already says a form that needs input is a dialog | Move it in this work, as an eighth slice |
+| D11 | Self-rotation, and role changes, which happen at one press today | **Each asks first in a dialog**, and a role change shows a toast (§5) | Leave both as they are: they're actions, not settings |
+| D12 | Changing an extra address to the Admin version | **A warning `Callout` under the table, and the Save confirms it** (§4.4) | Keep today's dialog, opened when Save is pressed |
+| D13 | The labels | **"Save" and "Discard" on every form** | Keep a name in each: "Save defaults", "Save Team defaults" |
+| D14 | How far to go | **All seven slices**, so no page is the odd one | Slices 1 and 2, which fix the issue's example |
+
+## 13. Unsure of
+
+- **`useBlocker` and Back.** I recommend it from its documentation, and couldn't read 1.170's types here. Blocking a history move means the router puts the entry back after the browser has moved. Slice 1 should test that "Keep editing" after Back leaves Forward working, and that the scroll position `RouterRoot` keeps isn't disturbed. If it can't be made right, Back falls back to the browser's own question.
+- **Whether the audit's "instant" rows all behave as the code reads.** I read the handlers and didn't press them. Slice 1's tests are on Defaults, so each later slice should start with a test of what its page does today.
+- **Many requests in one Save.** A person on thirty Teams who changes every row sends thirty requests, four at a time. I didn't check whether the API limits a burst like that. If it does, that's the first reason to build D9's endpoint.
+- **The dry run at Save.** Today narrowing the Allowed domains asks the server before each change. With several changes in one Save, the dry run is of them all together, and I didn't check that its count reads well for that ("This blocks 3 extra addresses").
+- **A form whose data reloads under it.** §4.3's draft-as-changes handles a value that moves. It doesn't cover a row that disappears while it has an unsaved change, such as an extra address someone else removes. I'd drop the change and say so in the status line, and haven't drawn it.
+- **Dialogs with typed input.** Escape still drops it without asking. The same guard could cover them, and it would change every dialog in the app, so I've left it out. It's worth its own issue.
+- **The bar over a Lock's warning.** A Team's Defaults tab shows a `Callout` listing the overrides a Lock clears, before saving. On a short window the bar may sit over it. Slice 4 should check it at 390px by 667px.
+- **The Mail connection's first setup.** With no connection yet, the page is an empty form and, under D2, no Save until something is typed. I think that reads fine, as the first keystroke brings the bar. It's the one place a person arrives meaning to press a button that isn't there yet.
+- **Two primaries.** While the bar shows on a tab whose header has a primary, the view has two (§4.2). I've written it into the rule, not solved it.
