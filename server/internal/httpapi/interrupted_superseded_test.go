@@ -165,6 +165,9 @@ func TestBindingClientSecretInterruptedMigration(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'binding_client_secrets' AND column_name = 'interrupted'`); n != 0 {
 		t.Error("down to 00066, binding_client_secrets still has interrupted")
 	}
+	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'rotation_pending_client_secrets' AND column_name = 'seen_in_vault'`); n != 0 {
+		t.Error("down to 00066, rotation_pending_client_secrets still has seen_in_vault")
+	}
 	// As a worker from before 00067 would leave them: one tracked already
 	// superseded, as an interrupted rotation's is, in one statement, and one
 	// inserted as current a day before it was superseded.

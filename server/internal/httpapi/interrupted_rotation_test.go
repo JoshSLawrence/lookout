@@ -323,11 +323,12 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 		what   string
 		at     crashAt
 		change func(o *waitingOrg)
-		// named is whether the next rotation's tag check finds it in the Key
-		// Vault secret, though it doesn't record it, so it isn't marked as
-		// left by an interrupted rotation: Lookout found a sign it reached
-		// Key Vault.
-		named bool
+		// sign is whether Lookout has a sign it reached a Key Vault secret,
+		// so it isn't marked as left by an interrupted rotation: the next
+		// rotation's tag check finds it, though it doesn't record it, or the
+		// binding moved since the rotation that created it began, which wrote,
+		// if at all, where no check looks.
+		sign bool
 	}{
 		{"Lookout never recorded it", crashCreated, nil, false},
 		{"never written", crashWaiting, nil, false},
@@ -352,7 +353,7 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 			o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = now() - make_interval(secs => $1)`,
 				(bindings.RotateTimeout(propagationWait) + time.Minute).Seconds())
 		}, true},
-		{"its binding moved, with its client secret written to the old one", crashWritten, func(o *waitingOrg) { o.move() }, false},
+		{"its binding moved, with its client secret written to the old one", crashWritten, func(o *waitingOrg) { o.move() }, true},
 		{"its binding moved, to one that a copy of it is in", crashWritten, func(o *waitingOrg) {
 			var key string
 			if err := o.h.pool.QueryRow(o.h.t.Context(), `SELECT key_id::text FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
@@ -378,10 +379,10 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 			if o.recorded(key) {
 				t.Error("it was recorded as current first")
 			}
-			// Marked as left by an interrupted rotation, unless the tag check
-			// found it; what the rotation replaced never is.
+			// Marked as left by an interrupted rotation, unless Lookout has a
+			// sign it reached Key Vault; what the rotation replaced never is.
 			want := []uuid.UUID{key}
-			if tc.named {
+			if tc.sign {
 				want = []uuid.UUID{}
 			}
 			if m := o.marked(); !slices.Equal(m, want) {
@@ -1214,7 +1215,11 @@ func TestInterruptedRotationJobTime(t *testing.T) {
 
 // TestInterruptedRotationsTwice covers workers that died in two rotations in a
 // row, each leaving a client secret pending: the one the latest version has is
-// recorded, and the other superseded, whether it was written or not.
+// recorded, and the other superseded, whether it was written or not. The
+// second rotation began while the first's client secret was too recent to
+// record, so it went on to create its own. The first is marked as left by an
+// interrupted rotation only if it was never written: if it was, the second
+// rotation's tag check found it in the Key Vault secret.
 func TestInterruptedRotationsTwice(t *testing.T) {
 	t.Parallel()
 	for _, at := range []crashAt{crashWaiting, crashWritten} {
@@ -1222,17 +1227,19 @@ func TestInterruptedRotationsTwice(t *testing.T) {
 			parallel(t)
 			o := newWrittenOrg(t)
 			first := o.crashed(at)
-			o.h.exec(`DELETE FROM rotation_pending_client_secrets`)
+			o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = now()`)
 			second := o.crashed(crashWritten)
-			o.h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, created_at)
-				SELECT binding_id, app_registration_id, $1, end_at, created_at - interval '2 hours' FROM rotation_pending_client_secrets`, first)
 			added := o.added()
 			o.next(bindings.OutcomeRotated)
 			if o.added() != added || o.binding().CurrentClientSecret.KeyId != second || !o.supersedes(first) || o.leftover() != 0 {
 				t.Errorf("binding %+v, %d created", o.binding(), o.added()-added)
 			}
-			if m := o.marked(); !slices.Equal(m, []uuid.UUID{first}) {
-				t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, first)
+			want := []uuid.UUID{first}
+			if at == crashWritten {
+				want = []uuid.UUID{}
+			}
+			if m := o.marked(); !slices.Equal(m, want) {
+				t.Errorf("marked as left by an interrupted rotation: %v, want %v", m, want)
 			}
 		})
 	}
@@ -1438,6 +1445,106 @@ func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
 				t.Errorf("marked as left by an interrupted rotation: %v", m)
 			}
 		})
+	}
+}
+
+// TestInterruptedRotationOfANeverWrittenBinding covers a binding that no
+// rotation has written yet, whose first rotation died before it wrote. Retried
+// as it was asked for, its client secret is marked as left by an interrupted
+// rotation. Asked for again since, it isn't: until a binding's first write,
+// Lookout can't tell a rotation asked for from a move, which findWritten
+// treats the same way (movedSince), so it claims nothing.
+func TestInterruptedRotationOfANeverWrittenBinding(t *testing.T) {
+	t.Parallel()
+	for what, askedSince := range map[string]bool{"retried": false, "asked for again": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWaitingOrg(t)
+			key := o.crashed(crashWriting)
+			if askedSince {
+				o.requestRotation()
+			}
+			o.next(bindings.OutcomeRotated)
+			if !o.supersedes(key) || o.recorded(key) {
+				t.Errorf("superseded %v, recorded %v", o.supersedes(key), o.recorded(key))
+			}
+			want := []uuid.UUID{key}
+			if askedSince {
+				want = []uuid.UUID{}
+			}
+			if m := o.marked(); !slices.Equal(m, want) {
+				t.Errorf("marked as left by an interrupted rotation: %v, want %v", m, want)
+			}
+		})
+	}
+}
+
+// TestWrittenClientSecretsSeenBeforeTheLastCheck covers writes whose answers
+// are lost twice in a row, on a Key Vault that doesn't list them in time,
+// while Entra refuses to remove them: each retry comes too soon to record the
+// one before it, though its tag check finds it, and creates another. The
+// rotation that succeeds at last finds only the latest in the Key Vault
+// secret, yet neither is marked as left with no sign it reached Key Vault:
+// each was seen there.
+func TestWrittenClientSecretsSeenBeforeTheLastCheck(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	h.graph.FailNextRemovePasswords(o.contoso, 100)
+	left := []uuid.UUID{}
+	stall := func() uuid.UUID {
+		t.Helper()
+		var key uuid.UUID
+		h.hooks.afterSetSecret = func() error {
+			h.hooks.afterSetSecret = nil
+			if err := h.pool.QueryRow(t.Context(), `SELECT key_id FROM rotation_pending_client_secrets WHERE NOT key_id = ANY ($1)`, left).Scan(&key); err != nil {
+				t.Fatal(err)
+			}
+			o.unlisted()
+			return errAnswerLost
+		}
+		o.requestRotation()
+		if _, err := h.rotator.Rotate(t.Context(), o.b.Id); err == nil {
+			t.Fatal("the rotation whose answer was lost succeeded")
+		}
+		o.listed()
+		left = append(left, key)
+		return key
+	}
+	first := stall()
+	second := stall()
+	if o.pending() != 2 {
+		t.Fatalf("%d pending client secrets, want both left in Entra", o.pending())
+	}
+	if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE seen_in_vault AND key_id = $1`, first); n != 1 {
+		t.Error("the second rotation's tag check didn't record that it found the first's client secret")
+	}
+	h.graph.FailNextRemovePasswords(o.contoso, 0)
+	o.next(bindings.OutcomeRotated)
+	if o.recorded(first) || o.recorded(second) || !o.supersedes(first) || !o.supersedes(second) || !o.supersedes(old) || o.leftover() != 0 {
+		t.Errorf("superseded %v, left over %d; want %s, %s and %s", keysOf(o.binding().SupersededClientSecrets), o.leftover(), first, second, old)
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("marked as left by an interrupted rotation: %v", m)
+	}
+}
+
+// TestInterruptedRotationAfterAMove covers a rotation interrupted before it
+// wrote, after its binding moved: it began after the move, so it would have
+// written where the next rotation looks, and its client secret is marked as
+// left by an interrupted rotation, as any other is.
+func TestInterruptedRotationAfterAMove(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.move()
+	key := o.crashed(crashWriting)
+	o.next(bindings.OutcomeRotated)
+	if !o.supersedes(key) || o.recorded(key) {
+		t.Errorf("superseded %v, recorded %v", o.supersedes(key), o.recorded(key))
+	}
+	if m := o.marked(); !slices.Equal(m, []uuid.UUID{key}) {
+		t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, key)
 	}
 }
 

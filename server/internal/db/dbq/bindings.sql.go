@@ -1424,7 +1424,7 @@ func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClient
 }
 
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
-SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at, seen_in_vault FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
 `
 
 func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]RotationPendingClientSecret, error) {
@@ -1443,6 +1443,7 @@ func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.U
 			&i.CreatedAt,
 			&i.AppRegistrationID,
 			&i.LeaseStartedAt,
+			&i.SeenInVault,
 		); err != nil {
 			return nil, err
 		}
@@ -2160,6 +2161,24 @@ type RecordCleanupFailedParams struct {
 
 func (q *Queries) RecordCleanupFailed(ctx context.Context, arg RecordCleanupFailedParams) error {
 	_, err := q.db.Exec(ctx, recordCleanupFailed, arg.CleanupError, arg.BindingID, arg.KeyID)
+	return err
+}
+
+const recordPendingSeenInVault = `-- name: RecordPendingSeenInVault :exec
+UPDATE rotation_pending_client_secrets SET seen_in_vault = true
+WHERE binding_id = $1 AND key_id = $2 AND NOT seen_in_vault
+`
+
+type RecordPendingSeenInVaultParams struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+}
+
+// Records that a rotation's overwrite-tag check found a client secret that a
+// rotation of the binding left pending in its Key Vault secret: its value
+// reached Key Vault, so it's never marked as left with no sign it did (#272).
+func (q *Queries) RecordPendingSeenInVault(ctx context.Context, arg RecordPendingSeenInVaultParams) error {
+	_, err := q.db.Exec(ctx, recordPendingSeenInVault, arg.BindingID, arg.KeyID)
 	return err
 }
 

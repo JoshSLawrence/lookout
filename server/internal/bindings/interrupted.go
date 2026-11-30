@@ -66,17 +66,8 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 		return nil, "Lookout couldn't read from its database whether an earlier rotation was interrupted. It tries again.",
 			fmt.Errorf("look for the client secret an earlier rotation left pending: %w", err)
 	}
-	// Until its next write, a move leaves vault_verified_at unset, and asks for
-	// a rotation. One asked for after the interrupted rotation took its lease
-	// came too late for it: it wrote where, and with the connection, the
-	// binding had when it started, even if it created its client secret after
-	// the move. One tracked before Lookout kept its lease's start goes by its
-	// creation.
-	since := p.CreatedAt
-	if p.LeaseStartedAt != nil && p.LeaseStartedAt.Before(since) {
-		since = *p.LeaseStartedAt
-	}
-	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since) {
+	since := leaseBegan(p.CreatedAt, p.LeaseStartedAt)
+	if movedSince(row, since) {
 		return nil, "", nil
 	}
 	app, err := tg.Application(ctx, row.ObjectID)
@@ -90,6 +81,42 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 		return nil, "", nil
 	}
 	return &left{secret: app.ClientSecrets[i], createdAt: p.CreatedAt, leaseStartedAt: since}, "", nil
+}
+
+// leaseBegan is when the lease of the rotation that created a pending client
+// secret began: leaseStartedAt, or, for one tracked before Lookout kept its
+// lease's start or found by its name, createdAt.
+func leaseBegan(createdAt time.Time, leaseStartedAt *time.Time) time.Time {
+	if leaseStartedAt != nil && leaseStartedAt.Before(createdAt) {
+		return *leaseStartedAt
+	}
+	return createdAt
+}
+
+// movedSince reports whether the binding moved, or how it reaches its vault
+// changed, after since, as row has it. Until its next write, a move leaves
+// vault_verified_at unset, and asks for a rotation. A rotation that took its
+// lease before one asked for since wrote where, and with the connection, the
+// binding had when it started, even if it created its client secret after the
+// move: a check of the binding's Key Vault secret now says nothing of it.
+func movedSince(row dbq.LockBindingForRotationRow, since time.Time) bool {
+	return row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since)
+}
+
+// recordSeen records that an overwrite-tag check found state in the binding's
+// Key Vault secret, if its lookout-key-id tag names a client secret that a
+// rotation of the binding left pending: its value reached Key Vault, whatever
+// later checks find, so it's never marked as left with no sign it did (#272).
+// A disabled version counts: its value reached Key Vault all the same.
+func (r *Rotator) recordSeen(ctx context.Context, bindingID uuid.UUID, state azure.SecretState) error {
+	key, ok := state.KeyID()
+	if !ok {
+		return nil
+	}
+	if err := r.q.RecordPendingSeenInVault(ctx, dbq.RecordPendingSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
+		return fmt.Errorf("record that the Key Vault secret has a pending client secret: %w", err)
+	}
+	return nil
 }
 
 // describeGraphRead says why Graph wouldn't let an interrupted rotation's app

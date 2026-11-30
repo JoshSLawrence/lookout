@@ -654,6 +654,7 @@ type RotationPendingClientSecret struct {
 	CreatedAt         time.Time
 	AppRegistrationID uuid.UUID
 	LeaseStartedAt    *time.Time
+	SeenInVault       bool
 }
 
 type SelfRotatedClientView struct {

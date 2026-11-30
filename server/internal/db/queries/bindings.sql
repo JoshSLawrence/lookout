@@ -284,6 +284,13 @@ DELETE FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND k
 -- name: ListPendingClientSecrets :many
 SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id;
 
+-- name: RecordPendingSeenInVault :exec
+-- Records that a rotation's overwrite-tag check found a client secret that a
+-- rotation of the binding left pending in its Key Vault secret: its value
+-- reached Key Vault, so it's never marked as left with no sign it did (#272).
+UPDATE rotation_pending_client_secrets SET seen_in_vault = true
+WHERE binding_id = @binding_id AND key_id = @key_id AND NOT seen_in_vault;
+
 -- name: GetPendingClientSecret :one
 -- A client secret that an earlier rotation of the binding left pending, if
 -- it's at least min_age_secs old, by the database's clock.
