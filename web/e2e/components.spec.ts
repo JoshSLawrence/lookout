@@ -752,79 +752,130 @@ test("a one-line name that fits has no title, and one cut by under a pixel has, 
   );
 });
 
-test("a name one layout unit too wide for its box isn't cut, and one two units too wide is", async ({
+/** Names of many widths, as a box's computed width is a rounded string. */
+const oneLineTeams = [
+  "Payments Platform",
+  "Billing",
+  "Identity and Access",
+  "Data Platform",
+  "Commerce Squad",
+  "Analytics",
+  "Site Reliability",
+  "Customer Support Tools",
+  "Fabrikam Payroll",
+  "Northwind Traders",
+  "Edge Services",
+  "Mobile Apps EMEA",
+];
+
+/** How many times name has measured; it says so in development only. */
+async function timesMeasured(name: Locator) {
+  return Number((await name.getAttribute("data-measured")) ?? "0");
+}
+
+/**
+ * Makes change, then waits until name has measured again, so a check that
+ * it has no title can't pass before it has.
+ */
+async function measureAfter(name: Locator, change: () => Promise<unknown>) {
+  const before = await timesMeasured(name);
+  await change();
+  await expect.poll(() => timesMeasured(name)).toBeGreaterThan(before);
+}
+
+/**
+ * Makes name's box w CSS pixels wide, and waits until it has measured, if
+ * that changed its width.
+ */
+async function setWidth(name: Locator, w: number) {
+  const now = await name.evaluate((n) => n.getBoundingClientRect().width);
+  const set = () =>
+    name.evaluate((n, width) => {
+      n.style.width = `${String(width)}px`;
+      n.style.maxWidth = "none";
+    }, w);
+  await (now === w ? set() : measureAfter(name, set));
+}
+
+/** The width of the text of the link in name, in CSS pixels. */
+function textWidth(name: Locator) {
+  return name.getByRole("link").evaluate((a) => {
+    const range = document.createRange();
+    range.selectNodeContents(a.firstChild ?? a);
+    return range.getBoundingClientRect().width;
+  });
+}
+
+/**
+ * Checks a one-line name's title against what the browser draws, for each
+ * of the names: in a box as wide as its text, then 1 to 4 of the browser's
+ * layout units, 1/64 of a device pixel, short, it has a title exactly when
+ * an ellipsis is drawn, which is when its pixels differ from the whole
+ * name's. Not against Name's own threshold.
+ */
+async function titlesMatchEllipses(page: Page) {
+  const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
+  const name = page.getByTestId("names-one-line").locator("[data-name]");
+  for (const team of oneLineTeams) {
+    await measureAfter(name, () =>
+      name.getByRole("link").evaluate((a, t) => {
+        a.textContent = t;
+      }, team),
+    );
+    const whole = Math.round((await textWidth(name)) * perPx);
+    // With a pixel to spare, the name as it's drawn whole, in view.
+    await setWidth(name, (whole + perPx) / perPx);
+    await name.scrollIntoViewIfNeeded();
+    const clip = await name.evaluate((n) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    });
+    const uncut = await page.screenshot({ clip });
+    for (const short of [0, 1, 2, 3, 4]) {
+      // From the wider box each time: a ResizeObserver doesn't report a
+      // change of under 1/64px, and one device unit at 2x is 1/128px.
+      await setWidth(name, (whole + perPx) / perPx);
+      await setWidth(name, (whole - short) / perPx);
+      const ellipsis = !(await page.screenshot({ clip })).equals(uncut);
+      expect(
+        await name.getAttribute("title"),
+        `${team}, ${String(short)} layout units short, ${ellipsis ? "with" : "without"} an ellipsis`,
+      ).toBe(ellipsis ? team : null);
+    }
+  }
+}
+
+test("a one-line name has a title exactly when it's drawn with an ellipsis", async ({ page }) => {
+  await openGallery(page);
+  await titlesMatchEllipses(page);
+});
+
+test(
+  "on a display of twice the density, a one-line name has a title exactly when it's drawn with an ellipsis",
+  { tag: "@2x" },
+  async ({ page }) => {
+    await openGallery(page);
+    expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
+    await titlesMatchEllipses(page);
+  },
+);
+
+test("a two-line name as wide as its text, or a layout unit or two short, is whole and has no title", async ({
   page,
 }) => {
   await openGallery(page);
-  await page.evaluate(() => document.fonts.ready);
-  /** Sets name's box to its link's text's width less short layout units. */
-  const short = async (name: Locator, units: number) => {
-    const text = await name.getByRole("link").evaluate((a) => {
-      const range = document.createRange();
-      range.selectNodeContents(a.firstChild ?? a);
-      return range.getBoundingClientRect().width;
-    });
-    await name.evaluate(
-      (n, w) => {
-        n.style.width = `${String(w)}px`;
-        n.style.maxWidth = "none";
-      },
-      (Math.round(text * 64) - units) / 64,
-    );
-    // Two frames, so its ResizeObserver has measured it before a test that
-    // it has no title, which would otherwise pass before it had.
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              done(undefined);
-            }),
-          ),
-        ),
-    );
-  };
-
-  // One line: 1/64px short draws no ellipsis, and has no title; 2/64px
-  // short is cut, with its title. With names of many widths, as a box's
-  // computed width is a string rounded to 3 decimals, which is exact for
-  // some widths and not for others.
-  const oneLine = page.getByTestId("names-one-line").locator("[data-name]");
-  for (const team of [
-    "Payments Platform",
-    "Billing",
-    "Identity and Access",
-    "Data Platform",
-    "Commerce Squad",
-    "Analytics",
-    "Site Reliability",
-    "Customer Support Tools",
-    "Fabrikam Payroll",
-    "Northwind Traders",
-    "Edge Services",
-    "Mobile Apps EMEA",
-  ]) {
-    await oneLine.getByRole("link").evaluate((a, t) => {
-      a.textContent = t;
-    }, team);
-    await short(oneLine, 0);
-    await expect(oneLine, `${team}, exactly as wide`).not.toHaveAttribute("title");
-    await short(oneLine, 1);
-    await expect(oneLine, `${team}, 1/64px short`).not.toHaveAttribute("title");
-    await short(oneLine, 2);
-    await expect(oneLine, `${team}, 2/64px short`).toHaveAttribute("title", team);
-  }
-
-  // Two lines: as wide as its text, or 1/64px short, it's whole, on one line
-  // or wrapped to two, with no title. Short by more, it wraps, and is still
-  // whole: a two-line name is cut below, not at the side.
+  // On one line or wrapped to two, it's whole: a two-line name is cut
+  // below, not at the side.
+  const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
   const twoLines = page
     .getByTestId("names-narrow")
     .locator("[data-name]")
     .filter({ has: page.getByRole("link", { name: "Payments", exact: true }) });
-  for (const units of [0, 1, 2]) {
-    await short(twoLines, units);
-    await expect(twoLines, `two lines, ${String(units)}/64px short`).not.toHaveAttribute("title");
+  const whole = Math.round((await textWidth(twoLines)) * perPx);
+  for (const short of [0, 1, 2]) {
+    await setWidth(twoLines, (whole + perPx) / perPx);
+    await setWidth(twoLines, (whole - short) / perPx);
+    await expect(twoLines, `${String(short)} layout units short`).not.toHaveAttribute("title");
   }
 });
 

@@ -54,6 +54,7 @@ function runsComponents(argv: string[]) {
   return (
     projects.length === 0 ||
     projects.includes("components") ||
+    projects.includes("components-2x") ||
     projects.includes("components-visual")
   );
 }
@@ -112,8 +113,25 @@ export default defineConfig({
     {
       name: "components",
       testMatch: "components.spec.ts",
-      grepInvert: /@visual/,
+      grepInvert: /@visual|@2x/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
+    },
+    // The gallery's tests tagged @2x, on a display of twice the density. The
+    // browser has to start at that density, which a page's deviceScaleFactor
+    // doesn't do: the text is laid out in device pixels only then. So it's a
+    // browser launched here, not the pinned container's, which is started
+    // elsewhere; its tests compare the page with itself, not with baselines.
+    {
+      name: "components-2x",
+      testMatch: "components.spec.ts",
+      grep: /@2x/,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: null,
+        deviceScaleFactor: undefined,
+        launchOptions: { args: ["--force-device-scale-factor=2"] },
+        baseURL: `http://localhost:${String(galleryPort)}`,
+      },
     },
     ...(emailSamples
       ? [
