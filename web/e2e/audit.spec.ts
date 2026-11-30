@@ -20,8 +20,9 @@ test("an Organization admin filters the audit log, and the filters stay in the U
     .getByRole("form", { name: "Organization defaults" })
     .getByRole("combobox", { name: "Organization time zone" })
     .selectOption("Europe/London");
-  await page.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
 
   await orgTab(page, "Audit log").click();
   const created = page.getByRole("row", { name: /Created the Organization/ });
@@ -63,8 +64,9 @@ test("an Organization admin downloads the filtered audit log, and the download i
     .getByRole("form", { name: "Organization defaults" })
     .getByRole("combobox", { name: "Organization time zone" })
     .selectOption("Europe/London");
-  await page.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
 
   await orgTab(page, "Audit log").click();
   const filters = page.getByRole("search", { name: "Filter the audit log" });

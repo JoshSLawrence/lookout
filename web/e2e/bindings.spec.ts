@@ -1813,8 +1813,8 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   ).toHaveText([
     `rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
   ]);
-  await defaults.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
   await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
 
   // The binding uses the Locked value now.

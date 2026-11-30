@@ -308,9 +308,10 @@ test("an Entra tenant without delta queries has list syncs, and its page says so
 
   // A list sync interval set on the Defaults page is the one it gets.
   await orgTab(page, "Defaults").click();
-  await page.getByRole("textbox", { name: "List sync interval (seconds)" }).fill("900");
-  await page.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("textbox", { name: "List sync interval (seconds)" }).fill("900");
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
   await page.goto(`/o/${org.slug}/entra-tenants/${tenantId}`);
   await expect(
     page.getByRole("tabpanel", { name: "Connection" }).getByRole("region", { name: "Access" }),

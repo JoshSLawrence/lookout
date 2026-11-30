@@ -1507,7 +1507,12 @@ test.describe("what a person was doing is never restored", () => {
     await expect(handling).toHaveValue("delete");
     await handling.selectOption("report_only");
 
+    // Lookout asks before the change is abandoned (Saving settings).
     await orgTab(page, "Teams").click();
+    await page
+      .getByRole("dialog", { name: "Leave without saving?" })
+      .getByRole("button", { name: "Discard changes" })
+      .click();
     await expect(heading(page, "Teams")).toBeVisible();
     await back(page, at(defaults));
     await expect(handling).toHaveValue("delete");

@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import {
   ValidationFailedError,
@@ -22,17 +22,20 @@ import {
 import { describeOverride, describeTeamDefault, plural, teamsThatSetTheirOwn } from "../../labels";
 import { timeZoneOptions } from "../../timeZones";
 import {
-  Button,
   Callout,
   Card,
+  ChangedMark,
   DaysSetting,
   ErrorAlert,
   Loading,
+  NotSavedText,
   PageHeader,
   Select,
   Setting,
+  SettingsForm,
   Skeleton,
   pageWidth,
+  useSettingsForm,
 } from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
@@ -133,7 +136,7 @@ function policiesOf(tenants: EntraTenant[]): TenantPolicy[] {
 }
 
 /** What the person has typed. Numbers stay text until they're checked. */
-interface Draft {
+type Draft = {
   lifetimeDays: LifetimeDays;
   lifetimeLocked: boolean;
   allowedDays: LifetimeDays[];
@@ -146,7 +149,7 @@ interface Draft {
   offsets: string;
   syncInterval: string;
   listSyncInterval: string;
-}
+};
 
 function draftOf(d: OrganizationDefaults): Draft {
   return {
@@ -227,76 +230,36 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
   };
 }
 
-function DefaultsForm({
-  orgSlug,
-  saved,
-  timeZone,
-  orphanHandling,
-  policies,
-}: {
-  orgSlug: string;
-  saved: OrganizationDefaults;
-  /** The Organization's time zone, saved with the defaults. */
-  timeZone: UseQueryResult<string>;
+/** The settings the form saves, as they're shown: what's saved, with the changes over it. */
+type Values = Draft & {
+  /** The Organization's time zone, saved with the defaults. Unset until it loads. */
+  timeZone: string | undefined;
   /** The Organization's Orphan handling, saved with the defaults too. */
-  orphanHandling: UseQueryResult<OrphanHandling>;
-  policies: TenantPolicy[];
-}) {
-  // A link to one of its cards, such as the Notifications page's to
-  // Notification timing, has to wait for the form to load to find it.
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
-  }, [hash]);
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(() => draftOf(saved));
-  // Unset until the person chooses one; until then it's the saved one.
-  const [timeZoneDraft, setTimeZoneDraft] = useState<string>();
-  const [orphanDraft, setOrphanDraft] = useState<OrphanHandling>();
-  // What the last save did, part by part, until the next change.
-  const [outcome, setOutcome] = useState<SavePart[] | null>(null);
-  const saveDefaults = useMutation({
-    mutationFn: (d: OrganizationDefaults) => setOrgDefaults(orgSlug, d),
-    onSuccess: async (d) => {
-      setDraft(draftOf(d));
-      queryClient.setQueryData(orgDefaultsQuery(orgSlug).queryKey, d);
-      // A Lock cleared the overrides of it.
-      await queryClient.invalidateQueries({ queryKey: rotationOverridesQuery(orgSlug).queryKey });
-    },
-  });
-  // What locking a default would clear, which only Organization admins may
-  // read. If they don't load, the page can't say, but saving still works.
-  const org = useQuery(orgQuery(orgSlug));
-  const overrides = useQuery({
-    ...rotationOverridesQuery(orgSlug),
-    enabled: org.data?.role === "admin",
-  });
-  const saveTimeZone = useMutation({
-    mutationFn: (tz: string) => setOrgTimeZone(orgSlug, tz),
-    onSuccess: async (tz) => {
-      setTimeZoneDraft(undefined);
-      queryClient.setQueryData(orgTimeZoneQuery(orgSlug).queryKey, tz);
-      // Team digests' next send times move with it.
-      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-    },
-  });
-  const saveOrphanHandling = useMutation({
-    mutationFn: (h: OrphanHandling) => setOrphanHandling(orgSlug, h),
-    onSuccess: (h) => {
-      setOrphanDraft(undefined);
-      queryClient.setQueryData(orphanHandlingQuery(orgSlug).queryKey, h);
-    },
-  });
-  const saving = saveDefaults.isPending || saveTimeZone.isPending || saveOrphanHandling.isPending;
+  orphanHandling: OrphanHandling | undefined;
+};
 
-  const update = (change: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...change }));
-    setOutcome(null);
-    saveDefaults.reset();
-  };
+const DEFAULTS_KEYS = [
+  "lifetimeDays",
+  "lifetimeLocked",
+  "allowedDays",
+  "threshold",
+  "thresholdLocked",
+  "headsUp",
+  "headsUpLocked",
+  "deletionWarning",
+  "deletionWarningLocked",
+  "offsets",
+  "syncInterval",
+  "listSyncInterval",
+] as const satisfies readonly (keyof Draft)[];
 
-  // Inline validation: the same rules the API applies, as people type.
-  const { defaults, errors } = parse(draft);
+/**
+ * The same rules the API applies, checked as people type: the defaults
+ * the values make, if they make some, the reasons each setting can't be
+ * saved, by the API's field, and the warnings that don't block saving.
+ */
+function check(values: Values, saved: OrganizationDefaults, policies: TenantPolicy[]) {
+  const { defaults, errors } = parse(values);
   // Saved Lifetimes that an Entra tenant's policy has since tightened below
   // don't block saving: the API checks the policies only when the Lifetime
   // changes, and holds each Rotation binding to its own Entra tenant's.
@@ -319,14 +282,99 @@ function DefaultsForm({
       errors[LIST_SYNC_INTERVAL_FIELD] = [listSyncIntervalRange];
     }
   }
+  return { defaults, errors, lifetimeWarnings };
+}
+
+function DefaultsForm({
+  orgSlug,
+  saved,
+  timeZone,
+  orphanHandling,
+  policies,
+}: {
+  orgSlug: string;
+  saved: OrganizationDefaults;
+  /** The Organization's time zone, saved with the defaults. */
+  timeZone: UseQueryResult<string>;
+  /** The Organization's Orphan handling, saved with the defaults too. */
+  orphanHandling: UseQueryResult<OrphanHandling>;
+  policies: TenantPolicy[];
+}) {
+  // A link to one of its cards, such as the Notifications page's to
+  // Notification timing, has to wait for the form to load to find it.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
+  }, [hash]);
+  const queryClient = useQueryClient();
+  // What locking a default would clear, which only Organization admins may
+  // read. If they don't load, the page can't say, but saving still works.
+  const org = useQuery(orgQuery(orgSlug));
+  const overrides = useQuery({
+    ...rotationOverridesQuery(orgSlug),
+    enabled: org.data?.role === "admin",
+  });
+
+  // The defaults, the time zone and the Orphan handling save separately, so
+  // any can fail alone. A part that saved is saved; the others stay changed.
+  const form = useSettingsForm<Values>({
+    saved: { ...draftOf(saved), timeZone: timeZone.data, orphanHandling: orphanHandling.data },
+    parts: [
+      {
+        name: "defaults",
+        keys: DEFAULTS_KEYS,
+        save: async (values) => {
+          const { defaults } = parse(values);
+          if (!defaults) throw new Error("Fix the settings marked, then save again.");
+          const d = await setOrgDefaults(orgSlug, defaults);
+          queryClient.setQueryData(orgDefaultsQuery(orgSlug).queryKey, d);
+        },
+      },
+      {
+        name: "time zone",
+        keys: ["timeZone"],
+        save: async ({ timeZone: tz }) => {
+          if (tz === undefined) return;
+          queryClient.setQueryData(
+            orgTimeZoneQuery(orgSlug).queryKey,
+            await setOrgTimeZone(orgSlug, tz),
+          );
+        },
+      },
+      {
+        name: "Orphan handling",
+        keys: ["orphanHandling"],
+        save: async ({ orphanHandling: h }) => {
+          if (h === undefined) return;
+          queryClient.setQueryData(
+            orphanHandlingQuery(orgSlug).queryKey,
+            await setOrphanHandling(orgSlug, h),
+          );
+        },
+      },
+    ],
+    invalid: (values) => Object.keys(check(values, saved, policies).errors).length > 0,
+    refusesSettings: (error) => error instanceof ValidationFailedError,
+    // Once, after the last request: a Lock cleared the overrides of it, and
+    // Team digests' next send times move with the time zone.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: rotationOverridesQuery(orgSlug).queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
+      ]),
+  });
+  const draft = form.values;
+  const changed = form.isChanged;
+
+  const { errors, lifetimeWarnings } = check(draft, saved, policies);
   // The API has the last word, in case it knows a rule this page doesn't.
-  if (saveDefaults.error instanceof ValidationFailedError) {
-    for (const v of saveDefaults.error.violations) {
+  const refused = form.errorOf("defaults");
+  if (refused instanceof ValidationFailedError) {
+    for (const v of refused.violations) {
       const list = (errors[v.field] ??= []);
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
-  const invalid = Object.keys(errors).length > 0;
   // Locking a default clears every override of it, so say which before
   // they're gone.
   const locking = new Set<string>();
@@ -345,47 +393,9 @@ function DefaultsForm({
     if (locked || teams.length === 0) return undefined;
     return <p className="text-xs text-fg-3">{teamsThatSetTheirOwn(teams)}</p>;
   };
-  const defaultsChanged = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
-  const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
-  const orphanChanged = orphanDraft !== undefined && orphanDraft !== orphanHandling.data;
-  const changed = defaultsChanged || timeZoneChanged || orphanChanged;
-
-  // The defaults, the time zone and the Orphan handling save separately, so
-  // any can fail alone. A part that saved resets its draft; the others stay
-  // unsaved.
-  const submit = async () => {
-    if (invalid || !changed) return;
-    const parts: [SavePart["name"], Promise<unknown>][] = [];
-    if (defaultsChanged && defaults) parts.push(["defaults", saveDefaults.mutateAsync(defaults)]);
-    if (timeZoneChanged) parts.push(["time zone", saveTimeZone.mutateAsync(timeZoneDraft)]);
-    if (orphanChanged) parts.push(["Orphan handling", saveOrphanHandling.mutateAsync(orphanDraft)]);
-    const results = await Promise.allSettled(parts.map(([, saving]) => saving));
-    setOutcome(
-      parts.map(([name], i) => {
-        const r = results[i];
-        return {
-          name,
-          error:
-            r?.status === "rejected"
-              ? r.reason instanceof Error
-                ? r.reason
-                : new Error(String(r.reason))
-              : null,
-        };
-      }),
-    );
-  };
 
   return (
-    <form
-      noValidate
-      aria-label="Organization defaults"
-      className="max-w-3xl"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
+    <SettingsForm form={form} label="Organization defaults" className="max-w-3xl">
       <div className="flex flex-col gap-4">
         <Card
           title="Client secrets"
@@ -394,6 +404,7 @@ function DefaultsForm({
           <Setting
             label="Lifetime"
             help="How long a new client secret stays valid. Never more than 730 days (24 months)."
+            changed={changed("lifetimeDays")}
             errors={[
               ...(errors["lifetime.days"] ?? []),
               ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
@@ -405,8 +416,9 @@ function DefaultsForm({
             lock={{
               locked: draft.lifetimeLocked,
               label: "Lock the Lifetime",
+              changed: changed("lifetimeLocked"),
               onChange: (lifetimeLocked) => {
-                update({ lifetimeLocked });
+                form.set("lifetimeLocked", lifetimeLocked);
               },
             }}
             input={(props) => (
@@ -415,7 +427,7 @@ function DefaultsForm({
                 className="max-w-40"
                 value={draft.lifetimeDays}
                 onChange={(e) => {
-                  update({ lifetimeDays: Number(e.target.value) as LifetimeDays });
+                  form.set("lifetimeDays", Number(e.target.value) as LifetimeDays);
                 }}
               >
                 {LIFETIMES.map((days) => (
@@ -429,7 +441,9 @@ function DefaultsForm({
             {teamsOwn("lifetimeDays", draft.lifetimeLocked)}
             <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
               <legend className="float-left w-full text-xs font-medium text-fg-2">
+                <ChangedMark changed={changed("allowedDays")} />
                 Lifetimes a Rotation binding may choose
+                <NotSavedText changed={changed("allowedDays")} />
               </legend>
               <p className="clear-left pt-0.5 text-xs text-fg-3">
                 {draft.lifetimeLocked
@@ -447,11 +461,12 @@ function DefaultsForm({
                       className="size-4 cursor-pointer accent-accent"
                       checked={draft.allowedDays.includes(days)}
                       onChange={(e) => {
-                        update({
-                          allowedDays: e.target.checked
+                        form.set(
+                          "allowedDays",
+                          e.target.checked
                             ? [...draft.allowedDays, days].sort((a, b) => a - b)
                             : draft.allowedDays.filter((x) => x !== days),
-                        });
+                        );
                       }}
                     />
                     {days} days
@@ -464,15 +479,17 @@ function DefaultsForm({
             label="Rotation threshold (days)"
             help="How many days before a managed client secret expires its replacement is created. Less than the Lifetime."
             value={draft.threshold}
+            changed={changed("threshold")}
             errors={errors["rotationThreshold.days"]}
             onChange={(threshold) => {
-              update({ threshold });
+              form.set("threshold", threshold);
             }}
             lock={{
               locked: draft.thresholdLocked,
               label: "Lock the rotation threshold",
+              changed: changed("thresholdLocked"),
               onChange: (thresholdLocked) => {
-                update({ thresholdLocked });
+                form.set("thresholdLocked", thresholdLocked);
               },
             }}
           >
@@ -490,15 +507,17 @@ function DefaultsForm({
               label="Heads-up offset (days)"
               help="How many days before a managed client secret expires the Heads-up goes out. More than the rotation threshold, and less than the Lifetime."
               value={draft.headsUp}
+              changed={changed("headsUp")}
               errors={errors["headsUpOffset.days"]}
               onChange={(headsUp) => {
-                update({ headsUp });
+                form.set("headsUp", headsUp);
               }}
               lock={{
                 locked: draft.headsUpLocked,
                 label: "Lock the heads-up offset",
+                changed: changed("headsUpLocked"),
                 onChange: (headsUpLocked) => {
-                  update({ headsUpLocked });
+                  form.set("headsUpLocked", headsUpLocked);
                 },
               }}
             >
@@ -508,15 +527,17 @@ function DefaultsForm({
               label="Deletion-warning offset (days)"
               help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
               value={draft.deletionWarning}
+              changed={changed("deletionWarning")}
               errors={errors["deletionWarningOffset.days"]}
               onChange={(deletionWarning) => {
-                update({ deletionWarning });
+                form.set("deletionWarning", deletionWarning);
               }}
               lock={{
                 locked: draft.deletionWarningLocked,
                 label: "Lock the deletion-warning offset",
+                changed: changed("deletionWarningLocked"),
                 onChange: (deletionWarningLocked) => {
-                  update({ deletionWarningLocked });
+                  form.set("deletionWarningLocked", deletionWarningLocked);
                 },
               }}
             >
@@ -527,9 +548,10 @@ function DefaultsForm({
               help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
               value={draft.offsets}
               inputMode="text"
+              changed={changed("offsets")}
               errors={errors["unmanagedExpiryWarningOffsets.days"]}
               onChange={(offsets) => {
-                update({ offsets });
+                form.set("offsets", offsets);
               }}
             />
           </Card>
@@ -540,29 +562,29 @@ function DefaultsForm({
             label="Sync interval (seconds)"
             help={`How often Lookout checks each Entra tenant that has delta queries for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A tenant without them follows the list sync interval. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
             value={draft.syncInterval}
+            changed={changed("syncInterval")}
             errors={errors[SYNC_INTERVAL_FIELD]}
             onChange={(syncInterval) => {
-              update({ syncInterval });
+              form.set("syncInterval", syncInterval);
             }}
           />
           <DaysSetting
             label="List sync interval (seconds)"
             help={`How often Lookout reads every app registration of an Entra tenant that has no delta queries: ${String(MIN_LIST_SYNC_INTERVAL_SECONDS)} to ${String(MAX_LIST_SYNC_INTERVAL_SECONDS)} seconds (5 minutes to an hour). It’s apart from the sync interval, which doesn’t limit it.`}
             value={draft.listSyncInterval}
+            changed={changed("listSyncInterval")}
             errors={errors[LIST_SYNC_INTERVAL_FIELD]}
             onChange={(listSyncInterval) => {
-              update({ listSyncInterval });
+              form.set("listSyncInterval", listSyncInterval);
             }}
           />
           <TimeZoneSetting
             query={timeZone}
-            value={timeZoneDraft ?? timeZone.data}
-            disabled={saving}
-            error={saveTimeZone.error}
+            value={draft.timeZone}
+            changed={changed("timeZone")}
+            error={form.errorOf("time zone")}
             onChange={(tz) => {
-              setTimeZoneDraft(tz);
-              setOutcome(null);
-              saveTimeZone.reset();
+              form.set("timeZone", tz);
             }}
           />
         </Card>
@@ -573,13 +595,11 @@ function DefaultsForm({
         >
           <OrphanHandlingSetting
             query={orphanHandling}
-            value={orphanDraft ?? orphanHandling.data}
-            disabled={saving}
-            error={saveOrphanHandling.error}
+            value={draft.orphanHandling}
+            changed={changed("orphanHandling")}
+            error={form.errorOf("Orphan handling")}
             onChange={(h) => {
-              setOrphanDraft(h);
-              setOutcome(null);
-              saveOrphanHandling.reset();
+              form.set("orphanHandling", h);
             }}
           />
         </Card>
@@ -618,120 +638,31 @@ function DefaultsForm({
           </p>
         </Callout>
       )}
-      <SaveBar changed={changed} invalid={invalid} saving={saving} outcome={outcome} />
-    </form>
-  );
-}
-
-/** One of the things the save bar saves, and why it failed, if it did. */
-interface SavePart {
-  name: "defaults" | "time zone" | "Orphan handling";
-  error: Error | null;
-}
-
-/**
- * What a save that failed, in whole or in part, did: which parts saved and
- * why the others didn't. Nothing when all of it saved, or when only the
- * defaults were saved and the API refused them, as its reasons are shown
- * against their settings.
- */
-function describeFailure(outcome: SavePart[]): string | null {
-  const failed = outcome.filter((h) => h.error);
-  const [only] = outcome;
-  if (failed.length === 0) return null;
-  if (outcome.length === 1 && only?.error instanceof ValidationFailedError) return null;
-  const why = (h: SavePart) =>
-    `the ${h.name} didn’t save: ${
-      h.error instanceof ValidationFailedError
-        ? "fix the settings marked above."
-        : (h.error?.message ?? "")
-    }`;
-  const saved = outcome.filter((h) => !h.error).map((h) => h.name);
-  if (saved.length > 0) {
-    return `${capitalize(saved.join(" and "))} saved; ${failed.map(why).join("; ")}`;
-  }
-  return failed.map((h) => capitalize(why(h))).join(" ");
-}
-
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/**
- * The page's one save bar. It sticks to the bottom of the window, so Save
- * defaults is in reach from every setting, and says whether anything is
- * waiting to be saved, and what the last save did. On a phone it's the end
- * of the form instead, where it covers none of the settings.
- */
-function SaveBar({
-  changed,
-  invalid,
-  saving,
-  outcome,
-}: {
-  changed: boolean;
-  invalid: boolean;
-  saving: boolean;
-  outcome: SavePart[] | null;
-}) {
-  const saved = outcome !== null && outcome.every((h) => !h.error);
-  const failure = outcome && describeFailure(outcome);
-  return (
-    <div className="mt-5 rounded-lg border border-border bg-surface px-4 py-3 shadow-sm sm:sticky sm:bottom-4 sm:z-20 sm:shadow-md">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={invalid || !changed}
-          loading={saving}
-          loadingLabel="Saving…"
-          className="max-[480px]:flex-1"
-        >
-          Save defaults
-        </Button>
-        {saved ? (
-          <p role="status" className="text-sm text-fg-2">
-            Saved.
-          </p>
-        ) : (
-          <p className="text-sm text-fg-3">
-            {!changed
-              ? "No unsaved changes."
-              : invalid
-                ? "Fix the settings marked above to save."
-                : "You have unsaved changes."}
-          </p>
-        )}
-      </div>
-      {failure && (
-        <Callout tone="danger" className="mt-3">
-          <p>{failure}</p>
-        </Callout>
-      )}
-    </div>
+    </SettingsForm>
   );
 }
 
 /**
  * The Organization's time zone, which Team digests are scheduled in. It
- * saves with the defaults.
+ * saves with the defaults, from the form's one save bar.
  */
 function TimeZoneSetting({
   query,
   value,
-  disabled,
+  changed,
   error,
   onChange,
 }: {
   query: UseQueryResult<string>;
   value: string | undefined;
-  disabled: boolean;
+  changed: boolean;
   error: Error | null;
   onChange: (tz: string) => void;
 }) {
   return (
     <Setting
       label="Organization time zone"
+      changed={changed}
       help="Team digests go out at their time of day in this time zone. Each member chooses their own for their Organization digest."
       errors={error ? [error.message] : query.error ? [query.error.message] : []}
       input={(props) =>
@@ -742,7 +673,6 @@ function TimeZoneSetting({
             {...props}
             className="max-w-64"
             value={value}
-            disabled={disabled}
             onChange={(e) => {
               onChange(e.target.value);
             }}
@@ -772,19 +702,20 @@ const orphanHandlingLabels: Record<OrphanHandling, string> = {
 function OrphanHandlingSetting({
   query,
   value,
-  disabled,
+  changed,
   error,
   onChange,
 }: {
   query: UseQueryResult<OrphanHandling>;
   value: OrphanHandling | undefined;
-  disabled: boolean;
+  changed: boolean;
   error: Error | null;
   onChange: (h: OrphanHandling) => void;
 }) {
   return (
     <Setting
       label="Orphan handling"
+      changed={changed}
       help={
         value === "report_only"
           ? "Report only leaves each orphaned client secret in Entra, marks it Orphaned, and emails its app registration’s Recipients about it once (Organization admins, for a connection’s). Digests list it. It applies to the whole Organization, so Teams can’t override it."
@@ -799,7 +730,6 @@ function OrphanHandlingSetting({
             {...props}
             className="max-w-40"
             value={value}
-            disabled={disabled}
             onChange={(e) => {
               onChange(e.target.value as OrphanHandling);
             }}

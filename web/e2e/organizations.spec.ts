@@ -152,26 +152,39 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await createOrganization(page, org);
   await orgTab(page, "Defaults").click();
 
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
   const threshold = page.getByRole("textbox", { name: "Rotation threshold (days)" });
   const headsUp = page.getByRole("textbox", { name: "Heads-up offset (days)" });
-  const save = page.getByRole("button", { name: "Save defaults" });
+  // There's no Save until something changes.
+  const save = defaults.getByRole("button", { name: "Save" });
+  const refused = defaults
+    .getByRole("region", { name: "Unsaved changes" })
+    .getByRole("alert")
+    .filter({ hasText: /fixing before this can save/ });
   await expect(threshold).toHaveValue("30");
+  await expect(save).toHaveCount(0);
 
   // The page checks the rules as you type.
   await threshold.fill("40");
   await expect(headsUp).toHaveAccessibleDescription(
     /must be more than the rotation threshold \(40 days\)/,
   );
-  await expect(save).toBeDisabled();
+  // Save sends nothing, and goes to the setting.
+  await save.click();
+  await expect(refused).toBeVisible();
+  await expect(headsUp).toBeFocused();
 
   await headsUp.fill("45");
   await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
-  // Exactly: the list sync interval's name holds it.
-  const syncInterval = page.getByRole("textbox", { name: "Sync interval (seconds)", exact: true });
+  // From its start: the list sync interval's name holds it. A changed
+  // setting's name ends "not saved".
+  const syncInterval = page.getByRole("textbox", { name: /^Sync interval \(seconds\)/ });
   await expect(syncInterval).toHaveValue("60");
   await syncInterval.fill("20");
   await expect(syncInterval).toHaveAccessibleDescription(/from 30 to 3600/);
-  await expect(save).toBeDisabled();
+  await save.click();
+  await expect(refused).toBeVisible();
+  await expect(syncInterval).toBeFocused();
   await syncInterval.fill("120");
   // The list sync interval has bounds of its own, which the sync interval
   // doesn't set.
@@ -179,10 +192,12 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await expect(listSyncInterval).toHaveValue("300");
   await listSyncInterval.fill("120");
   await expect(listSyncInterval).toHaveAccessibleDescription(/from 300 to 3600/);
-  await expect(save).toBeDisabled();
+  await save.click();
+  await expect(refused).toBeVisible();
+  await expect(listSyncInterval).toBeFocused();
   await listSyncInterval.fill("900");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await expect(defaults.getByRole("status")).toHaveText("Saved 5 changes.");
 
   await page.reload();
   await expect(threshold).toHaveValue("40");

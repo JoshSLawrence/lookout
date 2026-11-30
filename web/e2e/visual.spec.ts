@@ -1099,8 +1099,13 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     });
 
     test("Defaults", async ({ page }) => {
+      // Nothing changed, so no save bar.
       await compare(page, "defaults", sample.defaults, () =>
-        expect(page.getByRole("button", { name: "Save defaults" })).toBeVisible(),
+        expect(
+          page
+            .getByRole("form", { name: "Organization defaults" })
+            .getByRole("combobox", { name: "Orphan handling" }),
+        ).toBeVisible(),
       );
     });
 
