@@ -477,6 +477,128 @@ test.describe("leaving with changes unsaved", () => {
     await expect(bar.getByRole("alert")).toContainText("Nothing was saved.");
   });
 
+  test("P1: during a save from the bar, a link, then Back: Back wins once it saves", async ({
+    page,
+  }) => {
+    const { org, path, handling, bar, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await orgTab(page, "Teams").click();
+    await page.goBack();
+    await expect(leave).toHaveCount(0);
+    put.release();
+    await expectOnOverview(page, org, at, entries);
+    await expect(leave).toHaveCount(0);
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+  });
+
+  test("P2 and P14: during a save, Back, then a link: Back wins; then Back twice and Keep editing return to the form", async ({
+    page,
+  }) => {
+    const { org, path, handling, bar, leave } = await openDefaults(page);
+    const defaults = new RegExp(`${path}$`);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    const put = await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await page.goBack();
+    // The browser is on the Overview's entry; the page still says Saving.
+    await expect(bar).toContainText("Saving 1 change…");
+    await orgTab(page, "Teams").click();
+    put.release();
+    await expectOnOverview(page, org, at, entries);
+    await page.goForward();
+    await expect(page).toHaveURL(defaults);
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+
+    await test.step("P14: then Defaults again, Back twice, and Keep editing", async () => {
+      await page.goBack();
+      await expectOnOverview(page, org, at, entries);
+      await orgTab(page, "Defaults").click();
+      await expect(page).toHaveURL(defaults);
+      expect(await entryIndex(page)).toBe(at);
+      await handling.selectOption("delete");
+      await page.goBack();
+      await expect(leave).toBeVisible();
+      await page.goBack();
+      await expect(leave).toBeVisible();
+      await leave.getByRole("button", { name: "Keep editing" }).click();
+      await expect(leave).toHaveCount(0);
+      await expect(page).toHaveURL(defaults);
+      expect(await entryIndex(page)).toBe(at);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Organization defaults" }),
+      ).toBeVisible();
+      await expect(handling).toHaveValue("delete");
+    });
+  });
+
+  /** Makes the page's history.go do nothing, as if the browser never got there; returns the undo. */
+  async function breakHistoryGo(page: Page) {
+    await page.evaluate(() => {
+      const w = window as unknown as { realGo?: History["go"] };
+      w.realGo = window.history.go.bind(window.history);
+      window.history.go = () => undefined;
+    });
+    return () =>
+      page.evaluate(() => {
+        const w = window as unknown as { realGo?: History["go"] };
+        if (w.realGo) window.history.go = w.realGo;
+      });
+  }
+
+  test("if Keep editing can't bring the browser back, the question opens again, and Keep editing then can", async ({
+    page,
+  }) => {
+    const { path, handling, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    await handling.selectOption("report_only");
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    const repair = await breakHistoryGo(page);
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toHaveCount(0);
+    // After 2 seconds without getting back, it asks again, over the form,
+    // whose changes are checked once the question has closed.
+    await expect(leave).toBeVisible({ timeout: 5000 });
+    await expect(leave).toContainText("You have 1 unsaved change");
+    await repair();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+    // And the next Back asks, as it should.
+    await page.goBack();
+    await expect(leave).toBeVisible();
+  });
+
+  test("if Keep editing can't bring the browser back, Discard changes on the question again goes where the browser is", async ({
+    page,
+  }) => {
+    const { org, handling, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    await handling.selectOption("report_only");
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await breakHistoryGo(page);
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toBeVisible({ timeout: 5000 });
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expectOnOverview(page, org, at, entries);
+  });
+
   test("on a phone, closing the question asked from the drawer gives focus back to the setting", async ({
     page,
   }) => {

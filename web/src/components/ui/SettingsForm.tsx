@@ -175,32 +175,41 @@ export function SettingsForm({
    * the move through to the entry it's on.
    */
   const wait = useCallback(
-    (through: WayOut) =>
+    (through: WayOut, { open = true }: { open?: boolean } = {}) =>
       new Promise<boolean>((resolve) => {
         if (waiting.current.length === 0) {
           formEntry.current = indexOf(router.history.location.state);
           opener.current = document.activeElement;
-          setAsking(true);
+          if (open) setAsking(true);
         }
         waiting.current.push({ through, resolve });
       }),
     [router],
   );
   const { afterSave } = form;
+  // The latest answer, for a save that settles the ways out waiting on it.
+  const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
   /**
-   * Whether to block a way out: joins the question if it's open, waits for
-   * a save under way and lets the way out through if that saved
-   * everything, and otherwise asks.
+   * Whether to block a way out. Every way out joins one group, settled by
+   * one answer (answer below), so two can't race: the question's, or, while
+   * a save is under way, the save's. A save that saves everything lets the
+   * group go, as leaving does; one that leaves something unsaved opens the
+   * question over the same group.
    */
   const shouldBlock = useCallback(
-    async (through: WayOut): Promise<boolean> => {
-      // One question: a move while it's open, even while Save and leave
-      // saves, waits for its answer, so the two can't race.
+    (through: WayOut): Promise<boolean> => {
+      // A group is waiting already: the question's, or a save's.
       if (waiting.current.length > 0) return wait(through);
-      // A save under way: if it saves everything, there's nothing to ask.
       const saving = afterSave();
-      if (saving && (await saving)) return false;
-      if (!dirtyRef.current) return false;
+      if (saving) {
+        const decided = wait(through, { open: false });
+        void saving.then((clean) => {
+          if (clean) void answerRef.current(true);
+          else setAsking(true);
+        });
+        return decided;
+      }
+      if (!dirtyRef.current) return Promise.resolve(false);
       return wait(through);
     },
     [wait, afterSave],
@@ -236,6 +245,7 @@ export function SettingsForm({
     return arrived;
   };
 
+  /** Settles every way out waiting, with leave or stay. */
   const answer = async (leave: boolean) => {
     const waiters = waiting.current;
     waiting.current = [];
@@ -250,11 +260,20 @@ export function SettingsForm({
       return;
     }
     // Staying, the browser comes back first, so every move through the
-    // history then lands on the form's entry. If it may not have got
-    // there, nothing moves: the page stays on the form, with the changes.
-    if (!(await returnToForm())) return;
+    // history then lands on the form's entry. If it didn't get there,
+    // nothing moves, and the same ways out wait on the question again, so
+    // the page stays on the form, with the changes, and the person chooses
+    // again: Discard changes then goes where the browser is.
+    if (!(await returnToForm())) {
+      waiting.current = [...waiters, ...waiting.current];
+      setAsking(true);
+      return;
+    }
     for (const { through, resolve } of waiters) resolve(through !== "history");
   };
+  useEffect(() => {
+    answerRef.current = answer;
+  });
 
   // A question left open as the form goes, such as on the session ending,
   // blocks nothing.
