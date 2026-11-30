@@ -25,7 +25,7 @@ func (q *Queries) DeletePlatformOperatorGrant(ctx context.Context, accountID uui
 }
 
 const findAccountsByUPN = `-- name: FindAccountsByUPN :many
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn,
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn, accounts.search_text,
     EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id)::boolean AS has_platform_operator_grant
 FROM accounts
 WHERE lower(upn) = lower($1::text)
@@ -45,6 +45,7 @@ type FindAccountsByUPNRow struct {
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
 	Upn                      *string
+	SearchText               *string
 	HasPlatformOperatorGrant bool
 }
 
@@ -71,6 +72,7 @@ func (q *Queries) FindAccountsByUPN(ctx context.Context, upn string) ([]FindAcco
 			&i.LastSignInAt,
 			&i.DefaultOrganizationID,
 			&i.Upn,
+			&i.SearchText,
 			&i.HasPlatformOperatorGrant,
 		); err != nil {
 			return nil, err
@@ -84,7 +86,7 @@ func (q *Queries) FindAccountsByUPN(ctx context.Context, upn string) ([]FindAcco
 }
 
 const getAccountOperatorStatus = `-- name: GetAccountOperatorStatus :one
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn,
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn, accounts.search_text,
     EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id)::boolean AS has_platform_operator_grant
 FROM accounts
 WHERE id = $1
@@ -102,6 +104,7 @@ type GetAccountOperatorStatusRow struct {
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
 	Upn                      *string
+	SearchText               *string
 	HasPlatformOperatorGrant bool
 }
 
@@ -120,6 +123,7 @@ func (q *Queries) GetAccountOperatorStatus(ctx context.Context, id uuid.UUID) (G
 		&i.LastSignInAt,
 		&i.DefaultOrganizationID,
 		&i.Upn,
+		&i.SearchText,
 		&i.HasPlatformOperatorGrant,
 	)
 	return i, err

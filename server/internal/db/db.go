@@ -74,6 +74,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, appRole string, log *slog.
 }
 
 func migrateSchema(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	// Before anything is applied, so that a database without them is left
+	// exactly as it was.
+	if err := checkSearchExtensions(ctx, pool); err != nil {
+		return err
+	}
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
 

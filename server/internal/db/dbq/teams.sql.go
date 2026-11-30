@@ -62,7 +62,7 @@ const createTeam = `-- name: CreateTeam :one
 
 INSERT INTO teams (organization_id, name, created_by)
 VALUES ($1, $2, $3)
-RETURNING id, organization_id, name, created_by, created_at
+RETURNING id, organization_id, name, created_by, created_at, search_text
 `
 
 type CreateTeamParams struct {
@@ -83,6 +83,7 @@ func (q *Queries) CreateTeam(ctx context.Context, arg CreateTeamParams) (Team, e
 		&i.Name,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.SearchText,
 	)
 	return i, err
 }

@@ -212,3 +212,57 @@ func appMaxConns(t testing.TB) int32 {
 	}
 	return int32(n)
 }
+
+// Bare is an empty database, made as an empty PostgreSQL makes one: no
+// roles of its own and no extensions. A test of a setup's bootstrap runs its
+// SQL as Admin, naming the roles OwnerRole and AppRole, which are dropped with
+// the database, and then connects as them with Connect.
+type Bare struct {
+	// Admin connects as the test server's administrator, as a bootstrap
+	// does.
+	Admin *pgxpool.Pool
+	// Name is the database's name.
+	Name string
+	// OwnerRole and AppRole are the names to give the roles.
+	OwnerRole, AppRole string
+
+	t   testing.TB
+	run *run
+}
+
+// NewBare creates a Bare database, dropped with its roles when the test
+// ends.
+func NewBare(t testing.TB) *Bare {
+	t.Helper()
+	r := testRun(t)
+	b := r.nextDatabase()
+	t.Cleanup(func() {
+		if err := r.dropNow(t.Context(), b); err != nil {
+			t.Errorf("clean up test database: %v", err)
+		}
+	})
+	if err := r.exec(t.Context(), "CREATE DATABASE "+quote(b.name)); err != nil {
+		t.Fatalf("set up test database: %v", err)
+	}
+	d := &Bare{Name: b.name, OwnerRole: b.ownerRole(), AppRole: b.appRole(), t: t, run: r}
+	d.Admin = d.connect(r.url.User)
+	return d
+}
+
+// Connect returns a pool to the database as role, with password, closed when
+// the test ends.
+func (d *Bare) Connect(role, password string) *pgxpool.Pool {
+	d.t.Helper()
+	return d.connect(url.UserPassword(role, password))
+}
+
+func (d *Bare) connect(user *url.Userinfo) *pgxpool.Pool {
+	d.t.Helper()
+	pool, err := d.run.connect(d.t.Context(), d.Name, user, nil)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	// Registered after the drop, so it runs first.
+	d.t.Cleanup(pool.Close)
+	return pool
+}

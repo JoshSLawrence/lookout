@@ -302,6 +302,11 @@ they connect as, and refuse to start if it is a superuser, owns a table, the
 schema or the database, may create objects in the schema, or could change the
 audit log.
 
+Lookout's search needs two extensions that ship with PostgreSQL, `pg_trgm`
+and `unaccent`. Neither role may create an extension, so whoever creates the
+roles creates them too, in Lookout's database, as below; `migrate` stops
+before changing anything if they're missing, and says what to run.
+
 River, the job queue, reindexes its jobs table every night from `worker`.
 `migrate` grants the app role the `MAINTAIN` privilege (Postgres 17 and
 later) on that table alone for it, which allows reindexing, vacuuming and
@@ -310,10 +315,12 @@ behind an invalid index ending `_ccnew` or `_ccold` that only the owner role
 may drop, and River skips reindexing while it's there. Each `migrate` run
 drops it.
 
-**With Docker Compose**, `compose.yaml`'s Postgres creates both roles itself,
-with the passwords in `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD`,
-when it first creates its data volume. A volume created before the roles
-existed needs [upgrading](#upgrading-to-separate-database-roles).
+**With Docker Compose**, `compose.yaml`'s Postgres creates both roles and the
+extensions itself, with the passwords in `POSTGRES_OWNER_PASSWORD` and
+`POSTGRES_APP_PASSWORD`, when it first creates its data volume. A volume
+created before the roles existed needs
+[upgrading](#upgrading-to-separate-database-roles), and one created before
+the extensions did needs [them added](#upgrading-to-the-search-extensions).
 
 **With your own Postgres**, such as a managed one, connect to Lookout's
 database with `psql` as an administrator (`CREATE DATABASE lookout;` first if
@@ -331,10 +338,16 @@ CREATE ROLE lookout_app LOGIN;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
 GRANT USAGE ON SCHEMA public TO lookout_app;
+-- Search's extensions, which neither role may create.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
 ```
 
 Run it as the database's owner, such as the administrator that created it;
-if Postgres warns `no privileges were granted`, you aren't. Don't make either
+if Postgres warns `no privileges were granted`, you aren't. On a managed
+PostgreSQL, allow both extensions first, as the service asks: on Azure
+Database for PostgreSQL, add `pg_trgm` and `unaccent` to the
+`azure.extensions` server parameter, keeping what's already in it. Don't make either
 role the database's owner: the owner of the database owns schema `public`,
 so it could drop the audit log, and `api` and `worker` refuse to start as it.
 
@@ -342,7 +355,7 @@ Then give `migrate` the owner role's URL and `api` and `worker` the app
 role's, and run `migrate` before starting them.
 
 **With the Helm chart**, its optional role setup Job can run this SQL for
-you on the first install: see
+you, extensions included, on the first install: see
 [Running on Kubernetes](#running-on-kubernetes).
 
 ## Setting up from scratch
@@ -876,7 +889,8 @@ Notes:
       appPassword: { name: lookout-role-passwords, key: app-password }
   ```
 
-  It creates only the roles that don't exist yet, and sets both roles'
+  It creates only the roles that don't exist yet, and search's extensions,
+  `pg_trgm` and `unaccent`, if they don't, and sets both roles'
   passwords; psql hashes them first, so Postgres never receives or logs them
   in plain text. Once the install succeeds, turn it off, and delete both
   Secrets and their files, so nothing in the cluster holds administrator
@@ -1177,6 +1191,11 @@ It's safe to stop, restart or upgrade Lookout at any time.
    [stop in their own time](#stopping-and-restarting).
 
 With the Helm chart, `helm upgrade` does steps 3 and 4, in order.
+
+**Upgrading to the release with migration 00069, which adds search?** An
+install that exists may need one command run once, as the database
+superuser, before step 3: see
+[Upgrading to the search extensions](#upgrading-to-the-search-extensions).
 
 Migrations are strictly ordered and only move forward. Each release's
 `migrate` holds every migration up to that release, numbered, and applies the
@@ -1509,6 +1528,74 @@ minutes.
 this migration.** An old `worker` doesn't record how long its holds last, so
 while old and new ones run together, a new one may judge an old one's hold by
 a shorter length. Upgrade first, then change the wait in a rollout of its own.
+
+### Upgrading to the search extensions
+
+Migration 00069 adds search, which needs two extensions that ship with
+PostgreSQL: `pg_trgm` and `unaccent`. `migrate` connects as the owner role,
+which may not create an extension, so each setup's bootstrap creates them as
+the database superuser, beside the roles. A new install needs no extra step.
+**An install whose bootstrap has already run needs them created once, by
+hand, before upgrading.** If they're missing, the new release's `migrate`
+stops before changing anything, and prints what to run; the old `api` and
+`worker` keep running, as they don't use them.
+
+| Your setup | What to do |
+| --- | --- |
+| Docker Compose, with the `postgres-data` volume you already have | Run [the Compose command](#search-extensions-with-docker-compose) once |
+| Helm, with `database.roleSetup.enabled: true` | Nothing: the role setup Job creates them before `migrate`, on the upgrade |
+| Helm, with role setup off, its default | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once, or turn role setup on for this one upgrade |
+| Your own PostgreSQL, set up from [Database roles](#database-roles) | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
+| A managed PostgreSQL, such as Azure Database for PostgreSQL | Allow both extensions, then run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
+| A new install of any of these | Nothing |
+
+Both are safe to run twice, and the release you're running now ignores the
+extensions, so run them before you upgrade, while it's still running.
+
+#### Search extensions with Docker Compose
+
+On the host that runs Compose, in the directory with `compose.yaml`, with
+Postgres running (`docker compose up -d --wait --no-deps postgres` starts it
+on its own, if it isn't):
+
+```sh
+docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+```
+
+This runs `psql` inside the `postgres` container, as `lookout`, the
+superuser that Compose's `POSTGRES_USER` names, connected to Lookout's
+database, `lookout` (`POSTGRES_DB`). If you changed either in `.env`, use
+yours. It prints `CREATE EXTENSION` once for each. Then upgrade as usual.
+
+#### Search extensions on your own or a managed PostgreSQL
+
+Connect to Lookout's database, the one in `LOOKOUT_MIGRATE_DATABASE_URL`,
+with `psql` as a superuser, or as the administrator that owns the database:
+the one that ran the [Database roles](#database-roles) SQL. Not as
+`lookout_owner` or `lookout_app`, which may not create extensions. Run:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+```
+
+On a managed PostgreSQL, allow both extensions first, as the service asks.
+On Azure Database for PostgreSQL, add `pg_trgm` and `unaccent` to the
+`azure.extensions` server parameter, keeping the extensions already in it;
+its administrator login then runs the SQL. Other services have their own
+way: see their documentation.
+
+**With the Helm chart and role setup off**, you can instead set
+`database.roleSetup.enabled: true`, with its two Secrets, for this one
+`helm upgrade`, as [Running on Kubernetes](#running-on-kubernetes)
+describes: the Job creates the extensions as the administrator before
+`migrate` runs. Turn it off again afterwards, and delete the Secrets.
+
+#### If `migrate` stopped for the search extensions
+
+It changed nothing. Run the command for your setup, then run `migrate`
+again: with Compose, the same `docker compose up -d` as before; with the
+Helm chart, the same `helm upgrade`.
 
 ## Backups
 

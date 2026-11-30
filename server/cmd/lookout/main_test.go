@@ -330,6 +330,34 @@ func TestAPIAndWorkerRefuseTheOwnerRole(t *testing.T) {
 	}
 }
 
+// On a database set up before the bootstraps created search's extensions,
+// migrate exits 1 and prints what to run, as lines that can be read and
+// copied, not only in the JSON log, which escapes them.
+func TestMigrateSaysHowToAddTheSearchExtensions(t *testing.T) {
+	d := dbtest.New(t)
+	if _, err := d.Admin.Exec(t.Context(), "DROP EXTENSION pg_trgm, unaccent"); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		config.EnvMigrateDatabaseURL: d.Owner.Config().ConnString(),
+		config.EnvDatabaseAppRole:    d.AppRole,
+		config.EnvAzure:              string(config.AzureFake),
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"migrate"}, func(name string) string { return env[name] }, &stdout, &stderr)
+	want := "\nlookout migrate: The database needs the pg_trgm and unaccent extensions, and " + d.Owner.Config().ConnConfig.User + " may not create them.\n" +
+		"Run this once, as a database superuser, then run migrate again:\n\n" +
+		"  CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;\n\n" +
+		"With Docker Compose:\n" +
+		"  docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'\n"
+	if code != 1 || !strings.HasPrefix(stderr.String(), want) {
+		t.Errorf("migrate: exit %d, stderr:\n%s\nwant exit 1, and stderr starting:\n%s", code, stderr.String(), want)
+	}
+	if !strings.Contains(stdout.String(), "may not create them") {
+		t.Errorf("migrate's log doesn't have the error:\n%s", stdout.String())
+	}
+}
+
 // The worker and migrate don't need the sign-in app registration, so they
 // get past config without it, even in real mode.
 func TestOnlyAPINeedsSignInConfig(t *testing.T) {

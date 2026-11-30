@@ -380,14 +380,23 @@ func (r *run) createRoles(ctx context.Context, b *database) error {
 	return nil
 }
 
-// setUpSchema gives the roles their privileges on the schema, as the setup
-// SQL in docs/self-hosting.md does.
+// setUpSchema gives the roles their privileges on the schema, and creates
+// the search extensions as the administrator, as the setup SQL in
+// docs/self-hosting.md does. A copy of the template has the extensions
+// already.
 func setUpSchema(ctx context.Context, admin *pgxpool.Pool, b *database) error {
-	return execAll(ctx, admin,
+	stmts := []string{
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
-		"GRANT USAGE, CREATE ON SCHEMA public TO "+quote(b.ownerRole()),
-		"GRANT USAGE ON SCHEMA public TO "+quote(b.appRole()),
-	)
+		"GRANT USAGE, CREATE ON SCHEMA public TO " + quote(b.ownerRole()),
+		"GRANT USAGE ON SCHEMA public TO " + quote(b.appRole()),
+	}
+	for _, name := range db.SearchExtensions {
+		stmts = append(stmts, "CREATE EXTENSION IF NOT EXISTS "+quote(name))
+	}
+	if err := execAll(ctx, admin, stmts...); err != nil {
+		return fmt.Errorf("%w; the test server must have the %v extensions, as the official postgres image does", err, db.SearchExtensions)
+	}
+	return nil
 }
 
 // takeCopy returns a migrated copy of the run's template, and starts making
