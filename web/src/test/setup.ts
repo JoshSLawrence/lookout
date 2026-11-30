@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 
 import { browser } from "../signIn";
 import { resetThemeChoice } from "../theme";
+import { resetRowsAtATime } from "../useRowsAtATime";
 import { stopQueryClients } from "./queryClients";
 import { server } from "./server";
 import {
@@ -68,6 +69,8 @@ afterEach(async () => {
     // The theme choice is shared by every component, as it is in the page;
     // each test starts from what it stores.
     resetThemeChoice();
+    // So is each table's rows at a time.
+    resetRowsAtATime();
     delete document.documentElement.dataset.palette;
     testEnded();
     // Last, so that a failure here leaves the next test a clean start. Not

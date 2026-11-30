@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import {
@@ -37,6 +37,7 @@ import {
   Expander,
   Field,
   Input,
+  ListFoot,
   ListStatus,
   PageHeader,
   Pill,
@@ -58,6 +59,7 @@ import { controlFocus, controlMotion, toneStyles } from "../../components/ui/sty
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
+import { usePagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
 import { useUrlSearchBox } from "../../useUrlSearchBox";
@@ -242,10 +244,20 @@ export function AppRegistrationList({
   className?: string;
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const list = useInfiniteQuery(appRegistrationsQuery(orgSlug, filters));
+  const paged = usePagedList(
+    "app-registrations",
+    (rows) => appRegistrationsQuery(orgSlug, filters, rows),
+    {
+      items: (p) => p.appRegistrations,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${added.toLocaleString()} more ${added === 1 ? "app registration" : "app registrations"} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+    },
+  );
+  const list = paged.query;
   const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
-  const apps = list.data?.pages.flatMap((p) => p.appRegistrations) ?? [];
-  const total = list.data?.pages[0]?.total;
+  const apps = paged.items ?? [];
+  const total = paged.foot.total;
   const root = useRef<HTMLDivElement>(null);
   const layout = layoutFor(useWidth(root));
   const columns = columnsFor(layout);
@@ -299,21 +311,7 @@ export function AppRegistrationList({
           ))}
         </Table>
       )}
-      {list.hasNextPage && (
-        <div className="mt-3.5 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={list.isFetchingNextPage}
-            loadingLabel="Loading…"
-            onClick={() => {
-              void list.fetchNextPage();
-            }}
-          >
-            Show more
-          </Button>
-        </div>
-      )}
+      <ListFoot foot={paged.foot} />
     </div>
   );
 }

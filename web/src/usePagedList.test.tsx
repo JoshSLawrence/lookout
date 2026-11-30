@@ -1,0 +1,391 @@
+import { QueryClient, QueryClientProvider, infiniteQueryOptions } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { Cell, ListFoot, Table } from "./components/ui";
+import { trackQueryClient } from "./test/queryClients";
+import { usePagedList } from "./usePagedList";
+import { resetRowsAtATime, rowsStorageKey } from "./useRowsAtATime";
+
+// A list of 60 items, Item 01 to Item 60, in Contoso's or, filtered,
+// Fabrikam's, served by a fake API that records what it's asked and can
+// hold its answers.
+
+interface Page {
+  items: string[];
+  total: number;
+  nextCursor: string | null;
+}
+
+interface Asked {
+  filter: string;
+  cursor: string;
+  limit: number;
+}
+
+let asked: Asked[] = [];
+let holding = false;
+let held: (() => void)[] = [];
+
+function items(filter: string) {
+  return Array.from({ length: 60 }, (_, i) => `${filter} ${String(i + 1).padStart(2, "0")}`);
+}
+
+async function fetchPage(filter: string, cursor: string, limit: number): Promise<Page> {
+  asked.push({ filter, cursor, limit });
+  if (holding) {
+    await new Promise<void>((resolve) => {
+      held.push(resolve);
+    });
+  }
+  const all = items(filter);
+  const from = cursor === "" ? 0 : Number(cursor);
+  const to = Math.min(all.length, from + limit);
+  return {
+    items: all.slice(from, to),
+    total: all.length,
+    nextCursor: to < all.length ? String(to) : null,
+  };
+}
+
+/** Lets every held answer go. */
+function release() {
+  holding = false;
+  const answers = held;
+  held = [];
+  act(() => {
+    answers.forEach((go) => {
+      go();
+    });
+  });
+}
+
+/** An IntersectionObserver that a test drives. */
+class FakeObserver {
+  static all: FakeObserver[] = [];
+  readonly root = null;
+  readonly rootMargin = "";
+  readonly thresholds = [];
+  element: Element | undefined;
+  gone = false;
+  constructor(readonly callback: IntersectionObserverCallback) {
+    FakeObserver.all.push(this);
+  }
+  observe(el: Element) {
+    this.element = el;
+  }
+  unobserve() {}
+  disconnect() {
+    this.gone = true;
+  }
+  takeRecords() {
+    return [];
+  }
+}
+
+/** Brings the foot within a screen of the window, or takes it away. */
+function footNear(near = true) {
+  act(() => {
+    for (const o of FakeObserver.all.filter((x) => !x.gone && x.element)) {
+      o.callback(
+        [{ isIntersecting: near, target: o.element } as IntersectionObserverEntry],
+        o as unknown as IntersectionObserver,
+      );
+    }
+  });
+}
+
+function List() {
+  const [filter, setFilter] = useState("Item");
+  const list = usePagedList(
+    "app-registrations",
+    (rows) =>
+      infiniteQueryOptions({
+        queryKey: ["items", filter, rows],
+        queryFn: ({ pageParam }) => fetchPage(filter, pageParam, rows),
+        initialPageParam: "",
+        getNextPageParam: (last) => last.nextCursor ?? undefined,
+      }),
+    {
+      items: (p) => p.items,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${String(added)} more items shown. Showing ${String(shown)} of ${String(total)}.`,
+    },
+  );
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setFilter("Fabrikam");
+        }}
+      >
+        Filter
+      </button>
+      {list.items && (
+        <Table head={["Name"]} label="Items">
+          {list.items.map((i) => (
+            <tr key={i}>
+              <Cell>
+                <a href={`#${i}`}>{i}</a>
+              </Cell>
+            </tr>
+          ))}
+        </Table>
+      )}
+      <ListFoot foot={list.foot} />
+    </>
+  );
+}
+
+function renderList() {
+  const root = createRootRoute({ component: Outlet });
+  const list = createRoute({ getParentRoute: () => root, path: "/", component: List });
+  const other = createRoute({
+    getParentRoute: () => root,
+    path: "/other",
+    component: () => <p>Elsewhere</p>,
+  });
+  const history = createMemoryHistory({ initialEntries: ["/"] });
+  const router = createRouter({ routeTree: root.addChildren([list, other]), history });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  trackQueryClient(queryClient);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { history };
+}
+
+const rows = () => within(screen.getByRole("table", { name: "Items" })).getAllByRole("link");
+/** The foot's visible line, not its hidden status line. */
+const shownLine = () => screen.getByText(/^Showing/, { ignore: "script, style, .sr-only" });
+const footStatus = () => screen.getAllByRole("status").at(-1);
+
+beforeEach(() => {
+  asked = [];
+  holding = false;
+  held = [];
+  FakeObserver.all = [];
+  vi.stubGlobal("IntersectionObserver", FakeObserver);
+});
+
+afterEach(() => {
+  release();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  resetRowsAtATime();
+});
+
+describe("usePagedList", () => {
+  it("shows 25, and fetches ahead only once the foot is near", async () => {
+    renderList();
+    expect(await screen.findByRole("link", { name: "Item 01" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+    expect(shownLine()).toHaveTextContent("Showing 25 of 60");
+    expect(screen.getByRole("button", { name: "Show 25 more" })).toBeInTheDocument();
+    expect(asked).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    expect(asked[1]).toEqual({ filter: "Item", cursor: "25", limit: 25 });
+    // Nothing shows for it.
+    expect(rows()).toHaveLength(25);
+  });
+
+  it("fetches ahead when the foot takes focus", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    screen.getByRole("combobox", { name: "Rows at a time" }).focus();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+  });
+
+  it("shows the page fetched ahead at once on Show more, and then fetches the one after", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    // The page after is held, so a press that waited on a request would show nothing new.
+    holding = true;
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    expect(shownLine()).toHaveTextContent("Showing 50 of 60");
+    // Focus is on the first new row's name, and the foot says what was added.
+    expect(screen.getByRole("link", { name: "Item 26" })).toHaveFocus();
+    expect(footStatus()).toHaveTextContent("25 more items shown. Showing 50 of 60.");
+    expect(asked.at(-1)).toEqual({ filter: "Item", cursor: "50", limit: 25 });
+    release();
+    // The last names how many it adds.
+    expect(await screen.findByRole("button", { name: "Show 10 more" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
+    expect(rows()).toHaveLength(60);
+    expect(shownLine()).toHaveTextContent("Showing all 60");
+    expect(screen.queryByRole("button", { name: /^Show/ })).toBeNull();
+    // Rows at a time stays, with the way back.
+    expect(screen.getByRole("combobox", { name: "Rows at a time" })).toBeInTheDocument();
+    expect(asked).toHaveLength(3);
+  });
+
+  it("waits for a page that wasn't fetched ahead, saying it's loading", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    holding = true;
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    const button = screen.getByRole("button", { name: "Loading…" });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    // Focus stays on it meanwhile.
+    expect(button).toHaveFocus();
+    expect(rows()).toHaveLength(25);
+    release();
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+    expect(screen.getByRole("link", { name: "Item 26" })).toHaveFocus();
+  });
+
+  it("doesn't fetch ahead when the browser asks to save data", async () => {
+    Object.defineProperty(navigator, "connection", {
+      value: { saveData: true },
+      configurable: true,
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(navigator, "connection");
+    });
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(asked).toHaveLength(1);
+  });
+
+  it("starts a new key at its first page, and drops the page fetched ahead", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByRole("link", { name: "Fabrikam 01" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+    expect(asked.find((a) => a.filter === "Fabrikam")).toEqual({
+      filter: "Fabrikam",
+      cursor: "",
+      limit: 25,
+    });
+  });
+
+  it("shows on Back as many pages as it showed, not the one fetched ahead", async () => {
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toHaveLength(3);
+    });
+
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(50);
+  });
+});
+
+describe("Rows at a time", () => {
+  it("starts the list again at its top with that many, keeps focus, and is remembered", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    const before = asked.length;
+
+    const control = screen.getByRole("combobox", { name: "Rows at a time" });
+    await userEvent.selectOptions(control, "100");
+    await waitFor(() => {
+      expect(rows()).toHaveLength(60);
+    });
+    // One request, from the top, with the new limit.
+    expect(asked.slice(before)).toEqual([{ filter: "Item", cursor: "", limit: 100 }]);
+    expect(screen.getByRole("combobox", { name: "Rows at a time" })).toHaveFocus();
+    expect(shownLine()).toHaveTextContent("Showing all 60");
+    expect(footStatus()).toHaveTextContent("Showing 60 of 60.");
+    expect(localStorage.getItem(rowsStorageKey("app-registrations"))).toBe("100");
+
+    await userEvent.selectOptions(control, "50");
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+    expect(screen.getByRole("button", { name: "Show 10 more" })).toBeInTheDocument();
+    expect(control).toHaveFocus();
+
+    // The default is never stored.
+    await userEvent.selectOptions(control, "25");
+    await waitFor(() => {
+      expect(rows()).toHaveLength(25);
+    });
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("opens with the stored choice", async () => {
+    localStorage.setItem(rowsStorageKey("app-registrations"), "50");
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(50);
+    expect(asked).toEqual([{ filter: "Item", cursor: "", limit: 50 }]);
+    expect(screen.getByRole("combobox", { name: "Rows at a time" })).toHaveValue("50");
+  });
+
+  it("works with storage that throws", async () => {
+    for (const method of ["getItem", "setItem", "removeItem"] as const) {
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+    }
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    expect(rows()).toHaveLength(25);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Rows at a time" }), "50");
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+  });
+});

@@ -213,7 +213,8 @@ describe("the master list", () => {
       expiringWithinDays: "30",
       claimed: "false",
       name: "pay",
-      limit: "50",
+      // The table's rows at a time, 25 unless this browser chose another.
+      limit: "25",
     });
     const payrollRow = screen.getByRole("row", { name: /Payroll API/ });
     expect(within(payrollRow).getByText("Deleted in Entra")).toBeInTheDocument();

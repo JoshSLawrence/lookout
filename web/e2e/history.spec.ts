@@ -1190,7 +1190,8 @@ test.describe("how a page was left comes back with its entry", () => {
     await openOverview(page, p.org);
     await orgTab(page, "App registrations").click();
     const copies = page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ });
-    await page.getByRole("button", { name: "Show more" }).click();
+    // The button names how many it adds (lists-at-scale.md §4.2).
+    await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
     await expect(copies).toHaveCount(6);
     await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
     const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
