@@ -1937,7 +1937,7 @@ describe("Coming back to a list", () => {
   });
 
   it("takes the notice away when the list is back as it was loaded (R5d)", async () => {
-    const { history } = renderList();
+    const { history, queryClient } = renderList();
     await showThreePagesAndLeave(history);
     listSize = 65;
     later(12 * 60_000);
@@ -1982,6 +1982,16 @@ describe("Coming back to a list", () => {
     });
     await screen.findByRole("link", { name: "Item 01" });
     await settle();
+    await settle();
+    expect(notice()).toBeNull();
+    // Nor after the person's own claim, which a check counts quietly: the
+    // change found before was answered when the list matched again.
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+    });
     await settle();
     expect(notice()).toBeNull();
   });
