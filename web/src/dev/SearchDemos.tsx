@@ -72,11 +72,6 @@ export function SearchBoxes() {
           searching
         />
       </Demo>
-      <Demo label="Under 640px, the full width">
-        <div className="max-w-[343px]">
-          <DemoBox label="Search app registrations" placeholder="Search app registrations…" />
-        </div>
-      </Demo>
     </Section>
   );
 }
