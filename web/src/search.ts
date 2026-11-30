@@ -10,6 +10,14 @@
 /** The most characters a search may have, spaces included. */
 export const MAX_SEARCH_LENGTH = 200;
 
+/**
+ * text's first MAX_SEARCH_LENGTH characters: code points, as the server
+ * counts runes, so a cut never splits a surrogate pair, as an emoji's.
+ */
+export function cutToMaxLength(text: string): string {
+  return Array.from(text).slice(0, MAX_SEARCH_LENGTH).join("");
+}
+
 /** How many characters a search needs before close matches are looked for. */
 export const CLOSE_MATCH_MIN_LENGTH = 4;
 
@@ -47,6 +55,18 @@ const FOLDS: Readonly<Record<string, string>> = {
   ſ: "s",
   ŉ: "'n",
   ĸ: "q",
+  // Digraphs, as letter pairs, which lower case makes of their capitals.
+  ǆ: "dz",
+  ǳ: "dz",
+  ǉ: "lj",
+  ǌ: "nj",
+  // LIKE's wildcards and escape, as their fullwidth and small forms.
+  "％": "%",
+  "﹪": "%",
+  "＿": "_",
+  "＼": "\\",
+  "﹨": "\\",
+  "∖": "\\",
   ʻ: "'",
   ʼ: "'",
   "‘": "'",

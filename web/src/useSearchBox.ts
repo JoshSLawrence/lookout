@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 
-import { MAX_SEARCH_LENGTH } from "./search";
+import { cutToMaxLength } from "./search";
 import { trimmedSearch, useUrlSearchBox } from "./useUrlSearchBox";
 
 /** How long a search box waits for typing to stop before it searches (§5.5). */
@@ -31,8 +31,8 @@ export interface SearchBoxState {
  * on Enter or leaving the box, and on clear. It searches only while active,
  * such as while its tab is the one open.
  *
- * What's typed is trimmed, and cut to MAX_SEARCH_LENGTH, for the URL; the
- * box keeps it as typed. While an input method composes, the URL never
+ * What's typed is trimmed, and cut to 200 characters (code points, as the
+ * server counts them), for the URL; the box keeps it as typed. While an input method composes, the URL never
  * rewrites the box, and what's typed is searched for all the same, as
  * keyboards that suggest words, such as Android's, compose every word
  * (useUrlSearchBox). The Enter and Escape that confirm or cancel a
@@ -50,7 +50,7 @@ export function useSearchBox({
   delay?: number;
 }): SearchBoxState {
   const { text, setText, typed, sent, composition } = useUrlSearchBox(search, (t) =>
-    trimmedSearch(t.slice(0, MAX_SEARCH_LENGTH)),
+    trimmedSearch(cutToMaxLength(t)),
   );
   const send = (value: string | undefined) => {
     sent(value);

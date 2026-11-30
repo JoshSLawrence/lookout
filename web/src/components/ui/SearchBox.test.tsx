@@ -204,6 +204,28 @@ describe("SearchBox", () => {
     expect(searches).toEqual(["a".repeat(200)]);
   });
 
+  it("cuts at 200 characters, never inside one", () => {
+    const { input, searches } = renderBox();
+    // Each is two UTF-16 units: 200 units would be 100 of them.
+    type(input, "😀".repeat(250));
+    wait(SEARCH_DELAY_MS);
+    expect(searches).toEqual(["😀".repeat(200)]);
+  });
+
+  // Keyboards that suggest words, such as Android's, compose every word, so
+  // a search that waited for the composition to end would wait for a space
+  // (#374).
+  it("searches for what's typed while an input method composes, once typing stops", () => {
+    const { input, searches } = renderBox();
+    fireEvent.compositionStart(input);
+    type(input, "ander");
+    wait(SEARCH_DELAY_MS);
+    expect(searches).toEqual(["ander"]);
+    type(input, "anders");
+    wait(SEARCH_DELAY_MS);
+    expect(searches).toEqual(["ander", "anders"]);
+  });
+
   it("doesn't search while it isn't active, as in a tab that's closed", () => {
     const { input, searches } = renderBox({ active: false });
     type(input, "anders");
