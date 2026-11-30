@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI review at scale: mock</title>
+<style>
+/* Tidewater tokens, docs/design/direction.md §2.1 and §2.4. */
+:root {
+  --bg:#f3f5f4; --surface:#ffffff; --surface-2:#eef1f0; --surface-3:#e3e8e6;
+  --border:#dde3e0; --border-strong:#c3ccc8;
+  --fg:#14201d; --fg-2:#4a5753; --fg-3:#62706b;
+  --accent:#0e5f7d; --accent-fg:#ffffff; --accent-soft:#dceef6; --accent-soft-fg:#0b4f69;
+  --link:#0c5673; --ring:#1d8fb8;
+  --danger:#a61b26; --danger-soft:#fde5e2; --danger-soft-fg:#7d121b;
+  --warning-soft:#fbeebb; --warning-soft-fg:#8a5700;
+  --success-soft:#dff3e6; --success-soft-fg:#136a45;
+  --info-soft:#ebe9fb; --info-soft-fg:#4a3fa8;
+  --neutral-soft:#eaeeec; --neutral-soft-fg:#3f4b47;
+  --scrim:rgba(20,32,29,.45);
+  --shadow-sm:0 1px 2px rgba(20,32,29,.06);
+  --shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#0c1211; --surface:#141c1a; --surface-2:#1b2523; --surface-3:#24302d;
+    --border:#26322f; --border-strong:#384743;
+    --fg:#e9efed; --fg-2:#a7b4b0; --fg-3:#84928d;
+    --accent:#19779b; --accent-fg:#ffffff; --accent-soft:#0f2c3a; --accent-soft-fg:#8fd3f0;
+    --link:#8fd3f0; --ring:#5bbbe3;
+    --danger:#f47a72; --danger-soft:#3d1512; --danger-soft-fg:#f99aa0;
+    --warning-soft:#3a2c05; --warning-soft-fg:#f7d154;
+    --success-soft:#17301a; --success-soft-fg:#9ade8f;
+    --info-soft:#231f4d; --info-soft-fg:#bcb4fa;
+    --neutral-soft:#24302d; --neutral-soft-fg:#cfd8d5;
+    --scrim:rgba(0,0,0,.6);
+    --shadow-sm:0 1px 2px rgba(0,0,0,.4);
+    --shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#0c1211; --surface:#141c1a; --surface-2:#1b2523; --surface-3:#24302d;
+  --border:#26322f; --border-strong:#384743;
+  --fg:#e9efed; --fg-2:#a7b4b0; --fg-3:#84928d;
+  --accent:#19779b; --accent-fg:#ffffff; --accent-soft:#0f2c3a; --accent-soft-fg:#8fd3f0;
+  --link:#8fd3f0; --ring:#5bbbe3;
+  --danger:#f47a72; --danger-soft:#3d1512; --danger-soft-fg:#f99aa0;
+  --warning-soft:#3a2c05; --warning-soft-fg:#f7d154;
+  --success-soft:#17301a; --success-soft-fg:#9ade8f;
+  --info-soft:#231f4d; --info-soft-fg:#bcb4fa;
+  --neutral-soft:#24302d; --neutral-soft-fg:#cfd8d5;
+  --scrim:rgba(0,0,0,.6);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.4);
+  --shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);
+  color-scheme:dark;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,sans-serif; }
+.mono { font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:.86em; }
+main { max-width:1040px; margin:0 auto; padding:24px 16px 80px; }
+h1 { font:600 22px/28px inherit; font-family:inherit; letter-spacing:-.01em; margin:0 0 4px; }
+h2 { font-size:15px; line-height:22px; font-weight:600; margin:44px 0 4px; padding-top:20px; border-top:1px solid var(--border); }
+h3 { font-size:12px; line-height:16px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--fg-3); margin:22px 0 8px; }
+h3 .tag { text-transform:none; letter-spacing:0; margin-left:6px; }
+p.lead { color:var(--fg-2); font-size:13px; line-height:19px; max-width:70ch; margin:0 0 8px; }
+.top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.seg { display:inline-flex; border:1px solid var(--border-strong); border-radius:6px; overflow:hidden; }
+.seg button { font:500 12.5px/1 inherit; font-family:inherit; padding:8px 12px; background:var(--surface); color:var(--fg-2); border:0; cursor:pointer; }
+.seg button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent-soft-fg); }
+.seg button:focus-visible, a:focus-visible, button:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.tag { display:inline-block; font:600 11px/16px inherit; font-family:inherit; padding:1px 7px; border-radius:999px; }
+.tag.before { background:var(--danger-soft); color:var(--danger-soft-fg); }
+.tag.after { background:var(--success-soft); color:var(--success-soft-fg); }
+.note { font-size:12px; line-height:17px; color:var(--fg-3); margin:6px 0 0; max-width:80ch; }
+
+/* Frames */
+.desk { width:100%; overflow-x:auto; }
+.phone { width:358px; max-width:100%; }
+.pair { display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start; }
+
+/* Table, as ui/Table */
+.tbl { border:1px solid var(--border); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-sm); overflow-x:auto; }
+.tbl.fix { overflow:hidden; }
+table { width:100%; border-collapse:collapse; text-align:left; font-size:13.5px; }
+th { background:var(--surface-2); border-bottom:1px solid var(--border); padding:10px 12px; font-size:12px; line-height:16px; font-weight:500; color:var(--fg-3); white-space:nowrap; }
+th.wrap { white-space:normal; }
+td { padding:9px 10px; vertical-align:middle; }
+tbody tr + tr td { border-top:1px solid var(--border); }
+.num { text-align:right; font-variant-numeric:tabular-nums; }
+td.num { white-space:nowrap; }
+.act { text-align:right; white-space:nowrap; }
+.sub { display:block; font-size:12px; line-height:17px; color:var(--fg-3); }
+.dl { color:var(--fg); text-decoration:underline; text-decoration-color:var(--fg-3); text-decoration-thickness:1px; text-underline-offset:3px; }
+.dl:hover { color:var(--link); text-decoration-color:var(--link); text-decoration-thickness:2px; }
+.name { font-weight:500; }
+.more { color:inherit; text-decoration:underline dotted; text-underline-offset:3px; background:none; border:0; padding:0; font:inherit; cursor:pointer; }
+.lnk { color:var(--link); text-decoration:underline; text-underline-offset:2px; }
+.cut { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.clamp2 { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+.muted { color:var(--fg-3); }
+
+/* Pills */
+.pill { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 8px; border-radius:999px; font-size:11.5px; font-weight:500; white-space:nowrap; vertical-align:middle; }
+.pill.dot::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; opacity:.75; }
+.neutral { background:var(--neutral-soft); color:var(--neutral-soft-fg); }
+.danger { background:var(--danger-soft); color:var(--danger-soft-fg); }
+.warning { background:var(--warning-soft); color:var(--warning-soft-fg); }
+.success { background:var(--success-soft); color:var(--success-soft-fg); }
+.info { background:var(--info-soft); color:var(--info-soft-fg); }
+.accentp { background:var(--accent-soft); color:var(--accent-soft-fg); }
+.s-outline { color:var(--success-soft-fg); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--success-soft-fg) 50%, transparent); }
+.outline { color:var(--fg-2); box-shadow:inset 0 0 0 1px var(--border-strong); }
+
+/* Buttons */
+.btn { display:inline-flex; align-items:center; height:28px; padding:0 10px; border-radius:6px; font:500 13px/1 inherit; font-family:inherit; border:1px solid var(--border-strong); background:var(--surface); color:var(--fg); cursor:pointer; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+.btn.ghost-danger { border-color:transparent; background:none; color:var(--danger); }
+.btn.md { height:34px; padding:0 14px; }
+.stack { display:inline-flex; flex-direction:column; gap:6px; }
+.stack .btn { justify-content:center; }
+.chev { color:var(--fg-3); width:24px; text-align:center; }
+
+/* Card, settings */
+.card { border:1px solid var(--border); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-sm); }
+.card > header { padding:14px 18px; border-bottom:1px solid var(--border); font-weight:600; }
+.card > .body { padding:16px 18px; }
+.label { font-size:12px; font-weight:500; display:block; margin-bottom:5px; }
+.select { display:inline-flex; align-items:center; justify-content:space-between; width:180px; height:34px; padding:0 10px; border:1px solid var(--border-strong); border-radius:6px; background:var(--surface); }
+.help { font-size:12px; line-height:17px; color:var(--fg-3); margin:5px 0 0; max-width:76ch; }
+.setrow { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
+.lock { font-size:13px; color:var(--fg-2); white-space:nowrap; padding-top:28px; }
+.callout { display:flex; gap:10px; padding:10px 12px; border-radius:10px; font-size:13px; line-height:19px; }
+.callout.warning, .callout.danger { margin-top:8px; }
+
+/* Dialog */
+.scrimbox { background:var(--scrim); border-radius:14px; padding:24px 16px; display:flex; justify-content:center; }
+.dialog { width:520px; max-width:100%; background:var(--surface); border-radius:14px; box-shadow:var(--shadow-lg); padding:18px; }
+.dialog h4 { margin:0; font-size:15px; line-height:22px; font-weight:600; }
+.dialog h4 span { display:block; font-weight:400; font-size:13px; color:var(--fg-2); }
+.input { display:flex; align-items:center; height:34px; padding:0 10px; border:1px solid var(--border-strong); border-radius:6px; color:var(--fg-3); background:var(--surface); margin:12px 0 10px; }
+.status { font-size:13px; color:var(--fg-2); margin:0 0 8px; }
+.status b { color:var(--fg); }
+.foot { display:flex; justify-content:flex-end; margin-top:14px; }
+
+/* Top bar and rail */
+.bar { display:flex; align-items:center; gap:6px; height:52px; padding:0 20px; border:1px solid var(--border); border-radius:10px; background:var(--surface); font-size:13px; color:var(--fg-3); white-space:nowrap; overflow:hidden; }
+.bar .c { color:var(--fg-2); overflow:hidden; text-overflow:ellipsis; }
+.bar .cur { color:var(--fg); font-weight:500; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.bar .keep { flex:none; max-width:26ch; }
+.bar .sync { margin-left:auto; flex:none; padding-left:16px; }
+.rail { width:300px; max-width:100%; }
+.rail dt { font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--fg-3); margin:14px 0 4px; }
+.rail dt:first-child { margin-top:0; }
+.rail dd { margin:0; overflow-wrap:anywhere; }
+
+/* Phone blocks */
+.blk { padding:12px 14px; }
+.blk + .blk { border-top:1px solid var(--border); }
+.row { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
+.pills { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.kv { display:grid; grid-template-columns:1fr auto; gap:4px 12px; font-size:13px; margin-top:8px; }
+.kv span:nth-child(odd) { color:var(--fg-2); }
+.kv span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <div>
+    <h1>UI review at scale: mock</h1>
+    <p class="lead">Before and after for #395, #396, #397 and #398, and the findings chosen with them. Static: nothing here is wired up. Names are the scale demo's, cut down. See <span class="mono">../ui-review-at-scale.md</span>.</p>
+  </div>
+  <div class="seg" role="group" aria-label="Theme">
+    <button type="button" data-t="" aria-pressed="true">System</button>
+    <button type="button" data-t="light" aria-pressed="false">Light</button>
+    <button type="button" data-t="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+
+<!-- ───────────── 1 ───────────── -->
+<h2 id="s1">1. App registrations list (#395)</h2>
+<p class="lead">The management Pill shares the name's line, so the name gets what is left: about 6 characters. After: the name has its own line and wraps to two; the Pill and the Entra tenant go under it; the Team column wraps too.</p>
+
+<h3>1280px <span class="tag before">Before</span></h3>
+<div class="desk"><div class="tbl" style="min-width:940px">
+<table>
+<thead><tr><th style="width:34px"></th><th style="width:219px">Name</th><th>Entra tenant</th><th>Team</th><th class="num wrap" style="width:66px">Client secrets</th><th>Next expiry</th><th class="wrap" style="width:65px">Write access</th><th></th></tr></thead>
+<tbody>
+<tr><td class="chev">›</td><td><span style="display:flex;gap:8px;align-items:center"><a href="#s1" class="dl name cut" style="max-width:64px">Adventure Works API Gateway Importer EU</a><span class="pill s-outline">Partially managed</span></span><span class="sub">No Rotation bindings · <a href="#s1" class="dl">7 unmanaged</a></span></td><td>Contoso</td><td><a href="#s1" class="dl cut" style="max-width:96px">Payments Platform</a></td><td class="num">8</td><td><span class="pill dot warning">Expires in 7 days</span></td><td>Yes</td><td class="act"><button class="btn ghost-danger">Release</button></td></tr>
+<tr><td class="chev">›</td><td><span style="display:flex;gap:8px;align-items:center"><a href="#s1" class="dl name cut" style="max-width:109px">Adventure Works API Gateway Importer (test)</a><span class="pill neutral">Unmanaged</span></span></td><td><span class="cut" style="max-width:128px">Fabrikam Loyalty Rewards Customer Identity (B2C, North America and EMEA)</span></td><td class="muted">Unclaimed</td><td class="num">1</td><td><span class="pill dot neutral">Expires in 570 days</span></td><td>Yes</td><td class="act"><button class="btn primary">Claim</button> <button class="btn">Request</button></td></tr>
+<tr><td class="chev">›</td><td><span style="display:flex;gap:8px;align-items:center"><a href="#s1" class="dl name cut" style="max-width:52px">Adventure Works API Gateway SPA PROD</a><span class="pill dot danger">Deleted in Entra</span><span class="pill neutral">+1</span></span></td><td>Fabrikam</td><td class="muted">Unclaimed</td><td class="num">2</td><td><span class="pill dot neutral">Expires in 554 days</span></td><td><span class="pill warning">No</span></td><td class="act"></td></tr>
+</tbody></table></div></div>
+<p class="note">Three rows read "Adventu…": the part that tells them apart is the part that's cut.</p>
+
+<h3>1280px <span class="tag after">After</span></h3>
+<div class="desk"><div class="tbl" style="min-width:940px">
+<table>
+<thead><tr><th style="width:34px"></th><th>Name</th><th style="width:170px">Team</th><th class="num wrap" style="width:66px">Client secrets</th><th style="width:158px">Next expiry</th><th class="wrap" style="width:65px">Write access</th><th style="width:150px"></th></tr></thead>
+<tbody>
+<tr><td class="chev">›</td><td><a href="#s1" class="dl name clamp2">Adventure Works API Gateway Importer EU</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill s-outline">Partially managed</span><span class="sub">Contoso · No Rotation bindings · <a href="#s1" class="dl">7 unmanaged</a></span></span></td><td><a href="#s1" class="dl clamp2">Payments Platform</a></td><td class="num">8</td><td><span class="pill dot warning">Expires in 7 days</span></td><td>Yes</td><td class="act"><button class="btn ghost-danger">Release</button></td></tr>
+<tr><td class="chev">›</td><td><a href="#s1" class="dl name clamp2">Adventure Works API Gateway Importer (test)</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill neutral">Unmanaged</span><span class="sub">Fabrikam Loyalty Rewards Customer Identity (B2C, North America and EMEA)</span></span></td><td class="muted">Unclaimed</td><td class="num">1</td><td><span class="pill dot neutral">Expires in 570 days</span></td><td>Yes</td><td class="act"><button class="btn primary">Claim</button> <button class="btn">Request</button></td></tr>
+<tr><td class="chev">›</td><td><a href="#s1" class="dl name clamp2">Fabrikam Enterprise Resource Planning Integration Service for the Image Resizer Consolidation Programme (EU Data Boundary, Multi-region Active-Active Failover) - Production 4943</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill success">Managed</span><span class="pill dot danger">3 need attention</span><span class="sub">Fabrikam · <a href="#s1" class="dl">6 Rotation bindings</a> · 1 rotating</span></span></td><td><a href="#s1" class="dl clamp2">Enterprise Site Reliability and IoT Modernisation Programme Working Group for EMEA, APAC and the Americas</a></td><td class="num">6</td><td><span class="pill dot neutral">Expires in 174 days</span></td><td>Yes</td><td class="act"><button class="btn ghost-danger">Release</button></td></tr>
+<tr><td class="chev">›</td><td><a href="#s1" class="dl name clamp2">Adventure Works API Gateway SPA PROD</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill dot danger">Deleted in Entra</span><span class="pill neutral">Unmanaged</span><span class="sub">Fabrikam</span></span></td><td class="muted">Unclaimed</td><td class="num">2</td><td><span class="pill dot neutral">Expires in 554 days</span></td><td><span class="pill warning">No</span></td><td class="act"></td></tr>
+</tbody></table></div></div>
+<p class="note">The Name column takes all the width the others leave: about 45 characters a line at 1280px, two lines, then an ellipsis with the whole name in its tooltip and on its page. The Entra tenant column is gone (decision 2); the filter still filters by it.</p>
+
+<h3>390px</h3>
+<div class="pair">
+<div class="phone"><span class="tag before">Before</span>
+<div class="tbl fix" style="margin-top:6px">
+<div class="blk"><div class="row"><div style="min-width:0"><a href="#s1" class="dl name cut">Adventure Works API Gateway Importer EU</a><span class="sub cut">Contoso</span><span class="sub">No Rotation bindings · <a href="#s1" class="dl">7 unmanaged</a></span><div class="pills"><span class="pill dot warning">Expires in 7 days</span><span class="pill s-outline">Partially managed</span></div></div><button class="btn ghost-danger">Release</button></div></div>
+<div class="blk"><div class="row"><div style="min-width:0"><a href="#s1" class="dl name cut">Adventure Works API Gateway Importer (test)</a><span class="sub cut">Fabrikam Loyalty Rewards Customer Identity (B2C, North America and EMEA)</span><div class="pills"><span class="pill dot neutral">Expires in 570 days</span><span class="pill neutral">Unmanaged</span></div></div><span class="stack"><button class="btn primary">Claim</button><button class="btn">Request</button></span></div></div>
+</div><p class="note">No Team anywhere. Both names end at "Gateway…".</p></div>
+
+<div class="phone"><span class="tag after">After</span>
+<div class="tbl fix" style="margin-top:6px">
+<div class="blk"><div class="row"><div style="min-width:0"><a href="#s1" class="dl name clamp2">Adventure Works API Gateway Importer EU</a><span class="sub clamp2">Contoso · <a href="#s1" class="dl">Payments Platform</a></span><span class="sub">No Rotation bindings · <a href="#s1" class="dl">7 unmanaged</a></span><div class="pills"><span class="pill dot warning">Expires in 7 days</span><span class="pill s-outline">Partially managed</span></div></div><button class="btn ghost-danger">Release</button></div></div>
+<div class="blk"><div class="row"><div style="min-width:0"><a href="#s1" class="dl name clamp2">Adventure Works API Gateway Importer (test)</a><span class="sub clamp2">Fabrikam Loyalty Rewards Customer Identity (B2C, North America and EMEA) · Unclaimed</span><div class="pills"><span class="pill dot neutral">Expires in 570 days</span><span class="pill neutral">Unmanaged</span></div></div><span class="stack"><button class="btn primary">Claim</button><button class="btn">Request</button></span></div></div>
+</div><p class="note">The line under the name is "Entra tenant · Team", the Team a data link, "Unclaimed" in words.</p></div>
+</div>
+
+<!-- ───────────── 2 ───────────── -->
+<h2 id="s2">2. Key Vaults table: the Bindings column (#396)</h2>
+<p class="lead">A number is the last thing in its cell, so every row's number ends at the same edge. A Pill about the number goes before it.</p>
+<div>
+<div style="max-width:720px"><h3>1280px <span class="tag before">Before</span></h3>
+<div class="tbl"><table>
+<thead><tr><th>Vault</th><th>Health</th><th class="num">Bindings</th></tr></thead>
+<tbody>
+<tr><td><a href="#s2" class="dl name">Analytics</a><span class="sub mono">kv-analytics.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><a href="#s2" class="dl">6</a></td></tr>
+<tr><td><a href="#s2" class="dl name">B2C identity</a><span class="sub mono">kv-b2c-identity.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><a href="#s2" class="dl">48</a> <span class="pill dot danger">8 failing</span></td></tr>
+<tr><td><a href="#s2" class="dl name">Build agents</a><span class="sub mono">kv-build-agents.vault.azure.net</span></td><td><span class="pill dot danger">Failing</span><span class="sub">Since 26 Nov 2026, 16:51</span></td><td class="num"><a href="#s2" class="dl">3</a></td></tr>
+<tr><td><a href="#s2" class="dl name">Data platform</a><span class="sub mono">kv-dataplat-prod-neu.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><a href="#s2" class="dl">54</a> <span class="pill dot danger">6 failing</span></td></tr>
+</tbody></table></div></div>
+<div style="max-width:720px"><h3>1280px <span class="tag after">After</span></h3>
+<div class="tbl"><table>
+<thead><tr><th>Vault</th><th>Health</th><th class="num">Bindings</th></tr></thead>
+<tbody>
+<tr><td><a href="#s2" class="dl name">Analytics</a><span class="sub mono">kv-analytics.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><a href="#s2" class="dl">6</a></td></tr>
+<tr><td><a href="#s2" class="dl name">B2C identity</a><span class="sub mono">kv-b2c-identity.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><span class="pill dot danger">8 failing</span>&nbsp; <a href="#s2" class="dl">48</a></td></tr>
+<tr><td><a href="#s2" class="dl name">Build agents</a><span class="sub mono">kv-build-agents.vault.azure.net</span></td><td><span class="pill dot danger">Failing</span><span class="sub">Since 26 Nov 2026, 16:51</span></td><td class="num"><a href="#s2" class="dl">3</a></td></tr>
+<tr><td><a href="#s2" class="dl name">Data platform</a><span class="sub mono">kv-dataplat-prod-neu.vault.azure.net</span></td><td><span class="pill dot success">Healthy</span><span class="sub">Checked 2 h ago</span></td><td class="num"><span class="pill dot danger">6 failing</span>&nbsp; <a href="#s2" class="dl">54</a></td></tr>
+</tbody></table></div></div>
+</div>
+
+<h3>390px <span class="tag after">After</span> <span class="note" style="text-transform:none;letter-spacing:0;font-weight:400">today the table is 849px wide and scrolls sideways</span></h3>
+<div class="phone"><div class="tbl fix">
+<div class="blk"><a href="#s2" class="dl name">B2C identity</a><span class="sub mono">kv-b2c-identity.vault.azure.net</span><div class="pills"><span class="pill dot success">Healthy</span><span class="pill dot danger">8 failing</span></div><span class="sub" style="margin-top:6px">Fabrikam · All Teams · <a href="#s2" class="dl">48 Rotation bindings</a></span></div>
+<div class="blk"><a href="#s2" class="dl name">Build agents</a><span class="sub mono">kv-build-agents.vault.azure.net</span><div class="pills"><span class="pill dot danger">Failing</span></div><span class="sub" style="margin-top:6px">Northwind Traders · 11 Teams · <a href="#s2" class="dl">3 Rotation bindings</a></span></div>
+</div></div>
+
+<!-- ───────────── 3 ───────────── -->
+<h2 id="s3">3. Defaults: "N Teams set their own" (#397)</h2>
+<p class="lead">The help says how many, and the count opens the list. Up to three Teams are still named in the sentence.</p>
+
+<h3>1280px <span class="tag before">Before</span></h3>
+<div class="card"><header>Client secrets</header><div class="body">
+<div class="setrow"><div><span class="label">Lifetime</span><span class="select">180 days <span class="muted">⌄</span></span>
+<p class="help">How long a new client secret stays valid. Never more than 730 days (24 months).</p>
+<p class="help">64 Teams set their own: Accessibility Team B (90 days, Locked), Analytics (90 days), Analytics (Contractors) (90 days), Backup and Recovery (3) (90 days), Backup and Recovery (4) (365 days), Build Infrastructure APAC (180 days), CDN (Contractors) (90 days), Cloud Infrastructure (180 days), Commerce (180 days), Commerce EMEA (180 days), Commerce Squad (90 days, Locked), Customer Support Tools 2 (365 days), Customer Support Tools Engineering (180 days), Database Reliability Platform (365 days), Data Engineering (90 days), Data Platform (90 days), Design Systems APAC (365 days), Design Systems North America (365 days), Design Systems North America (2) (90 days), Design Systems Platform (365 days), Documents (Contractors) (2) (365 days), Email Delivery Core (180 days), Endpoint APAC (180 days), Endpoint Squad (90 days, Locked), Enterprise Edge and Billing Modernisation Programme Working Group for EMEA, APAC and the (365 days), Event Streaming Engineering (180 days), … and 38 more, to Warehouse Systems (2) (365 days).</p>
+</div><span class="lock">☐ Locked</span></div></div></div>
+<p class="note">2,140 characters: 336px tall at 1280px and 1,040px tall at 390px, three times on the page.</p>
+
+<h3>1280px <span class="tag after">After</span></h3>
+<div class="card"><header>Client secrets</header><div class="body">
+<div class="setrow"><div><span class="label">Lifetime</span><span class="select">180 days <span class="muted">⌄</span></span>
+<p class="help">How long a new client secret stays valid. Never more than 730 days (24 months).</p>
+<p class="help"><button class="more">64 Teams</button> set their own, 6 of them Locked.</p>
+</div><span class="lock">☐ Locked</span></div>
+<div class="setrow" style="margin-top:18px"><div><span class="label">Rotation threshold (days)</span><span class="select">30</span>
+<p class="help">How long before expiry Lookout replaces a client secret.</p>
+<p class="help">2 Teams set their own: <a href="#s3" class="dl">Payments Platform</a> (14 days) and <a href="#s3" class="dl">Analytics</a> (21 days, Locked).</p>
+</div><span class="lock">☐ Locked</span></div>
+</div></div>
+
+<h3>The dialog the count opens <span class="tag after">After</span></h3>
+<div class="pair">
+<div style="flex:1;min-width:320px"><div class="scrimbox"><div class="dialog" role="img" aria-label="Dialog: Teams that set their own Lifetime">
+<h4>Teams that set their own Lifetime<span>The Organization default is 180 days.</span></h4>
+<div class="input">⌕&nbsp; Team name contains…</div>
+<p class="status"><b>64</b> Teams · 6 Locked</p>
+<div class="tbl" style="max-height:236px;overflow-y:auto"><table>
+<thead><tr><th>Team</th><th class="num">Lifetime</th><th>Lock</th></tr></thead>
+<tbody>
+<tr><td><a href="#s3" class="dl name clamp2">Accessibility Team B</a></td><td class="num">90 days</td><td style="white-space:nowrap">🔒 Locked</td></tr>
+<tr><td><a href="#s3" class="dl name clamp2">Analytics</a></td><td class="num">90 days</td><td></td></tr>
+<tr><td><a href="#s3" class="dl name clamp2">Backup and Recovery (4)</a></td><td class="num">365 days</td><td></td></tr>
+<tr><td><a href="#s3" class="dl name clamp2">Enterprise Edge and Billing Modernisation Programme Working Group for EMEA, APAC and the Americas</a></td><td class="num">365 days</td><td></td></tr>
+<tr><td><a href="#s3" class="dl name clamp2">Commerce Squad</a></td><td class="num">90 days</td><td style="white-space:nowrap">🔒 Locked</td></tr>
+<tr><td><a href="#s3" class="dl name clamp2">Customer Support Tools Engineering</a></td><td class="num">180 days</td><td></td></tr>
+</tbody></table></div>
+<div class="foot"><button class="btn md">Close</button></div>
+</div></div>
+<p class="note">Each name opens that Team's Defaults tab. The lock is the 12px lock icon of the settings rows; an emoji stands in for it here.</p></div>
+<div class="phone"><div class="scrimbox" style="padding:16px 8px"><div class="dialog">
+<h4>Teams that set their own Lifetime<span>The Organization default is 180 days.</span></h4>
+<div class="input">⌕&nbsp; commerce</div>
+<p class="status"><b>3</b> of 64 Teams · “commerce”</p>
+<div class="tbl"><table>
+<thead><tr><th>Team</th><th class="num">Lifetime</th></tr></thead>
+<tbody>
+<tr><td><a href="#s3" class="dl name">Commerce</a></td><td class="num">180 days</td></tr>
+<tr><td><a href="#s3" class="dl name">Commerce EMEA</a></td><td class="num">180 days</td></tr>
+<tr><td><a href="#s3" class="dl name">Commerce Squad</a><span class="sub">🔒 Locked</span></td><td class="num">90 days</td></tr>
+</tbody></table></div>
+<div class="foot"><button class="btn md">Close</button></div>
+</div></div><p class="note">390px, filtered. The Lock goes under the name.</p></div>
+</div>
+
+<h3>The same rule, elsewhere <span class="tag after">After</span></h3>
+<div class="pair">
+<div style="flex:1;min-width:300px"><p class="note" style="margin:0 0 6px">Defaults: one policy warning for every Entra tenant, repeated. After, one warning names them.</p>
+<div class="callout warning">⚠ <span>The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less, or ask an Entra admin to relax the policies.</span></div></div>
+<div style="flex:1;min-width:300px"><p class="note" style="margin:0 0 6px">Registered vault page: the line under its bindings lists every Team's count (842 characters). After:</p>
+<p class="status" style="margin:0"><b>48</b> Rotation bindings · 8 failing · <button class="more">19 Teams</button></p></div>
+</div>
+
+<!-- ───────────── 4 ───────────── -->
+<h2 id="s4">4. Long names (#398)</h2>
+<p class="lead">One rule: a name is whole in its page title; everywhere else it wraps to two lines and is then cut, with the whole name in its tooltip and one click away. The column that holds the name is the one that flexes.</p>
+
+<h3>Breadcrumb, 1280px <span class="tag before">Before</span></h3>
+<div class="bar"><span class="c" style="max-width:14px">Contoso</span>/<span class="c" style="max-width:20px">App registrations</span>/<span class="c" style="max-width:74px">Litware SharePoint Migration Function App (legacy)</span>/<span class="cur">litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901</span><span class="sync">Synced 27 min ago</span></div>
+<h3>Breadcrumb, 1280px <span class="tag after">After</span></h3>
+<div class="bar"><span class="c keep">Contoso</span>/<span class="c keep">App registrations</span>/<span class="c keep">Litware SharePoint Migration Function App (legacy)</span>/<span class="cur">litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901</span><span class="sync">Synced 27 min ago</span></div>
+<p class="note">The crumbs you can click keep their words, up to 26 characters each. The open page's crumb gives way first: its whole name is the title right under it.</p>
+<div class="pair" style="margin-top:10px">
+<div class="phone"><span class="tag before">390px, before</span><div class="bar" style="margin-top:6px;padding:0 12px">☰ &nbsp;<span class="cur">litware-sharepoint-migration-function-app-legacy-client-secret</span></div><p class="note">Only the open page, which the title repeats. No way up.</p></div>
+<div class="phone"><span class="tag after">390px, after</span><div class="bar" style="margin-top:6px;padding:0 12px">☰ &nbsp;<span class="c" style="flex:0 1 auto;max-width:60%">‹ Litware SharePoint Migration Function App (legacy)</span>/<span class="cur">litware-sharepoint-migration-function-app-legacy</span></div><p class="note">The parent keeps up to 60% of the bar.</p></div>
+</div>
+
+<h3>Binding page, Details rail <span class="tag before">Before</span> <span class="tag after">After</span></h3>
+<div class="pair">
+<div class="card rail"><header>Details</header><div class="body"><dl style="margin:0">
+<dt>Key Vault secret</dt><dd class="mono">litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901</dd>
+<dt>Vault</dt><dd><a href="#s4" class="dl">B2C identity</a><br><span class="pill dot success" style="margin:4px 0">Healthy</span><br><span class="mono">https://kv-b2c-identity.vault.azure.net/</span></dd>
+<dt>App registration</dt><dd><a href="#s4" class="dl">Litware SharePoint Migration Function App (legacy)</a> <span class="muted">· Identity and Access Management</span></dd>
+<dt>Lifetime</dt><dd>365 days <span class="muted">· Team default</span></dd>
+</dl></div></div>
+<div class="card rail"><header>Details</header><div class="body"><dl style="margin:0">
+<dt>Vault</dt><dd><a href="#s4" class="dl">B2C identity</a> <span class="pill dot success">Healthy</span><span class="sub mono" style="font-size:11.5px">kv-b2c-identity.vault.azure.net</span></dd>
+<dt>App registration</dt><dd><a href="#s4" class="dl clamp2">Litware SharePoint Migration Function App (legacy)</a></dd>
+<dt>Team</dt><dd><a href="#s4" class="dl clamp2">Identity and Access Management</a></dd>
+<dt>Lifetime</dt><dd>365 days <span class="muted">· Team default</span></dd>
+</dl></div></div>
+</div>
+<p class="note">The Key Vault secret's name is the page's title, so the rail doesn't say it again (decision 7). The Team gets its own row, as a link.</p>
+
+<h3>Overview, Your Teams, 1280px <span class="tag before">Before</span></h3>
+<div class="desk"><div class="tbl" style="max-width:951px"><table style="min-width:1053px">
+<thead><tr><th>Team</th><th>Your role</th><th class="num">App registrations</th><th class="num">Expired, unmanaged</th><th class="num">Expiring in 30 days, unmanaged</th><th class="num">Unmanaged client secrets</th><th class="num">To decide</th></tr></thead>
+<tbody>
+<tr><td><a href="#s4" class="dl name">Data Platform</a></td><td><span class="pill neutral">Team member</span></td><td class="num">180</td><td class="num"><span class="pill warning">⚠ 42 · 8%</span></td><td class="num"><span class="pill danger">⊘ 89 · 20%</span></td><td class="num">390 <span class="muted">· 86%</span></td><td class="num">0</td></tr>
+<tr><td><a href="#s4" class="dl name cut" style="max-width:192px">Enterprise Endpoint and Loyalty Modernisation Programme Working Group for EMEA, APAC and the Americas</a></td><td><span class="pill neutral">Team member</span></td><td class="num">8</td><td class="num">0</td><td class="num"><span class="pill danger">⊘ 7 · 28%</span></td><td class="num">25 <span class="muted">· 100%</span></td><td class="num">0</td></tr>
+<tr><td><a href="#s4" class="dl name">Payments Platform</a></td><td><span class="pill accentp">Team owner</span></td><td class="num">420</td><td class="num"><span class="pill warning">⚠ 81 · 7%</span></td><td class="num"><span class="pill danger">⊘ 184 · 17%</span></td><td class="num">933 <span class="muted">· 86%</span></td><td class="num"><a href="#s4" class="dl">26</a></td></tr>
+</tbody></table></div></div>
+<p class="note">The headings can't wrap, so the table is 1,053px in a 951px page: To decide is off the edge at 1280px. At 390px the whole page scrolls sideways, by 589px. The Team is cut at 192px with no tooltip.</p>
+
+<h3>Overview, Your Teams, 1280px <span class="tag after">After</span></h3>
+<div class="desk"><div class="tbl" style="max-width:951px"><table>
+<thead><tr><th>Team</th><th class="num wrap" style="width:104px">App registrations</th><th class="num wrap" style="width:108px">Expired, unmanaged</th><th class="num wrap" style="width:124px">Expiring in 30 days, unmanaged</th><th class="num wrap" style="width:120px">Unmanaged client secrets</th><th class="num" style="width:84px">To decide</th></tr></thead>
+<tbody>
+<tr><td><a href="#s4" class="dl name clamp2">Data Platform</a><span class="sub">Team member</span></td><td class="num">180</td><td class="num"><span class="pill warning">⚠ 42 · 8%</span></td><td class="num"><span class="pill danger">⊘ 89 · 20%</span></td><td class="num">390 <span class="muted">· 86%</span></td><td class="num">0</td></tr>
+<tr><td><a href="#s4" class="dl name clamp2">Enterprise Endpoint and Loyalty Modernisation Programme Working Group for EMEA, APAC and the Americas</a><span class="sub">Team member</span></td><td class="num">8</td><td class="num">0</td><td class="num"><span class="pill danger">⊘ 7 · 28%</span></td><td class="num">25 <span class="muted">· 100%</span></td><td class="num">0</td></tr>
+<tr><td><a href="#s4" class="dl name clamp2">Payments Platform</a><span class="sub">Team owner</span></td><td class="num">420</td><td class="num"><span class="pill warning">⚠ 81 · 7%</span></td><td class="num"><span class="pill danger">⊘ 184 · 17%</span></td><td class="num">933 <span class="muted">· 86%</span></td><td class="num"><a href="#s4" class="dl">26</a></td></tr>
+</tbody></table></div></div>
+<p class="note">Headings wrap to two lines. The role goes under the name as words (decision 8), which gives the name about 380px.</p>
+
+<h3>Overview, Your Teams, 390px <span class="tag after">After</span></h3>
+<div class="phone"><div class="tbl fix">
+<div class="blk"><a href="#s4" class="dl name clamp2">Enterprise Endpoint and Loyalty Modernisation Programme Working Group for EMEA, APAC and the Americas</a><span class="sub">Team member · 8 app registrations</span>
+<div class="kv"><span>Expired, unmanaged</span><span>0</span><span>Expiring in 30 days, unmanaged</span><span><span class="pill danger">⊘ 7 · 28%</span></span><span>Unmanaged client secrets</span><span>25 <span class="muted">· 100%</span></span></div></div>
+<div class="blk"><a href="#s4" class="dl name clamp2">Payments Platform</a><span class="sub">Team owner · 420 app registrations</span>
+<div class="kv"><span>Expired, unmanaged</span><span><span class="pill warning">⚠ 81 · 7%</span></span><span>Expiring in 30 days, unmanaged</span><span><span class="pill danger">⊘ 184 · 17%</span></span><span>Unmanaged client secrets</span><span>933 <span class="muted">· 86%</span></span><span>To decide</span><span><a href="#s4" class="dl">26</a></span></div></div>
+</div></div>
+
+<h3>Requests, To decide, 1280px <span class="tag before">Before</span></h3>
+<div class="desk"><div class="tbl" style="max-width:951px"><table>
+<thead><tr><th style="width:34px"></th><th style="width:176px">Request</th><th>Requested by</th><th style="width:150px"></th></tr></thead>
+<tbody>
+<tr><td class="chev">›</td><td><a href="#s4" class="dl name">Fabrikam Enterprise Resource Planning Integration Service for the Image Resizer Consolidation Programme (EU Data Boundary, Multi-region Active-Active Failover) - Production 4943</a><br><span class="pill info" style="margin:6px 0 4px">Claim request</span><span class="sub">→ <a href="#s4" class="dl">Retail Systems EMEA (2)</a></span></td><td>Bjorn Martinez</td><td class="act"><button class="btn primary">✓ Approve</button> <button class="btn ghost-danger">✕ Deny</button></td></tr>
+</tbody></table></div></div>
+<p class="note">The name has 176px and the requester's name has 679px. Nine lines, a 252px row, and Submitted is past the edge.</p>
+<h3>Requests, To decide, 1280px <span class="tag after">After</span></h3>
+<div class="desk"><div class="tbl" style="max-width:951px"><table>
+<thead><tr><th style="width:34px"></th><th>Request</th><th style="width:170px">Requested by</th><th style="width:150px">Submitted</th><th style="width:170px"></th></tr></thead>
+<tbody>
+<tr><td class="chev">›</td><td><a href="#s4" class="dl name clamp2">Fabrikam Enterprise Resource Planning Integration Service for the Image Resizer Consolidation Programme (EU Data Boundary, Multi-region Active-Active Failover) - Production 4943</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill info">Claim request</span><span class="sub">→ <a href="#s4" class="dl">Retail Systems EMEA (2)</a></span></span></td><td><span class="clamp2">Bjorn Martinez</span></td><td>17 Sep 2026, 05:51</td><td class="act"><button class="btn primary">✓ Approve</button> <button class="btn ghost-danger">✕ Deny</button></td></tr>
+<tr><td class="chev">›</td><td><a href="#s4" class="dl name clamp2">Search Connector</a><span class="pills" style="margin-top:4px;align-items:center"><span class="pill info">Claim request</span><span class="sub">→ <a href="#s4" class="dl">Identity Ops</a></span></span></td><td><span class="clamp2">Amara Meyer-Thompson (Contractor, Enterprise Identity and Access Management Platform Engineering, EMEA)</span></td><td>16 Sep 2026, 11:02</td><td class="act"><button class="btn primary">✓ Approve</button> <button class="btn ghost-danger">✕ Deny</button></td></tr>
+</tbody></table></div></div>
+
+<h3>Lists of names in a cell <span class="tag before">Before</span> <span class="tag after">After</span></h3>
+<div class="pair">
+<div style="flex:1;min-width:280px"><div class="tbl"><table><thead><tr><th>Vault</th><th style="width:188px">Shared with</th></tr></thead><tbody>
+<tr><td><a href="#s4" class="dl name">Finance</a></td><td><a href="#s4" class="dl">Backup and Recovery Ops</a>, <a href="#s4" class="dl">Cloud Infrastructure APAC</a> <button class="more">+9</button></td></tr></tbody></table></div></div>
+<div style="flex:1;min-width:280px"><div class="tbl"><table><thead><tr><th>Vault</th><th style="width:188px">Shared with</th></tr></thead><tbody>
+<tr><td><a href="#s4" class="dl name">Finance</a></td><td><a href="#s4" class="dl cut">Backup and Recovery Ops</a><button class="more sub">and 10 more Teams</button></td></tr></tbody></table></div></div>
+</div>
+<p class="note">One name on one line, then the count, which opens the list as it does today.</p>
+</main>
+<script>
+document.querySelectorAll(".seg button").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var t = b.getAttribute("data-t");
+    if (t) document.documentElement.setAttribute("data-theme", t);
+    else document.documentElement.removeAttribute("data-theme");
+    document.querySelectorAll(".seg button").forEach(function (o) {
+      o.setAttribute("aria-pressed", String(o === b));
+    });
+  });
+});
+</script>
+</body>
+</html>
