@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Name } from "./Name";
@@ -272,12 +272,13 @@ describe("Name, at the side, to a fraction of a pixel", () => {
   });
 
   /** A one-line linked name, laid out width px wide with padding px a side. */
-  function link({ width = 96, padding = 0, srOnly = "" } = {}) {
+  function link({ width = 96, padding = 0, srOnly = "", borderBox = false } = {}) {
     render(
       <Name lines={1}>
         <a
           href="/o/contoso/teams/1"
           style={{
+            boxSizing: borderBox ? "border-box" : "content-box",
             width: `${String(width)}px`,
             paddingLeft: `${String(padding)}px`,
             paddingRight: `${String(padding)}px`,
@@ -291,14 +292,35 @@ describe("Name, at the side, to a fraction of a pixel", () => {
     return screen.getByRole("link").parentElement;
   }
 
-  it("is cut when its text is wider than its box by more than 1/64px", () => {
-    textWidths.set("Payments Platform", 96.1);
+  it("is cut when its text is wider than its box by two layout units, 2/64px", () => {
+    textWidths.set("Payments Platform", 96 + 2 / 64);
     expect(link()).toHaveAttribute("title", "Payments Platform");
   });
 
-  it("isn't cut when its text is wider by less than 1/64px, a rounding", () => {
-    textWidths.set("Payments Platform", 96.01);
+  it("isn't cut when its text is wider by one layout unit, 1/64px, as the browser draws no ellipsis", () => {
+    textWidths.set("Payments Platform", 96 + 1 / 64);
     expect(link()).not.toHaveAttribute("title");
+  });
+
+  it("isn't cut one unit over when its computed width is a rounded string", () => {
+    // Chromium writes 121.59375px as "121.594px".
+    drawnWidth = 121.59375;
+    textWidths.set("Payments Platform", 121.609375);
+    expect(link({ width: 121.594 })).not.toHaveAttribute("title");
+  });
+
+  it("measures a border box, as Tailwind's preflight makes every element, less its padding", () => {
+    // 103.5px wide with box-sizing: border-box and 4px of padding a side:
+    // 95.5px for the text.
+    drawnWidth = 103.5;
+    textWidths.set("Payments Platform", 95.5 + 1 / 64);
+    expect(link({ width: 103.5, padding: 4, borderBox: true })).not.toHaveAttribute("title");
+    cleanup();
+    textWidths.set("Payments Platform", 95.5 + 2 / 64);
+    expect(link({ width: 103.5, padding: 4, borderBox: true })).toHaveAttribute(
+      "title",
+      "Payments Platform",
+    );
   });
 
   it("measures the box less its padding, at a fraction of a pixel", () => {

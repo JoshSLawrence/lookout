@@ -149,11 +149,14 @@ function seenText(box: HTMLElement): string {
  * scrollWidth against clientWidth with a pixel of slack, which also sees
  * what overflows that isn't text, such as a pseudo-element. Then, for the
  * pixel those can't see, the seen text's own width, the union of its
- * Ranges, against the box's width less its padding and border, to a layout
- * unit, 1/64px. Both are in layout pixels, from the computed width, which a
- * transform doesn't change, so a box drawn scaled, as a dialog is as it
- * opens, isn't taken for cut. jsdom has no Range rectangles, so there it's
- * whole pixels alone.
+ * Ranges, against the box's width less its padding and border. Both are in
+ * layout pixels, from the computed width, which a transform doesn't change,
+ * so a box drawn scaled, as a dialog is as it opens, isn't taken for cut.
+ * They're compared in layout units, 1/64px, the unit the browser lays out
+ * in: the computed width is a rounded string ("121.594px" for 121.59375),
+ * which leaves noise of a fraction of a unit, and a text one unit over isn't
+ * cut, as the browser draws no ellipsis for it. So two units over is cut.
+ * jsdom has no Range rectangles, so there it's whole pixels alone.
  */
 function widerThan(el: Element): boolean {
   if (el.scrollWidth > el.clientWidth + 1) return true;
@@ -178,8 +181,9 @@ function widerThan(el: Element): boolean {
     px(style.borderRightWidth);
   const drawn = el.getBoundingClientRect().width;
   // The computed width is the content box's, or the border box's with
-  // box-sizing: border-box; an inline element's is auto, and then there's
-  // no transform to undo.
+  // box-sizing: border-box, as Tailwind's preflight gives every element.
+  // What's measured is always a block, or a line clamp's -webkit-box, so
+  // its width is never auto; if it were, the drawn width would stand in.
   const width = parseFloat(style.width);
   const outer = Number.isNaN(width)
     ? drawn
@@ -187,7 +191,8 @@ function widerThan(el: Element): boolean {
       ? width
       : width + sides;
   const scale = outer > 0 ? drawn / outer : 1;
-  return (right - left) / scale > outer - sides + 1 / 64;
+  const units = (x: number) => Math.round(x * 64);
+  return units((right - left) / scale) - units(outer - sides) >= 2;
 }
 
 /**
@@ -217,8 +222,8 @@ function useCutTitle(
         return;
       }
       // Below, a pixel of slack: a line's height can round up by a fraction.
-      // At the side, none: one line cut by a fraction of a pixel still shows
-      // its ellipsis.
+      // At the side, widerThan: one line cut by a fraction of a pixel still
+      // shows its ellipsis, so it's measured to two layout units.
       const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
       setTitle(more ? seenText(box) : undefined);
     };
