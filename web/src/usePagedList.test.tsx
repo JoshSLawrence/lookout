@@ -2260,6 +2260,100 @@ describe("Coming back to a list", () => {
     expect(asked.length).toBe(before + 2);
     expect(rows()).toHaveLength(25);
   });
+  it("runs the queued check for every reason that queued, not only the last (S2)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+    // Back's check, held.
+    later(2 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // Behind it: the window back after a minute away, then the person's own
+    // action, last.
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    later(2 * 60_000);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    // Back's answers with nothing new; then someone else changes a row,
+    // which the queued check finds.
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    edits.set("Item 02", "Item 02, by someone else");
+    release();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+  });
+
+  it("starts a check asked for in the same moment as Refresh, after dropping the one under way (S2)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+    // Refresh, and the window back after a minute away, at once.
+    act(() => {
+      screen.getByRole("button", { name: "Refresh" }).click();
+      focusManager.setFocused(false);
+      later(2 * 60_000);
+      focusManager.setFocused(true);
+    });
+    // Refresh's request, and the check's: neither is lost.
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 3);
+    });
+    release();
+    await settle();
+  });
 });
 
 describe("A change made from a list", () => {
