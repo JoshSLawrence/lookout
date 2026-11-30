@@ -421,7 +421,10 @@ function TeamEmailRow({
     onError: (_error, _change, context) => {
       if (context?.before) show(context.before);
     },
-    onSuccess: (_saved, { group, receives }) => {
+    onSuccess: async (_saved, { group, receives }) => {
+      // A load still in flight may have read the list before this was
+      // saved, so it's dropped; one started from now on reads it.
+      await queryClient.cancelQueries({ queryKey: listKey });
       // The newest save, still counting itself, puts what it saved in the
       // cache, which the page shows once no save is out: a load while it
       // was out, or a failed save's rollback, may have put older values
@@ -993,9 +996,12 @@ function ExtraAddressRow({
     onError: (_error, _change, context) => {
       if (context?.before) show(context.before);
     },
-    onSuccess: (_saved, { group, receives }) => {
-      // As on the Notifications page: the newest save puts what it saved
-      // in the cache, over what a load or a rollback left there.
+    onSuccess: async (_saved, { group, receives }) => {
+      // As on the Notifications page: a load still in flight may have read
+      // the address before this was saved, so it's dropped, and the newest
+      // save puts what it saved in the cache, over what a load or a
+      // rollback left there.
+      await queryClient.cancelQueries({ queryKey: emailKey });
       if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
       toast.show({
         title: `${teamEmailGroupLabel[group]} to ${address.address} turned ${receives[group] ? "on" : "off"}.`,
@@ -1007,7 +1013,9 @@ function ExtraAddressRow({
   const remove = useMutation({
     mutationKey: [...mutationKey, "remove"],
     mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
-    onSuccess: () => {
+    onSuccess: async () => {
+      // A load still in flight may have read it before it was removed.
+      await queryClient.cancelQueries({ queryKey: emailKey });
       toast.show({
         title: `Removed ${address.address}.`,
         description: `It gets nothing more from the ${teamName} Team.`,
@@ -1108,7 +1116,10 @@ function AddExtraAddress({
   const add = useMutation({
     mutationKey: [...extraAddressesKey(orgSlug, teamId), "add"],
     mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
-    onSuccess: (added) => {
+    onSuccess: async (added) => {
+      const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
+      // A load still in flight may have read the list before it was added.
+      await queryClient.cancelQueries({ queryKey: emailKey });
       toast.show({
         title: `Added ${added.extraAddress.address}.`,
         description: added.noticeSent
@@ -1118,7 +1129,7 @@ function AddExtraAddress({
       });
       setOpen(false);
       // Shown at once, though the reload may wait for another change.
-      queryClient.setQueryData<TeamEmail>(teamEmailQuery(orgSlug, teamId).queryKey, (old) =>
+      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
         old?.extraAddresses
           ? { ...old, extraAddresses: withAdded(old.extraAddresses, added.extraAddress) }
           : old,
