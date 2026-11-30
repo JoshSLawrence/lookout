@@ -429,10 +429,24 @@ export function useSettingsForm<V extends SettingValues>({
         : [];
     const keptFix = only && before?.kind === "failed" && kept.length > 0 ? before.fix : [];
     const keptFixIds = new Set(keptFix.map((c) => c.id));
-    // What's marked invalid as it starts, such as a setting a saveOnly
-    // doesn't send, which isn't its to list, or to move focus to.
-    const markedBefore = new Set(invalidControls(formRef.current).map((c) => c.id));
-    setOutcome(kept.length > 0 ? before : null);
+    // While it saves, what the last Save said of the parts it doesn't touch,
+    // and nothing of those it does.
+    const during: SaveOutcome | null =
+      before?.kind === "failed" && kept.length > 0
+        ? { ...before, failures: kept, unshown: keptUnshown, only: undefined }
+        : null;
+    let markedBefore = new Set<string>();
+    if (only) {
+      // Rendered first, so the marks the last Save left on what this one
+      // sends have gone: what's marked then, such as a setting a saveOnly
+      // doesn't send, isn't its to list, or to move focus to.
+      flushSync(() => {
+        setOutcome(during);
+      });
+      markedBefore = new Set(invalidControls(formRef.current).map((c) => c.id));
+    } else {
+      setOutcome(null);
+    }
     const total = keys.length;
     // The settings that saved, kept here so that even a save that throws
     // says how many.

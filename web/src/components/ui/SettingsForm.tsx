@@ -560,6 +560,8 @@ export function SettingsForm({
         }}
         onSave={() => {
           setLeaveSaving(true);
+          // What it says now is of this save, in the bar.
+          setBusyFailed(null);
           void form.save().then((saved) => {
             afterReload(() => {
               setLeaveSaving(false);
@@ -596,10 +598,13 @@ export function SettingsForm({
 
 /** What the last save didn't save, in the bar's words, if it failed. */
 function failureLine(outcome: SaveOutcome | null): string | null {
-  if (outcome?.kind !== "failed") return null;
+  // Saved, though an earlier Save's failures may still be said in the bar.
+  if (outcome?.kind !== "failed" || outcome.savedSince) return null;
   const only = outcome.only ?? [];
-  const tried = outcome.failures.filter((f) => only.includes(f.name));
-  const failures = tried.length > 0 ? tried : outcome.failures;
+  // A saveOnly's own parts, not what it kept of an earlier Save.
+  const failures = outcome.only
+    ? outcome.failures.filter((f) => only.includes(f.name))
+    : outcome.failures;
   const line = failures.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" ");
   return line === "" ? null : line;
 }

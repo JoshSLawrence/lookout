@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -46,6 +46,16 @@ export function LeaveDialog({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const keep = useRef<HTMLButtonElement>(null);
+  // Busy, the buttons it disables can't keep focus, nor can what's gone,
+  // such as a stop link's dialog that closed over it: Keep editing takes
+  // it, so focus stays in the question, and Tab with it.
+  useEffect(() => {
+    if (!open || !busy) return;
+    const active = document.activeElement;
+    const content = keep.current?.closest("[role=dialog]");
+    const lost = !content?.contains(active);
+    if (lost || (active instanceof HTMLButtonElement && active.disabled)) keep.current?.focus();
+  }, [open, busy]);
   return (
     <Dialog
       open={open}

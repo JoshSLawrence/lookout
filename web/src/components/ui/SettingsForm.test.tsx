@@ -1300,6 +1300,155 @@ describe("SettingsForm's saveOnly, with other settings", () => {
   });
 });
 
+describe("SettingsForm's question, over a saveOnly after a Save that failed", () => {
+  it("says nothing of the earlier failure once the saveOnly over it has saved", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const results: boolean[] = [];
+    const { parts } = partsFor((key) =>
+      key === "b"
+        ? Promise.reject(new Error("b is no longer allowed."))
+        : key === "a"
+          ? held
+          : Promise.resolve(),
+    );
+    const { router } = renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await within(theBar()).findByRole("alert");
+    router.history.push("/elsewhere");
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    fireEvent.click(screen.getByRole("button", { name: "Save A only", hidden: true }));
+    const status = within(dialog).getByRole("status");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("Saving your change…");
+    });
+    release();
+    await waitFor(() => {
+      expect(results).toEqual([true]);
+    });
+    // B's failure is still the bar's to say, not the question's: A saved.
+    await waitFor(() => {
+      expect(status).toHaveTextContent(/^$/);
+    });
+    expect(screen.getByRole("region", { name: "Unsaved changes", hidden: true })).toHaveTextContent(
+      "The b part didn’t save: b is no longer allowed.",
+    );
+  });
+
+  it("stops saying why a save it didn't start failed once Save and leave starts", async () => {
+    let fail = () => {};
+    const held = new Promise<void>((_, reject) => {
+      fail = () => {
+        reject(new Error("a is no longer allowed."));
+      };
+    });
+    const results: boolean[] = [];
+    const { parts } = partsFor((key) => (key === "a" ? held : new Promise<void>(() => {})));
+    const { router } = renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    router.history.push("/elsewhere");
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    fireEvent.click(screen.getByRole("button", { name: "Save A only", hidden: true }));
+    fail();
+    const status = within(dialog).getByRole("status");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("The a part didn’t save: a is no longer allowed.");
+    });
+    // Save and leave sends both again, and B's never answers.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+    await waitFor(() => {
+      expect(status).toHaveTextContent(/^$/);
+    });
+  });
+});
+
+describe("SettingsForm's question, over a saveOnly that fails after a Save that failed", () => {
+  it("says only what the saveOnly didn't save, not what it kept of the Save", async () => {
+    const results: boolean[] = [];
+    const { parts } = partsFor((key) =>
+      key === "b"
+        ? Promise.reject(new Error("b is no longer allowed."))
+        : key === "a"
+          ? Promise.reject(new Error("a is no longer allowed."))
+          : Promise.resolve(),
+    );
+    const { router } = renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await within(theBar()).findByRole("alert");
+    router.history.push("/elsewhere");
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    // Discard changes has focus as the save starts, and is disabled by it.
+    const discard = within(dialog).getByRole("button", { name: "Discard changes" });
+    discard.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Save A only", hidden: true }));
+    await waitFor(() => {
+      expect(discard).toBeDisabled();
+    });
+    // Focus goes to Keep editing, so it stays in the question.
+    expect(within(dialog).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await waitFor(() => {
+      expect(results).toEqual([false]);
+    });
+    expect(within(dialog).getByRole("status").textContent).toBe(
+      "The a part didn’t save: a is no longer allowed.",
+    );
+  });
+});
+
+describe("SettingsForm's saveOnly, refused again", () => {
+  it("still lists, and focuses, the setting its own part's refusal marks", async () => {
+    const results: boolean[] = [];
+    const refused = new Error("refused");
+    const { parts } = partsFor((key) =>
+      key === "a" ? Promise.reject(refused) : Promise.resolve(),
+    );
+    renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+      markRefused: true,
+      refusal: (e) => (e === refused ? ["Not that one."] : null),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect((await within(theBar()).findByRole("alert")).textContent).toBe(
+      "1 setting needs fixing before this can save.A",
+    );
+    await userEvent.click(input("C"));
+    fireEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([false]);
+    });
+    const alert = within(theBar()).getByRole("alert");
+    expect(within(alert).getByRole("link", { name: "A" })).toBeInTheDocument();
+    expect(input("A")).toHaveFocus();
+  });
+});
+
 describe("SettingsForm's submit", () => {
   it("saves only on a submit of its own, not one carried up from a form inside it", async () => {
     const { parts, sent } = partsFor();

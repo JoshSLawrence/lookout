@@ -1591,7 +1591,11 @@ test.describe("Notifications", () => {
    */
   async function turnOffOverTheQuestion(
     page: Page,
-    { by, turnOff }: { by: "Back" | "a link"; turnOff: "fails" | "hangs" },
+    {
+      by,
+      turnOff,
+      focusDiscard = false,
+    }: { by: "Back" | "a link"; turnOff: "fails" | "hangs"; focusDiscard?: boolean },
   ) {
     const org = unique("E2E Save Stop Over");
     await signIn(page, /Avery Operator/);
@@ -1644,6 +1648,11 @@ test.describe("Notifications", () => {
     await expect(leave).toBeVisible();
     const keep = leave.getByRole("button", { name: "Keep editing" });
     await expect(keep).toBeFocused();
+    // Discard changes has focus as the stop link's dialog opens over it.
+    if (focusDiscard) {
+      await leave.getByRole("button", { name: "Discard changes" }).focus();
+      await expect(leave.getByRole("button", { name: "Discard changes" })).toBeFocused();
+    }
 
     // The Teams load, and the stop link's dialog opens over the question.
     releaseList();
@@ -1725,6 +1734,24 @@ test.describe("Notifications", () => {
       }
     });
   }
+
+  test("a stop link's Turn off over the question, with Discard changes focused: focus, and Tab, stay in the question", async ({
+    page,
+  }) => {
+    const t = await turnOffOverTheQuestion(page, {
+      by: "a link",
+      turnOff: "hangs",
+      focusDiscard: true,
+    });
+    // Discard changes is disabled while Turn off saves: Keep editing has focus.
+    await expect(t.keep).toBeFocused();
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("Tab");
+      await expect(t.leave.locator(":focus")).toHaveCount(1);
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(t.leave.locator(":focus")).toHaveCount(1);
+  });
 
   test("a stop link's Turn off over the question that never answers: Keep editing still gets out", async ({
     page,
