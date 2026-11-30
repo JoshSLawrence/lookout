@@ -105,6 +105,8 @@ export function Setting({
       <div className="mt-5 flex h-[34px] items-center self-start">
         {lock && (
           <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
+            {/* In the gap before the column, which has no room for it beside "Locked". */}
+            <ChangedMark changed={lock.changed} className="-ml-3 mr-0 mb-0" />
             <input
               type="checkbox"
               className="size-4 cursor-pointer accent-accent"
@@ -114,10 +116,7 @@ export function Setting({
                 lock.onChange(e.target.checked);
               }}
             />
-            <span>
-              <ChangedMark changed={lock.changed} className="mr-1" />
-              Locked
-            </span>
+            Locked
           </label>
         )}
       </div>

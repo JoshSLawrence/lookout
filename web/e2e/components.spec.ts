@@ -55,8 +55,13 @@ for (const palette of palettes) {
         await page.getByRole("button", { name: "Leave without saving?…" }).click();
         const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
         await expect(dialog).toBeVisible();
+        // Once it has opened. The gallery's spinners and skeletons loop for good.
         await page.waitForFunction(() =>
-          document.getAnimations().every((a) => a.playState !== "running"),
+          document
+            .getAnimations()
+            .every(
+              (a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity,
+            ),
         );
         await expect(dialog).toHaveScreenshot(`leave-${palette.id}-${theme}.png`);
       });
