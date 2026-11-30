@@ -1831,6 +1831,83 @@ test.describe("Notifications", () => {
     });
   }
 
+  test("Save and leave that fails, then a stop link's Turn off over the question that saves: it closes, and the bar says the digest didn't save", async ({
+    page,
+  }) => {
+    const org = unique("E2E Save Leave Fails");
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    const headers = await csrf(page);
+    const name = `Team 01 ${org.suffix.slice(-6)}`;
+    const created = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
+      headers,
+      data: { name },
+    });
+    expect(created.status()).toBe(201);
+    const teamId = ((await created.json()) as { id: string }).id;
+    const path = `/o/${org.slug}/notifications`;
+
+    let releaseList = () => {};
+    const listGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    await page.route("**/api/v1/orgs/*/team-email", async (route) => {
+      await listGate;
+      return route.fallback();
+    });
+    let releaseDigest = () => {};
+    const digestGate = new Promise<void>((resolve) => {
+      releaseDigest = resolve;
+    });
+    await page.route("**/api/v1/orgs/*/organization-digest", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await digestGate;
+      return route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await page.route(`**/api/v1/orgs/*/teams/${teamId}/email/me`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise((r) => setTimeout(r, 1000));
+      return route.fallback();
+    });
+
+    await orgTab(page, "Teams").click();
+    await page.evaluate((to) => {
+      window.history.pushState(null, "", to);
+    }, `${path}?team=${teamId}&stop=routine`);
+    const form = page.getByRole("form", { name: "Notifications" });
+    const often = form.getByRole("combobox", { name: "How often" });
+    await often.selectOption("daily");
+    await orgTab(page, "Overview").click();
+    const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Save and leave" }).click();
+    releaseList();
+    const stop = page.getByRole("dialog", {
+      name: `Turn off Routine updates from the ${name} Team?`,
+    });
+    await stop.getByRole("button", { name: "Turn off" }).click();
+    releaseDigest();
+    // The digest doesn't save; Turn off saves: then the question closes, and
+    // the bar says what didn't save.
+    await expect(leave).toHaveCount(0, { timeout: 10_000 });
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    const bar = form.getByRole("region", { name: "Unsaved changes" });
+    await expect(bar.getByRole("alert")).toHaveText(
+      "The Organization digest didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
+    );
+    await expect(often).toHaveValue("daily");
+    await expect(
+      form
+        .getByRole("listitem", { name, exact: true })
+        .getByRole("switch", { name: `Routine updates from ${name}` }),
+    ).not.toBeChecked();
+    // Focus is back in the form, on the setting that last had it.
+    await expect(form.locator(":focus")).toHaveCount(1);
+  });
+
   test("a stop link's Turn off over the question, with Discard changes focused: focus, and Tab, stay in the question", async ({
     page,
   }) => {

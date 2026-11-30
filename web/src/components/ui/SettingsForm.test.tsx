@@ -1423,10 +1423,13 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
    * C saved alone after it, from behind the question, held too, then
    * failing or not. Waits until A has saved and C's save is out.
    */
-  async function saveAndLeaveThenC(cFails: boolean) {
+  async function saveAndLeaveThenC(cFails: boolean, aFails = false) {
     let releaseA = () => {};
-    const a = new Promise<void>((resolve) => {
-      releaseA = resolve;
+    const a = new Promise<void>((resolve, reject) => {
+      releaseA = () => {
+        if (aFails) reject(new Error("a is no longer allowed."));
+        else resolve();
+      };
     });
     let releaseC = () => {};
     const c = new Promise<void>((resolve, reject) => {
@@ -1449,7 +1452,7 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
     await waitFor(() => {
       expect(sent.map((x) => x.part)).toEqual(["a", "c"]);
     });
-    // A has saved, but C's save is still out: the question waits for it,
+    // A's save has ended, but C's is still out: the question waits for it,
     // busy, saying so, with Keep editing to press.
     const status = within(dialog).getByRole("status");
     await waitFor(() => {
@@ -1470,6 +1473,34 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
     expect(router.state.location.pathname).toBe("/");
     expect(within(dialog).getByRole("button", { name: "Discard changes" })).toBeEnabled();
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("closes once it ends, when its own save failed, and the bar says so, though C saved", async () => {
+    const { router } = await saveAndLeaveThenC(false, true);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The a part didn’t save: a is no longer allowed.Your changes are still here.",
+    );
+    expect(input("A")).toHaveAccessibleName("A not saved");
+    expect(input("C")).toHaveAccessibleName("C");
+    expect(screen.getByRole("form", { name: "Sample settings" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it("closes once it ends, when its own save failed, and the bar names both, when C failed too", async () => {
+    const { router } = await saveAndLeaveThenC(true, true);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The c part didn’t save: c is no longer allowed.The a part didn’t save: a is no longer allowed.Your other changes aren’t saved yet.",
+    );
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
   });
 
   it("waits for it, then goes without asking again, when it saves", async () => {

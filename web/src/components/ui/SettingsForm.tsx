@@ -234,6 +234,9 @@ export function SettingsForm({
   // isn't a way out.
   const returning = useRef(false);
   const focusAfterQuestion = useRef<HTMLElement | null>(null);
+  // Whether Save and leave stayed, as it didn't save: focus goes back into
+  // the form, to the setting that last had it, if none can't be saved.
+  const stayedAfterSave = useRef(false);
   // What had focus as the question opened, such as a link in the drawer.
   const opener = useRef<Element | null>(null);
   const dirtyRef = useRef(dirty);
@@ -563,31 +566,50 @@ export function SettingsForm({
           // What it says now is of this save, in the bar.
           setBusyFailed(null);
           /**
-           * Whether a save chained onto it is under way, such as a stop
-           * link's Turn off pressed over the question: if so, it decides,
-           * as a save the question didn't start. The question turns busy,
-           * then goes if nothing is left unsaved (the layout effect below),
-           * or stays, saying why, even if it ends before it has rendered.
+           * Decides once its own save has ended: saved, or with nothing left
+           * unsaved, as after a conflict whose reload of theirs matched
+           * every change, it goes, as a held Back does. Otherwise it stays,
+           * the question closes, and the bar says why; focus goes to the
+           * first setting that can't be saved, if one can't.
            */
-          const chained = () => {
+          const decide = (saved: boolean) => {
+            setLeaveSaving(false);
+            const leave = saved || unsaved() === 0;
+            focusAfterQuestion.current = leave ? null : form.firstInvalid();
+            stayedAfterSave.current = !leave;
+            void answer(leave);
+          };
+          /**
+           * Whether a save chained onto it is under way, such as a stop
+           * link's Turn off pressed over the question. If so, the question
+           * turns busy for it, as for a save it didn't start, even if it
+           * ends before it has rendered. If its own save saved, that save
+           * decides: the question goes once nothing is left unsaved (the
+           * layout effect below), or stays, saying why. If its own didn't,
+           * once every chained save has ended it decides as it would have,
+           * so the bar says what didn't save, its own and theirs.
+           */
+          const chained = (saved: boolean) => {
             if (!afterSave()) return false;
             setLeaveSaving(false);
             setWasBusy(true);
+            if (!saved) {
+              void (async () => {
+                for (let next = afterSave(); next; next = afterSave()) {
+                  await next.catch(() => false);
+                }
+                afterReload(() => {
+                  decide(false);
+                });
+              })();
+            }
             return true;
           };
           void form.save().then((saved) => {
-            if (chained()) return;
+            if (chained(saved)) return;
             afterReload(() => {
-              if (chained()) return;
-              setLeaveSaving(false);
-              // Saved, or with nothing left unsaved, as after a conflict
-              // whose reload of theirs matched every change, it goes, as a
-              // held Back does. Otherwise it stays, and the bar says why;
-              // focus goes to the first setting that can't be saved, if
-              // one can't.
-              const leave = saved || unsaved() === 0;
-              focusAfterQuestion.current = leave ? null : form.firstInvalid();
-              void answer(leave);
+              if (chained(saved)) return;
+              decide(saved);
             });
           });
         }}
@@ -596,12 +618,15 @@ export function SettingsForm({
           focusAfterQuestion.current = null;
           const from = opener.current;
           opener.current = null;
+          const stayed = stayedAfterSave.current;
+          stayedAfterSave.current = false;
           if (target?.isConnected) {
             event.preventDefault();
             target.focus();
-          } else if (!(from instanceof HTMLElement) || !from.isConnected) {
-            // What opened it has gone, such as a link in the drawer, which
-            // closed: focus goes back to the setting that last had it.
+          } else if (stayed || !(from instanceof HTMLElement) || !from.isConnected) {
+            // Save and leave didn't save, or what opened it has gone, such
+            // as a link in the drawer, which closed: focus goes back to the
+            // setting that last had it, by the bar that says why.
             event.preventDefault();
             form.focusLastSetting();
           }
