@@ -327,11 +327,9 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 		change func(o *waitingOrg)
 		// sign is whether Lookout has a sign it reached a Key Vault secret,
 		// so it isn't marked as left by an interrupted rotation: the rotation
-		// that created it sent it to Key Vault, or was about to (crashWriting,
-		// crashWritten), though something wrote over it since; the next
-		// rotation's tag check finds it, though it doesn't record it; or the
-		// binding moved since the rotation that created it began, which wrote,
-		// if at all, where no check looks.
+		// that created it recorded it as sent to Key Vault (crashWriting,
+		// crashWritten), whatever happened to it since, a move included; or
+		// the next rotation's tag check finds it, though it doesn't record it.
 		sign bool
 	}{
 		{"Lookout never recorded it", crashCreated, nil, false},
@@ -1907,11 +1905,10 @@ func TestSightingDuringTheTrackingIsRead(t *testing.T) {
 }
 
 // TestInterruptedRotationOfANeverWrittenBinding covers a binding that no
-// rotation has written yet, whose first rotation died before it wrote. Retried
-// as it was asked for, its client secret is marked as left by an interrupted
-// rotation. Asked for again since, it isn't: until a binding's first write,
-// Lookout can't tell a rotation asked for from a move, which findWritten
-// treats the same way (movedSince), so it claims nothing.
+// rotation has written yet, whose first rotation died in its wait, before it
+// sent anything to Key Vault. Whether it's retried as it was asked for, or a
+// Team owner asks for another, its client secret is marked as left by an
+// interrupted rotation: it was never sent to Key Vault.
 func TestInterruptedRotationOfANeverWrittenBinding(t *testing.T) {
 	t.Parallel()
 	for what, askedSince := range map[string]bool{"retried": false, "asked for again": true} {
@@ -1926,12 +1923,8 @@ func TestInterruptedRotationOfANeverWrittenBinding(t *testing.T) {
 			if !o.supersedes(key) || o.recorded(key) {
 				t.Errorf("superseded %v, recorded %v", o.supersedes(key), o.recorded(key))
 			}
-			want := []uuid.UUID{key}
-			if askedSince {
-				want = []uuid.UUID{}
-			}
-			if m := o.marked(); !slices.Equal(m, want) {
-				t.Errorf("marked as left by an interrupted rotation: %v, want %v", m, want)
+			if m := o.marked(); !slices.Equal(m, []uuid.UUID{key}) {
+				t.Errorf("marked as left by an interrupted rotation: %v, want %s", m, key)
 			}
 		})
 	}
@@ -1988,10 +1981,9 @@ func TestWrittenClientSecretsSeenBeforeTheLastCheck(t *testing.T) {
 	}
 }
 
-// TestInterruptedRotationAfterAMove covers a rotation interrupted before it
-// wrote, after its binding moved: it began after the move, so it would have
-// written where the next rotation looks, and its client secret is marked as
-// left by an interrupted rotation, as any other is.
+// TestInterruptedRotationAfterAMove covers a rotation interrupted in its wait,
+// after its binding moved: it never sent its client secret to Key Vault, so
+// that one is marked as left by an interrupted rotation, as any other is.
 func TestInterruptedRotationAfterAMove(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)

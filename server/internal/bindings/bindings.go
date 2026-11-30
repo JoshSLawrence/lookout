@@ -225,8 +225,8 @@ type ManagedClientSecret struct {
 	// a Broken one repaired, wasn't.
 	Written bool
 	// Interrupted is whether an interrupted rotation left it: it was never
-	// current, and the rotation that tracked it as superseded found no sign
-	// its value reached the Key Vault secret. Only a superseded one can be.
+	// current, and Lookout has found no sign its value reached a Key Vault
+	// secret; a later sighting clears it. Only a superseded one can be.
 	Interrupted bool
 }
 

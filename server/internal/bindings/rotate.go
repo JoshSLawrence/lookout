@@ -422,12 +422,12 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	}
 	// Before anything else, so that whatever this rotation does next, a
 	// pending client secret the tag names is known to have reached Key Vault.
+	// It's a second line of defence, as the record before each write is what
+	// keeps a value that reached Key Vault from being marked, so a failure is
+	// only logged; this rotation's own succeed goes by saw.
 	saw := sawIn(nil, state)
 	if err := r.recordSeen(ctx, row.ID, state); err != nil {
-		if ctx.Err() != nil {
-			return r.stopped(ctx, log, row, lease, err)
-		}
-		return r.fail(ctx, log, row, lease, "Lookout couldn't record in its database what the Key Vault secret's tags say. It tries again.", err)
+		log.WarnContext(ctx, "couldn't record that the Key Vault secret has a client secret of the binding's", "error", err)
 	}
 	written, message, err := r.findWritten(ctx, log, tg, row, state)
 	if err != nil && ctx.Err() != nil {
@@ -1075,8 +1075,9 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 // rotation that created it records it before its write, and a rotation's
 // overwrite-tag checks and the reads after a lost answer record what they
 // find; or saw, the key IDs this one's checks found, whether or not the
-// database recorded them), and the binding hasn't moved since the rotation
-// that created it began, as that one wrote, if at all, where no check looks.
+// database recorded them). The record before the write comes before the only
+// write, so one never recorded as sent never reached Key Vault, wherever the
+// binding was then.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
 	how waited, interrupted *left, saw []uuid.UUID,
 ) (Outcome, error) {
@@ -1109,7 +1110,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			if p.KeyID != secret.KeyID {
 				if err := q.TrackSupersededClientSecret(ctx, dbq.TrackSupersededClientSecretParams{
 					BindingID: cur.ID, AppRegistrationID: cur.AppRegistrationID, KeyID: p.KeyID, EndAt: p.EndAt,
-					Interrupted: !p.SeenInVault && !slices.Contains(saw, p.KeyID) && !movedSince(cur, leaseBegan(p.CreatedAt, p.LeaseStartedAt)),
+					Interrupted: !p.SeenInVault && !slices.Contains(saw, p.KeyID),
 				}); err != nil {
 					return fmt.Errorf("track an interrupted rotation's client secret: %w", err)
 				}

@@ -478,11 +478,10 @@ func TestInterruptedWaitThatCannotRemove(t *testing.T) {
 	if n := len(o.binding().SupersededClientSecrets); n != 2 || o.leftover() != 0 {
 		t.Errorf("%d superseded client secrets, want the old current one and the one left in Entra; %d left over", n, o.leftover())
 	}
-	// Neither is marked as left by an interrupted rotation: the one it
-	// replaced was current, and the binding had never been written, with a
-	// rotation asked for since the one left in Entra began, which Lookout
-	// can't tell from a move (TestInterruptedRotationOfANeverWrittenBinding).
-	if m := markedOf(t, o.binding()); len(m) != 0 {
+	// The one left in Entra is marked as left by an interrupted rotation: it
+	// was interrupted in its wait, before it was sent to Key Vault. The one it
+	// replaced was current, so it isn't.
+	if m := markedOf(t, o.binding()); len(m) != 1 || m[0] == old {
 		t.Errorf("marked as left by an interrupted rotation: %v, of %v; %s was current", m, keysOf(o.binding().SupersededClientSecrets), old)
 	}
 }
