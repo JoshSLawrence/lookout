@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { Team, TeamEmail, TeamExtraAddress } from "../../api/client";
+import type { Team, TeamEmail, TeamEmailReceives, TeamExtraAddress } from "../../api/client";
 import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -97,6 +97,62 @@ async function openCard() {
   return screen.findByRole("region", { name: "Who gets this Team’s email" });
 }
 
+/**
+ * The Team's extra addresses as the server keeps them: the Team's email
+ * answers with them, and each save, addition and removal changes them once
+ * it answers. The first save waits for release, so it's still out while
+ * other changes answer at once.
+ */
+function useServerAddresses(addresses: TeamExtraAddress[]) {
+  let saved = structuredClone(addresses);
+  const sent: { id: string; body: TeamEmailReceives }[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const base = "*/api/v1/orgs/:orgSlug/teams/:teamId/email";
+  server.use(
+    http.get(base, () => HttpResponse.json(managed(saved))),
+    http.patch(`${base}/addresses/:addressId`, async ({ request, params }) => {
+      const id = String(params.addressId);
+      const body = (await request.json()) as TeamEmailReceives;
+      sent.push({ id, body });
+      if (sent.length === 1) await held;
+      saved = saved.map((x) => (x.id === id ? { ...x, receives: body } : x));
+      return HttpResponse.json(saved.find((x) => x.id === id));
+    }),
+    http.post(`${base}/addresses`, async ({ request }) => {
+      const body = (await request.json()) as { address: string; receives: TeamEmailReceives };
+      const added: TeamExtraAddress = {
+        id: "e0e0e0e0-0000-4000-8000-000000000009",
+        address: body.address,
+        receives: body.receives,
+        addedAt: "2026-11-16T10:00:00Z",
+        lastDelivery: null,
+      };
+      saved = [...saved, added];
+      return HttpResponse.json({ extraAddress: added, noticeSent: true }, { status: 201 });
+    }),
+    http.delete(`${base}/addresses/:addressId`, ({ params }) => {
+      saved = saved.filter((x) => x.id !== String(params.addressId));
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { sent, release };
+}
+
+/** Opens the Team's Notifications tab, and says when every load is in. */
+async function openCardWithClient() {
+  const { queryClient } = renderApp(`/o/contoso/teams/${payments.id}`);
+  await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
+  const card = await screen.findByRole("region", { name: "Who gets this Team’s email" });
+  const settled = () =>
+    waitFor(() => {
+      expect(queryClient.isFetching()).toBe(0);
+    });
+  return { card, settled };
+}
+
 describe("A Team's extra addresses", () => {
   it("shows a Team owner each address, what it gets, and why it may get nothing", async () => {
     useTeam(managed([stakeholders, oncall, vendor]));
@@ -186,6 +242,138 @@ describe("A Team's extra addresses", () => {
       await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
     ).toBeInTheDocument();
     expect(attention()).toBeChecked();
+  });
+
+  // #385: another address's change reloaded the Team while the first's
+  // save was out, which showed its old values, and the next press on it
+  // saved them back.
+  describe("while one address's save is out", () => {
+    const attentionOf = (card: HTMLElement, address: string) =>
+      within(card).getByRole("switch", { name: `Needs attention to ${address}` });
+
+    it("keeps its change through another's save, and builds its next one on it", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, release } = useServerAddresses([stakeholders, oncall]);
+      const { card, settled } = await openCardWithClient();
+      await userEvent.click(
+        await within(card).findByRole("switch", {
+          name: "Needs attention to it-stakeholders@contoso.example",
+        }),
+      );
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(
+        within(card).getByRole("switch", {
+          name: "Team digest to payments-oncall@contoso.example",
+        }),
+      );
+      expect(
+        await screen.findByText("Team digest to payments-oncall@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await settled();
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      expect(
+        within(card).getByRole("switch", {
+          name: "Team digest to payments-oncall@contoso.example",
+        }),
+      ).toBeChecked();
+
+      // A second press on the first address keeps its Needs attention on.
+      await userEvent.click(
+        within(card).getByRole("switch", {
+          name: "Routine updates to it-stakeholders@contoso.example",
+        }),
+      );
+      release();
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await settled();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: oncall.id, body: { digest: true, routine: false, attention: false } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      expect(
+        within(card).getByRole("switch", {
+          name: "Routine updates to it-stakeholders@contoso.example",
+        }),
+      ).toBeChecked();
+    });
+
+    it("keeps its change when another address is removed", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, release } = useServerAddresses([stakeholders, oncall]);
+      const { card, settled } = await openCardWithClient();
+      await userEvent.click(
+        await within(card).findByRole("switch", {
+          name: "Needs attention to it-stakeholders@contoso.example",
+        }),
+      );
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(
+        within(card).getByRole("button", { name: "Remove payments-oncall@contoso.example" }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Remove payments-oncall@contoso.example",
+        }),
+      );
+      expect(
+        await screen.findByText("Removed payments-oncall@contoso.example."),
+      ).toBeInTheDocument();
+      await settled();
+      // Gone at once, and the other keeps its change.
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      await settled();
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+      ]);
+    });
+
+    it("keeps its change when another address is added", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, release } = useServerAddresses([stakeholders]);
+      const { card, settled } = await openCardWithClient();
+      await userEvent.click(
+        await within(card).findByRole("switch", {
+          name: "Needs attention to it-stakeholders@contoso.example",
+        }),
+      );
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(within(card).getByRole("button", { name: "Add an address" }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.type(
+        within(dialog).getByRole("textbox", { name: "Email address" }),
+        "service-desk@contoso.example",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+      expect(await screen.findByText("Added service-desk@contoso.example.")).toBeInTheDocument();
+      await settled();
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      release();
+      expect(
+        await within(card).findByRole("listitem", { name: "service-desk@contoso.example" }),
+      ).toBeInTheDocument();
+      await settled();
+      expect(attentionOf(card, stakeholders.address)).toBeChecked();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+      ]);
+    });
   });
 
   it("isn't shown to a Team member, whose answer has none", async () => {

@@ -335,7 +335,16 @@ function TeamEmailRow({
   const toast = useToast();
   const teamId = team.team.id;
   const listKey = myTeamEmailQuery(orgSlug).queryKey;
-  const mutationKey = ["orgs", orgSlug, "teams", teamId, "email", "me"];
+  // Every Team's saves start with the list's key, since one load of the list
+  // has them all: so each can tell whether another Team's is still out.
+  const mutationKey = [...listKey, teamId];
+  /**
+   * What the page shows this Team gets now, which a change is made from:
+   * the row's props can be a render behind.
+   */
+  const current = () =>
+    queryClient.getQueryData<MyTeamEmailList>(listKey)?.teams.find((t) => t.team.id === teamId)
+      ?.receives ?? team.receives;
   /** Puts receives in the cached list for this Team, as the page shows it. */
   const show = (receives: TeamEmailReceives) => {
     queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
@@ -369,11 +378,17 @@ function TeamEmailRow({
       });
     },
     onSettled: () => {
-      // Once the last change to this Team is in, load what was saved, and
-      // the Team's counts and Team digest recipients, which it changes. Not
-      // awaited: a slow load mustn't hold back the toast or the error.
-      if (queryClient.isMutating({ mutationKey }) === 1) {
+      // Load what was saved once the last change that load could undo is
+      // in: a load while another is out would bring back what that change
+      // replaced, and a press then would save it. The list has every Team,
+      // so it waits for all of them; the Team's counts and Team digest
+      // recipients, which a change also changes, wait only for this Team's.
+      // Not awaited: a slow load mustn't hold back the toast or the error.
+      // Each still counts itself here, so "the last" is 1.
+      if (queryClient.isMutating({ mutationKey: listKey }) === 1) {
         void queryClient.invalidateQueries({ queryKey: listKey });
+      }
+      if (queryClient.isMutating({ mutationKey }) === 1) {
         void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
       }
     },
@@ -419,7 +434,7 @@ function TeamEmailRow({
                 onClick={() => {
                   save.mutate({
                     group: confirmStop,
-                    receives: { ...team.receives, [confirmStop]: false },
+                    receives: { ...current(), [confirmStop]: false },
                   });
                   onStopClosed?.();
                 }}
@@ -472,7 +487,7 @@ function TeamEmailRow({
                 checked={locked || team.receives[g]}
                 locked={locked ? "Always on for Team owners" : undefined}
                 onCheckedChange={(on) => {
-                  save.mutate({ group: g, receives: { ...team.receives, [g]: on } });
+                  save.mutate({ group: g, receives: { ...current(), [g]: on } });
                 }}
               />
             </div>
@@ -828,6 +843,37 @@ function ExtraAddressStatus({ address }: { address: TeamExtraAddress }) {
   );
 }
 
+/**
+ * The start of the key of every save, addition and removal of a Team's
+ * extra addresses, so each can tell whether another is still out.
+ */
+const extraAddressesKey = (orgSlug: string, teamId: string) => [
+  "orgs",
+  orgSlug,
+  "teams",
+  teamId,
+  "email",
+  "addresses",
+];
+
+/**
+ * Reloads the Team once the last change to its extra addresses is in, for
+ * what a change also changes, such as the Team digest's count of
+ * recipients. A reload while another change is out would bring back what
+ * that change replaced, and a press then would save it. Called from a
+ * change's onSettled, where it still counts itself. Not awaited: a slow
+ * load mustn't hold back the toast or the error.
+ */
+function refreshAfterExtraAddress(
+  queryClient: ReturnType<typeof useQueryClient>,
+  orgSlug: string,
+  teamId: string,
+) {
+  if (queryClient.isMutating({ mutationKey: extraAddressesKey(orgSlug, teamId) }) === 1) {
+    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+  }
+}
+
 /** One change to one group of an extra address, and all three as they are with it. */
 interface ExtraChange {
   group: TeamEmailGroup;
@@ -848,7 +894,14 @@ function ExtraAddressRow({
   const queryClient = useQueryClient();
   const toast = useToast();
   const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
-  const mutationKey = ["orgs", orgSlug, "teams", teamId, "email", "addresses", address.id];
+  const mutationKey = [...extraAddressesKey(orgSlug, teamId), address.id];
+  /**
+   * What the page shows this address gets now, which a change is made
+   * from: the row's props can be a render behind.
+   */
+  const current = () =>
+    queryClient.getQueryData<TeamEmail>(emailKey)?.extraAddresses?.find((x) => x.id === address.id)
+      ?.receives ?? address.receives;
   /** Puts receives in the cached list for this address, as the page shows it. */
   const show = (receives: TeamEmailReceives) => {
     queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
@@ -863,8 +916,7 @@ function ExtraAddressRow({
     );
   };
   const refresh = () => {
-    // The Team digest's count of recipients changes too.
-    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+    refreshAfterExtraAddress(queryClient, orgSlug, teamId);
   };
   const save = useMutation({
     mutationKey,
@@ -889,11 +941,10 @@ function ExtraAddressRow({
         tone: "success",
       });
     },
-    onSettled: () => {
-      if (queryClient.isMutating({ mutationKey }) === 1) refresh();
-    },
+    onSettled: refresh,
   });
   const remove = useMutation({
+    mutationKey: [...mutationKey, "remove"],
     mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
     onSuccess: () => {
       toast.show({
@@ -901,8 +952,14 @@ function ExtraAddressRow({
         description: `It gets nothing more from the ${teamName} Team.`,
         tone: "success",
       });
-      refresh();
+      // Gone at once, though the reload may wait for another change.
+      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
+        old?.extraAddresses
+          ? { ...old, extraAddresses: old.extraAddresses.filter((x) => x.id !== address.id) }
+          : old,
+      );
     },
+    onSettled: refresh,
   });
   const blocked = address.blocked !== undefined;
   const label = address.address;
@@ -930,7 +987,7 @@ function ExtraAddressRow({
               checked={address.receives[g]}
               disabled={blocked || remove.isPending}
               onCheckedChange={(on) => {
-                save.mutate({ group: g, receives: { ...address.receives, [g]: on } });
+                save.mutate({ group: g, receives: { ...current(), [g]: on } });
               }}
             />
           </div>
@@ -988,6 +1045,7 @@ function AddExtraAddress({
   const [receives, setReceives] = useState<TeamEmailReceives>(newAddressReceives);
   const [problem, setProblem] = useState<string | undefined>();
   const add = useMutation({
+    mutationKey: [...extraAddressesKey(orgSlug, teamId), "add"],
     mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
     onSuccess: (added) => {
       toast.show({
@@ -998,7 +1056,10 @@ function AddExtraAddress({
         tone: "success",
       });
       setOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+    },
+    // It shows once the Team reloads, after any other change still out.
+    onSettled: () => {
+      refreshAfterExtraAddress(queryClient, orgSlug, teamId);
     },
   });
   // Errors about the address itself go under the field; others in an alert.

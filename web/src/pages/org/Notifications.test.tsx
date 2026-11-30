@@ -451,6 +451,62 @@ describe("From your Teams", () => {
     expect(routine).toBeChecked();
   });
 
+  // #385: another Team's save reloaded the list, which has every Team, while
+  // the first's was out, which showed its old values, and the next press on
+  // it saved them back.
+  it("keeps one Team's change through another Team's save, and builds the next on it", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    usePage();
+    const sent = useServerTeamEmail(async () => {
+      if (sent.length === 1) await held;
+      return undefined;
+    });
+    const { queryClient } = renderApp("/o/contoso/notifications");
+    const settled = () =>
+      waitFor(() => {
+        expect(queryClient.isFetching()).toBe(0);
+      });
+    const identityRow = await row("Identity");
+    const attention = within(identityRow).getByRole("switch", {
+      name: "Needs attention from Identity",
+    });
+    await userEvent.click(attention);
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    const paymentsRow = await row("Payments");
+    await userEvent.click(
+      within(paymentsRow).getByRole("switch", { name: "Routine updates from Payments" }),
+    );
+    expect(
+      await screen.findByText("Routine updates from the Payments Team turned off."),
+    ).toBeInTheDocument();
+    await settled();
+    expect(attention).not.toBeChecked();
+
+    // A second press on the first Team keeps its Needs attention off.
+    await userEvent.click(
+      within(identityRow).getByRole("switch", { name: "Team digest from Identity" }),
+    );
+    release();
+    expect(
+      await screen.findByText("Team digest from the Identity Team turned on."),
+    ).toBeInTheDocument();
+    await settled();
+    expect(sent).toEqual([
+      { teamId: identity, body: { digest: false, routine: false, attention: false } },
+      { teamId: payments, body: { digest: true, routine: false, attention: true } },
+      { teamId: identity, body: { digest: true, routine: false, attention: false } },
+    ]);
+    expect(attention).not.toBeChecked();
+    expect(
+      within(identityRow).getByRole("switch", { name: "Team digest from Identity" }),
+    ).toBeChecked();
+  });
+
   it("goes back, and says why, when saving fails", async () => {
     usePage();
     const sent = useServerTeamEmail(() =>
