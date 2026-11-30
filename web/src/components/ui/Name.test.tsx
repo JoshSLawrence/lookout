@@ -302,6 +302,18 @@ describe("Name, at the side, to a fraction of a pixel", () => {
     expect(link()).not.toHaveAttribute("title");
   });
 
+  it("is cut two device layout units over on a display of twice the density, 2/128px", () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    textWidths.set("Payments Platform", 96 + 2 / 128);
+    expect(link()).toHaveAttribute("title", "Payments Platform");
+  });
+
+  it("isn't cut one device layout unit over on a display of twice the density, 1/128px", () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    textWidths.set("Payments Platform", 96 + 1 / 128);
+    expect(link()).not.toHaveAttribute("title");
+  });
+
   it("isn't cut one unit over when its computed width is a rounded string", () => {
     // Chromium writes 121.59375px as "121.594px".
     drawnWidth = 121.59375;

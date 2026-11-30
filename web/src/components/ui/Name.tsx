@@ -152,10 +152,11 @@ function seenText(box: HTMLElement): string {
  * Ranges, against the box's width less its padding and border. Both are in
  * layout pixels, from the computed width, which a transform doesn't change,
  * so a box drawn scaled, as a dialog is as it opens, isn't taken for cut.
- * They're compared in layout units, 1/64px, the unit the browser lays out
- * in: the computed width is a rounded string ("121.594px" for 121.59375),
- * which leaves noise of a fraction of a unit, and a text one unit over isn't
- * cut, as the browser draws no ellipsis for it. So two units over is cut.
+ * They're compared in the browser's layout units, 1/64 of a device pixel,
+ * so 1/128px on a display of twice the density, or zoomed to 200%: the
+ * computed width is a rounded string ("121.594px" for 121.59375), which
+ * leaves noise of a fraction of a unit, and a text one unit over isn't cut,
+ * as the browser draws no ellipsis for it. So two units over is cut.
  * jsdom has no Range rectangles, so there it's whole pixels alone.
  */
 function widerThan(el: Element): boolean {
@@ -191,7 +192,9 @@ function widerThan(el: Element): boolean {
       ? width
       : width + sides;
   const scale = outer > 0 ? drawn / outer : 1;
-  const units = (x: number) => Math.round(x * 64);
+  // devicePixelRatio counts the display's density and the browser's zoom.
+  const perPx = 64 * (window.devicePixelRatio || 1);
+  const units = (x: number) => Math.round(x * perPx);
   return units((right - left) / scale) - units(outer - sides) >= 2;
 }
 
@@ -223,9 +226,13 @@ function useCutTitle(
       }
       // Below, a pixel of slack: a line's height can round up by a fraction.
       // At the side, widerThan: one line cut by a fraction of a pixel still
-      // shows its ellipsis, so it's measured to two layout units.
+      // shows its ellipsis, so it's measured to two of the browser's layout
+      // units, 1/64 of a device pixel.
       const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
       setTitle(more ? seenText(box) : undefined);
+      // In development only, how many times it has measured, so a test can
+      // wait for it to measure again. Vite takes it out of the build.
+      if (import.meta.env.DEV) box.dataset.measured = String(Number(box.dataset.measured ?? 0) + 1);
     };
     measure();
     const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
