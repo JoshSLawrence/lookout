@@ -1151,20 +1151,26 @@ function Row({
         </Cell>
         {layout.tenant && (
           <Cell>
-            {/* One line until the list's rows change (ui-review-at-scale.md §5.1). */}
-            <Name lines={1}>
+            {/* One line, at most 128px, as before: an exception to the Names
+                rule until slice 3 changes the list's rows (direction.md,
+                Names; ui-review-at-scale.md §5.1). */}
+            <Name lines={1} className="w-max max-w-32">
               <TenantName tenant={tenant} titled={false} />
             </Name>
           </Cell>
         )}
         {layout.team && (
           <Cell>
-            {/* As wide as "Unclaimed", so a Team's name with no spaces
-                breaks inside it rather than widening the table, and a short
-                one takes no more room than it did. */}
-            <Name lines={1} anywhere className="min-w-17">
+            {/* One line, at most 96px, as before: an exception to the Names
+                rule until slice 3 changes the list's rows. Unclaimed isn't a
+                name, and is never cut. */}
+            {app.teamId ? (
+              <Name lines={1} className="w-max max-w-24">
+                <TeamLink orgSlug={orgSlug} app={app} />
+              </Name>
+            ) : (
               <TeamLink orgSlug={orgSlug} app={app} />
-            </Name>
+            )}
           </Cell>
         )}
         {layout.count && <Cell num>{app.clientSecretCount}</Cell>}
@@ -1257,6 +1263,6 @@ function TeamLink({
       {app.teamName ?? "A Team"}
     </Link>
   ) : (
-    <span className="text-fg-3">Unclaimed</span>
+    <span className="whitespace-nowrap text-fg-3">Unclaimed</span>
   );
 }
