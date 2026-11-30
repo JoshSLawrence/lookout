@@ -178,7 +178,9 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
   // From its start: the list sync interval's name holds it. A changed
   // setting's name ends "not saved".
-  const syncInterval = page.getByRole("textbox", { name: /^Sync interval \(seconds\)/ });
+  const syncInterval = page.getByRole("textbox", {
+    name: /^Sync interval \(seconds\)( not saved)?$/,
+  });
   await expect(syncInterval).toHaveValue("60");
   await syncInterval.fill("20");
   await expect(syncInterval).toHaveAccessibleDescription(/from 30 to 3600/);

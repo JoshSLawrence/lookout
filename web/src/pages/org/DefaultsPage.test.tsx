@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
+import { orgDefaultsQuery } from "../../api/queries";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -71,6 +72,11 @@ function bar() {
   return screen.queryByRole("region", { name: "Unsaved changes" });
 }
 
+/** The save bar, which must be showing. */
+function theBar() {
+  return screen.getByRole("region", { name: "Unsaved changes" });
+}
+
 /** The save bar's Save. */
 function saveButton() {
   const region = bar();
@@ -85,10 +91,30 @@ function formStatus() {
 
 /** Presses Save with a setting that can't be saved: nothing is sent, and the bar says what to fix. */
 async function expectSaveRefused(fix: RegExp) {
-  await userEvent.click(saveButton());
-  const alert = within(bar() ?? theForm()).getByRole("alert");
-  expect(alert).toHaveTextContent(/needs? fixing before this can save/);
-  expect(within(alert).getByRole("link", { name: fix })).toBeInTheDocument();
+  const sent: string[] = [];
+  const record = ({ request }: { request: Request }) => {
+    if (request.method !== "GET") sent.push(`${request.method} ${request.url}`);
+  };
+  server.events.on("request:start", record);
+  try {
+    await userEvent.click(saveButton());
+    const alert = within(theBar()).getByRole("alert");
+    expect(alert).toHaveTextContent(/needs? fixing before this can save/);
+    expect(within(alert).getByRole("link", { name: fix })).toBeInTheDocument();
+    // A turn of the event loop, for a request the click started to reach MSW.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([]);
+  } finally {
+    server.events.removeListener("request:start", record);
+  }
+}
+
+/** Once the defaults have loaded, types to days, 25 by default, for the rotation threshold. */
+async function changeThreshold(to = "25") {
+  const threshold = await field("Rotation threshold (days)");
+  await userEvent.clear(threshold);
+  await userEvent.type(threshold, to);
+  return threshold;
 }
 
 describe("Organization defaults", () => {
@@ -282,7 +308,30 @@ describe("Organization defaults", () => {
     expect(lifetime).toHaveFocus();
     // Still changed, and still counted.
     expect(lifetime).toHaveAccessibleName("Lifetime not saved");
-    expect(within(bar() ?? theForm()).getByText("1 unsaved change")).toBeInTheDocument();
+    expect(within(theBar()).getByText("1 unsaved change")).toBeInTheDocument();
+  });
+
+  it("says in the bar what the API refused about a setting the page doesn't show", async () => {
+    useDefaults();
+    // A rule about a field the page has no control for.
+    const message = "A Lock needs a value. Choose one, then save again.";
+    server.use(
+      handlers.setOrgDefaultsInvalid({
+        code: "invalid_organization_defaults",
+        message: "The Organization defaults aren’t valid.",
+        violations: [{ field: "lifetime.locked", rule: "lock_needs_value", message }],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const threshold = await changeThreshold();
+    await userEvent.click(saveButton());
+    const alert = await within(theForm()).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      `Nothing was saved.The defaults didn’t save: ${message}Your changes are still here.`,
+    );
+    expect(alert).not.toHaveTextContent(/0 settings/);
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+    expect(threshold).toHaveValue("25");
   });
 
   it("checks a changed Lifetime against each Entra tenant's passwordLifetime policy it knows", async () => {
@@ -454,7 +503,7 @@ describe("Organization defaults", () => {
       timeZone: [{ timeZone: "Europe/London" }],
     });
     // Saved, the bar has no buttons, and the settings no dots.
-    expect(within(bar() ?? theForm()).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(theBar()).queryByRole("button")).not.toBeInTheDocument();
     expect(theForm().querySelector("[data-changed]")).toBeNull();
   });
 
@@ -473,7 +522,7 @@ describe("Organization defaults", () => {
 
     await userEvent.selectOptions(handling, "report_only");
     expect(handling).toHaveAccessibleDescription(/emails its app registration’s Recipients/);
-    expect(within(bar() ?? theForm()).getByText("1 unsaved change")).toBeInTheDocument();
+    expect(within(theBar()).getByText("1 unsaved change")).toBeInTheDocument();
     await userEvent.click(saveButton());
 
     await waitFor(() => {
@@ -739,14 +788,6 @@ describe("Organization defaults", () => {
 });
 
 describe("Organization defaults' one save bar", () => {
-  /** Opens the defaults, and types 25 days for the rotation threshold. */
-  async function changeThreshold(to = "25") {
-    const threshold = await field("Rotation threshold (days)");
-    await userEvent.clear(threshold);
-    await userEvent.type(threshold, to);
-    return threshold;
-  }
-
   /** The Overview the sidebar's link opens, with nothing in it. */
   function useOverview() {
     server.use(handlers.teams({ teams: [] }), handlers.emptySummary());
@@ -795,6 +836,22 @@ describe("Organization defaults' one save bar", () => {
     expect(formStatus()).toHaveTextContent(/^$/);
   });
 
+  it("compares numbers as numbers: 030 days is no change from 30", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    const threshold = await changeThreshold("030");
+    // As typed, but not a change.
+    expect(threshold).toHaveValue("030");
+    expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+    expect(bar()).not.toBeInTheDocument();
+    const offsets = await field("Expiry warning offsets for unmanaged client secrets (days)");
+    await userEvent.clear(offsets);
+    await userEvent.type(offsets, "30,14,  07");
+    expect(bar()).not.toBeInTheDocument();
+    await userEvent.type(offsets, ", 1");
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+  });
+
   it("discards every change without asking, and sends nothing", async () => {
     // No handler for any PUT: a request would fail the test.
     useDefaults();
@@ -806,7 +863,7 @@ describe("Organization defaults' one save bar", () => {
     await userEvent.selectOptions(handling, "report_only");
     expect(bar()).toHaveTextContent("3 unsaved changes");
 
-    await userEvent.click(within(bar() ?? theForm()).getByRole("button", { name: "Discard" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(bar()).not.toBeInTheDocument();
     expect(threshold).toHaveValue("30");
@@ -849,7 +906,7 @@ describe("Organization defaults' one save bar", () => {
     expect(save).toHaveFocus();
     expect(save).toHaveAttribute("aria-disabled", "true");
     expect(save).toHaveAttribute("aria-busy", "true");
-    expect(within(bar() ?? theForm()).getByRole("button", { name: "Discard" })).toBeDisabled();
+    expect(within(theBar()).getByRole("button", { name: "Discard" })).toBeDisabled();
     expect(threshold).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Orphan handling" })).toBeDisabled();
     // A second press, and Enter, send nothing more.
@@ -872,6 +929,97 @@ describe("Organization defaults' one save bar", () => {
     });
   });
 
+  describe("with a reload of the defaults out as it saves", () => {
+    /**
+     * Answers the page's first GET of the defaults at once, with the built-in
+     * defaults, and holds each later one, a reload, until release; it then
+     * answers what was saved before the save, as a reload that read the
+     * database first would.
+     */
+    function holdReloads() {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let gets = 0;
+      server.use(
+        http.get("*/api/v1/orgs/:orgSlug/defaults", async () => {
+          gets++;
+          if (gets > 1) await held;
+          return HttpResponse.json(builtinDefaults());
+        }),
+      );
+      return {
+        release,
+        get reloads() {
+          return gets - 1;
+        },
+      };
+    }
+
+    it("doesn't let a reload that started before Save put back the old value", async () => {
+      useDefaults();
+      server.use(handlers.setOrgDefaults());
+      const reload = holdReloads();
+      const { queryClient } = renderApp("/o/contoso/defaults");
+      const threshold = await changeThreshold();
+      // As the window regains focus, as the person comes back to press Save.
+      void queryClient.refetchQueries({ queryKey: orgDefaultsQuery("contoso").queryKey });
+      await waitFor(() => {
+        expect(reload.reloads).toBe(1);
+      });
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      reload.release();
+      // The old answer arrives, and changes nothing.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(threshold).toHaveValue("25");
+      expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+      expect(
+        queryClient.getQueryData(orgDefaultsQuery("contoso").queryKey)?.rotationThreshold.days,
+      ).toBe(25);
+    });
+
+    it("doesn't let a reload that started during the save put back the old value", async () => {
+      let answerPut = () => {};
+      const putHeld = new Promise<void>((resolve) => {
+        answerPut = resolve;
+      });
+      useDefaults();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/defaults", async ({ request }) => {
+          const body = (await request.json()) as object;
+          await putHeld;
+          return HttpResponse.json(body);
+        }),
+      );
+      const reload = holdReloads();
+      const { queryClient } = renderApp("/o/contoso/defaults");
+      const threshold = await changeThreshold();
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("Saving 1 change…");
+      });
+      // The window regains focus while the save is out.
+      void queryClient.refetchQueries({ queryKey: orgDefaultsQuery("contoso").queryKey });
+      await waitFor(() => {
+        expect(reload.reloads).toBe(1);
+      });
+      answerPut();
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      reload.release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(threshold).toHaveValue("25");
+      expect(
+        queryClient.getQueryData(orgDefaultsQuery("contoso").queryKey)?.rotationThreshold.days,
+      ).toBe(25);
+    });
+  });
+
   it("says it saved for 4 seconds, then goes, or goes at the next change", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -883,7 +1031,7 @@ describe("Organization defaults' one save bar", () => {
       await waitFor(() => {
         expect(bar()).toHaveTextContent("Saved 1 change.");
       });
-      expect(within(bar() ?? theForm()).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(theBar()).queryByRole("button")).not.toBeInTheDocument();
       act(() => {
         vi.advanceTimersByTime(3900);
       });
@@ -950,7 +1098,7 @@ describe("Organization defaults' one save bar", () => {
     // From the last setting, Tab goes on to the bar.
     screen.getByRole("combobox", { name: "Orphan handling" }).focus();
     await userEvent.tab();
-    expect(within(bar() ?? theForm()).getByRole("button", { name: "Discard" })).toHaveFocus();
+    expect(within(theBar()).getByRole("button", { name: "Discard" })).toHaveFocus();
     await userEvent.tab();
     expect(saveButton()).toHaveFocus();
     // Escape doesn't discard.
@@ -1129,6 +1277,52 @@ describe("Organization defaults' one save bar", () => {
       });
       expect(await field("Rotation threshold (days)")).toHaveValue("30");
       expect(bar()).not.toBeInTheDocument();
+    });
+
+    it("comes back to the form's entry on Keep editing, after Back twice, and asks on the next Back", async () => {
+      useDefaults();
+      useOverview();
+      server.use(handlers.myTeams());
+      renderApp("/o/contoso");
+      // Three entries: the Overview, Teams, then Defaults.
+      const nav = await screen.findByRole("navigation", { name: "Organization" });
+      await userEvent.click(within(nav).getByRole("link", { name: "Teams" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Teams" })).toBeInTheDocument();
+      await userEvent.click(within(nav).getByRole("link", { name: "Defaults" }));
+      const threshold = await changeThreshold();
+      const entry = () => (window.history.state as { __TSR_index?: number }).__TSR_index;
+      const at = entry();
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(entry()).toBe((at ?? 0) - 2);
+      });
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => {
+        expect(entry()).toBe(at);
+      });
+      expect(window.location.pathname).toBe("/o/contoso/defaults");
+      expect(threshold).toHaveValue("25");
+
+      // Not swallowed: the next Back asks again.
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => {
+        expect(entry()).toBe(at);
+      });
+      expect(threshold).toHaveValue("25");
     });
 
     it("asks before Sign out ends the session", async () => {

@@ -241,6 +241,128 @@ test.describe("leaving with changes unsaved", () => {
     await expect(leave).toHaveCount(0);
   });
 
+  /** The history entry the browser is on, as the router numbers it. */
+  function entryIndex(page: Page) {
+    return page.evaluate(
+      () => (window.history.state as { __TSR_index?: number } | null)?.__TSR_index,
+    );
+  }
+
+  /** Presses Back twice, the second time while the question is open. */
+  async function backTwice(page: Page, leave: ReturnType<typeof parts>["leave"]) {
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await page.goBack();
+    // The browser has gone two entries back, under the question.
+    await expect(leave).toBeVisible();
+  }
+
+  test("Back twice, then Keep editing, stays on the form's entry, with a Forward entry after it", async ({
+    page,
+  }) => {
+    const { org, path, handling, leave } = await openDefaults(page);
+    const defaults = new RegExp(`${path}$`);
+    const teams = new RegExp(`/o/${org.slug}/teams$`);
+    const overview = new RegExp(`/o/${org.slug}$`);
+    await orgTab(page, "Teams").click();
+    await expect(page).toHaveURL(teams);
+    await page.goBack();
+    await expect(page).toHaveURL(defaults);
+    const at = await entryIndex(page);
+    const entries = await page.evaluate(() => window.history.length);
+    await handling.selectOption("report_only");
+
+    await backTwice(page, leave);
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toHaveCount(0);
+    await expect(page).toHaveURL(defaults);
+    expect(await entryIndex(page)).toBe(at);
+    expect(await page.evaluate(() => window.history.length)).toBe(entries);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Organization defaults" }),
+    ).toBeVisible();
+    await expect(handling).toHaveValue("report_only");
+
+    // The next Back isn't swallowed: it asks, and then goes.
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(overview);
+    await expect(page.getByRole("heading", { level: 1, name: org.name })).toBeVisible();
+    // Forward still goes where it did: Defaults, as saved, then Teams.
+    await page.goForward();
+    await expect(page).toHaveURL(defaults);
+    await expect(handling).toHaveValue("delete");
+    await page.goForward();
+    await expect(page).toHaveURL(teams);
+    await expect(page.getByRole("heading", { level: 1, name: "Teams" })).toBeVisible();
+  });
+
+  test("Back twice, then Keep editing, stays on the form's entry, with no Forward entry", async ({
+    page,
+  }) => {
+    const { org, path, handling, leave } = await openDefaults(page);
+    const defaults = new RegExp(`${path}$`);
+    const at = await entryIndex(page);
+    await handling.selectOption("report_only");
+
+    await backTwice(page, leave);
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(defaults);
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+
+    // The next Back isn't swallowed: it asks again.
+    await page.goBack();
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(defaults);
+    expect(await entryIndex(page)).toBe(at);
+    await expect(handling).toHaveValue("report_only");
+    // And one more, to leave: it goes back one entry, to the Overview.
+    await page.goBack();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+    await expect(page.getByRole("heading", { level: 1, name: org.name })).toBeVisible();
+  });
+
+  test("Back twice, then Discard changes, goes where Back took the browser", async ({ page }) => {
+    const { org, path, handling, leave } = await openDefaults(page);
+    const at = await entryIndex(page);
+    await handling.selectOption("report_only");
+
+    await backTwice(page, leave);
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    // Two entries back: the operator console, which opened the Organization.
+    await expect(page).toHaveURL(/\/platform$/);
+    await expect(page.getByRole("form", { name: "Organization defaults" })).toHaveCount(0);
+    expect(await entryIndex(page)).toBe((at ?? 0) - 2);
+    // Forward twice: Defaults, as saved.
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(handling).toHaveValue("delete");
+  });
+
+  test("on a phone, closing the question asked from the drawer gives focus back to the setting", async ({
+    page,
+  }) => {
+    const { path, threshold, leave } = await openDefaults(page);
+    await page.setViewportSize({ width: 390, height: 760 });
+    await threshold.fill("25");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const drawer = page.getByRole("dialog", { name: "Navigation" });
+    await drawer.getByRole("link", { name: "Teams" }).click();
+    await expect(leave).toBeVisible();
+    // The drawer closed under it, taking the link that had focus.
+    await expect(drawer).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(leave).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(threshold).toBeFocused();
+  });
+
   test("Sign out asks before it ends the session", async ({ page }) => {
     const { threshold, leave } = await openDefaults(page);
     const writes = recordWrites(page);

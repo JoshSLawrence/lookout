@@ -184,6 +184,19 @@ const LIST_SYNC_INTERVAL_FIELD = "listSyncIntervalSeconds";
 const listSyncIntervalRange = `Enter a whole number of seconds from ${String(MIN_LIST_SYNC_INTERVAL_SECONDS)} to ${String(MAX_LIST_SYNC_INTERVAL_SECONDS)} (5 minutes to an hour).`;
 
 const wholeNumber = /^\d{1,6}$/;
+
+/** Whether two numbers typed as text are the same number, such as "030" and "30". */
+function sameNumber(a: string, b: string): boolean {
+  const [x, y] = [a.trim(), b.trim()];
+  return wholeNumber.test(x) && wholeNumber.test(y) && Number(x) === Number(y);
+}
+
+/** Whether two lists of numbers typed as text are the same, such as "30,14" and "30, 14". */
+function sameNumbers(a: string, b: string): boolean {
+  const split = (t: string) => t.split(/[\s,]+/).filter((s) => s !== "");
+  const [xs, ys] = [split(a), split(b)];
+  return xs.length === ys.length && xs.every((x, i) => sameNumber(x, ys[i] ?? ""));
+}
 const notANumber = "Enter a whole number of days.";
 
 /**
@@ -323,38 +336,40 @@ function DefaultsForm({
       {
         name: "defaults",
         keys: DEFAULTS_KEYS,
-        save: async (values) => {
+        queryKey: orgDefaultsQuery(orgSlug).queryKey,
+        save: (values) => {
           const { defaults } = parse(values);
           if (!defaults) throw new Error("Fix the settings marked, then save again.");
-          const d = await setOrgDefaults(orgSlug, defaults);
-          queryClient.setQueryData(orgDefaultsQuery(orgSlug).queryKey, d);
+          return setOrgDefaults(orgSlug, defaults);
         },
       },
       {
         name: "time zone",
         keys: ["timeZone"],
-        save: async ({ timeZone: tz }) => {
-          if (tz === undefined) return;
-          queryClient.setQueryData(
-            orgTimeZoneQuery(orgSlug).queryKey,
-            await setOrgTimeZone(orgSlug, tz),
-          );
-        },
+        queryKey: orgTimeZoneQuery(orgSlug).queryKey,
+        save: ({ timeZone: tz }) =>
+          tz === undefined ? Promise.resolve(undefined) : setOrgTimeZone(orgSlug, tz),
       },
       {
         name: "Orphan handling",
         keys: ["orphanHandling"],
-        save: async ({ orphanHandling: h }) => {
-          if (h === undefined) return;
-          queryClient.setQueryData(
-            orphanHandlingQuery(orgSlug).queryKey,
-            await setOrphanHandling(orgSlug, h),
-          );
-        },
+        queryKey: orphanHandlingQuery(orgSlug).queryKey,
+        save: ({ orphanHandling: h }) =>
+          h === undefined ? Promise.resolve(undefined) : setOrphanHandling(orgSlug, h),
       },
     ],
     invalid: (values) => Object.keys(check(values, saved, policies).errors).length > 0,
-    refusesSettings: (error) => error instanceof ValidationFailedError,
+    // What's typed as text is compared as the numbers it is.
+    sameValue: {
+      threshold: sameNumber,
+      headsUp: sameNumber,
+      deletionWarning: sameNumber,
+      syncInterval: sameNumber,
+      listSyncInterval: sameNumber,
+      offsets: sameNumbers,
+    },
+    refusal: (error) =>
+      error instanceof ValidationFailedError ? error.violations.map((v) => v.message) : null,
     // Once, after the last request: a Lock cleared the overrides of it, and
     // Team digests' next send times move with the time zone.
     onSettled: () =>

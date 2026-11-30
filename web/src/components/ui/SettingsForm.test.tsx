@@ -6,11 +6,13 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, use } from "react";
 import { describe, expect, it } from "vitest";
 
+import { trackQueryClient } from "../../test/queryClients";
 import { Field, Input } from "./Field";
 import { SaveBar } from "./SaveBar";
 import { SettingsForm } from "./SettingsForm";
@@ -22,7 +24,11 @@ interface Setup {
   saved: Values;
   parts: SettingsPart<Values>[];
   onSettled?: () => Promise<unknown>;
+  /** What the server holds, read through a query keyed sampleKey, in place of saved. */
+  server?: () => Values;
 }
+
+const sampleKey = ["sample"];
 
 const SetupContext = createContext<Setup | null>(null);
 
@@ -30,7 +36,13 @@ const SetupContext = createContext<Setup | null>(null);
 function Sample() {
   const setup = use(SetupContext);
   if (!setup) throw new Error("Render Sample inside SetupContext.");
-  const form = useSettingsForm<Values>(setup);
+  const { server } = setup;
+  const query = useQuery({
+    queryKey: sampleKey,
+    queryFn: () => Promise.resolve(server?.() ?? setup.saved),
+    enabled: server !== undefined,
+  });
+  const form = useSettingsForm<Values>({ ...setup, saved: query.data ?? setup.saved });
   return (
     <main>
       <h1>Sample</h1>
@@ -68,10 +80,14 @@ function renderSample(setup: Setup) {
     routeTree: root.addChildren([page, elsewhere, signIn]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  trackQueryClient(queryClient);
   const view = (s: Setup) => (
-    <SetupContext value={s}>
-      <RouterProvider router={router} />
-    </SetupContext>
+    <QueryClientProvider client={queryClient}>
+      <SetupContext value={s}>
+        <RouterProvider router={router} />
+      </SetupContext>
+    </QueryClientProvider>
   );
   const result = render(view(setup));
   return {
@@ -85,6 +101,8 @@ function renderSample(setup: Setup) {
 
 const input = (name: string) => screen.getByRole("textbox", { name: new RegExp(`^${name}`) });
 const bar = () => screen.queryByRole("region", { name: "Unsaved changes" });
+/** The save bar, which must be showing. */
+const theBar = () => screen.getByRole("region", { name: "Unsaved changes" });
 
 async function change(name: string, to: string) {
   await userEvent.clear(input(name));
@@ -128,13 +146,28 @@ describe("SettingsForm", () => {
     expect(bar()).not.toBeInTheDocument();
   });
 
+  it("drops an edit a reload has made the same, so it can't come back as a change", async () => {
+    const { parts } = partsFor();
+    const { reload } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    // Someone saves the same value.
+    reload({ a: "2", b: "1", c: "1" });
+    expect(bar()).not.toBeInTheDocument();
+    // Then changes it again: the form follows them, with nothing unsaved.
+    reload({ a: "3", b: "1", c: "1" });
+    expect(input("A")).toHaveValue("3");
+    expect(input("A")).toHaveAccessibleName("A");
+    expect(bar()).not.toBeInTheDocument();
+  });
+
   it("sends only the parts that changed, each built from the newest values saved", async () => {
     const { sent, parts } = partsFor();
     const { reload } = renderSample({ saved, parts });
     await screen.findByRole("form", { name: "Sample settings" });
     await change("A", "2");
     reload({ a: "1", b: "7", c: "1" });
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(sent).toEqual([{ part: "a", values: { a: "2", b: "7", c: "1" } }]);
     });
@@ -142,10 +175,13 @@ describe("SettingsForm", () => {
 
   it("keeps what didn't save, and reloads once, after the last request ends", async () => {
     const order: string[] = [];
+    let bAllowed = false;
     const { sent, parts } = partsFor(async (key) => {
       await new Promise((r) => setTimeout(r, key === "c" ? 30 : 0));
       order.push(`${key} answered`);
-      if (key === "b") throw new Error("b is no longer allowed. Ask an admin to allow it.");
+      if (key === "b" && !bAllowed) {
+        throw new Error("b is no longer allowed. Ask an admin to allow it.");
+      }
     });
     renderSample({
       saved,
@@ -160,7 +196,7 @@ describe("SettingsForm", () => {
     await change("B", "2");
     await change("C", "2");
     expect(bar()).toHaveTextContent("3 unsaved changes");
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
@@ -172,14 +208,14 @@ describe("SettingsForm", () => {
     expect(input("C")).toHaveAccessibleName("C");
     expect(bar()).toHaveTextContent("1 unsaved change");
 
-    // Save sends only what's left.
+    // Save sends only what's left: b again, laid over what's saved.
     sent.length = 0;
-    parts[1] = { ...parts[1], save: () => Promise.resolve() } as SettingsPart<Values>;
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Save" }));
+    bAllowed = true;
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
     });
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([{ part: "b", values: { a: "1", b: "2", c: "1" } }]);
   });
 
   it("sends at most four requests at once", async () => {
@@ -202,20 +238,26 @@ describe("SettingsForm", () => {
     await change("A", "2");
     await change("B", "2");
     await change("C", "2");
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent("Saved 3 changes.");
     });
     expect(most).toBe(4);
   });
 
-  it("doesn't merge with what someone else saved first: it offers theirs", async () => {
+  it("doesn't merge with what someone else saved first: it reloads theirs, and shows it", async () => {
     let reloads = 0;
+    let held: Values = { a: "1", b: "1", c: "1" };
     const parts: SettingsPart<Values>[] = [
       {
         name: "Team defaults",
         keys: ["a", "b"],
-        save: () => Promise.reject(new Error("version_conflict")),
+        queryKey: sampleKey,
+        save: () => {
+          // Sam Rivera saved first.
+          held = { a: "9", b: "9", c: "9" };
+          return Promise.reject(new Error("version_conflict"));
+        },
         conflict: (e) =>
           e.message === "version_conflict"
             ? "Sam Rivera changed the Team defaults at 10:14, after you opened them."
@@ -225,6 +267,7 @@ describe("SettingsForm", () => {
     renderSample({
       saved,
       parts,
+      server: () => held,
       onSettled: () => {
         reloads++;
         return Promise.resolve();
@@ -233,19 +276,30 @@ describe("SettingsForm", () => {
     await screen.findByRole("form", { name: "Sample settings" });
     await change("A", "2");
     await change("B", "2");
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
       "Sam Rivera changed the Team defaults at 10:14, after you opened them.Your 2 changes weren’t saved.",
     );
-    const region = bar() ?? document.body;
+    const region = theBar();
     expect(within(region).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+    // Reloaded, theirs is what's saved, with mine still laid over it.
+    await waitFor(() => {
+      expect(input("C")).toHaveValue("9");
+    });
+    expect(input("A")).toHaveValue("2");
+    // And they change it again before the person decides.
+    held = { a: "7", b: "7", c: "7" };
     await userEvent.click(
       within(region).getByRole("button", { name: "Discard mine and show theirs" }),
     );
     expect(bar()).not.toBeInTheDocument();
-    expect(input("A")).toHaveValue("1");
+    // Theirs as it is now, reloaded, not as the cache last had it.
+    await waitFor(() => {
+      expect(input("A")).toHaveValue("7");
+    });
+    expect(input("B")).toHaveValue("7");
     // Once after the save, and once to show theirs.
     await waitFor(() => {
       expect(reloads).toBe(2);
@@ -285,7 +339,7 @@ describe("SettingsForm", () => {
     const { router } = renderSample({ saved, parts });
     await screen.findByRole("form", { name: "Sample settings" });
     await change("A", "2");
-    await userEvent.click(within(bar() ?? document.body).getByRole("button", { name: "Discard" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Discard" }));
     router.history.push("/elsewhere");
     expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

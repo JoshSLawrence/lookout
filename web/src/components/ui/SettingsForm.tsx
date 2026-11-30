@@ -1,4 +1,4 @@
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useRouter } from "@tanstack/react-router";
 import { use, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { LeaveDialog } from "./LeaveDialog";
@@ -21,10 +21,10 @@ type SettingsFormControl = Pick<
   | "save"
   | "discard"
   | "discardPart"
-  | "refusesSettings"
   | "attach"
   | "noteFocus"
   | "firstInvalid"
+  | "focusLastSetting"
 >;
 
 function needs(n: number) {
@@ -54,11 +54,7 @@ function FixLinks({ fix }: { fix: SettingToFix[] }) {
 }
 
 /** What the bar says above its row about the last Save, if anything. */
-function problemOf(
-  outcome: SaveOutcome | null,
-  count: number,
-  refuses: (error: Error) => boolean,
-): SaveBarProblem | undefined {
+function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem | undefined {
   if (outcome?.kind === "blocked") {
     return {
       tone: "danger",
@@ -79,9 +75,10 @@ function problemOf(
       ),
     };
   }
-  const reasons = outcome.failures.filter((f) => !refuses(f.error));
-  const refused = outcome.failures.length > reasons.length;
-  if (outcome.saved === 0 && reasons.length === 0) {
+  const reasons = outcome.failures.filter((f) => f.refused === null);
+  const { fix, unshown } = outcome;
+  // Only settings to fix, each marked with why: the bar names them.
+  if (outcome.saved === 0 && reasons.length === 0 && unshown.length === 0) {
     return {
       tone: "danger",
       title: needs(outcome.fix.length),
@@ -101,10 +98,15 @@ function problemOf(
             The {f.name} didn’t save: {f.error.message}
           </p>
         ))}
-        {refused && (
+        {unshown.map(({ name, message }) => (
+          <p key={`${name} ${message}`}>
+            The {name} didn’t save: {message}
+          </p>
+        ))}
+        {fix.length > 0 && (
           <>
-            <p>{needs(outcome.fix.length)}</p>
-            <FixLinks fix={outcome.fix} />
+            <p>{needs(fix.length)}</p>
+            <FixLinks fix={fix} />
           </>
         )}
         {outcome.saved === 0 && <p>Your changes are still here.</p>}
@@ -144,35 +146,92 @@ export function SettingsForm({
   const messageId = useId();
   const dirty = count > 0;
 
-  // The question on leaving: whoever asked it waits for the answer.
+  // The question on leaving. Every way out that comes while it's open waits
+  // for the same answer.
+  const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [leaveSaving, setLeaveSaving] = useState(false);
-  const answerRef = useRef<((leave: boolean) => void) | null>(null);
+  const waiting = useRef<Waiter[]>([]);
+  // The history entry the form is on, from when the question opened.
+  const formEntry = useRef<number | undefined>(undefined);
+  // While the form takes the browser back to its own entry, that move
+  // isn't a way out.
+  const returning = useRef(false);
   const focusAfterQuestion = useRef<HTMLElement | null>(null);
+  // What had focus as the question opened, such as a link in the drawer.
+  const opener = useRef<Element | null>(null);
   const dirtyRef = useRef(dirty);
   useEffect(() => {
     dirtyRef.current = dirty;
   });
 
-  const ask = useCallback(() => {
-    // One question at a time: a second way out while it's open stays.
-    if (answerRef.current) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      answerRef.current = resolve;
-      setAsking(true);
+  /**
+   * Asks, or joins the question already open. Resolves true to block. A
+   * move through the history (Back, Forward) is never blocked: the browser
+   * has already moved, and the history would undo it relative to where it
+   * thinks the browser is, which a second Back while the question is open
+   * makes wrong (#388). So the form puts the browser back itself, then lets
+   * the move through to the entry it's on.
+   */
+  const wait = useCallback(
+    (through: "history" | "other") =>
+      new Promise<boolean>((resolve) => {
+        if (waiting.current.length === 0) {
+          formEntry.current = indexOf(router.history.location.state);
+          opener.current = document.activeElement;
+          setAsking(true);
+        }
+        waiting.current.push({ through, resolve });
+      }),
+    [router],
+  );
+  const ask = useCallback(() => wait("other").then((block) => !block), [wait]);
+
+  /** Puts the browser back on the form's entry, if a move through the history took it away. */
+  const returnToForm = async () => {
+    const target = formEntry.current;
+    const now = indexOf(window.history.state);
+    if (target === undefined || now === undefined || now === target) return;
+    returning.current = true;
+    await new Promise<void>((resolve) => {
+      const arrived = () => {
+        window.removeEventListener("popstate", arrived);
+        clearTimeout(timer);
+        resolve();
+      };
+      // In case the browser can't go there, so nothing waits for good.
+      const timer = setTimeout(arrived, 2000);
+      window.addEventListener("popstate", arrived);
+      window.history.go(target - now);
     });
-  }, []);
-  const answer = (leave: boolean) => {
-    const resolve = answerRef.current;
-    answerRef.current = null;
-    setAsking(false);
-    resolve?.(leave);
+    returning.current = false;
   };
+
+  const answer = async (leave: boolean) => {
+    const waiters = waiting.current;
+    waiting.current = [];
+    setAsking(false);
+    // Staying, the browser comes back first, so every move through the
+    // history then lands on the form's entry.
+    if (!leave) await returnToForm();
+    for (const { through, resolve } of waiters) resolve(!leave && through === "other");
+  };
+
+  // A question left open as the form goes, such as on the session ending,
+  // blocks nothing.
+  useEffect(
+    () => () => {
+      const waiters = waiting.current;
+      waiting.current = [];
+      for (const { resolve } of waiters) resolve(false);
+    },
+    [],
+  );
 
   useBlocker({
     shouldBlockFn: useCallback(
-      async ({ current, next }: { current: Place; next: Place }) => {
-        if (!dirtyRef.current) return false;
+      async ({ current, next, action }: { current: Place; next: Place; action: string }) => {
+        if (returning.current || !dirtyRef.current) return false;
         // The session ended, or Sign out has already asked.
         if (next.pathname === "/sign-in") return false;
         // A link within the view, such as to one of its cards.
@@ -182,9 +241,9 @@ export function SettingsForm({
         ) {
           return false;
         }
-        return !(await ask());
+        return wait(action === "PUSH" || action === "REPLACE" ? "other" : "history");
       },
-      [ask],
+      [wait],
     ),
     enableBeforeUnload: dirty,
     disabled: !dirty,
@@ -240,7 +299,7 @@ export function SettingsForm({
             count={count}
             saving={saving}
             saved={outcome?.kind === "saved" ? outcome.count : undefined}
-            problem={problemOf(outcome, count, form.refusesSettings)}
+            problem={problemOf(outcome, count)}
             conflict={conflict !== undefined}
             onDiscard={form.discard}
             onDiscardTheirs={() => {
@@ -257,10 +316,10 @@ export function SettingsForm({
         saving={leaveSaving}
         onDiscard={() => {
           form.discard();
-          answer(true);
+          void answer(true);
         }}
         onKeep={() => {
-          answer(false);
+          void answer(false);
         }}
         onSave={() => {
           setLeaveSaving(true);
@@ -269,20 +328,39 @@ export function SettingsForm({
             // It stays, and the bar says why; focus goes to the first
             // setting that can't be saved, if one can't.
             focusAfterQuestion.current = saved ? null : form.firstInvalid();
-            answer(saved);
+            void answer(saved);
           });
         }}
         onCloseAutoFocus={(event) => {
           const target = focusAfterQuestion.current;
           focusAfterQuestion.current = null;
+          const from = opener.current;
+          opener.current = null;
           if (target?.isConnected) {
             event.preventDefault();
             target.focus();
+          } else if (!(from instanceof HTMLElement) || !from.isConnected) {
+            // What opened it has gone, such as a link in the drawer, which
+            // closed: focus goes back to the setting that last had it.
+            event.preventDefault();
+            form.focusLastSetting();
           }
         }}
       />
     </>
   );
+}
+
+/** A way out waiting for the question's answer, which resolves true to block it. */
+interface Waiter {
+  through: "history" | "other";
+  resolve: (block: boolean) => void;
+}
+
+/** A history entry's number, as the router keeps it in its state. */
+function indexOf(state: unknown): number | undefined {
+  const index = (state as { __TSR_index?: unknown } | null)?.__TSR_index;
+  return typeof index === "number" ? index : undefined;
 }
 
 /** The part of a router location the guard compares. */

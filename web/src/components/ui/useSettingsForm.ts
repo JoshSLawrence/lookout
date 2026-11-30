@@ -1,3 +1,4 @@
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -19,10 +20,18 @@ export interface SettingsPart<V extends SettingValues> {
   /**
    * Sends it, built from values: what's saved now with every change laid
    * over it, so it never sends back an old value of a setting nobody
-   * touched. It should put what the API answers in the cache, so the form
-   * shows it once the changes are gone.
+   * touched. It resolves with what the API answers, which the form writes
+   * to queryKey.
    */
   save: (values: V) => Promise<unknown>;
+  /**
+   * The query that holds what's saved of it. A save cancels its fetches
+   * as it starts, and again before it writes the API's answer there, so a
+   * reload that answers after the save, such as one on the window
+   * regaining focus, can't put back what was saved before (#385). After
+   * someone else changed it first, the form reloads it, to show theirs.
+   */
+  queryKey?: QueryKey;
   /**
    * Whether an error means someone else changed it first, and if so what
    * to say: the form offers to discard the changes and show theirs, and
@@ -43,6 +52,8 @@ export interface PartFailure {
   error: Error;
   /** How many of the changes it held. */
   count: number;
+  /** What the API said of each setting it refused, if it refused settings (refusal). */
+  refused: string[] | null;
 }
 
 /** What the last press of Save or Discard did, until the next change. */
@@ -59,6 +70,8 @@ export type SaveOutcome =
       failures: PartFailure[];
       /** The settings the API refused, as the form marks them once it has shown why. */
       fix: SettingToFix[];
+      /** What the API said of settings it refused, that the page shows nowhere, by part. */
+      unshown: { name: string; message: string }[];
       /** What a conflict's part says, if one was refused as someone else changed it first. */
       conflict?: { part: string; message: ReactNode };
     };
@@ -145,15 +158,25 @@ export interface SettingsFormOptions<V extends SettingValues> {
    */
   invalid?: (values: V) => boolean;
   /**
-   * Whether an error is the API refusing settings it says why about under
-   * each, such as a 422's violations, rather than one to say in the bar.
+   * Whether an error is the API refusing settings, such as a 422's
+   * violations, which the page says under each: if so, what it says of
+   * each, else null. The bar names each setting marked invalid, and says
+   * any of these the page shows nowhere, such as one about a setting it
+   * has no control for.
    */
-  refusesSettings?: (error: Error) => boolean;
+  refusal?: (error: Error) => string[] | null;
   /**
    * Once a save's last request has ended, whatever each did: the one
    * reload of what the saved parts change elsewhere.
    */
   onSettled?: () => Promise<unknown>;
+  /**
+   * For a setting that can be written more than one way, such as a number
+   * typed as text ("030" and "30"): whether two of its values are the same,
+   * so one isn't a change from the other. Otherwise they're compared as
+   * they are.
+   */
+  sameValue?: { [K in keyof V]?: (a: V[K], b: V[K]) => boolean };
 }
 
 /**
@@ -169,9 +192,11 @@ export function useSettingsForm<V extends SettingValues>({
   saved,
   parts,
   invalid = () => false,
-  refusesSettings = () => false,
+  refusal = () => null,
   onSettled,
+  sameValue,
 }: SettingsFormOptions<V>) {
+  const queryClient = useQueryClient();
   const [edits, setEdits] = useState<Partial<V>>({});
   const [saving, setSaving] = useState(false);
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
@@ -189,17 +214,31 @@ export function useSettingsForm<V extends SettingValues>({
     [],
   );
 
+  /** Whether two values of a setting are the same, as sameValue says for it. */
+  const alike = <K extends keyof V & string>(key: K, a: V[K] | undefined, b: V[K]): boolean =>
+    same(a, b) || (a !== undefined && (sameValue?.[key]?.(a, b) ?? false));
   const isChanged = (key: keyof V & string): boolean =>
-    Object.hasOwn(edits, key) && !same(edits[key], saved[key]);
-  const changedKeys = (Object.keys(edits) as (keyof V & string)[]).filter(isChanged);
-  const count = changedKeys.length;
+    Object.hasOwn(edits, key) && !alike(key, edits[key], saved[key]);
+  const editedKeys = Object.keys(edits) as (keyof V & string)[];
+  const count = editedKeys.filter(isChanged).length;
+  // Every edit is laid over, so "030" stays as typed, though it's no change.
   const values = { ...saved };
-  for (const key of changedKeys) values[key] = edits[key] as V[typeof key];
+  for (const key of editedKeys) values[key] = edits[key] as V[typeof key];
+
+  // A reload of what's saved drops each edit it has made the same, so
+  // nobody's old edit comes back as a change when it moves again.
+  const savedNow = JSON.stringify(saved);
+  const [savedSeen, setSavedSeen] = useState(savedNow);
+  if (savedSeen !== savedNow) {
+    setSavedSeen(savedNow);
+    const stale = editedKeys.filter((key) => !isChanged(key));
+    if (stale.length > 0) setEdits((e) => without(e, stale));
+  }
 
   // Kept for the save, which reads them after awaiting.
-  const latest = useRef({ saved, edits, parts, invalid, refusesSettings, onSettled, count });
+  const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
   useEffect(() => {
-    latest.current = { saved, edits, parts, invalid, refusesSettings, onSettled, count };
+    latest.current = { saved, edits, parts, invalid, refusal, onSettled, count };
   });
 
   const set = useCallback(<K extends keyof V & string>(key: K, value: V[K]) => {
@@ -220,6 +259,12 @@ export function useSettingsForm<V extends SettingValues>({
     if (active instanceof HTMLElement && active !== document.body && form?.contains(active)) {
       if (!(active instanceof HTMLButtonElement && active.disabled)) return;
     }
+    focusLastSetting();
+  };
+
+  /** Focuses the setting that last had focus, or the page's heading. */
+  const focusLastSetting = () => {
+    const form = formRef.current;
     const last = lastFocused.current;
     if (last?.isConnected && !(last as HTMLInputElement).disabled) {
       last.focus({ preventScroll: true });
@@ -258,7 +303,11 @@ export function useSettingsForm<V extends SettingValues>({
       setOutcome(null);
     });
     restoreFocus();
-    await latest.current.onSettled?.().catch(() => undefined);
+    // Theirs, which the cache may not have yet.
+    await Promise.all([
+      part.queryKey && queryClient.invalidateQueries({ queryKey: part.queryKey }),
+      latest.current.onSettled?.(),
+    ]).catch(() => undefined);
   };
 
   /**
@@ -271,7 +320,7 @@ export function useSettingsForm<V extends SettingValues>({
     if (now.count === 0) return true;
     clearTimeout(savedTimer.current);
     const keys = (Object.keys(now.edits) as (keyof V & string)[]).filter(
-      (k) => !same(now.edits[k], now.saved[k]),
+      (k) => !alike(k, now.edits[k], now.saved[k]),
     );
     const toSend = { ...now.saved };
     for (const key of keys) toSend[key] = now.edits[key] as V[typeof key];
@@ -287,12 +336,20 @@ export function useSettingsForm<V extends SettingValues>({
     savingNow.current = true;
     setSaving(true);
     setOutcome(null);
+    // No reload that started before the save may answer after it.
+    const cancel = (queryKey: QueryKey | undefined) =>
+      queryKey ? queryClient.cancelQueries({ queryKey }) : Promise.resolve();
+    await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
     const results = await settleAtMost(
-      todo.map(
-        ({ part }) =>
-          () =>
-            part.save(toSend),
-      ),
+      todo.map(({ part }) => async () => {
+        const answer = await part.save(toSend);
+        // Cancel, then write: a reload that started during the save may
+        // have read what was saved before.
+        if (part.queryKey && answer !== undefined) {
+          await cancel(part.queryKey);
+          queryClient.setQueryData(part.queryKey, answer);
+        }
+      }),
       AT_ONCE,
     );
     const savedKeys = new Set<string>();
@@ -310,9 +367,20 @@ export function useSettingsForm<V extends SettingValues>({
       if (said !== undefined && said !== null && said !== false && !conflict) {
         conflict = { part: part.name, message: said };
       }
-      failures.push({ name: part.name, error, count: held.length });
+      failures.push({
+        name: part.name,
+        error,
+        count: held.length,
+        refused: now.refusal(error),
+      });
     });
-    await now.onSettled?.().catch(() => undefined);
+    // One reload: of what the parts change elsewhere, and of a part
+    // someone else changed first, to have theirs to show.
+    const theirs = now.parts.find((p) => p.name === conflict?.part)?.queryKey;
+    await Promise.all([
+      now.onSettled?.(),
+      theirs && queryClient.invalidateQueries({ queryKey: theirs }),
+    ]).catch(() => undefined);
     savingNow.current = false;
     const total = keys.length;
     if (failures.length === 0) {
@@ -339,17 +407,28 @@ export function useSettingsForm<V extends SettingValues>({
         total,
         failures,
         fix: [],
+        unshown: [],
         conflict,
       });
     });
-    const refused = failures.some((f) => latest.current.refusesSettings(f.error));
-    const fix = refused ? invalidControls(formRef.current) : [];
-    if (fix.length > 0) {
-      setOutcome((o) => (o?.kind === "failed" ? { ...o, fix } : o));
-      focusFirst(fix);
-    } else {
-      restoreFocus();
+    const refusals = failures.filter((f) => f.refused !== null);
+    const fix = refusals.length > 0 ? invalidControls(formRef.current) : [];
+    // What the API said that the page now shows nowhere, such as of a
+    // setting it has no control for, goes in the bar.
+    const shown = formRef.current?.textContent ?? "";
+    const unshown = refusals.flatMap(({ name, refused }) =>
+      (refused ?? []).filter((m) => !shown.includes(m)).map((message) => ({ name, message })),
+    );
+    // A refusal that names no setting and says nothing the page shows
+    // says the API's own message.
+    if (fix.length === 0) {
+      for (const { name, error } of refusals) {
+        if (!unshown.some((u) => u.name === name)) unshown.push({ name, message: error.message });
+      }
     }
+    setOutcome((o) => (o?.kind === "failed" ? { ...o, fix, unshown } : o));
+    if (fix.length > 0) focusFirst(fix);
+    else restoreFocus();
     return false;
   };
 
@@ -382,10 +461,10 @@ export function useSettingsForm<V extends SettingValues>({
     save,
     discard,
     discardPart,
-    refusesSettings,
     attach,
     noteFocus,
     firstInvalid,
+    focusLastSetting,
   };
 }
 
