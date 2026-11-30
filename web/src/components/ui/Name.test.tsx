@@ -71,6 +71,50 @@ describe("Name", () => {
     expect(name).toHaveAttribute("title", long);
   });
 
+  it("cuts the box around a Fragment of text and links, and measures the box", () => {
+    contentHeight = 60;
+    render(
+      <Name>
+        <>
+          <a href="/o/contoso/key-vaults/1">contoso-prod</a> / test-secret
+        </>
+      </Name>,
+    );
+    const box = screen.getByRole("link", { name: "contoso-prod" }).parentElement;
+    expect(box).toHaveClass("line-clamp-2");
+    expect(box).not.toHaveClass("*:line-clamp-2");
+    expect(box).toHaveAttribute("title", "contoso-prod / test-secret");
+  });
+
+  it("cuts the box around a Fragment of two elements, not each of them", () => {
+    render(
+      <Name>
+        <>
+          <a href="/o/contoso/key-vaults/1">contoso-prod</a>
+          <a href="/o/contoso/bindings/1">test-secret</a>
+        </>
+      </Name>,
+    );
+    const box = screen.getByRole("link", { name: "contoso-prod" }).parentElement;
+    expect(box).toHaveClass("line-clamp-2");
+    expect(box).not.toHaveClass("*:line-clamp-2");
+  });
+
+  it("cuts the box around a component that renders text", () => {
+    function Plain() {
+      return long;
+    }
+    contentHeight = 60;
+    render(
+      <Name>
+        <Plain />
+      </Name>,
+    );
+    const box = screen.getByText(long);
+    expect(box).toHaveClass("line-clamp-2");
+    expect(box).toHaveAttribute("title", long);
+  });
+
   it("breaks anywhere, for a table cell with a width of its own to keep", () => {
     render(<Name anywhere>contoso_payroll_api</Name>);
     const name = screen.getByText("contoso_payroll_api");

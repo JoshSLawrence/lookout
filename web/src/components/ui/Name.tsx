@@ -1,11 +1,4 @@
-import {
-  isValidElement,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cx } from "./styles";
 
@@ -25,17 +18,19 @@ import { cx } from "./styles";
  * and no tooltip.
  *
  * Its children are the name, or one element, such as a link, whose text is
- * the name: `<Name><Link className={dataLinkStyles}>…</Link></Name>`. That
- * element is what's cut, so a link's focus ring, outside its own box, isn't
- * clipped as it would be by a box around it. A name is cut only where it
- * links to its page, or where the page it's on shows it whole, so nobody
- * needs the tooltip.
+ * the name: `<Name><Link className={dataLinkStyles}>…</Link></Name>`. When
+ * what it renders is one element and nothing else, that element is what's
+ * cut, so a link's focus ring, outside its own box, isn't clipped as it
+ * would be by a box around it. Anything else, such as text, or a Fragment of
+ * text and links, is cut by the box. A name is cut only where it links to
+ * its page, or where the page it's on shows it whole, so nobody needs the
+ * tooltip.
  *
- * It never sets a width. In a table, give its column the spare width, and
- * a `min-w-*` where the table could squeeze it to a few characters; with
- * one, `anywhere` lets a string with no spaces break anywhere, so it can't
- * widen the column either. Without one, `anywhere` would let the table
- * squeeze the name to a letter a line.
+ * It never sets a width. For a name column in a table that can run short of
+ * room, put a `min-w-*` on the Name and set `anywhere`: the column keeps that
+ * width, and a string with no spaces breaks inside it rather than widening
+ * the table. Elsewhere leave `anywhere` off: without a `min-w-*`, a table
+ * could squeeze the name to a letter a line.
  */
 // Whole class names, so Tailwind finds them: for the name itself, and for
 // the one element that holds it. Each is a display of its own, so never with
@@ -59,8 +54,7 @@ export function Name({
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  // An element is cut itself; plain text, the box around it.
-  const element = isValidElement(children);
+  const element = useOneElement(ref);
   const title = useCutTitle(ref, !whole, element);
   return (
     <span
@@ -69,9 +63,9 @@ export function Name({
       data-lines={whole ? undefined : lines}
       title={title}
       className={cx(
-        // break-word, not anywhere: a table can't squeeze a name narrower than
-        // its longest word, and a string with no spaces still breaks to fit
-        // a box that has a width.
+        // break-word unless anywhere: a table can't squeeze a name narrower
+        // than its longest word, and a string with no spaces still breaks to
+        // fit a box that has a width.
         "min-w-0 whitespace-normal",
         anywhere ? "[overflow-wrap:anywhere]" : "[overflow-wrap:break-word]",
         whole ? "block" : element ? `block ${childClamps[lines]}` : clamps[lines],
@@ -81,6 +75,30 @@ export function Name({
       {children}
     </span>
   );
+}
+
+/**
+ * Whether what the box holds, as rendered, is one element and nothing else,
+ * such as a link: then that element is cut, and otherwise the box. It looks
+ * again when the box's children change. A Fragment, or a component that
+ * renders text, is known only once it's rendered.
+ */
+function useOneElement(ref: RefObject<HTMLElement | null>): boolean {
+  const [one, setOne] = useState(false);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const look = () => {
+      setOne(box.childNodes.length === 1 && box.firstChild?.nodeType === Node.ELEMENT_NODE);
+    };
+    look();
+    const changed = new MutationObserver(look);
+    changed.observe(box, { childList: true });
+    return () => {
+      changed.disconnect();
+    };
+  }, [ref]);
+  return one;
 }
 
 /**
@@ -105,7 +123,10 @@ function useCutTitle(
     const measure = () => {
       if (!live) return;
       const cut = element ? box.firstElementChild : box;
-      if (!cut) return;
+      if (!cut) {
+        setTitle(undefined);
+        return;
+      }
       // A pixel of slack: a line's height can round up by a fraction.
       const more = cut.scrollHeight > cut.clientHeight + 1 || cut.scrollWidth > cut.clientWidth + 1;
       setTitle(more ? box.textContent : undefined);
