@@ -118,6 +118,7 @@ type BindingClientSecret struct {
 	CleanupRequestedAt *time.Time
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
+	Written            bool
 }
 
 type BindingPolicyView struct {

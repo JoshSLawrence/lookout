@@ -11,6 +11,19 @@ const (
 	BindingCreated Action = "rotation_binding.created"
 	// BindingUpdated is someone changing a Rotation binding's settings.
 	BindingUpdated Action = "rotation_binding.updated"
+	// BindingDeleted is a Team owner or Organization admin deleting a
+	// Rotation binding (#377). Nothing changed in Entra or Key Vault:
+	// details.kept lists the client secrets it tracked, which stay there,
+	// unmanaged, by how it tracked them (current, superseded and pending),
+	// each with inEntra, whether it was in Entra when Lookout last saw it
+	// (bindings.KeptClientSecret): a Broken binding's current one was gone
+	// already;
+	// details.settings are its overrides and extra addresses, as
+	// BindingUpdated records them, so it can be set up again; details.state
+	// is the state it was in, details.keyVaultSecretWritten whether a
+	// rotation had written its Key Vault secret, and details.noteDeleted
+	// whether its Note went with it.
+	BindingDeleted Action = "rotation_binding.deleted"
 	// BindingExtraAddressAdded is a Team owner or Organization admin adding
 	// an extra address to a Rotation binding, as they create or change it:
 	// one entry for each address, next to the binding's own entry, which
@@ -120,6 +133,10 @@ const TargetRotationBinding = "rotation_binding"
 // the vault URI the binding had, where nothing else differs.
 var TeamDetails = map[Action][]string{
 	BindingCreated: {"registeredVaultId", "registeredVault"},
+	// Whether it wrote its Key Vault secret since it was created or moved,
+	// as a move clears it: so would a move onto a Registered vault at the
+	// vault URI it had, as rotationQueued does.
+	BindingDeleted: {"registeredVaultId", "registeredVault", "keyVaultSecretWritten"},
 	BindingUpdated: {
 		"from.registeredVaultId", "from.registeredVault", "to.registeredVaultId", "to.registeredVault", "rotationQueued",
 	},
@@ -132,6 +149,7 @@ var TeamDetails = map[Action][]string{
 // they're left out unless Filter.AdminDetails says the reader is one.
 var AdminDetails = map[Action][]string{
 	BindingCreated: {"vaultConnectionKind", "vaultConnectionId", "vaultConnectionEntraTenantId", "vaultConnection"},
+	BindingDeleted: {"vaultConnectionKind", "vaultConnectionId", "vaultConnectionEntraTenantId", "vaultConnection"},
 	BindingUpdated: {
 		"from.vaultConnectionKind", "from.vaultConnectionId", "from.vaultConnectionEntraTenantId", "from.vaultConnection",
 		"to.vaultConnectionKind", "to.vaultConnectionId", "to.vaultConnectionEntraTenantId", "to.vaultConnection",

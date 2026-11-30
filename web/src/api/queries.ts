@@ -1362,6 +1362,25 @@ export async function forceCleanup(
   );
 }
 
+/**
+ * Deletes one Rotation binding, and says what it left: nothing changes in
+ * Entra or Key Vault, so the client secrets it tracked stay, unmanaged or
+ * exempt.
+ */
+export async function deleteRotationBinding(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+) {
+  return unwrap(
+    "Deleting the Rotation binding",
+    await api.DELETE(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      { params: { path: { orgSlug, appRegistrationId, bindingId } } },
+    ),
+  );
+}
+
 /** Repairs a Broken binding by adopting another client secret as current. */
 export async function repairRotationBinding(
   orgSlug: string,

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete binding mockup</title>
+<!--
+  A mockup for ../delete-binding.md (#377). Self-contained: no network, and one
+  small script for the theme control. The tokens are copied from web/src/index.css
+  (Tidewater). It follows the system theme until Light or Dark is pressed.
+  Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+svg{flex:none}
+
+/* The mockup's own chrome: its title, the theme control and each frame's caption. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:80ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.frame.flush{padding:0}
+.three{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));align-items:start;width:100%;max-width:1040px}
+.cap{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--accent-fg);letter-spacing:.02em}
+.small{font-size:12px;line-height:16px}.faint{color:var(--fg-3)}.muted{color:var(--fg-2)}
+
+/* Page header */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:4px}
+.ph>div:first-child{min-width:0;flex:1 1 280px}
+.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+h3.sec{margin:20px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--surface-2)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.danger:hover{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.btn.danger-solid{border-color:var(--danger);background:var(--danger);color:var(--danger-fg)}
+.btn.danger-solid:hover{opacity:.9}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.success-outline{background:transparent;color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)}
+
+/* Tables */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.act,th.act{text-align:right;white-space:nowrap}
+td .name{font-weight:500}
+td small{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+
+/* Callouts */
+.callout{display:flex;gap:10px;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.callout svg{margin-top:2px}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout p{margin:0}
+
+/* Dialog, drawn in place over a scrim */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center;grid-template-columns:minmax(0,1fr);justify-items:center}
+.dialog{width:100%;max-width:520px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px}
+.dialog h3{margin:0;font-size:16px;line-height:24px;font-weight:600}
+.dialog h3 span{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.dialog>p{margin:6px 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog>p.after{margin:14px 0 0;font-size:12px;line-height:17px;color:var(--fg-3)}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+dl.dl{margin:0;display:grid;grid-template-columns:minmax(110px,150px) 1fr;gap:10px 14px;font-size:13.5px;line-height:20px}
+dl.dl dt{color:var(--fg-2)} dl.dl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+dl.dl dd small{display:block;font-size:12px;line-height:17px;color:var(--fg-3)}
+@media (max-width:520px){dl.dl{grid-template-columns:1fr;gap:2px 0}dl.dl dd{margin-bottom:8px}}
+
+/* Toast */
+.toast{display:flex;gap:10px;width:100%;max-width:360px;margin-left:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-md);padding:12px 14px;font-size:13.5px;line-height:20px}
+.toast svg{margin-top:2px;color:var(--success-soft-fg)}
+.toast p{margin:0}.toast p+p{color:var(--fg-2)}.toast b{font-weight:600}
+
+.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  </defs>
+</svg>
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>Delete a single Rotation binding</h1>
+      <p>Mockup for <code>docs/design/proposals/delete-binding.md</code> (#377). Static screens with placeholder names. What's new is marked <span class="tag">new</span>.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button><button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <h2 class="frame-h">1. The action, in the binding page's header</h2>
+  <p class="frame-p">Last in the header's one action group, as a red ghost. The group has no ghost utilities, so there's no divider before it. It's there in every state: Active, Failing, Broken and Paused.</p>
+  <div class="frame">
+    <p class="crumb">App registrations / billing-api / <b>billing-api-client-secret</b></p>
+    <div class="ph">
+      <div>
+        <div class="h1">billing-api-client-secret <span class="pill success dot">Active</span></div>
+        <p>Rotation binding on <a class="d" href="#">billing-api</a>, writing to Payments production.</p>
+      </div>
+      <div class="actions">
+        <button class="btn" type="button">Force rotation</button>
+        <button class="btn" type="button">Edit</button>
+        <button class="btn danger" type="button">Delete Rotation binding…</button> <span class="tag">new</span>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">2. The confirm dialog</h2>
+  <p class="frame-p">The kind in the title and the binding's name under it. One paragraph of consequence, then what happens to each client secret, to the Key Vault secret, and to what Lookout holds. No name is typed: nothing changes in Entra or Key Vault.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Delete the Rotation binding billing-api-client-secret">
+        <h3>Delete the Rotation binding<span>billing-api-client-secret</span></h3>
+        <p>Lookout stops rotating billing-api’s client secret into this Key Vault secret. Nothing changes in Entra or Key Vault.</p>
+        <dl class="dl">
+          <dt>Current client secret</dt>
+          <dd>It stays in Entra and becomes unmanaged. Nothing replaces it before it expires.
+            <small><span class="mono">Lookout: billing-api-client-secret 2026-10-02</span> · expires 2 Oct 2027</small></dd>
+          <dt>1 superseded client secret</dt>
+          <dd>It stays in Entra and becomes unmanaged. Lookout no longer deletes it when it expires, on 16 Dec 2026.
+            <small>To have Lookout delete it first, cancel and use Clean up.</small></dd>
+          <dt>Key Vault secret</dt>
+          <dd>Keeps its value. Whatever reads it works until 2 Oct 2027.</dd>
+          <dt>In Lookout</dt>
+          <dd>The binding’s settings, its Note and its 2 extra addresses are deleted. Its history stays in Activity.</dd>
+        </dl>
+        <p class="after">To rotate it again later, create a Rotation binding from the same client secret and tick “This vault already holds its value”.</p>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete Rotation binding</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. Three other states of the dialog</h2>
+  <p class="frame-p">Left: a binding whose first rotation never succeeded, which is the case #377 was opened for. Middle: a rotation is waiting to write, so the delete is refused, as a release is. Right: the app registration has its own exemption, with expiry warnings off.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="three">
+        <div>
+          <p class="cap">No client secret yet</p>
+          <div class="dialog" role="dialog" aria-label="Delete a Rotation binding that has no client secret yet">
+            <h3>Delete the Rotation binding<span>orders-api-client-secret</span></h3>
+            <p>Lookout stops trying to create orders-api’s client secret for this Key Vault secret. Nothing changes in Entra or Key Vault.</p>
+            <dl class="dl">
+              <dt>Current client secret</dt>
+              <dd>None. Lookout hasn’t recorded one for this binding.</dd>
+              <dt>Key Vault secret</dt>
+              <dd>Keeps whatever it holds. Lookout has no record of writing to it.</dd>
+              <dt>In Lookout</dt>
+              <dd>The binding’s settings are deleted. Its history stays in Activity.</dd>
+            </dl>
+            <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete Rotation binding</button></div>
+          </div>
+        </div>
+        <div>
+          <p class="cap">A rotation is waiting to write</p>
+          <div class="dialog" role="dialog" aria-label="Delete a Rotation binding while it rotates">
+            <h3>Delete the Rotation binding<span>billing-api-client-secret</span></h3>
+            <p>Lookout stops rotating billing-api’s client secret into this Key Vault secret. Nothing changes in Entra or Key Vault.</p>
+            <div class="callout warning" role="status"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+              <p>Lookout is rotating this binding’s client secret, so it can’t be deleted yet. It writes the new one to Key Vault at about 10:26. Delete the binding after that. Write now ends the wait, and writes the new client secret to Key Vault.</p></div>
+            <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button" disabled>Delete Rotation binding</button></div>
+          </div>
+        </div>
+        <div>
+          <p class="cap">The app registration is exempt</p>
+          <div class="dialog" role="dialog" aria-label="Delete a Rotation binding of an exempt app registration">
+            <h3>Delete the Rotation binding<span>ledger-api-client-secret</span></h3>
+            <p>Lookout stops rotating ledger-api’s client secret into this Key Vault secret. Nothing changes in Entra or Key Vault.</p>
+            <div class="callout warning"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+              <p>ledger-api is exempt, so this client secret will be Exempt, not Unmanaged. Its exemption turns expiry warnings off, so Lookout won’t say when it’s about to expire.</p></div>
+            <dl class="dl">
+              <dt>Current client secret</dt>
+              <dd>It stays in Entra. Nothing replaces it before it expires.
+                <small><span class="mono">Lookout: ledger-api-client-secret 2026-08-11</span> · expires 11 Aug 2027</small></dd>
+              <dt>Key Vault secret</dt>
+              <dd>Keeps its value. Whatever reads it works until 11 Aug 2027.</dd>
+              <dt>In Lookout</dt>
+              <dd>The binding’s settings and its Note are deleted. Its history stays in Activity.</dd>
+            </dl>
+            <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn danger-solid" type="button">Delete Rotation binding</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">4. Afterwards, on the app registration's page</h2>
+  <p class="frame-p">The person lands here, with a toast. The binding's row is gone, its two client secrets read Unmanaged, and the app registration is Partially managed. Activity has one entry, which links the Registered vault for an Organization admin; the deleted binding's name is plain text. The grey line under each client secret's name is this mockup's note, not the page's.</p>
+  <div class="frame">
+    <p class="crumb">App registrations / <b>billing-api</b></p>
+    <div class="ph">
+      <div>
+        <div class="h1">billing-api <span class="pill success-outline">Partially managed</span></div>
+        <p>Claimed by <a class="d" href="#">Payments</a>.</p>
+      </div>
+    </div>
+    <h3 class="sec">Client secrets</h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th>Client secret</th><th>Management</th><th>Expires</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+        <tbody>
+          <tr><td><span class="name">Lookout: billing-api-client-secret 2026-10-02</span><small>Was the binding's current client secret</small></td><td><span class="pill warning">Unmanaged</span></td><td>2 Oct 2027</td><td class="act"><button class="btn xs" type="button">Exempt…</button></td></tr>
+          <tr><td><span class="name">Lookout: billing-api-client-secret 2025-10-17</span><small>Was superseded. Lookout no longer deletes it</small></td><td><span class="pill warning">Unmanaged</span></td><td>16 Dec 2026</td><td class="act"><button class="btn xs" type="button">Exempt…</button></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3 class="sec">Activity</h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td class="muted">29 Nov, 10:41</td><td>Avery Chen<small>Team owner</small></td><td>Deleted the Rotation binding billing-api-client-secret of billing-api, which wrote to <a href="#">Payments production</a>, leaving 2 client secrets in Entra</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="toast" role="status" style="margin-top:20px"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>
+      <div><p><b>Deleted the Rotation binding billing-api-client-secret.</b></p><p>Its 2 client secrets stay in Entra, unmanaged.</p></div></div>
+  </div>
+</div>
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+</script>
+</body>
+</html>

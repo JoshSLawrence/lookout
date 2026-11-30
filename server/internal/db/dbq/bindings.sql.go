@@ -42,6 +42,19 @@ func (q *Queries) AbandonRotation(ctx context.Context, arg AbandonRotationParams
 	return result.RowsAffected(), nil
 }
 
+const bindingHasNote = `-- name: BindingHasNote :one
+SELECT EXISTS (SELECT 1 FROM notes WHERE binding_id = $1 AND body <> '')::boolean
+`
+
+// Whether the binding has a Note with something in it: clearing one keeps
+// its row, with an empty body.
+func (q *Queries) BindingHasNote(ctx context.Context, bindingID *uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, bindingHasNote, bindingID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const clearBroken = `-- name: ClearBroken :one
 
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
@@ -197,6 +210,75 @@ func (q *Queries) CountBindingsOf(ctx context.Context, arg CountBindingsOfParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const countInterruptedClientSecrets = `-- name: CountInterruptedClientSecrets :many
+SELECT p.binding_id,
+    (count(*) FILTER (WHERE NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
+        AND (s.key_id IS NOT NULL OR NOT coalesce(
+            t.last_sync_started_at > p.created_at + make_interval(secs => $1::integer)
+            AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))))::integer AS interrupted,
+    count(*)::integer AS pending
+FROM rotation_pending_client_secrets p
+JOIN rotation_bindings b ON b.id = p.binding_id
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+WHERE p.binding_id = ANY ($2::uuid[])
+GROUP BY p.binding_id
+`
+
+type CountInterruptedClientSecretsParams struct {
+	GraceSecs  int32
+	BindingIds []uuid.UUID
+}
+
+type CountInterruptedClientSecretsRow struct {
+	BindingID   uuid.UUID
+	Interrupted int32
+	Pending     int32
+}
+
+// For each binding with any, how many client secrets rotations left pending,
+// not recorded as current: pending is all of them, whether or not they're
+// still in Entra, and whatever holds the lease, as any may have been
+// written to a Key Vault secret; interrupted is those an interrupted
+// rotation left, while no rotation or cleanup holds the binding's lease
+// (one that's rotating has its own), that are in Entra as
+// ListClientSecretsOfBinding's in_entra says it, so what deleting the
+// binding says it leaves agrees.
+func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, arg CountInterruptedClientSecretsParams) ([]CountInterruptedClientSecretsRow, error) {
+	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, arg.GraceSecs, arg.BindingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountInterruptedClientSecretsRow
+	for rows.Next() {
+		var i CountInterruptedClientSecretsRow
+		if err := rows.Scan(&i.BindingID, &i.Interrupted, &i.Pending); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteBinding = `-- name: DeleteBinding :execrows
+DELETE FROM rotation_bindings WHERE id = $1
+`
+
+// Deletes a binding, with the client secrets it tracks, those a rotation
+// left pending, and its Note.
+func (q *Queries) DeleteBinding(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteBinding, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteBindingsOf = `-- name: DeleteBindingsOf :many
@@ -420,7 +502,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 
 const getBindingClientSecret = `-- name: GetBindingClientSecret :one
 
-SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
+SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2
 `
 
 type GetBindingClientSecretParams struct {
@@ -444,6 +526,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 		&i.CleanupRequestedAt,
 		&i.CleanupAttemptedAt,
 		&i.CleanupError,
+		&i.Written,
 	)
 	return i, err
 }
@@ -773,9 +856,9 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 }
 
 const insertBindingClientSecret = `-- name: InsertBindingClientSecret :exec
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, written)
 VALUES ($1, $2, $3, $4,
-    $5::timestamptz, CASE WHEN $4::text = 'superseded' THEN now() END)
+    $5::timestamptz, CASE WHEN $4::text = 'superseded' THEN now() END, $6)
 `
 
 type InsertBindingClientSecretParams struct {
@@ -784,10 +867,13 @@ type InsertBindingClientSecretParams struct {
 	KeyID             uuid.UUID
 	Role              string
 	EndAt             *time.Time
+	Written           bool
 }
 
 // Tracks a client secret as a binding's current or superseded one. The
-// unique key refuses one another binding already manages.
+// unique key refuses one another binding already manages. written says a
+// rotation wrote its value to the binding's Key Vault secret, as one does
+// each it records; one adopted wasn't.
 func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertBindingClientSecret,
 		arg.BindingID,
@@ -795,6 +881,7 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 		arg.KeyID,
 		arg.Role,
 		arg.EndAt,
+		arg.Written,
 	)
 	return err
 }
@@ -885,7 +972,7 @@ func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, 
 
 const listBindingClientSecretsOf = `-- name: ListBindingClientSecretsOf :many
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -903,6 +990,7 @@ type ListBindingClientSecretsOfRow struct {
 	CleanupRequestedAt *time.Time
 	CleanupAttemptedAt *time.Time
 	CleanupError       *string
+	Written            bool
 	ClientSecretID     *uuid.UUID
 	DisplayName        *string
 	Hint               *string
@@ -929,6 +1017,7 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 			&i.CleanupRequestedAt,
 			&i.CleanupAttemptedAt,
 			&i.CleanupError,
+			&i.Written,
 			&i.ClientSecretID,
 			&i.DisplayName,
 			&i.Hint,
@@ -1253,6 +1342,84 @@ func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandid
 	return items, nil
 }
 
+const listClientSecretsOfBinding = `-- name: ListClientSecretsOfBinding :many
+SELECT m.role, m.key_id, m.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra, m.written
+FROM binding_client_secrets m
+JOIN rotation_bindings b ON b.id = m.binding_id
+LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
+WHERE m.binding_id = $1
+UNION ALL
+SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR NOT coalesce(
+        t.last_sync_started_at > p.created_at + make_interval(secs => $2::integer)
+        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean,
+    false
+FROM rotation_pending_client_secrets p
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+WHERE p.binding_id = $1
+ORDER BY 1, 2
+`
+
+type ListClientSecretsOfBindingParams struct {
+	BindingID uuid.UUID
+	GraceSecs int32
+}
+
+type ListClientSecretsOfBindingRow struct {
+	Role        string
+	KeyID       uuid.UUID
+	EndAt       *time.Time
+	DisplayName *string
+	InEntra     bool
+	Written     bool
+}
+
+// Every client secret a binding tracks, with Lookout's mirror of each if it
+// has it: its current one, its superseded ones, oldest first, and those a
+// rotation created and didn't record, oldest first. role is current,
+// superseded or pending. in_entra is whether it was in Entra when Lookout
+// last saw it: the mirror has it, so it was there at the last sync that
+// read the app registration (even one deleted in Entra since: a Paused
+// binding's). The current one is also in Entra until the binding is
+// Broken: a sync can miss it for a while, as Graph's reads lag its writes,
+// and Broken is what says it's gone, after BrokenGrace. A pending one is also
+// in Entra until a sync shows otherwise: a rotation records its client
+// secret in the mirror only once it succeeds, so one it left is there
+// unless the Entra tenant's latest sync started more than grace_secs after
+// it was created, and succeeded, without finding it. A Graph read lags its
+// writes, so a sync that started sooner proves nothing, as for Broken
+// (BrokenGrace). While a sync runs, or after one failed, it's still
+// counted.
+func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClientSecretsOfBindingParams) ([]ListClientSecretsOfBindingRow, error) {
+	rows, err := q.db.Query(ctx, listClientSecretsOfBinding, arg.BindingID, arg.GraceSecs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClientSecretsOfBindingRow
+	for rows.Next() {
+		var i ListClientSecretsOfBindingRow
+		if err := rows.Scan(
+			&i.Role,
+			&i.KeyID,
+			&i.EndAt,
+			&i.DisplayName,
+			&i.InEntra,
+			&i.Written,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
 SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
 `
@@ -1482,6 +1649,79 @@ SELECT id FROM app_registrations WHERE id = $1 FOR KEY SHARE
 func (q *Queries) LockAppRegistrationForKeyShare(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockAppRegistrationForKeyShare, id)
 	return err
+}
+
+const lockBindingForDelete = `-- name: LockBindingForDelete :one
+
+SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id, b.vault_key_vault_connection_id, b.rotation_created_at, b.rotation_writes_at, b.rotation_write_now_at, b.rotation_write_now_by, b.rotation_write_now_used_at, b.rotation_write_now_used_by, b.rotation_write_now_forced, b.rotation_lease_secs,
+    (b.rotation_started_at IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))::boolean AS lease_active
+FROM rotation_bindings b
+WHERE b.organization_id = $1 AND b.app_registration_id = $2 AND b.id = $3
+FOR UPDATE
+`
+
+type LockBindingForDeleteParams struct {
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	ID                uuid.UUID
+}
+
+type LockBindingForDeleteRow struct {
+	RotationBinding RotationBinding
+	LeaseActive     bool
+}
+
+// Deleting one binding (#377).
+// Locks one of an app registration's bindings for deleting it, so no
+// rotation or cleanup can take its lease meanwhile, and says whether one
+// holds it now: a lease younger than its own length, by the database's
+// clock, as LockBindingsForRelease says it.
+func (q *Queries) LockBindingForDelete(ctx context.Context, arg LockBindingForDeleteParams) (LockBindingForDeleteRow, error) {
+	row := q.db.QueryRow(ctx, lockBindingForDelete, arg.OrganizationID, arg.AppRegistrationID, arg.ID)
+	var i LockBindingForDeleteRow
+	err := row.Scan(
+		&i.RotationBinding.ID,
+		&i.RotationBinding.OrganizationID,
+		&i.RotationBinding.AppRegistrationID,
+		&i.RotationBinding.VaultUri,
+		&i.RotationBinding.KeyVaultSecretName,
+		&i.RotationBinding.LifetimeDays,
+		&i.RotationBinding.RotationThresholdDays,
+		&i.RotationBinding.HeadsUpOffsetDays,
+		&i.RotationBinding.DeletionWarningOffsetDays,
+		&i.RotationBinding.ExtraRecipients,
+		&i.RotationBinding.FailingSince,
+		&i.RotationBinding.ConsecutiveFailures,
+		&i.RotationBinding.LastError,
+		&i.RotationBinding.LastAttemptAt,
+		&i.RotationBinding.LastRotatedAt,
+		&i.RotationBinding.RotationRequestedAt,
+		&i.RotationBinding.RotationLease,
+		&i.RotationBinding.RotationStartedAt,
+		&i.RotationBinding.RotationAttemptName,
+		&i.RotationBinding.RotationAttemptEnd,
+		&i.RotationBinding.VaultVerifiedAt,
+		&i.RotationBinding.CreatedBy,
+		&i.RotationBinding.CreatedAt,
+		&i.RotationBinding.UpdatedAt,
+		&i.RotationBinding.BrokenAt,
+		&i.RotationBinding.PausedAt,
+		&i.RotationBinding.State,
+		&i.RotationBinding.RegisteredVaultID,
+		&i.RotationBinding.VaultEntraTenantID,
+		&i.RotationBinding.VaultKeyVaultConnectionID,
+		&i.RotationBinding.RotationCreatedAt,
+		&i.RotationBinding.RotationWritesAt,
+		&i.RotationBinding.RotationWriteNowAt,
+		&i.RotationBinding.RotationWriteNowBy,
+		&i.RotationBinding.RotationWriteNowUsedAt,
+		&i.RotationBinding.RotationWriteNowUsedBy,
+		&i.RotationBinding.RotationWriteNowForced,
+		&i.RotationBinding.RotationLeaseSecs,
+		&i.LeaseActive,
+	)
+	return i, err
 }
 
 const lockBindingForRotation = `-- name: LockBindingForRotation :one

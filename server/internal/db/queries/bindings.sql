@@ -37,7 +37,7 @@ FOR NO KEY UPDATE;
 -- The client secrets some bindings manage, each with Lookout's mirror of
 -- it if the mirror has it: current first, then superseded, newest first.
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
-    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error, m.written,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -161,10 +161,12 @@ WHERE b.id = ANY (@binding_ids::uuid[]) AND b.rotation_attempt_name IS NOT NULL
 
 -- name: InsertBindingClientSecret :exec
 -- Tracks a client secret as a binding's current or superseded one. The
--- unique key refuses one another binding already manages.
-INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+-- unique key refuses one another binding already manages. written says a
+-- rotation wrote its value to the binding's Key Vault secret, as one does
+-- each it records; one adopted wasn't.
+INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at, written)
 VALUES (@binding_id, @app_registration_id, @key_id, @role,
-    sqlc.narg(end_at)::timestamptz, CASE WHEN @role::text = 'superseded' THEN now() END);
+    sqlc.narg(end_at)::timestamptz, CASE WHEN @role::text = 'superseded' THEN now() END, @written);
 
 -- name: TrackSupersededClientSecret :exec
 -- Tracks a client secret an interrupted rotation left behind as
@@ -724,3 +726,86 @@ RETURNING b.id, c.key_id;
 -- The Entra connection of the Entra tenant, sealed, for the worker.
 SELECT tenant_id, client_id, client_secret_key_version, client_secret_ciphertext
 FROM entra_tenants WHERE tenant_id = @tenant_id;
+
+-- Deleting one binding (#377).
+
+-- name: LockBindingForDelete :one
+-- Locks one of an app registration's bindings for deleting it, so no
+-- rotation or cleanup can take its lease meanwhile, and says whether one
+-- holds it now: a lease younger than its own length, by the database's
+-- clock, as LockBindingsForRelease says it.
+SELECT sqlc.embed(b),
+    (b.rotation_started_at IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))::boolean AS lease_active
+FROM rotation_bindings b
+WHERE b.organization_id = @organization_id AND b.app_registration_id = @app_registration_id AND b.id = @id
+FOR UPDATE;
+
+-- name: ListClientSecretsOfBinding :many
+-- Every client secret a binding tracks, with Lookout's mirror of each if it
+-- has it: its current one, its superseded ones, oldest first, and those a
+-- rotation created and didn't record, oldest first. role is current,
+-- superseded or pending. in_entra is whether it was in Entra when Lookout
+-- last saw it: the mirror has it, so it was there at the last sync that
+-- read the app registration (even one deleted in Entra since: a Paused
+-- binding's). The current one is also in Entra until the binding is
+-- Broken: a sync can miss it for a while, as Graph's reads lag its writes,
+-- and Broken is what says it's gone, after BrokenGrace. A pending one is also
+-- in Entra until a sync shows otherwise: a rotation records its client
+-- secret in the mirror only once it succeeds, so one it left is there
+-- unless the Entra tenant's latest sync started more than grace_secs after
+-- it was created, and succeeded, without finding it. A Graph read lags its
+-- writes, so a sync that started sooner proves nothing, as for Broken
+-- (BrokenGrace). While a sync runs, or after one failed, it's still
+-- counted.
+SELECT m.role, m.key_id, m.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR (m.role = 'current' AND b.broken_at IS NULL))::boolean AS in_entra, m.written
+FROM binding_client_secrets m
+JOIN rotation_bindings b ON b.id = m.binding_id
+LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
+WHERE m.binding_id = @binding_id
+UNION ALL
+SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR NOT coalesce(
+        t.last_sync_started_at > p.created_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
+        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean,
+    false
+FROM rotation_pending_client_secrets p
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+WHERE p.binding_id = @binding_id
+ORDER BY 1, 2;
+
+-- name: BindingHasNote :one
+-- Whether the binding has a Note with something in it: clearing one keeps
+-- its row, with an empty body.
+SELECT EXISTS (SELECT 1 FROM notes WHERE binding_id = @binding_id AND body <> '')::boolean;
+
+-- name: DeleteBinding :execrows
+-- Deletes a binding, with the client secrets it tracks, those a rotation
+-- left pending, and its Note.
+DELETE FROM rotation_bindings WHERE id = @id;
+
+-- name: CountInterruptedClientSecrets :many
+-- For each binding with any, how many client secrets rotations left pending,
+-- not recorded as current: pending is all of them, whether or not they're
+-- still in Entra, and whatever holds the lease, as any may have been
+-- written to a Key Vault secret; interrupted is those an interrupted
+-- rotation left, while no rotation or cleanup holds the binding's lease
+-- (one that's rotating has its own), that are in Entra as
+-- ListClientSecretsOfBinding's in_entra says it, so what deleting the
+-- binding says it leaves agrees.
+SELECT p.binding_id,
+    (count(*) FILTER (WHERE NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
+        AND (s.key_id IS NOT NULL OR NOT coalesce(
+            t.last_sync_started_at > p.created_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
+            AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))))::integer AS interrupted,
+    count(*)::integer AS pending
+FROM rotation_pending_client_secrets p
+JOIN rotation_bindings b ON b.id = p.binding_id
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+WHERE p.binding_id = ANY (@binding_ids::uuid[])
+GROUP BY p.binding_id;
