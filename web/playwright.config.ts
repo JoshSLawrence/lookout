@@ -109,22 +109,28 @@ export default defineConfig({
     },
     {
       name: "chromium",
-      testIgnore: ["components.spec.ts", "emails.spec.ts", "scale.spec.ts"],
+      testIgnore: [
+        "components.spec.ts",
+        "name-ellipsis.spec.ts",
+        "emails.spec.ts",
+        "scale.spec.ts",
+      ],
       grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "components",
-      testMatch: "components.spec.ts",
+      testMatch: ["components.spec.ts", "name-ellipsis.spec.ts"],
       grepInvert: /@visual|@engines/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
-    // The gallery's tests tagged @density, also on a display of twice the
-    // density, and at 1.1, as a browser zoomed to 110%. The browser has to
-    // start at that density, which a page's deviceScaleFactor doesn't do:
-    // the text is laid out in device pixels only then. So it's a browser
-    // launched here, not the pinned container's, which is started elsewhere;
-    // its tests compare the page with itself, not with baselines.
+    // name-ellipsis.spec.ts's tests tagged @density, also on a display of
+    // twice the density, and at 1.1, as a browser zoomed to 110%. The
+    // browser has to start at that density, which a page's
+    // deviceScaleFactor doesn't do: the text is laid out in device pixels
+    // only then. So it's a browser launched here, not the pinned
+    // container's, which is started elsewhere; its tests compare the page
+    // with itself, not with baselines.
     ...(
       [
         ["components-2x", "2"],
@@ -132,7 +138,7 @@ export default defineConfig({
       ] as const
     ).map(([name, density]) => ({
       name,
-      testMatch: "components.spec.ts",
+      testMatch: "name-ellipsis.spec.ts",
       grep: /@density/,
       use: {
         ...devices["Desktop Chrome"],
@@ -159,12 +165,12 @@ export default defineConfig({
           },
         ]
       : []),
-    // The gallery's tests tagged @engines, in WebKit and Firefox, from the
-    // pinned container too, which has their browsers: a name's ellipsis in
-    // the browsers that aren't Chromium.
+    // name-ellipsis.spec.ts's tests tagged @engines, in WebKit and
+    // Firefox, from the pinned container too, which has their browsers: a
+    // name's ellipsis in the browsers that aren't Chromium.
     ...(["webkit", "firefox"] as const).map((browserName) => ({
       name: `engines-${browserName}`,
-      testMatch: "components.spec.ts",
+      testMatch: "name-ellipsis.spec.ts",
       grep: /@engines/,
       use: {
         ...devices[browserName === "webkit" ? "Desktop Safari" : "Desktop Firefox"],
