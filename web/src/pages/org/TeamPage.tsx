@@ -165,7 +165,13 @@ export function TeamPage() {
     } else {
       await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
     }
-    await refresh();
+    await Promise.all([
+      refresh(),
+      // A role change asks whether you're an Organization admin, which may
+      // have changed meanwhile, so it's reloaded too.
+      action !== "remove" &&
+        queryClient.invalidateQueries({ queryKey: orgQuery(orgSlug).queryKey, exact: true }),
+    ]);
   };
 
   if (team.isPending) {
@@ -722,16 +728,18 @@ function MemberChangeDialog({
   const consequence =
     action === "promote"
       ? self
-        ? `As a Team owner, you can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
+        ? `As a Team owner, you’ll be listed as one of the ${team.name} Team’s Team owners and sent its Team owners’ emails, such as requests to join.`
         : `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
       : action === "demote"
         ? self
           ? orgAdmin
-            ? `You’ll stay on the ${team.name} Team as a Team member. As an Organization admin, you can still manage it.`
-            : `You’ll stay on the ${team.name} Team as a Team member, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
+            ? `You’ll stay on the ${team.name} Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.`
+            : `You’ll stay on the ${team.name} Team as a Team member, no longer sent its Team owners’ emails, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
           : `${name} stays on the ${team.name} Team as a Team member.`
         : self
-          ? `You leave the ${team.name} Team. A Team owner can add you back.`
+          ? orgAdmin
+            ? `You leave the ${team.name} Team. As an Organization admin, you can add yourself back.`
+            : `You leave the ${team.name} Team. A Team owner can add you back.`
           : `${name} leaves the ${team.name} Team. You can add them back.`;
 
   return (

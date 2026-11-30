@@ -415,6 +415,10 @@ describe("Teams", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Leave Team" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    // Avery is an Organization admin.
+    expect(dialog).toHaveAccessibleDescription(
+      "You leave the Payments Team. As an Organization admin, you can add yourself back.",
+    );
     const confirm = within(dialog).getByRole("button", { name: "Leave this Team" });
     expect(confirm).toBeDisabled();
     await userEvent.type(
@@ -497,7 +501,8 @@ describe("Teams", () => {
     const removed: (string | undefined)[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(contoso),
+      // An Organization admin could manage it.
+      handlers.getOrganization({ ...contoso, role: "member" }),
       handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
       handlers.removeTeamMember((_, p) => {
@@ -513,6 +518,9 @@ describe("Teams", () => {
     expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Leave Team" }));
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You leave the Payments Team. A Team owner can add you back.",
+    );
     await userEvent.click(within(dialog).getByRole("button", { name: "Leave this Team" }));
     await waitFor(() => {
       expect(removed).toEqual([avery.id]);
@@ -1486,7 +1494,7 @@ describe("A Team role change", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
     expect(dialog).toHaveAccessibleDescription(
-      "You’ll stay on the Payments Team as a Team member, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.",
+      "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.",
     );
     // Dana is a Team owner too, so nobody needs to take over.
     expect(within(dialog).queryByRole("combobox")).toBeNull();
@@ -1522,21 +1530,28 @@ describe("A Team role change", () => {
     );
     const demote = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
     expect(demote).toHaveAccessibleDescription(
-      "You’ll stay on the Payments Team as a Team member. As an Organization admin, you can still manage it.",
+      "You’ll stay on the Payments Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.",
     );
     // One press undoes it, as an Organization admin still manages the Team.
     const verb = within(demote).getByRole("button", { name: "Make yourself a Team member" });
     expect(verb).toHaveClass("bg-accent");
     // As the server answers: an Organization admin still manages the Team.
+    // Whether you're one is reloaded too, as it may have changed.
+    let orgReloads = 0;
     server.use(
       handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: true }),
       handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "owner")] }),
+      http.get("*/api/v1/orgs/:orgSlug", () => {
+        orgReloads++;
+        return HttpResponse.json(contoso);
+      }),
     );
     await userEvent.click(verb);
     await waitFor(() => {
       expect(demote).not.toBeInTheDocument();
     });
     expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(orgReloads).toBeGreaterThan(0);
     // Focus goes back to the row's button, which now does the opposite.
     const promote = await screen.findByRole("button", { name: "Make Team owner: Avery Operator" });
     await waitFor(() => {
@@ -1546,7 +1561,7 @@ describe("A Team role change", () => {
     await userEvent.click(promote);
     const dialog = screen.getByRole("dialog", { name: "Make yourself a Team owner of Payments?" });
     expect(dialog).toHaveAccessibleDescription(
-      "As a Team owner, you can manage the Payments Team’s members, claim and release app registrations for it, and configure their rotation.",
+      "As a Team owner, you’ll be listed as one of the Payments Team’s Team owners and sent its Team owners’ emails, such as requests to join.",
     );
     server.use(
       handlers.team({ ...payments, owners: [avery, dana], myRole: "owner", canManage: true }),
