@@ -1060,6 +1060,8 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}
 		if err := q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 			BindingID: cur.ID, AppRegistrationID: cur.AppRegistrationID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.End,
+			// Its value is in the binding's Key Vault secret: this rotation wrote it.
+			Written: true,
 		}); err != nil {
 			return fmt.Errorf("record the new current client secret: %w", err)
 		}

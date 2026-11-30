@@ -1504,6 +1504,7 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
 			api.UpdateRotationBindingRequest{VaultUri: new("https://attacker.vault.azure.net/"), KeyVaultSecretName: "hijacked"}},
+		"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodDelete, bindingPath(o.hr.Id, b.Id), nil},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate",
 			api.ForceRotationRequest{WriteNow: new(true)}},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/write-now", nil},

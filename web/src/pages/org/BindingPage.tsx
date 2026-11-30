@@ -35,6 +35,7 @@ import {
   BindingProblems,
   BindingVault,
   CleanupDialog,
+  DeleteBindingDialog,
   EditBindingDialog,
   ExtraAddressList,
   ForceRotationDialog,
@@ -164,6 +165,8 @@ function BindingView({
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
   const blocked = whyNotRotatable(app, tenant);
   const canManage = detail.canManageBindings && !blocked;
+  // Deleting asks nothing of Entra, so it's there whatever blocks the rest.
+  const canDelete = detail.canManageBindings;
   const [message, setMessage] = useState<string | null>(null);
   // What a rotation's own message says is over once the rotation is.
   const [rotationMessage, setRotationMessage] = useState<string | null>(null);
@@ -213,35 +216,41 @@ function BindingView({
           </span>
         }
         actions={
-          canManage ? (
+          canDelete ? (
             <>
-              {/* One primary at a time, first: Write now while it's there. */}
-              <WriteNowDialog
-                {...action}
-                variant="primary"
-                returnFocus={forceButton}
-                onDone={setRotationMessage}
-              />
-              {b.state === "broken" && (
-                <RepairDialog
-                  {...action}
-                  variant={rotationPhase(b) === "waiting" ? "secondary" : "primary"}
-                  onDone={setMessage}
-                />
+              {canManage && (
+                <>
+                  {/* One primary at a time, first: Write now while it's there. */}
+                  <WriteNowDialog
+                    {...action}
+                    variant="primary"
+                    returnFocus={forceButton}
+                    onDone={setRotationMessage}
+                  />
+                  {b.state === "broken" && (
+                    <RepairDialog
+                      {...action}
+                      variant={rotationPhase(b) === "waiting" ? "secondary" : "primary"}
+                      onDone={setMessage}
+                    />
+                  )}
+                  <ForceRotationDialog
+                    {...action}
+                    waitSeconds={detail.rotationPropagationWaitSeconds}
+                    buttonRef={forceButton}
+                    onDone={setRotationMessage}
+                  />
+                  <EditBindingDialog
+                    {...action}
+                    defaults={defaults}
+                    policy={policyOf(tenant)}
+                    isAdmin={isAdmin}
+                    onDone={setMessage}
+                  />
+                </>
               )}
-              <ForceRotationDialog
-                {...action}
-                waitSeconds={detail.rotationPropagationWaitSeconds}
-                buttonRef={forceButton}
-                onDone={setRotationMessage}
-              />
-              <EditBindingDialog
-                {...action}
-                defaults={defaults}
-                policy={policyOf(tenant)}
-                isAdmin={isAdmin}
-                onDone={setMessage}
-              />
+              {/* Last: what removes the binding. */}
+              <DeleteBindingDialog orgSlug={orgSlug} app={app} binding={b} onOpen={clear} />
             </>
           ) : undefined
         }
