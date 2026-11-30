@@ -26,6 +26,7 @@ type SettingsFormControl = Pick<
   ReturnType<typeof useSettingsForm>,
   | "count"
   | "saving"
+  | "savingCount"
   | "outcome"
   | "save"
   | "discard"
@@ -107,12 +108,12 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
       <>
         {reasons.map((f) => (
           <p key={f.name}>
-            The {f.name} didn’t save: {f.error.message}
+            {f.subject} didn’t save: {f.error.message}
           </p>
         ))}
-        {unshown.map(({ name, message }) => (
+        {unshown.map(({ name, subject, message }) => (
           <p key={`${name} ${message}`}>
-            The {name} didn’t save: {message}
+            {subject} didn’t save: {message}
           </p>
         ))}
         {fix.length > 0 && (
@@ -154,7 +155,7 @@ export function SettingsForm({
   className?: string;
   children: ReactNode;
 }) {
-  const { count, saving, outcome, attach } = form;
+  const { count, saving, savingCount, outcome, attach } = form;
   const messageId = useId();
   const dirty = count > 0;
 
@@ -373,7 +374,7 @@ export function SettingsForm({
   );
 
   const announcement = saving
-    ? `Saving ${changes(count)}…`
+    ? `Saving ${changes(savingCount)}…`
     : outcome?.kind === "saved"
       ? `Saved ${changes(outcome.count)}.`
       : outcome?.kind === "discarded"
@@ -403,6 +404,9 @@ export function SettingsForm({
         className={className}
         onSubmit={(e) => {
           e.preventDefault();
+          // Only its own submit: React carries one from a form inside it in
+          // its tree, such as a Dialog's through its portal, up to it.
+          if (e.target !== e.currentTarget) return;
           void form.save();
         }}
         onFocus={(e) => {
@@ -422,7 +426,8 @@ export function SettingsForm({
         </p>
         {showBar && (
           <SaveBar
-            count={count}
+            // While it saves, how many it's saving, which saveOnly makes fewer.
+            count={saving ? savingCount : count}
             saving={saving}
             saved={outcome?.kind === "saved" ? outcome.count : undefined}
             problem={problemOf(outcome, count)}

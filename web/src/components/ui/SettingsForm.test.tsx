@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, use } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { trackQueryClient } from "../../test/queryClients";
@@ -33,6 +34,13 @@ interface Setup {
   queryInParent?: boolean;
   /** How long the server takes to answer that query, after the first time. */
   serverMs?: number;
+  /**
+   * A "Save A only" button after the form, which calls saveOnly(["a"]) and
+   * gives onlyDone what it resolves with.
+   */
+  onlyDone?: (done: boolean) => void;
+  /** A form of its own inside it, portalled out, as a Dialog's is. */
+  innerForm?: boolean;
 }
 
 const sampleKey = ["sample"];
@@ -91,7 +99,29 @@ function SampleForm({ setup, saved: savedNow }: { setup: Setup; saved: Values })
             />
           </Field>
         ))}
+        {setup.innerForm &&
+          createPortal(
+            <form
+              aria-label="Inner"
+              onSubmit={(e) => {
+                e.preventDefault();
+              }}
+            >
+              <button type="submit">Inner submit</button>
+            </form>,
+            document.body,
+          )}
       </SettingsForm>
+      {setup.onlyDone && (
+        <button
+          type="button"
+          onClick={() => {
+            void form.saveOnly(["a"]).then(setup.onlyDone);
+          }}
+        >
+          Save A only
+        </button>
+      )}
     </main>
   );
 }
@@ -134,6 +164,10 @@ function renderSample(setup: Setup) {
     /** Shows what's saved now, as a query's reload would. */
     reload: (saved: Values) => {
       result.rerender(view({ ...setup, saved }));
+    },
+    /** Renders it again with other parts, as a page whose parts come with what it loads. */
+    withParts: (parts: SettingsPart<Values>[]) => {
+      result.rerender(view({ ...setup, parts }));
     },
   };
 }
@@ -691,6 +725,103 @@ describe("SettingsForm", () => {
     router.history.push("/elsewhere");
     expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("SettingsForm, with parts that come and go", () => {
+  it("doesn't count, or keep, a change to a setting no part holds any more", async () => {
+    const { parts, sent } = partsFor();
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+
+    // b's part goes, as a Team the person has left does on Notifications.
+    withParts(parts.filter((p) => !p.keys.includes("b")));
+    await waitFor(() => {
+      expect(bar()).not.toBeInTheDocument();
+    });
+    expect(input("B")).toHaveAccessibleName("B");
+    expect(screen.getByRole("status")).toHaveTextContent(/^$/);
+
+    // Back, its old change doesn't come back.
+    withParts(parts);
+    expect(input("B")).toHaveValue("1");
+    expect(bar()).not.toBeInTheDocument();
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
+    });
+    expect(sent).toEqual([{ part: "c", values: { a: "1", b: "1", c: "2" } }]);
+  });
+});
+
+describe("SettingsForm's saveOnly", () => {
+  it("sends only those settings' changes, and leaves the others unsaved", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const results: boolean[] = [];
+    const { parts, sent } = partsFor((key) => (key === "a" ? held : Promise.resolve()));
+    renderSample({ saved, parts, onlyDone: (done) => results.push(done) });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    // It says what it's saving: one change, not both.
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saving 1 change…");
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Saving 1 change…");
+    // Another can't start while it runs.
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    release();
+    await waitFor(() => {
+      expect(results).toEqual([false, true]);
+    });
+    expect(sent).toEqual([{ part: "a", values: { a: "2", b: "1", c: "1" } }]);
+    // b is still a change, for the bar's Save.
+    expect(input("A")).toHaveAccessibleName("A");
+    expect(input("B")).toHaveAccessibleName("B not saved");
+    expect(input("B")).toHaveValue("2");
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
+    });
+    // Built on what's saved, which this sample moves only on a reload: b alone changes.
+    expect(sent.at(-1)).toEqual({ part: "b", values: { a: "1", b: "2", c: "1" } });
+  });
+
+  it("resolves false when its change doesn't save, and keeps it", async () => {
+    const results: boolean[] = [];
+    const { parts } = partsFor(() => Promise.reject(new Error("a is no longer allowed.")));
+    renderSample({ saved, parts, onlyDone: (done) => results.push(done) });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([false]);
+    });
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+      "Nothing was saved.The a part didn’t save: a is no longer allowed.",
+    );
+    expect(input("A")).toHaveAccessibleName("A not saved");
+  });
+});
+
+describe("SettingsForm's submit", () => {
+  it("saves only on a submit of its own, not one carried up from a form inside it", async () => {
+    const { parts, sent } = partsFor();
+    renderSample({ saved, parts, innerForm: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(screen.getByRole("button", { name: "Inner submit" }));
+    expect(sent).toEqual([]);
+    expect(theBar()).toHaveTextContent("1 unsaved change");
   });
 });
 
