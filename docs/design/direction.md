@@ -246,7 +246,7 @@ Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its
 
 ### Page rules
 
-How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Dialogs, Tabs, Back and Forward, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
+How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Lists and search, Dialogs, Tabs, Back and Forward, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
 
 They're defaults. If a feature truly needs something different, its pull request says why, for a reviewer or the owner to judge. If the same exception comes up twice, that pull request changes the rule here rather than working around it.
 
@@ -287,7 +287,21 @@ Anything in the page that opens another page shows it before it's hovered, as a 
 
 ### Tables
 
-Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60% (a reading aid across wide rows: a row itself is never clickable, its name is a data link); the actions column right-aligned and `nowrap`, its heading visually hidden by `Table` itself; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. A `role="status"` line above the table, `ListStatus`, reports the list, the same way everywhere: the count in bold, the noun, then each qualifier, such as an active filter, after ` · `, with no full stop (**1** Team · Your Teams; **1** of 2 members · “fabrikam”; **6** app registrations · matching these filters). While the list loads the line is there but empty, so its place is kept and a screen reader hears the count arrive.
+Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60% (a reading aid across wide rows: a row itself is never clickable, its name is a data link); the actions column right-aligned and `nowrap`, its heading visually hidden by `Table` itself; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. A `role="status"` line above the table, `ListStatus`, reports the list, the same way everywhere: the count in bold, the noun, then each qualifier, such as an active filter, after ` · `, with no full stop (**1** Team · Your Teams; **1** of 2 members · “fabrikam”; **6** app registrations · matching these filters). While the list loads the line is there but empty, so its place is kept and a screen reader hears the count arrive. It counts the whole list, not the rows shown; `ListFoot` says those (Lists and search).
+
+### Lists and search
+
+A list shows 25 rows, however many there are, unless the person has set that table's rows at a time. Three parts report it, the same way everywhere:
+
+- `ListStatus`, above, counts the whole list: what matches the filters and the search, from the server (**5,000** app registrations; **6** app registrations · matching these filters). It's never the number of rows loaded. Only the audit log and each Activity, which have no total, count what's shown.
+- The `Table` holds the rows.
+- `ListFoot`, below, says how many are shown and loads more: "Showing **25** of 5,000" and a secondary small button, **Show 25 more**, which names how many it adds. With none left, "Showing all **502**". The audit log's says "Showing **25**, the newest" and **Load 25 older**. A list of 25 or fewer has no foot. Nothing loads on scroll, and there are no numbered pages.
+
+The foot ends with **Rows at a time**, a labelled `select` of 25, 50 and 100, 26px tall, its label 12px `--fg-3`. It sets how many rows the table opens with, how many Show more adds, and the API's `limit`. Changing it starts the list again at its top, with focus kept on it. `useRowsAtATime` keeps the choice for each kind of table in this browser, in `localStorage["lookout-rows:<table>"]`, reads wrapped in `try/catch`; the default, 25, is never stored, and the choice is never in the URL. On a phone, under 640px of its own width, the foot is three centred lines: the count, a full-width button, the `select`.
+
+The next page is fetched once the foot is within a screen of the window, or takes focus, so the button shows it at once (`usePagedList`); not when the browser asks to save data. Focus then moves to the name in the first new row, and a hidden `role="status"` line in the foot says how many were added.
+
+A list endpoint that pages takes `limit` (25 when it's left out, at most 100) and `cursor`, and returns `nextCursor`; one that counts returns `total` too. A bad `limit` or `cursor` is a 400 that says what's allowed. A count on a tab, a Pill or the sidebar is the server's count, never the length of what was loaded. The lists that still load whole move onto this in turn (`docs/design/proposals/lists-at-scale.md` §10).
 
 A table whose rows are a sentence, the audit log and each Activity, is a **stacked table** (`Table stack`). Where the table is narrower than 640px, as on a phone, each row's cells stack in column order: When; then Who, with the role after the name; then What at the full width. So nothing scrolls sideways. It is still a table: the headings are visually hidden, never removed, and the table's roles are in the markup, so a screen reader hears each heading with its cell. The table measures its own width, not the window's. A link in a stacked row has a tap area 24px tall. Every other table scrolls inside its container at any width, except the Team members' choices (§Detail page layout).
 
@@ -431,7 +445,7 @@ A Rotation binding's page lists its **Extra addresses** one a line, each outside
 
 ## 5. Theme switch
 
-Three states: `system` (default), `light`, `dark`, persisted per browser in `localStorage["lookout-theme"]`, reads wrapped in `try/catch`.
+Three states: `system` (default), `light`, `dark`, persisted per browser in `localStorage["lookout-theme"]`, reads wrapped in `try/catch`. Each table's rows at a time is kept beside it, in `localStorage["lookout-rows:<table>"]`, with the same `try/catch` (Lists and search).
 
 - `index.html` gets a short inline script before any stylesheet that reads the key and sets `data-theme` on `<html>`; CSS defines dark tokens under both `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`. No flash: the attribute is set before first paint, and `system` needs no JS at all.
 - The same script applies the colour scheme (§2.5), from `localStorage["lookout-palette"]`: if the SVG favicon's `<link>` names that scheme's favicon in a `data-palette-<id>` attribute, it sets `data-palette` on `<html>` and swaps the link's `href` to it. Anything else, an unknown or stale name included, leaves Tidewater. So the script, and its hash in `nginx/security-headers.conf`, don't change when a scheme is added; the `<link>` does. The default is never stored: choosing Tidewater removes the key.

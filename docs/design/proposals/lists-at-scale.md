@@ -709,6 +709,19 @@ One pull request each, in this order.
 - Slice 2 changes how a deployment is upgraded, so its pull request says so at the top, and it goes to the local demo and through a real upgrade of an existing volume before production.
 - Slices 1 to 7 fix every issue but #394's last part. Slices 8 and 9 make it one rule with no exceptions.
 
+### As built: slice 1
+
+Slice 1 built §4.2 and §4.4 on the master list (and its Team and Entra tenant views) and on `AuditTable` (the audit log, the platform audit log and every Activity). Where it departs from the text above, or settles what it left open:
+
+- **Two kinds of table so far.** `app-registrations` is the master list and its two views; `audit` is every audit log and Activity, so they share one rows at a time.
+- **How many pages were shown is kept with the history entry already**, as `useEntryOpen` keeps open rows. It's part of §4.5, but without it Back would show the page fetched ahead too, or only the first, where today it shows what was shown. The rest of §4.5 (the 30-minute cache, the check, the scroll to the top) is slice 1b's.
+- **"Within one screen"** is an `IntersectionObserver` with a root margin of 100% above and below the window. Focus entering the foot fetches ahead too.
+- **Focus after Show more** goes to the first link in the first new row, which on the master list is the name. A row with no link, as on the platform audit log, takes focus itself.
+- **While a new rows at a time loads**, the rows already shown, and the foot, stay until the new ones land, so the `select` keeps focus. The button shows "Loading…" meanwhile.
+- **The audit log's foot**, with every row shown, says "Showing all **40**", as any other list's.
+- **`direction.md`** has the paging half of §7's "Lists and search", but not its paragraph on coming back to a list (slice 1b), nor the one on tables under 640px (each list's own slice). The paragraph on endpoints says the lists that still load whole move on in turn, rather than that none does.
+- **The `limit` of the claim and Membership request lists** (100, at most 500) is unchanged: they're Requests' (slice 7).
+
 ## 11. Tests for the builder
 
 **Go**
