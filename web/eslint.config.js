@@ -16,11 +16,13 @@ const rawPaletteClass =
 const hoverUnderline = "/\\bhover:underline\\b/";
 
 // A name cut to one line at a fixed or maximum width (docs/design/direction.md,
-// Names): a class string with both max-w-* and truncate, in either order.
-// max-w-full, max-w-none and max-w-0 aren't a width of their own. It reads
-// the code as written, so it doesn't catch the two classes in separate
-// strings, as in cx("max-w-32", "truncate").
-const cutName = "/(?=.*\\bmax-w-(?!(?:full|none|0)\\b))(?=.*(?:^|[\\s:])truncate\\b)/";
+// Names): a class string with a width or maximum width, w-* or max-w-*, and
+// truncate or text-ellipsis, in either order. full, none, 0, auto, fit, min,
+// max, screen and px aren't a width of a name's own. It reads the code as
+// written, so it doesn't catch the classes in separate strings, as in
+// cx("max-w-32", "truncate").
+const cutName =
+  "/(?=.*(?:^|[\\s:])(?:max-)?w-(?!(?:full|none|0|auto|fit|min|max|screen|px|dvw|svw|lvw)\\b))(?=.*(?:^|[\\s:])(?:truncate|text-ellipsis)\\b)/";
 
 // The link colour as a class of its own, outside the link styles.
 const linkColour = "/(?:^|\\s)(?:hover:)?text-link\\b/";
@@ -108,9 +110,10 @@ const restrictedClasses = [
   ),
   ...restrictClass(
     cutName,
-    "A name cut at a fixed or maximum width: wrap it in Name from components/ui, which gives it two lines, then an ellipsis and its tooltip, and give its column the spare width (docs/design/direction.md, Names).",
-    // A select shows one line, its chosen option, and isn't a name's place.
-    "JSXOpeningElement[name.name='select']",
+    "A width or maximum width (w-*, max-w-*) with truncate or text-ellipsis cuts a name to one line at a width of its own. Wrap the name in Name from components/ui, which gives it two lines, then an ellipsis and its title, and give its column the spare width (docs/design/direction.md, Names).",
+    // A select, and each of its options, show one line, and aren't a
+    // name's place.
+    "JSXOpeningElement[name.name=/^(?:select|option)$/]",
   ),
   ...restrictClass(
     hoverUnderline,
