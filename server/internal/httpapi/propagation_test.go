@@ -49,6 +49,8 @@ type waitingOrg struct {
 	outlast bool
 	// failPolls makes polls fail, as they do while the database is away.
 	failPolls bool
+	// revoked are the tables withoutUpdate took UPDATE on.
+	revoked []string
 	// stopping is closed once the context of the wait in progress ends.
 	stopping <-chan struct{}
 	// vaultSecrets are the client secrets of the connections the rotator

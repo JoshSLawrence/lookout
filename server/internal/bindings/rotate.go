@@ -550,6 +550,19 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	if newSecret.End != nil {
 		end = *newSecret.End
 	}
+	// Record it as sent to Key Vault before it can be: SetSecret is the only
+	// way a client secret's value reaches Key Vault, so every value is
+	// recorded before it might, and is never marked as left with no sign it
+	// did (#272). If this can't be recorded, it isn't written. A crash after
+	// this only leaves a mark off, which says less.
+	if err := r.recordSeenKey(ctx, row.ID, newSecret.KeyID); err != nil {
+		created.Value = ""
+		if ctx.Err() != nil {
+			return r.interrupt(ctx, log, tg, row, lease, newSecret.KeyID)
+		}
+		return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID,
+			"Lookout couldn't record in its database that it was about to write the new client secret to Key Vault, so it didn't write it.", err)
+	}
 	// And again just before the write, in case the Key Vault secret changed
 	// while Graph created the client secret. A refusal now removes that
 	// client secret, whose value goes nowhere.
@@ -588,6 +601,8 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	created.Value = ""
 	r.vaultEvidence(ctx, log, row, err)
 	if err == nil {
+		// Recorded before the write already; again, as a second line of
+		// defence, for a mark however it came to be.
 		r.recordOwnWrite(ctx, log, row.ID, newSecret.KeyID)
 	}
 	if err != nil {
@@ -605,7 +620,8 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		saw = append(saw, seen...)
 		switch found {
 		case writeFound:
-			r.recordOwnWrite(ctx, log, row.ID, newSecret.KeyID)
+			// The read that found it recorded it (findOwnWrite), as the
+			// record before the write did.
 			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
 				"key_id", newSecret.KeyID, "error", err)
 			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, saw)
@@ -1047,11 +1063,12 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 //
 // A pending client secret it supersedes is marked as left by an interrupted
 // rotation only if Lookout has no sign its value reached a Key Vault secret
-// (#272): no rotation's overwrite-tag check named it (seen_in_vault, or saw,
-// the key IDs this one's checks found, whether or not the database recorded
-// them), though findWritten didn't record it, such as one expired, disabled
-// or too recent; and the binding hasn't moved since the rotation that created
-// it began, as that one wrote, if at all, where no check looks.
+// (#272): it was never sent to Key Vault or seen there (seen_in_vault: the
+// rotation that created it records it before its write, and a rotation's
+// overwrite-tag checks and the reads after a lost answer record what they
+// find; or saw, the key IDs this one's checks found, whether or not the
+// database recorded them), and the binding hasn't moved since the rotation
+// that created it began, as that one wrote, if at all, where no check looks.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
 	how waited, interrupted *left, saw []uuid.UUID,
 ) (Outcome, error) {

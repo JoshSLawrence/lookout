@@ -272,10 +272,13 @@ WHERE b.id = @id;
 -- has just created it, and this records when that lease began. Otherwise
 -- it's one a rotation found by its name (findOrphans), whose value went
 -- nowhere, and lease_started_at is NULL: the lease it was created under may
--- not be the one there is.
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+-- not be the one there is. seen_in_vault starts false, as nothing has sent it
+-- to Key Vault yet; the column's default, true, is for rows that a worker
+-- from before it inserts (#272).
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, seen_in_vault)
 VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz,
-    CASE WHEN @created_under_lease::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id) END)
+    CASE WHEN @created_under_lease::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id) END,
+    false)
 ON CONFLICT DO NOTHING;
 
 -- name: DeletePendingClientSecret :exec
@@ -290,17 +293,20 @@ SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORD
 FOR UPDATE;
 
 -- name: RecordPendingSeenInVault :exec
--- Records that a rotation's overwrite-tag check found a client secret that a
--- rotation of the binding left pending in its Key Vault secret: its value
+-- Records that a pending client secret of the binding was sent to or seen in
+-- its Key Vault secret: the rotation that created it records this before
+-- writing it, and a rotation's overwrite-tag checks, and its reads after a
+-- write whose answer was lost, record what they find. Its value may have
 -- reached Key Vault, so it's never marked as left with no sign it did (#272).
 UPDATE rotation_pending_client_secrets SET seen_in_vault = true
 WHERE binding_id = @binding_id AND key_id = @key_id AND NOT seen_in_vault;
 
 -- name: ClearInterruptedSeenInVault :exec
--- Clears the mark of a superseded client secret of the binding that a
--- rotation's overwrite-tag check found in its Key Vault secret, as a stalled
--- worker's late write can put it there after another rotation tracked it:
--- its value reached Key Vault after all (#272).
+-- Clears the mark of a superseded client secret of the binding that was sent
+-- to or seen in its Key Vault secret, as RecordPendingSeenInVault records for
+-- a pending one: a stalled worker's late write, or a check that finds it,
+-- can come after another rotation tracked it. Its value may have reached Key
+-- Vault after all (#272).
 UPDATE binding_client_secrets SET interrupted = false
 WHERE binding_id = @binding_id AND key_id = @key_id AND interrupted;
 

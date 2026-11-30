@@ -119,10 +119,11 @@ type ClearInterruptedSeenInVaultParams struct {
 	KeyID     uuid.UUID
 }
 
-// Clears the mark of a superseded client secret of the binding that a
-// rotation's overwrite-tag check found in its Key Vault secret, as a stalled
-// worker's late write can put it there after another rotation tracked it:
-// its value reached Key Vault after all (#272).
+// Clears the mark of a superseded client secret of the binding that was sent
+// to or seen in its Key Vault secret, as RecordPendingSeenInVault records for
+// a pending one: a stalled worker's late write, or a check that finds it,
+// can come after another rotation tracked it. Its value may have reached Key
+// Vault after all (#272).
 func (q *Queries) ClearInterruptedSeenInVault(ctx context.Context, arg ClearInterruptedSeenInVaultParams) error {
 	_, err := q.db.Exec(ctx, clearInterruptedSeenInVault, arg.BindingID, arg.KeyID)
 	return err
@@ -907,9 +908,10 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 }
 
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, seen_in_vault)
 VALUES ($1, $2, $3, $4::timestamptz,
-    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END)
+    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END,
+    false)
 ON CONFLICT DO NOTHING
 `
 
@@ -926,7 +928,9 @@ type InsertPendingClientSecretParams struct {
 // has just created it, and this records when that lease began. Otherwise
 // it's one a rotation found by its name (findOrphans), whose value went
 // nowhere, and lease_started_at is NULL: the lease it was created under may
-// not be the one there is.
+// not be the one there is. seen_in_vault starts false, as nothing has sent it
+// to Key Vault yet; the column's default, true, is for rows that a worker
+// from before it inserts (#272).
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertPendingClientSecret,
 		arg.BindingID,
@@ -2198,8 +2202,10 @@ type RecordPendingSeenInVaultParams struct {
 	KeyID     uuid.UUID
 }
 
-// Records that a rotation's overwrite-tag check found a client secret that a
-// rotation of the binding left pending in its Key Vault secret: its value
+// Records that a pending client secret of the binding was sent to or seen in
+// its Key Vault secret: the rotation that created it records this before
+// writing it, and a rotation's overwrite-tag checks, and its reads after a
+// write whose answer was lost, record what they find. Its value may have
 // reached Key Vault, so it's never marked as left with no sign it did (#272).
 func (q *Queries) RecordPendingSeenInVault(ctx context.Context, arg RecordPendingSeenInVaultParams) error {
 	_, err := q.db.Exec(ctx, recordPendingSeenInVault, arg.BindingID, arg.KeyID)

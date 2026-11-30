@@ -3,11 +3,12 @@
 -- interrupted is whether an interrupted rotation left the client secret: a
 -- rotation created it and never recorded it as current, and the next one
 -- that succeeded tracked it as superseded (TrackSupersededClientSecret),
--- with no sign its value reached a Key Vault secret: no rotation's
--- overwrite-tag check named it (seen_in_vault), and the binding hasn't moved
--- since the rotation that created it began, so it was written, if at all,
--- where Lookout looks. A later check that finds it clears it. Only a
--- superseded one can be: it was never current (#272).
+-- with no sign its value reached a Key Vault secret: it was never sent to Key
+-- Vault or seen there (seen_in_vault), and the binding hasn't moved since the
+-- rotation that created it began, so it was written, if at all, where Lookout
+-- looks. A later sighting clears it: a check or a read that finds it, or the
+-- stalled write of the rotation that created it. Only a superseded one can
+-- be: it was never current (#272).
 --
 -- Existing ones stay unmarked: what earlier checks found wasn't kept, so
 -- Lookout can't say of any that it found no sign it reached Key Vault.
@@ -16,18 +17,19 @@ ALTER TABLE binding_client_secrets
     ADD CONSTRAINT binding_client_secrets_interrupted_superseded
         CHECK (NOT interrupted OR role = 'superseded');
 
--- seen_in_vault is whether a rotation's overwrite-tag check found a pending
--- client secret in the binding's Key Vault secret, though it didn't record
--- it as current, such as one too recent to: Lookout then knows its value
--- reached Key Vault, whatever the later checks find. What a worker from
--- before this migration saw isn't known, so pending ones that exist now count
--- as seen, and are never marked. During a rolling upgrade, a worker from
--- before this migration records no sightings on pending ones created after
--- it, which is very unlikely to matter: its own succeed marks nothing.
+-- seen_in_vault is whether a pending client secret's value was sent to or
+-- seen in the binding's Key Vault secret: the rotation that created it
+-- records it before its write, and a rotation's overwrite-tag checks, and its
+-- reads after a write whose answer was lost, record what they find, though
+-- they don't record it as current, such as one too recent to. Its value may
+-- then have reached Key Vault, whatever later checks find.
+--
+-- It defaults to true, and InsertPendingClientSecret sets it false: what a
+-- worker from before this migration sent or saw isn't known, so the pending
+-- ones that exist now, and any such a worker inserts during a rolling
+-- upgrade, count as sent, and are never marked.
 ALTER TABLE rotation_pending_client_secrets
-    ADD COLUMN seen_in_vault boolean NOT NULL DEFAULT false;
-
-UPDATE rotation_pending_client_secrets SET seen_in_vault = true;
+    ADD COLUMN seen_in_vault boolean NOT NULL DEFAULT true;
 
 -- +goose Down
 ALTER TABLE rotation_pending_client_secrets

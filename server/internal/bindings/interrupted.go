@@ -103,9 +103,10 @@ func movedSince(row dbq.LockBindingForRotationRow, since time.Time) bool {
 	return row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since)
 }
 
-// recordSeen records that an overwrite-tag check found state in the binding's
-// Key Vault secret, if its lookout-key-id tag names a client secret of the
-// binding's: its value reached Key Vault, whatever later checks find (#272).
+// recordSeen records that an overwrite-tag check, or a read after a lost
+// answer (findOwnWrite), found state in the binding's Key Vault secret, if its
+// lookout-key-id tag names a client secret of the binding's: its value reached
+// Key Vault, whatever later checks find (#272).
 // One left pending is never marked as left with no sign it did, and one
 // superseded and marked already, as a stalled worker's late write can put it
 // there, has its mark cleared. A disabled version counts: its value reached
@@ -118,8 +119,10 @@ func (r *Rotator) recordSeen(ctx context.Context, bindingID uuid.UUID, state azu
 	return r.recordSeenKey(ctx, bindingID, key)
 }
 
-// recordSeenKey records that the binding's Key Vault secret has key, as
-// recordSeen does, in a statement each, outside any transaction.
+// recordSeenKey records that key's value was sent to or seen in the binding's
+// Key Vault secret, as recordSeen does, in a statement each, outside any
+// transaction: the rotation that created it calls it before its write, and
+// again after it (recordOwnWrite).
 func (r *Rotator) recordSeenKey(ctx context.Context, bindingID, key uuid.UUID) error {
 	if err := r.q.RecordPendingSeenInVault(ctx, dbq.RecordPendingSeenInVaultParams{BindingID: bindingID, KeyID: key}); err != nil {
 		return fmt.Errorf("record that the Key Vault secret has a pending client secret: %w", err)
