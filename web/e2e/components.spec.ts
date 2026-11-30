@@ -90,6 +90,33 @@ for (const palette of palettes) {
         },
       );
 
+      // The question while a save it didn't start runs: only Keep editing.
+      test(
+        "asks on leaving while a save runs as it did",
+        { tag: "@visual" },
+        async ({ page }, testInfo) => {
+          requireScreenshotBrowser(testInfo);
+          await page.setViewportSize({ width: 1280, height: 900 });
+          await openGallery(page, palette);
+          await page
+            .getByRole("button", { name: "Leave without saving, while a save runs?…" })
+            .click();
+          const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
+          await expect(dialog.getByRole("status")).toHaveText("Saving your change…");
+          await expect(dialog.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+          await expect(dialog.getByRole("button", { name: "Save and leave" })).toBeDisabled();
+          await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+          await page.waitForFunction(() =>
+            document
+              .getAnimations()
+              .every(
+                (a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity,
+              ),
+          );
+          await expect(dialog).toHaveScreenshot(`leave-busy-${palette.id}-${theme}.png`);
+        },
+      );
+
       // The whole gallery, with each overlay open in a test of its own:
       // axe over the whole gallery takes seconds on a slow runner, so one
       // test of every state could run out of time (#354).
@@ -125,6 +152,16 @@ for (const palette of palettes) {
         test("with the question on leaving open", async ({ page }) => {
           await page.getByRole("button", { name: "Leave without saving?…" }).click();
           await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with the question on leaving open, while a save runs", async ({ page }) => {
+          await page
+            .getByRole("button", { name: "Leave without saving, while a save runs?…" })
+            .click();
+          await expect(
+            page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("status"),
+          ).toHaveText("Saving your change…");
           expect(await axeViolations(page)).toEqual([]);
         });
 

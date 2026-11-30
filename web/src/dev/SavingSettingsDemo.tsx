@@ -40,6 +40,7 @@ export function SavingSettings() {
   });
   const [leaving, setLeaving] = useState(false);
   const [leavingAfterFailure, setLeavingAfterFailure] = useState(false);
+  const [leavingWhileSaving, setLeavingWhileSaving] = useState(false);
   const thresholdInvalid = !/^\d{1,6}$/.test(form.values.threshold.trim());
   return (
     <Section
@@ -260,6 +261,30 @@ export function SavingSettings() {
           }}
           onSave={() => {
             setLeavingAfterFailure(false);
+          }}
+        />{" "}
+        <Button
+          onClick={() => {
+            setLeavingWhileSaving(true);
+          }}
+        >
+          Leave without saving, while a save runs?…
+        </Button>
+        {/* As over a stop link's Turn off, while it saves. */}
+        <LeaveDialog
+          open={leavingWhileSaving}
+          count={2}
+          place="Notifications"
+          busy
+          status={{ text: "Saving your change…", failed: false }}
+          onDiscard={() => {
+            setLeavingWhileSaving(false);
+          }}
+          onKeep={() => {
+            setLeavingWhileSaving(false);
+          }}
+          onSave={() => {
+            setLeavingWhileSaving(false);
           }}
         />
       </div>
