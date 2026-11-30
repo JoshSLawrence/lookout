@@ -133,7 +133,7 @@ func (q *Queries) ExpiredCleanupRunningInTenant(ctx context.Context, arg Expired
 
 const failExpiredCleanup = `-- name: FailExpiredCleanup :execrows
 UPDATE expired_client_secret_cleanups
-SET cleanup_error = $1, failed_at = now(), tries = tries + 1, recoveries = 0, unclear_tries = 0, saw_bad_request = false,
+SET cleanup_error = $1, failed_at = now(), tries = tries + 1, recoveries = 0, unclear_tries = 0, bad_request_said = NULL,
     requested_at = CASE WHEN $2::boolean THEN requested_at END,
     lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL
 WHERE app_registration_id = $3 AND key_id = $4 AND lease = $5
@@ -254,14 +254,14 @@ UPDATE expired_client_secret_cleanups
 SET lease = NULL, lease_until = NULL,
     recoveries = recoveries + CASE WHEN $1::boolean THEN 1 ELSE 0 END,
     unclear_tries = unclear_tries + CASE WHEN $1::boolean THEN 0 ELSE 1 END,
-    saw_bad_request = saw_bad_request OR $2::boolean,
+    bad_request_said = coalesce($2::text, bad_request_said),
     cleanup_error = $3, failed_at = now()
 WHERE app_registration_id = $4 AND key_id = $5 AND lease = $6
 `
 
 type KeepExpiredDecisionParams struct {
 	Recovery          bool
-	BadRequest        bool
+	BadRequestSaid    *string
 	CleanupError      *string
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
@@ -272,12 +272,12 @@ type KeepExpiredDecisionParams struct {
 // tell was deleted or not, keeping the decision for the next job, which
 // reads Entra again, and why: one more recovery, if Entra couldn't be read,
 // or one more unclear try, if removePassword's answer left it unclear, and
-// whether any unclear answer was a 400, which may mean an earlier try
-// deleted it.
+// what Graph said, if removePassword answered 400, which may mean an
+// earlier try deleted it: kept until the cleanup ends.
 func (q *Queries) KeepExpiredDecision(ctx context.Context, arg KeepExpiredDecisionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, keepExpiredDecision,
 		arg.Recovery,
-		arg.BadRequest,
+		arg.BadRequestSaid,
 		arg.CleanupError,
 		arg.AppRegistrationID,
 		arg.KeyID,
@@ -479,7 +479,7 @@ INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organiz
 VALUES ($1, $2, $3, $4, now(), $5)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
-    tries = 0, recoveries = 0, unclear_tries = 0, saw_bad_request = false, cleanup_error = NULL, failed_at = NULL
+    tries = 0, recoveries = 0, unclear_tries = 0, bad_request_said = NULL, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL
 `
@@ -518,10 +518,10 @@ WITH taken AS (
     WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
       AND (c.lease_until IS NULL OR c.lease_until < now())
     RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
-        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.saw_bad_request, c.display_name, c.hint, c.end_at
+        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.bad_request_said, c.display_name, c.hint, c.end_at
 )
 SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
-    t.deleting_at, t.deleting_role, t.recoveries, t.unclear_tries, t.saw_bad_request,
+    t.deleting_at, t.deleting_role, t.recoveries, t.unclear_tries, t.bad_request_said,
     coalesce(s.display_name, t.display_name) AS display_name, coalesce(s.hint, t.hint) AS hint,
     coalesce(s.end_at, t.end_at) AS end_at, (s.key_id IS NOT NULL)::boolean AS mirrored
 FROM taken t
@@ -536,20 +536,20 @@ type TakeExpiredCleanupsParams struct {
 }
 
 type TakeExpiredCleanupsRow struct {
-	KeyID         uuid.UUID
-	RequestedBy   *uuid.UUID
-	RequestedAt   time.Time
-	TeamID        *uuid.UUID
-	Tries         int32
-	DeletingAt    *time.Time
-	DeletingRole  *string
-	Recoveries    int32
-	UnclearTries  int32
-	SawBadRequest bool
-	DisplayName   *string
-	Hint          *string
-	EndAt         *time.Time
-	Mirrored      bool
+	KeyID          uuid.UUID
+	RequestedBy    *uuid.UUID
+	RequestedAt    time.Time
+	TeamID         *uuid.UUID
+	Tries          int32
+	DeletingAt     *time.Time
+	DeletingRole   *string
+	Recoveries     int32
+	UnclearTries   int32
+	BadRequestSaid *string
+	DisplayName    *string
+	Hint           *string
+	EndAt          *time.Time
+	Mirrored       bool
 }
 
 // Takes, under lease, the queued cleanups of one app registration that no
@@ -576,7 +576,7 @@ func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanu
 			&i.DeletingRole,
 			&i.Recoveries,
 			&i.UnclearTries,
-			&i.SawBadRequest,
+			&i.BadRequestSaid,
 			&i.DisplayName,
 			&i.Hint,
 			&i.EndAt,

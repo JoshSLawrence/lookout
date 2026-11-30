@@ -361,7 +361,7 @@ type ExpiredClientSecretCleanup struct {
 	EndAt             *time.Time
 	Recoveries        int32
 	UnclearTries      int32
-	SawBadRequest     bool
+	BadRequestSaid    *string
 	Tries             int32
 	CleanupError      *string
 	FailedAt          *time.Time

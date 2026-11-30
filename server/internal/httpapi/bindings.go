@@ -213,11 +213,7 @@ func skippedJSON(skipped []bindings.ExpiredSkipped) []api.ExpiredCleanupSkipped 
 // registration (D18).
 func expiredCleanupFailure(err error) (apiError, error) {
 	if none, ok := errors.AsType[*bindings.NothingToCleanUpError](err); ok {
-		message := "None of these can be cleaned up now. Reload the app registration to see why."
-		if len(none.Skipped) == 1 {
-			message = "This client secret can't be cleaned up. " + none.Skipped[0].Reason.Message()
-		}
-		return apiError{status: http.StatusConflict, code: "nothing_to_clean_up", message: message}, nil
+		return apiError{status: http.StatusConflict, code: "nothing_to_clean_up", message: none.Message()}, nil
 	}
 	switch {
 	case errors.Is(err, bindings.ErrNotClaimed):

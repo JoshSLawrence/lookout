@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -107,9 +108,9 @@ func (s ExpiredSkip) Message() string {
 	case SkipOrphaned:
 		return "It's an orphaned client secret, which the Organization's Orphan handling looks after."
 	case SkipExempt:
-		return "It's exempt, so it stays. Remove the exemption first."
+		return "It's exempt, so it stays. Remove the exemption, then ask again."
 	case SkipRunning:
-		return "A cleanup of it is already running. Reload the app registration in a minute."
+		return "It's already being cleaned up. Reload the app registration in a minute to see how it went."
 	case SkipAttempted:
 		return "A rotation that hasn't finished may have created it, so Lookout leaves it to that rotation. Try again once the rotation is done."
 	}
@@ -125,7 +126,7 @@ func (s ExpiredSkip) Rechecked() string {
 	case SkipOrphaned:
 		return "It's an orphaned client secret now, which the Organization's Orphan handling looks after, so Lookout left it."
 	case SkipExempt:
-		return "It's exempt now, so Lookout left it. Remove the exemption first."
+		return "It's exempt now, so Lookout left it. Remove the exemption, then ask again."
 	case SkipAttempted:
 		return "A rotation that hasn't finished may have created it, so Lookout left it to that rotation. Ask again once the rotation is done."
 	}
@@ -195,6 +196,78 @@ type NothingToCleanUpError struct {
 
 func (e *NothingToCleanUpError) Error() string {
 	return fmt.Sprintf("none of the %d client secrets can be cleaned up", len(e.Skipped))
+}
+
+// Message says why, for the person who asked: one client secret's reason
+// whole, or how many were left for each reason, the most first.
+func (e *NothingToCleanUpError) Message() string {
+	switch len(e.Skipped) {
+	case 0:
+		return "None of these can be cleaned up now."
+	case 1:
+		return "This client secret can't be cleaned up. " + e.Skipped[0].Reason.Message()
+	}
+	counts := map[ExpiredSkip]int{}
+	var reasons []ExpiredSkip
+	for _, k := range e.Skipped {
+		if counts[k.Reason] == 0 {
+			reasons = append(reasons, k.Reason)
+		}
+		counts[k.Reason]++
+	}
+	slices.SortFunc(reasons, func(a, b ExpiredSkip) int {
+		if n := counts[b] - counts[a]; n != 0 {
+			return n
+		}
+		return slices.Index(skipOrder, a) - slices.Index(skipOrder, b)
+	})
+	parts := make([]string, len(reasons))
+	for i, r := range reasons {
+		parts[i] = fmt.Sprintf("%d %s", counts[r], r.are(counts[r]))
+	}
+	last := len(parts) - 1
+	list := parts[last]
+	if last > 0 {
+		list = strings.Join(parts[:last], ", ") + " and " + parts[last]
+	}
+	return "None of these can be cleaned up now: " + list + "."
+}
+
+// skipOrder is the order reasons left as many client secrets are listed in.
+var skipOrder = []ExpiredSkip{
+	SkipExempt, SkipManaged, SkipOrphaned, SkipAttempted, SkipRunning,
+	SkipNotExpired, SkipNoExpiry, SkipExpiredRecently, SkipGone,
+}
+
+// are says what n client secrets left for s are, after their count.
+func (s ExpiredSkip) are(n int) string {
+	pick := func(one, many string) string {
+		if n == 1 {
+			return one
+		}
+		return many
+	}
+	switch s {
+	case SkipGone:
+		return pick("is", "are") + " no longer in Entra"
+	case SkipNoExpiry:
+		return pick("never expires", "never expire")
+	case SkipNotExpired:
+		return pick("hasn't", "haven't") + " expired"
+	case SkipExpiredRecently:
+		return "expired less than 5 minutes ago"
+	case SkipManaged:
+		return pick("is managed by a Rotation binding", "are managed by Rotation bindings")
+	case SkipOrphaned:
+		return pick("is an orphaned client secret", "are orphaned client secrets")
+	case SkipExempt:
+		return pick("is", "are") + " exempt"
+	case SkipAttempted:
+		return pick("may be an unfinished rotation's", "may be unfinished rotations'")
+	case SkipRunning:
+		return pick("is", "are") + " already being cleaned up"
+	}
+	return "can't be cleaned up"
 }
 
 // CleanUpExpired asks for some of an app registration's Expired client
@@ -347,6 +420,11 @@ type expiredTarget struct {
 	again   bool
 	unsure  bool
 	unclear bool
+	// removeErr is what removePassword answered, if it failed, apart from
+	// the reads; readErr is the read after it failing too, which makes it
+	// unsure.
+	removeErr error
+	readErr   error
 	// answerLost means removePassword failed, and a read showed the client
 	// secret gone after: it was most likely this job that deleted it.
 	answerLost bool
@@ -628,6 +706,7 @@ func (r *Rotator) deleteExpired(ctx context.Context, app dbq.GetExpiredCleanupAp
 		var out removeOutcome
 		out, t.err = removeExpired(ctx, tg, app.ObjectID, t.KeyID)
 		t.alreadyGone, t.answerLost, t.unsure, t.unclear = out.gone, out.answerLost, out.unsure, out.unclear
+		t.removeErr, t.readErr = t.err, out.readErr
 	}
 	return nil
 }
@@ -643,14 +722,16 @@ func (e *readError) Unwrap() error { return e.err }
 // removeOutcome is what a removePassword that answered with an error came
 // to, by the read after it.
 type removeOutcome struct {
-	// gone: the read shows the client secret gone, by another's hand, as
-	// Graph refused this call, or with its app registration.
+	// gone: the read shows the client secret gone, with its app
+	// registration, or by another's hand or an earlier try's, as Graph
+	// refused this call, or answered 400, not knowing the key ID.
 	gone bool
 	// answerLost: the read shows it gone, and Graph didn't refuse this
 	// call, which most likely deleted it.
 	answerLost bool
-	// unsure: the read failed too.
-	unsure bool
+	// unsure: the read failed too, with readErr.
+	unsure  bool
+	readErr error
 	// unclear: the read still lists it, but Graph didn't refuse this call,
 	// which may have deleted it all the same, the read being stale.
 	unclear bool
@@ -671,9 +752,9 @@ func removeExpired(ctx context.Context, tg azure.TenantGraph, objectID, keyID uu
 		// The app registration itself, with its client secrets.
 		return removeOutcome{gone: true}, nil
 	case readErr != nil:
-		return removeOutcome{unsure: true}, err
+		return removeOutcome{unsure: true, readErr: readErr}, err
 	case !slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == keyID }):
-		if refused(err) {
+		if refused(err) || badRequest(err) {
 			return removeOutcome{gone: true}, nil
 		}
 		return removeOutcome{answerLost: true}, nil
@@ -685,9 +766,11 @@ func removeExpired(ctx context.Context, tg azure.TenantGraph, objectID, keyID uu
 // surely didn't delete the client secret: the connection may not, or Graph
 // refused the request itself with a 4xx. Not a 400: we assume, without
 // Microsoft documenting it, that Graph answers 400 for a key ID it doesn't
-// know, as it would to a try whose earlier answer was lost. Nor a 404 or a
-// 409 that the Graph client's retries didn't clear, throttling, a timeout,
-// a server's error, or no answer at all.
+// know, as it would to a try whose earlier answer was lost. Nor a 409 that
+// the Graph client's retries didn't clear, throttling, a timeout, a
+// server's error, or no answer at all. A 404 doesn't come here from the
+// Graph client, which answers it as done, the app registration being
+// gone, so the client secret is recorded as deleted.
 func refused(err error) bool {
 	var ce *azure.ConnectionError
 	if errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing {
@@ -744,9 +827,15 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 				// The decision stays, for a later job, while Lookout can't
 				// tell what came of it, until its last recovery or try.
 				last := t.unsure && int(t.Recoveries)+1 >= ExpiredMaxRecoveries
-				badRequest := t.unclear && badRequest(t.err)
+				// A 400 from removePassword, whatever the read after it
+				// showed; never a read's.
+				var badRequestSaid *string
+				if badRequest(t.removeErr) {
+					said := azure.GraphErrorOf(t.removeErr).Said()
+					badRequestSaid = &said
+				}
 				if t.unclear && int(t.UnclearTries)+1 >= ExpiredCleanupTries {
-					if t.SawBadRequest || badRequest {
+					if t.BadRequestSaid != nil || badRequestSaid != nil {
 						// A 400 may have been Graph not knowing the key ID,
 						// as after an earlier try deleted it, and Entra
 						// listing it a stale read: it may have been
@@ -766,7 +855,7 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					message := cantTell(t, r.keys.Source(), "Lookout will look again in a few minutes and finish the cleanup if it can.")
 					n, err := q.KeepExpiredDecision(ctx, dbq.KeepExpiredDecisionParams{
 						AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message, Recovery: t.unsure,
-						BadRequest: badRequest,
+						BadRequestSaid: badRequestSaid,
 					})
 					if err := held(n, err, "keep the decision to delete"); err != nil {
 						return err
@@ -888,23 +977,91 @@ func held(rows int64, err error, what string) error {
 
 // cantTell says why Lookout can't tell whether t was deleted, for its row
 // and audit entry: what failed, never that it wasn't deleted, then what
-// Graph said, if it answered.
+// Graph said, if it answered. Giving up, with then "", it quotes an
+// earlier 400 too.
 func cantTell(t *expiredTarget, keySource, then string) string {
 	var cause string
 	switch {
+	case t.readErr != nil:
+		what, _ := readFailure(t.readErr)
+		cause = "Microsoft Graph didn't confirm that it deleted it, and then " + what
 	case t.unclear || t.wasUnclear:
 		cause = "Microsoft Graph didn't confirm that it deleted it, and Entra may not show it yet"
 	case errors.Is(t.err, errMasterKey):
 		cause = "Lookout couldn't open the Entra connection's client secret with its master key, to read the app registration. Check that " +
 			keySource + " lists every key version in use"
 	default:
-		cause = readFailure(t.err)
+		cause, _ = readFailure(t.err)
 	}
 	message := "Lookout couldn't tell whether this was deleted: " + cause + "."
 	if then != "" {
 		message += " " + then
 	}
-	return azure.EndWithSaid(message, azure.GraphErrorOf(t.err), maxErrorLength)
+	return endWithSaid(message, t.graphSaid(then == ""), maxErrorLength)
+}
+
+// graphSaid is what Graph said to each call that failed, in order: an
+// earlier removePassword's 400, if withEarlier and this one's wasn't one,
+// this removePassword, and the read after it, or else the read before
+// any. Where it's more than one call, or the read after a removePassword,
+// each names its call.
+func (t *expiredTarget) graphSaid(withEarlier bool) []string {
+	type said struct{ label, text string }
+	var all []said
+	if withEarlier && t.BadRequestSaid != nil && !badRequest(t.removeErr) {
+		all = append(all, said{"Earlier, when Lookout tried to delete it, ", *t.BadRequestSaid})
+	}
+	if t.removeErr != nil {
+		label := "When Lookout tried to delete it, "
+		if len(all) > 0 {
+			label = "The last time Lookout tried to delete it, "
+		}
+		if g := azure.GraphErrorOf(t.removeErr); g != nil {
+			all = append(all, said{label, g.Said()})
+		}
+		if g := azure.GraphErrorOf(t.readErr); g != nil {
+			all = append(all, said{"When Lookout then read the app registration, ", g.Said()})
+		}
+	} else if g := azure.GraphErrorOf(t.err); g != nil {
+		all = append(all, said{"", g.Said()})
+	}
+	labelled := len(all) > 1 || t.readErr != nil
+	out := make([]string, len(all))
+	for i, s := range all {
+		out[i] = s.text
+		if labelled {
+			out[i] = s.label + s.text
+		}
+	}
+	return out
+}
+
+// endWithSaid is azure.EndWithSaid for what Graph said to several calls,
+// each a sentence of its own: Lookout's words are cut, if they must be,
+// never Graph's.
+func endWithSaid(message string, said []string, limit int) string {
+	if len(said) == 0 {
+		return cutRunes(message, limit)
+	}
+	for i, s := range said[:len(said)-1] {
+		if !strings.HasSuffix(s, ".") {
+			said[i] = s + "."
+		}
+	}
+	graph := strings.Join(said, " ")
+	room := limit - utf8.RuneCountInString(graph) - 1
+	if room <= 0 {
+		return cutRunes(graph, limit)
+	}
+	return strings.TrimSpace(cutRunes(message, room)) + " " + graph
+}
+
+// cutRunes is s, cut to limit characters.
+func cutRunes(s string, limit int) string {
+	if utf8.RuneCountInString(s) > limit {
+		return string([]rune(s)[:limit])
+	}
+	return s
 }
 
 // recordError means recording what a cleanup did failed, every try: the
@@ -1017,12 +1174,11 @@ func describeExpired(t *expiredTarget, keySource string) string {
 	case errors.Is(err, errMasterKey):
 		message = "Lookout can't open the Entra connection's client secret with its master key, so it left it. Check that " + keySource + " lists every key version in use."
 	case errors.As(err, &read) && t.again:
-		message = readFailure(err) + "."
+		what, _ := readFailure(err)
+		message = what + "."
 	case errors.As(err, &read):
-		message = readFailure(err) + ", so Lookout left it."
-		if errors.As(err, &ce) && ce.Problem != azure.ProblemUnreachable && ce.Problem != azure.ProblemFailed {
-			message += " " + ce.Problem.Advice()
-		}
+		what, next := readFailure(err)
+		message = what + ", so Lookout left it. " + next
 	case t.exhausted:
 		message = fmt.Sprintf("Lookout tried %d times to delete the client secret, and Entra still lists it.", ExpiredCleanupTries)
 	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
@@ -1042,27 +1198,34 @@ func describeExpired(t *expiredTarget, keySource string) string {
 }
 
 // readFailure says what went wrong reading the app registration, as the
-// start of a sentence: Graph didn't answer, failed, or refused, or Lookout
-// couldn't get a token for the Entra connection. What Graph said, if it
+// start of a sentence, and what to do about it, should Lookout not try
+// again: Lookout couldn't get a token for the Entra connection, or Graph
+// failed, was too busy, refused, or didn't answer. What Graph said, if it
 // answered, follows the sentence it ends.
-func readFailure(err error) string {
+func readFailure(err error) (what, next string) {
 	var ce *azure.ConnectionError
+	connection := errors.As(err, &ce)
 	g := azure.GraphErrorOf(err)
 	switch {
+	case connection && ce.TokenRequest:
+		return "Lookout couldn't get a token for the Entra connection, to read the app registration", ce.Problem.Advice()
 	case g != nil && g.Status >= 500:
-		return "Microsoft Graph failed when Lookout read the app registration"
-	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
-		return "Microsoft Graph refused to let the Entra connection read the app registration"
+		return "Microsoft Graph failed when Lookout read the app registration", "Ask again in a few minutes."
+	case g != nil && (g.Status == 408 || g.Status == 429):
+		return "Microsoft Graph was too busy to answer Lookout's read of the app registration", "Ask again in a few minutes."
+	case connection && ce.Problem == azure.ProblemConsentMissing:
+		return "Microsoft Graph refused to let the Entra connection read the app registration", ce.Problem.Advice()
 	case g != nil && g.Status >= 400:
-		return "Microsoft Graph refused Lookout's read of the app registration"
-	case errors.As(err, &ce) && ce.Problem != azure.ProblemUnreachable && ce.Problem != azure.ProblemFailed:
-		return "Lookout couldn't get a token for the Entra connection, to read the app registration"
+		return "Microsoft Graph refused Lookout's read of the app registration", "Ask an Organization admin to test the Entra connection, then ask again."
+	case connection && ce.Problem != azure.ProblemUnreachable && ce.Problem != azure.ProblemFailed:
+		return "Lookout couldn't get a token for the Entra connection, to read the app registration", ce.Problem.Advice()
 	}
-	return "Microsoft Graph didn't answer when Lookout read the app registration"
+	return "Microsoft Graph didn't answer when Lookout read the app registration", "Check that Lookout can reach Microsoft Graph, then ask again."
 }
 
-// badRequest reports whether err is Graph answering 400, which we take to
-// be Graph not knowing the key ID: an earlier try may have deleted it.
+// badRequest reports whether err is Graph answering removePassword 400,
+// which we take to be Graph not knowing the key ID: an earlier try may
+// have deleted it.
 func badRequest(err error) bool {
 	g := azure.GraphErrorOf(err)
 	return g != nil && g.Status == 400

@@ -35,11 +35,12 @@
 -- recoveries counts the jobs that couldn't tell because Entra couldn't be
 -- read; after the last, the audit log says it may have been deleted.
 -- unclear_tries counts the jobs whose removePassword failed in a way that
--- may have deleted it, though Entra still listed it, and saw_bad_request
--- whether one of those was a 400, which we take to be Graph not knowing
--- the key ID, as after an earlier try that deleted it. After the last
--- unclear try, it's an ordinary failure, with what Graph said, unless one
--- was a 400: then the audit log says it may have been deleted.
+-- may have deleted it, though Entra still listed it. bad_request_said is
+-- what Graph said the last time removePassword answered 400, whatever the
+-- read after it showed, which we take to be Graph not knowing the key ID,
+-- as after an earlier try that deleted it. After the last unclear try,
+-- it's an ordinary failure, with what Graph said, unless there was a 400:
+-- then the audit log says it may have been deleted, quoting it.
 --
 -- A decision must outlive its client secret's mirror row, which a sync may
 -- drop first, so the row isn't tied to the mirror: the cleanup removes it
@@ -60,7 +61,7 @@ CREATE TABLE expired_client_secret_cleanups (
     end_at timestamptz,
     recoveries integer NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
     unclear_tries integer NOT NULL DEFAULT 0 CHECK (unclear_tries >= 0),
-    saw_bad_request boolean NOT NULL DEFAULT false,
+    bad_request_said text CHECK (length(bad_request_said) <= 2000),
     tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
     cleanup_error text CHECK (length(cleanup_error) <= 2000),
     failed_at timestamptz,
