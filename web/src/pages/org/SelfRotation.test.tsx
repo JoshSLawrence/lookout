@@ -601,6 +601,9 @@ describe.each(places)("self-rotation on $page", (place) => {
     await userEvent.click(await trigger(place, "off"));
     const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Turn off self-rotation" }));
+    // Escape while it's being sent leaves the dialog, to say how it ends.
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Lookout couldn't turn off self-rotation. Try again in a minute.",
     );

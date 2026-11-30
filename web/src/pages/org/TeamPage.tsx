@@ -704,7 +704,10 @@ function MemberChangeDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(o) => {
+        // Not while it's being sent: the dialog shows how that ends.
+        if (!confirm.isPending) setOpen(o);
+      }}
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus(event);
         onClose();
@@ -714,7 +717,7 @@ function MemberChangeDialog({
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={confirm.isPending}>Cancel</Button>
           </DialogClose>
           <Button
             type="submit"

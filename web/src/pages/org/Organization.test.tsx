@@ -584,6 +584,9 @@ describe("An Organization role change", () => {
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Make Dana Invitee an Organization admin" }),
     );
+    // Escape while it's being sent leaves the dialog, to say how it ends.
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Dana Invitee left the Organization. Reload the page.",
     );
