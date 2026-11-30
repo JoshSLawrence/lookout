@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -11,6 +11,7 @@ import {
   type ActivityOf,
 } from "../api/queries";
 import { auditRangeError, isFiltered, toAuditQuery, type AuditFilters } from "../auditFilters";
+import { useAuditList } from "../auditList";
 import { activityObject } from "../auditLinks";
 import { useUrlActivityFilters } from "../useUrlSearch";
 import { AuditFilterBar, type FilterOption } from "./AuditFilterBar";
@@ -72,10 +73,10 @@ export function ActivityLog({
     { value: "system", label: "Lookout (system)" },
   ];
   const rangeError = auditRangeError(shown);
-  const activity = useInfiniteQuery({
-    ...activityQuery(orgSlug, of, toAuditQuery(shown)),
+  const activity = useAuditList((rows) => ({
+    ...activityQuery(orgSlug, of, toAuditQuery(shown), rows),
     enabled: rangeError === null,
-  });
+  }));
 
   return (
     <>
@@ -91,7 +92,7 @@ export function ActivityLog({
       <ErrorAlert error={actions.error} />
       {rangeError === null && (
         <AuditTable
-          query={activity}
+          list={activity}
           label={label}
           // The API says which the reader may open.
           orgSlug={orgSlug}

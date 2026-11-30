@@ -179,7 +179,7 @@ describe("a Team's Activity", () => {
     expect(screen.getByText(/^What happened to the Payments Team: its members/)).toBeVisible();
     const table = await screen.findByRole("table", { name: "Activity of Payments" });
     expect(within(table).getByRole("row", { name: /Claimed Payroll API/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
+    await userEvent.click(screen.getByRole("button", { name: "Load 25 older" }));
     await screen.findByRole("row", { name: /Released Payroll API/ });
     expect(asked[1]?.get("cursor")).toBe("1");
 

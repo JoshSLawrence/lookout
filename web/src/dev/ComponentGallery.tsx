@@ -88,6 +88,7 @@ import { WhatCell, WhenCell, WhoCell } from "../components/AuditTable";
 import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
+import { ListFoots } from "./ListFootDemos";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
 import { RotationValueList } from "../components/RotationValues";
@@ -126,6 +127,7 @@ export function ComponentGallery() {
       <Links />
       <Pills />
       <Tables />
+      <ListFoots />
       <Fields />
       <Comboboxes />
       <Switches />

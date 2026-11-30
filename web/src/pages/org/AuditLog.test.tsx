@@ -165,7 +165,8 @@ describe("the Organization audit log", () => {
     );
 
     await screen.findByRole("row", { name: /Claimed Payroll API/ });
-    expect(screen.getByRole("status")).toHaveTextContent(
+    // The list's line; the foot's hidden one comes after it.
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(
       /^1 entry · matching these filters · the newest, with older ones below$/,
     );
     const first = asked[0];
@@ -186,7 +187,7 @@ describe("the Organization audit log", () => {
     // Its date range is set, so More filters starts open.
     expect(within(filters).getByLabelText("From")).toHaveValue("2026-11-01");
 
-    await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
+    await userEvent.click(screen.getByRole("button", { name: "Load 25 older" }));
     await screen.findByRole("row", { name: /Released Payroll API/ });
     expect(asked[1]?.get("cursor")).toBe("1");
     expect(asked[1]?.get("group")).toBe("claims");

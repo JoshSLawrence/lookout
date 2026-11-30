@@ -1046,13 +1046,26 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       const teamId = sample.team.split("/").at(-1) ?? "";
       await page.route(
         (url) => url.pathname.startsWith("/api/") && url.pathname.endsWith("/audit"),
-        (route) => route.fulfill({ json: { ...auditEntries(teamId), nextCursor: "older" } }),
+        // The first page says there are older entries; the one the foot
+        // fetches ahead is the last.
+        (route) =>
+          route.fulfill({
+            json: {
+              ...auditEntries(teamId),
+              nextCursor: new URL(route.request().url()).searchParams.has("cursor")
+                ? null
+                : "older",
+            },
+          }),
       );
-      await compare(page, "audit-log", sample.audit, () =>
-        expect(page.getByRole("status")).toHaveText(
+      await compare(page, "audit-log", sample.audit, async () => {
+        // The list's line, before the foot's hidden one.
+        await expect(page.getByRole("status").first()).toHaveText(
           "5 entries · the newest, with older ones below",
-        ),
-      );
+        );
+        // Once the older page is fetched ahead, the button says how many it adds.
+        await expect(page.getByRole("button", { name: "Load 5 older" })).toBeVisible();
+      });
     });
 
     // Stacked at 390px, and at 1280px too, as its card beside the page's

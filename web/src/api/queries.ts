@@ -37,6 +37,7 @@ import {
   type TeamRole,
   type Violation,
 } from "./client";
+import { defaultRows } from "../useRowsAtATime";
 
 /**
  * Returns a response's data, or throws: UnauthorizedError for a 401, and
@@ -649,19 +650,19 @@ export async function revokeInvitation(orgSlug: string, invitationId: string) {
 }
 
 /**
- * The Organization's audit log, newest first, a page at a time, filtered.
- * Each next page asks with the same filters.
+ * The Organization's audit log, newest first, limit entries at a time,
+ * filtered. Each next page asks with the same filters.
  */
-export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
+export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}, limit = defaultRows) =>
   infiniteQueryOptions({
-    queryKey: ["orgs", orgSlug, "audit", filters],
+    queryKey: ["orgs", orgSlug, "audit", filters, limit],
     queryFn: async ({ pageParam }): Promise<AuditPage> =>
       unwrap(
         "Loading the audit log",
         await api.GET("/api/v1/orgs/{orgSlug}/audit", {
           params: {
             path: { orgSlug },
-            query: { ...filters, ...(pageParam ? { cursor: pageParam } : {}) },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
           },
         }),
       ),
@@ -723,14 +724,19 @@ export type ActivityOf =
  * it's of: the Team, the app registration and so its Entra tenant, the Key
  * Vault connection, or the Entra tenant.
  */
-export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQuery = {}) => {
+export const activityQuery = (
+  orgSlug: string,
+  of: ActivityOf,
+  filters: AuditQuery = {},
+  limit = defaultRows,
+) => {
   const query = { ...filters };
   // Each fixes only what it's of, and keeps every other filter: an Entra
   // tenant's may still be filtered by one of its app registrations.
   if ("entraTenantId" in of) {
     // The audit log's own, filtered to the Entra tenant: it's shared with
     // the audit log page's, as it's the same.
-    return orgAuditQuery(orgSlug, { ...query, entraTenantId: of.entraTenantId });
+    return orgAuditQuery(orgSlug, { ...query, entraTenantId: of.entraTenantId }, limit);
   }
   if ("teamId" in of) {
     delete query.teamId;
@@ -744,9 +750,9 @@ export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQue
   return infiniteQueryOptions({
     queryKey:
       "teamId" in of
-        ? ["orgs", orgSlug, "teams", of.teamId, "activity", query]
+        ? ["orgs", orgSlug, "teams", of.teamId, "activity", query, limit]
         : "appRegistrationId" in of
-          ? ["orgs", orgSlug, "app-registrations", of.appRegistrationId, "activity", query]
+          ? ["orgs", orgSlug, "app-registrations", of.appRegistrationId, "activity", query, limit]
           : // Under the connection, so that what changes it loads its Activity again.
             [
               "orgs",
@@ -756,9 +762,10 @@ export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQue
               of.keyVaultConnectionId,
               "activity",
               query,
+              limit,
             ],
     queryFn: async ({ pageParam }): Promise<AuditPage> => {
-      const page = { ...query, ...(pageParam ? { cursor: pageParam } : {}) };
+      const page = { ...query, limit, ...(pageParam ? { cursor: pageParam } : {}) };
       if ("keyVaultConnectionId" in of) {
         return unwrap(
           "Loading the Key Vault connection’s Activity",
@@ -1101,13 +1108,14 @@ export async function testKeyVaultConnection(orgSlug: string, connectionId: stri
 
 // --- The master list and app registrations -----------------------------------
 
-/** How many app registrations each page of the master list loads. */
-export const MASTER_LIST_PAGE_SIZE = 50;
-
-/** The master list, filtered and sorted, a page at a time. */
-export const appRegistrationsQuery = (orgSlug: string, filters: AppRegistrationFilters) =>
+/** The master list, filtered and sorted, limit at a time. */
+export const appRegistrationsQuery = (
+  orgSlug: string,
+  filters: AppRegistrationFilters,
+  limit = defaultRows,
+) =>
   infiniteQueryOptions({
-    queryKey: ["orgs", orgSlug, "app-registrations", "list", filters],
+    queryKey: ["orgs", orgSlug, "app-registrations", "list", filters, limit],
     queryFn: async ({ pageParam }): Promise<AppRegistrationPage> =>
       unwrap(
         "Loading app registrations",
@@ -1116,7 +1124,7 @@ export const appRegistrationsQuery = (orgSlug: string, filters: AppRegistrationF
             path: { orgSlug },
             query: {
               ...filters,
-              limit: MASTER_LIST_PAGE_SIZE,
+              limit,
               ...(pageParam ? { cursor: pageParam } : {}),
             },
           },
@@ -2151,15 +2159,17 @@ export async function revokePlatformOperator(accountId: string) {
   );
 }
 
-export const platformAuditQuery = infiniteQueryOptions({
-  queryKey: ["platform", "audit"],
-  queryFn: async ({ pageParam }): Promise<AuditPage> =>
-    unwrap(
-      "Loading the platform audit log",
-      await api.GET("/api/v1/platform/audit", {
-        params: { query: pageParam ? { cursor: pageParam } : {} },
-      }),
-    ),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-});
+/** The platform audit log, newest first, limit entries at a time. */
+export const platformAuditQuery = (limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["platform", "audit", limit],
+    queryFn: async ({ pageParam }): Promise<AuditPage> =>
+      unwrap(
+        "Loading the platform audit log",
+        await api.GET("/api/v1/platform/audit", {
+          params: { query: { limit, ...(pageParam ? { cursor: pageParam } : {}) } },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });

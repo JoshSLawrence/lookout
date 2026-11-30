@@ -1,0 +1,826 @@
+# Lists at scale: one way to page, one way to search
+
+**Status: approved by the owner on 29 Nov 2026, with two decisions changed (§12): the page size is 25 and each table's can be set (D2), and Back restores a list exactly or not at all (D10).** Design for #390, #391, #392, #393 and #394. Nothing is built yet.
+
+**Mockup:** [`lists-at-scale/mock.html`](lists-at-scale/mock.html). Open it in a browser. Every frame works: type in a search box, press Show 25 more, change Rows at a time, switch a tab. A script stands in for the server and answers after about 150 ms. It shows the Members page, a Team's Members tab with Leave Team in its header, the Teams list and Requests, each at desktop width and at 390px, in light and dark, then the search and the paging state by state, the alternative, and what Back returns to.
+
+Code references are `path:line` at `0046d5dc` (`origin/main`); web paths are under `web/src/`, server paths under `server/internal/`. Figures marked *measured* are from the local scale demo (9,999 members, 300 Teams, 5,000 app registrations) or from a throwaway PostgreSQL 17.12 loaded with its member names (§2). A sentence marked *(inference)* is my reasoning, not something I read or measured.
+
+## 1. Summary
+
+**The problem.** Lookout's lists were built for tens of rows. At 10,000 members, four of them break, and seven more are cut off or unbounded (§3).
+
+- The Members page downloads every member, 2.8 MB, and draws 10,000 rows. It takes 5.2 s to appear, and each keystroke in its search freezes the page for 1 to 4 s *(measured)*.
+- A Team's Members tab draws all 502 rows, with no search.
+- The Teams list stops at 200 of 300. Requests stops at 100 of each kind and counts only what it loaded.
+- The audit log and every Activity tab also download every member, to fill one filter.
+
+**The server isn't the slow part.** It returns all 9,999 members in 50 ms *(measured)*. The time goes on drawing 190,000 DOM nodes, and on redrawing them at each keystroke. So the fix is to send and draw less, not to make a query faster.
+
+**The rule I propose**, in one paragraph:
+
+> **A list shows 25 rows. A line above it counts the whole list, a foot below it says how many are shown, and "Show 25 more" adds the next 25, which are already fetched. Each table's rows at a time can be set to 25, 50 or 100. A list with more rows than it shows has one search box. The server searches and ranks; the browser marks the match, and narrows what's on screen while the server answers.**
+
+**Recommended:**
+
+- **Paging:** "Show more" with a keyset cursor, the next page fetched ahead (§4, option A). It's what the app registration list and the audit log already do. Two things are new: the foot says how many are shown, and the next page is there before it's asked for.
+- **Search:** on the server, with one set of matching rules in one Go package, backed by a `pg_trgm` index (§5). The browser has the same rules in one small module, for marking matches and for lists it holds whole.
+- **Leave Team** goes in the Team page's header (§6.2).
+- **Requests** gets one endpoint for both kinds, and true counts (§6.4).
+
+- **Back** returns a list exactly as it was left, for 30 minutes; after that it opens at its first page (§4.5).
+
+**The plan:** ten pull requests (§10). The first two change no endpoint's shape, only the default `limit`.
+
+## 2. What was measured
+
+All on one laptop, so read them as sizes, not as promises.
+
+**The demo today** (Chromium, 1280px, signed in as an Organization admin):
+
+| What | Result |
+|---|---|
+| `GET /members` | 9,999 members, 2,810,931 bytes, 50 ms from the server. The API isn't compressed |
+| Members page, from navigation to drawn | 5.2 s. 10,159 table rows, 191,685 DOM nodes, a page 563,440px tall |
+| Typing "a" in its search | The page is frozen 1,057 ms |
+| Typing "an" | 1,811 ms to the next frame, 2,445 ms until it settles |
+| Typing "and", "ande", "anders" | 326 ms, 136 ms, 74 ms, as fewer rows match |
+| Clearing the search | 3,910 ms frozen, 8.4 s until it settles |
+| A Team's Members tab, 502 members | 118 KB, 502 rows, a page 28,696px tall |
+| `GET /teams` | 200 of 300, 69 KB |
+| Requests, as an admin | 80 + 96 pending, and exactly 100 + 100 decided: both decided lists are cut off |
+
+The search's cost is the redraw, not the matching: the filter itself is three `includes` a member (`pages/org/MembersPage.tsx:173`). *(inference, from the times falling as the matches do)*
+
+**The search SQL of §5**, on PostgreSQL 17.12, the version Lookout ships, with 99,990 accounts, 9,999 of them in the Organization searched. Median of 7 runs, planning included. It ran in a container on a Mac, which is slower than a server's own disk and CPU.
+
+| Query | No trigram index | With a GIN trigram index |
+|---|---|---|
+| Count the Organization's members | 1.6 ms | 1.3 ms |
+| First page by name, 51 rows | 26 ms | 1.9 ms (with a name index) |
+| Search "a", ranked, with its total | 67 ms | 39 ms |
+| Search "an" | 40 ms | 23 ms |
+| Search "and" | 29 ms | 11 ms |
+| Search "anders" | 32 ms | 6.0 ms |
+| Search "anders jan", two words | 32 ms | 1.8 ms |
+| Search "contoso.example", which every member matches | 70 ms | 40 ms |
+| Close matches for "andersn", a typo | **831 ms** | 21 ms |
+| Close matches for "schmit" | **630 ms** | 15 ms |
+
+What it says:
+
+- With the indexes of §5.8, every search is under 50 ms. One or two letters can't use the trigram index, and are the slowest, at about 40 ms.
+- **Typo matching needs the index.** Without it, it takes most of a second. With it, about 20 ms.
+- On PostgreSQL 19, outside a container, the same queries took 2 to 47 ms, and the index was 8.5 MB for 100,000 accounts, beside a 22 MB table.
+
+**Memory**, for §4.5: 1,000 member rows, held as 40 pages of 25, are 275 KB of JSON and 0.42 MB of heap once parsed (Node 22's V8); 5,000 rows are 1.7 MB.
+
+## 3. The audit
+
+Every list or table in the web app. "Scale" is its size in the demo, or what bounds it.
+
+**Loads:** *all* = every row in one response, no limit. *cap N* = the first N, and no way to the rest. *keyset* = a page at a time, by cursor.
+
+### 3.1 Lists that break or are cut off
+
+| # | List | Loads | Search | Scale | Verdict |
+|---|---|---|---|---|---|
+| 1 | **Members** (`pages/org/MembersPage.tsx:300`) | All: `GET /members`, no limit (`ListMembers`, `db/queries/organizations.sql:59`) | Browser: `includes` on name, email and username, 300 ms after typing stops; `?q=` in the URL | 9,999 | **Breaks.** #390 |
+| 2 | **A Team's Members tab** (`pages/org/TeamPage.tsx:263`) | All: `GET /teams/{id}/members` (`ListTeamMembers`, `db/queries/teams.sql:65`) | None | 502 | **Breaks.** #391 |
+| 3 | **Teams** (`pages/org/TeamsPage.tsx:306`) | Cap 200 (`tenancy/teams.go:118`), with a true `total` and a line saying "Showing 200 of 300" | Server: `strpos` on the name; `?q=` and `?mine=` in the URL | 300 | **Cut off.** #392. At 390px its table is wider than the page |
+| 4 | **Requests**, all tabs (`pages/org/RequestsPage.tsx:507`) | Cap 100 a kind and a status: four requests (`api/queries.ts:1495`, `:1564`). No total | Browser filters by kind and Team | 176 pending, about 330 decided | **Wrong counts.** #393. Tab counts, the header Pill and the sidebar count what was loaded (`requests.ts:83`) |
+| 5 | **The audit log's Actor filter** (`pages/org/OrgAuditPage.tsx:78`, `components/AuditFilterBar.tsx:129`) | All members, into a `select` with an option each | The `select`'s own | 9,999 | **Breaks**, quietly: 2.8 MB to open the audit log |
+| 6 | **Each Activity tab's Actor filter**, for admins (`components/Activity.tsx:69`) | The same | The same | 9,999 | **Breaks**, the same way |
+| 7 | **The join requests line** on a Team (`components/MembershipRequestsCallout.tsx:21`) | The Organization's pending Membership requests, cap 100, then filtered to the Team in the browser | None | 96 | **Wrong** once there are over 100 |
+| 8 | **Overview's Requests card and To decide** (`pages/org/OrgHomePage.tsx:636`, `:868`) | The same capped lists; shows "100+" | None | 176 | Honest, but not a count |
+| 9 | **Deliveries** (`pages/org/DeliveriesPage.tsx:71`) | Cap 100, newest (`notify/notify.go:372`). No total | None | 100 | **Cut off**, and doesn't say so |
+| 10 | **A Registered vault's bindings** (`pages/org/RegisteredVaultPage.tsx:331`) | Cap 200, with a total and "Showing N of total" | None | 477 across vaults | **Cut off**, but says so |
+| 11 | **Unregistered vaults** (`components/UnregisteredVaults.tsx:211`) | Cap 200, with a total and "the N most used shown" | None | Small | **Cut off**, but says so |
+
+### 3.2 Lists that page well today
+
+| List | Loads | Search | Scale | Verdict |
+|---|---|---|---|---|
+| **App registrations**, the master list, and the same list on a Team's and an Entra tenant's page (`pages/org/AppRegistrationsPage.tsx:290`) | Keyset, 50 at a time: `GET /app-registrations?limit=50&cursor=`. Hand-built SQL, `(sort_name, id) > (…)`, with a `total` counted on every page (`entra/masterlist.go:665`, `:695`). "Show more", a ghost button | Server: `strpos` on the name, 300 ms; every filter in the URL | 5,000 | **Works.** Nothing says how many are shown. The next page waits for the press |
+| **Audit log, platform audit log, every Activity** (`components/AuditTable.tsx:145`) | Keyset on the entry's ID, 50 at a time, newest first (`audit/audit.go:368`). No total. "Load older entries" | Server filters, in the URL. No free text | 43,000 | **Works.** Its status line counts what's loaded: "50 entries · the newest, with older ones below" |
+
+### 3.3 Pickers, which are already bounded
+
+| Picker | Loads | Search |
+|---|---|---|
+| **Team search** (`components/TeamSearch.tsx`) | `GET /teams?q&match=fuzzy`, shows 8 | Server, ranked in five tiers, the last "its letters in order" (`db/queries/teams.sql:17`); 250 ms |
+| **Member search** (`components/MemberSearch.tsx`) | `GET /member-search?q`, 20 at most, from 2 characters | Server: `strpos` on name, email and username, names that start with it first; 300 ms. Rate-limited for non-admins |
+| **App registration search**, in the audit filters and Subscriptions | `GET /app-registrations?name&limit=10` | Server: `strpos`; 300 ms |
+
+Three pickers, three sets of matching rules. Only Teams has ranking, and only in the picker: the Teams page's own search doesn't use it.
+
+### 3.4 Lists that are small by nature
+
+All load whole, with no search, and that's right: Entra tenants, Key Vault connections, Registered vaults, an app registration's client secrets, certificates and Rotation bindings, a binding's client secrets, a member's Teams, Your Organizations, Subscriptions (50 at most), extra addresses (20 at most), Platform organizations and operators, Overview's Your Teams (10).
+
+Three could grow with a large Organization, and are left for the last slice: **Invitations** (all, no limit, `db/queries/invitations.sql:21`), a Team's **Notifications choices** (a row a Team member, so 502), and Notifications' **From your Teams** (a row for each of your Teams).
+
+### 3.5 What the database has
+
+- No `pg_trgm`, `unaccent` or `citext`. No migration creates an extension.
+- `accounts` has no index on `display_name`, `email` or `username`.
+- `teams` has a unique index on `(organization_id, lower(name))`; `app_registrations` has `(organization_id, lower(display_name), id)`, which the master list's keyset uses.
+- Every search is `strpos(lower(…))` or `LIKE`. Nothing folds accents, so "muller" doesn't find "Müller".
+- PostgreSQL 17.12 (`compose.yaml:61`). Migrations are goose files in `server/internal/db/migrations/`; the latest is `00065`.
+
+## 4. One pagination pattern
+
+### 4.1 Options
+
+| | A. Show more, fetched ahead (recommended) | B. Numbered pages | C. Loads as you scroll |
+|---|---|---|---|
+| What you see | 25 rows, then "Showing 25 of 9,999" and **Show 25 more** | 25 rows, then "1–25 of 9,999" and ‹ 1 2 3 … 400 › | Rows keep arriving as you near the end |
+| Reach any row | By searching, or by pressing | By searching, or by paging | By searching, or by scrolling |
+| The page's end | Always reachable | Always reachable | Never, until the list ends |
+| Back and Forward | Exact while the list is cached, 30 minutes; then the first page (§4.5) | Exact: the page is in the URL | Poor: the position depends on what had loaded |
+| A keyset cursor | Yes | No: a page number needs `OFFSET`, which slows as it grows, and skips or repeats a row when one is added | Yes |
+| A ranked search | Fits: best first, more below | Awkward: "page 3 of best matches" | Fits |
+| Keyboard and screen reader | One button; focus moves to the first new row | A row of links; each press redraws the table | Focus can't get past the list |
+| Change to today | The two lists that page keep their button | Both change | Both change |
+
+**I recommend A.**
+
+- **Nobody pages to row 6,000.** In a list by name, page 137 of 400 means nothing. People search. So the pager's one real advantage, jumping, isn't used, and "Show more" is enough for the cases where someone reads on: a Team's 502 members, 300 Teams, 176 requests.
+- **It's already here.** The master list and the audit log use it, and Back and Forward were built around it (`direction.md` §3, Back and Forward).
+- **It feels instant when the next page is fetched ahead** (§4.4), which is what the owner asked for: "a way to fetch, maybe prefetch, users that aren't displayed in the active view yet".
+- **Keyset paging stays correct while the list changes.** A member added between two presses never repeats or hides a row.
+
+B is in the mockup's frame 8. C has no frame: it's A without the button.
+
+**The owner's note.** Reaching a Team that starts with "T" in a long list takes many presses. The owner accepts that: people should search, and a tight list leans them towards it.
+
+### 4.2 The parts
+
+Three parts, the same on every list. Two exist.
+
+| Part | What it is | Status |
+|---|---|---|
+| `ListStatus` | The `role="status"` line above the table. It counts **the list**: "**9,999** members", or "**213** of 9,999 members · “anders”" | Exists, unchanged |
+| `Table` | 25 rows at first, or the table's rows at a time | Exists |
+| `ListFoot` | Under the table. It says how much is **shown**, and loads more | New |
+
+`ListFoot`, exactly, in three places across the table's width: what's shown at its start, the button in the middle, Rows at a time at its end.
+
+- **More to show:** "Showing **25** of 9,999", then a secondary small button, **Show 25 more**. The button names how many it adds, so the last one reads "Show 8 more".
+- **All shown:** "Showing all **502**". No button.
+- **A list of 25 or fewer:** no foot at all.
+- **Loading**, only when the next page wasn't ready: the button keeps its width, shows the spinner and "Loading…", and sets `aria-busy`, as `Button` does today.
+- **Failed:** the rows stay, and an `ErrorAlert` under the foot says why, as `AuditTable` does today.
+- 13px `--fg-2`, the number in `--fg` 600. On a phone it's three lines: the count, a full-width button, then Rows at a time, each centred.
+- The audit log and Activity have no total (§4.3), so theirs says "Showing **25**, the newest" and **Load 25 older**.
+
+**Rows at a time** (D2)
+
+The default is **25**, on every table. The owner: "I'd like the tighter list because, realistically, I want people leaning into the fuzzy finding in a tighter view." Each table's can be set to 25, 50 or 100.
+
+- **The control** is the last thing in the foot: the label "Rows at a time", 12px `--fg-3`, and a native `select` of 25, 50 and 100, 26px tall, `--surface` with a `--border-strong` border and `--fg-2` text. It's a `select` so it's small, needs no new component, and opens the phone's own picker. Mockup frames 1, 2 and 4.
+- **It's there whenever the list has more than 25 rows**, also when all are shown. A list of 40 set to 50 has no button, and still has the way back to 25.
+- **Changing it starts the list again, at its top, with that many rows**: one request, with the search and the filters kept. Focus stays on the control, and the foot's status line says "Showing 50 of 9,999". It doesn't try to keep the rows already loaded: 75 loaded rows aren't a whole number of 50s.
+- **It's remembered in this browser, for each table**: `localStorage["lookout-rows:<table>"]`, as the theme and the colour scheme are. The table is the kind, not the object: `members`, `team-members`, `teams`, `requests`, `app-registrations`, `audit`, and so on. So every Team's Members tab shares one choice.
+- **The default is never stored**: choosing 25 removes the key, as choosing Tidewater does. So a browser that never changes it keeps its storage empty, and the tests that check for that hold (`web/e2e/sign-in.spec.ts:42`, `history.spec.ts:1431`).
+- **Reads and writes are in `try`/`catch`.** With storage blocked, the control still works for as long as the page is open, and the next visit is 25.
+- **It isn't in the URL, and isn't synced.** It's how one person likes to read, not what they're reading: a link sent to someone else shouldn't change their rows, and Back shouldn't undo it. The rule is `direction.md` §5's, for the theme.
+- **Pickers don't have it.** Team search and Member search keep their 8 and 20.
+- In code, one hook, `useRowsAtATime(table)`, shaped like `usePalette`.
+
+**What follows the size**
+
+| | 25 | 50 | 100 |
+|---|---|---|---|
+| The API's `limit` | 25 | 50 | 100 |
+| The first page of members | about 7 KB | 14 KB | 28 KB |
+| Fetched ahead | the next 25 | the next 50 | the next 100 |
+| The button | Show 25 more | Show 50 more | Show 100 more |
+| `total` and every count | the same | the same | the same |
+
+- The API takes `limit` from 1 to 100, and 25 when none is given. The web always sends the table's.
+- The size is part of the list's cache key, so a list loaded at 25 and the same list at 100 never mix.
+- Counts don't depend on it: `total` is of the whole list.
+- The budgets of §5.6 are set at 100 rows, the most a press can add.
+
+### 4.3 Counts, and keeping them cheap
+
+- **Every list returns `total`**: how many rows match the filters and the search, before the limit. `ListStatus` shows it. Teams and the master list already do.
+- **It's one indexed count for the Organization.** Counting 9,999 members took 1 ms *(measured)*. With a search, the total comes from the same scan that ranks the rows (`count(*) OVER ()`), and is in the times of §2.
+- **Tab counts and the sidebar's Requests count come from the server**, never from the length of what was loaded.
+- **The audit log keeps no total.** It only grows, a count of 43,000 filtered entries on every page isn't cheap enough to be worth it, and "25 of 43,112 entries" tells nobody anything. Its line stays as it is.
+- The master list counts on every page request (`entra/masterlist.go:695`). That's fine at 5,000. If it ever isn't, the first page's total can ride in the cursor. *(inference)*
+
+### 4.4 Fetching ahead
+
+The list always holds one page more than it shows. A page is the table's rows at a time.
+
+1. The first 25 rows draw.
+2. When the foot comes within one screen of the window, or takes focus, the next 25 are fetched. Nothing shows for it.
+3. **Show 25 more** reveals them at once, moves on, and fetches the page after.
+
+So a press costs a render of 25 rows and no wait. Someone who never scrolls costs the server nothing extra. A page of members is about 7 KB (2.8 MB for 9,999); at 100 rows at a time it's 28 KB.
+
+- If the press beats the fetch, the button shows "Loading…" until it lands.
+- A change of search, filter or rows at a time drops the page fetched ahead.
+- It doesn't fetch ahead when the browser asks to save data (`navigator.connection.saveData`).
+- In code, one hook, `usePagedList`, wraps `useInfiniteQuery`: it holds the pages, how many are shown, and the fetch ahead. Both lists that page today move onto it.
+
+### 4.5 The URL, Back and Forward (D10)
+
+The owner: "I either want to return them exactly to where they were, or just show the initial view." So there are two outcomes and nothing between them.
+
+**What's where**
+
+- **The search is in the URL**, `?q=`, and changes the entry it's on (`useUrlSearchBox`, `useReplaceSearch`). A filter or a toggle too. A copied link opens the first page of that search.
+- **A new search starts at the first page** and keeps the window where it is.
+- **The rows loaded, the number shown and the scroll position are "how you left it"**: kept in memory with the history entry, never in the URL or in browser storage.
+
+**Exactly as left, for 30 minutes**
+
+Back, or Forward, to a list within 30 minutes of leaving it shows every row that was loaded, and the window where it was. Mockup frame 9.
+
+- **The rows come from the query cache**, so they draw at once, with no request and no skeleton.
+- **A paged list stays cached for 30 minutes after its page is left** (`gcTime`), where everything else keeps TanStack Query's 5. Thirty covers opening an app registration, working on it and coming back; an hour or more would hold rows too old to act on.
+- **The cost is small.** 1,000 member rows are 0.42 MB of heap, and 5,000 are 1.7 MB *(measured, §2)*. Only the data is kept: the 1,000 table rows aren't, once the page is left. A list is as large as the person made it by pressing, and five lists of 1,000 are about 2 MB.
+- **The number of rows shown is kept with the entry** too, by its key, as an expanded row is (`useEntryOpen`). The cache holds one page more than was shown, so without it a return would show one page too many.
+- **The scroll position is exact**, on two conditions, both the builder's to keep:
+  1. Every cached row is drawn in the first render, before the window is moved. `RouterRoot` already moves it once the page has grown back.
+  2. Nothing above the rows changes height afterwards. So what the return adds (below) goes in the status line, which keeps its place, and in a notice that floats, never in a `Callout` pushed in above the table.
+
+**The first page, after that**
+
+Once the cache has let the list go, after a reload, or in a new tab, the list opens at its first page, **at the top of the page**. Today the window stops wherever the short page happens to end (`back-forward.md` §8); that's neither outcome, so it goes. Expanded rows are closed, as they belong to rows that aren't there.
+
+There's no middle: no "the first 200", and no request for N rows at once.
+
+**When the cached rows are old**
+
+An infinite query that goes stale refetches every page it holds, one after another. For 1,000 rows at 25 that's 40 requests on pressing Back. So a paged list never refetches itself. Instead:
+
+1. **Under a minute old:** the rows are shown, and nothing is asked.
+2. **Older:** the rows are shown at once, and **one request** checks them: the list's first page, which carries the true `total`. A second fetches the page ahead again, as nobody has seen it. Never more than two.
+3. **The count is always the server's.** The status line shows the cached count with how old it is for the moment the check takes, then the fresh one. The foot's "of 9,999" follows it.
+4. **The rows' age is always said**, while they're over a minute old: "**9,999** members · loaded 12 min ago", and a text button, **Refresh**. That's the way to notice a change the check can't see.
+5. **If the check finds a change**, the total differs or the first page's rows do, a notice says so and stays until it's dismissed: "This list has changed since it loaded." with what's known ("5 members were added."), and **Refresh list**. It's a `Toast` with the info tone, an action and no timer, so it's on screen wherever the window is, 600 rows down included, and it moves nothing. The rows are kept: the person chose their place, and decides when to give it up.
+6. **Refresh starts the list again** at its first page, at the top, with focus on the status line.
+7. **Show more still works on old rows.** A keyset cursor asks for what follows the last row, which is right whatever changed above it.
+
+What the check can't see: a change that leaves the total and the first page alone, such as a member far down who was renamed, or one added as another was removed. Point 4 is for that. And a row can't mislead for long: its link opens the object's own page, which says if it's gone, and an action on it gets the API's refusal, shown beside it, after which the row is taken out.
+
+The same check runs when a window that's been in the background for over a minute comes back to the front. A paged list doesn't refetch on focus, on reconnecting or on mounting.
+
+**After a change made from the list**
+
+Today a change invalidates the list, which refetches it all. For a paged list:
+
+- **One page loaded:** it's refetched, as today. One request.
+- **More than one:** the row is changed, added or taken out in the cache, from the API's answer, and the check of point 2 runs for the count. A new row that belongs further down than what's loaded appears when its place is reached.
+
+### 4.6 On a phone
+
+- The search box is the full width. The toggles wrap under it.
+- **No table scrolls sideways.** Under 640px of its own width, a table's lesser columns go under the row's name on a 12px line, as Entra tenants and Key Vault connections do today. It measures its own width, not the window's.
+- The foot's line is over a full-width **Show 25 more**, with Rows at a time under it.
+- Twenty-five rows of a name and one line are about 1,500px. *(inference)*
+
+### 4.7 Accessibility
+
+- **The count is announced.** `ListStatus` is `role="status"`, so a search's new count is read when it arrives. While a search is out it says "Searching 9,999 members…".
+- **Loaded rows are announced, and focus goes to them.** After Show 25 more, focus moves to the name in the first new row, without scrolling: that row is where the button was. A hidden `role="status"` line in the foot says "25 more members shown. Showing 50 of 9,999." Without the move, focus would stay on the button, now 25 rows further down, and a keyboard user would have to go back through them.
+- **Rows at a time is a labelled `select`**, so it's named, and works from the keyboard and a phone's picker. Changing it keeps focus on it and announces the new count shown.
+- **The notice that a list has changed** is announced once, politely, and its action can be reached with Tab.
+- **The button is a `button`**, with `aria-busy` while it loads. Nothing loads on scroll, so the page's end can always be reached.
+- **The search box is a `searchbox` in a `search` landmark**, named for what it searches ("Search members"). Its clear button is named "Clear search". The spinner in it is named "Searching".
+- **A match is marked with weight as well as fill** (§5.4), so colour isn't the only sign.
+- **Reflow:** with no sideways scroll at 320px, these lists meet WCAG 1.4.10 without leaning on the exemption for data tables.
+
+## 5. One search
+
+### 5.1 Where it runs
+
+| | Server | Browser | Both (recommended) |
+|---|---|---|---|
+| Finds rows that aren't loaded | Yes | No, unless everything is loaded, which is the bug | Yes |
+| Feels instant | After a round trip | Yes | Yes: the browser answers first |
+| One set of rules | Yes | Yes | Two copies, held together by a shared test |
+| Cost at 10,000 | 3 to 47 ms a search *(measured)* | 2.8 MB to load first | The server's |
+
+**I recommend both, with the server in charge.**
+
+1. **The server searches and ranks**, always, for a list that isn't wholly loaded. Its answer is the list.
+2. **The browser narrows what's on screen while the server answers.** As a key is pressed, the rows already drawn are filtered by the same rules, in the same frame. The status line says "Searching 9,999 members…". When the answer lands, about 200 ms later, it replaces them. Typing never waits on the network.
+3. **A list the browser holds whole is searched in the browser**, with no request: when the first page's `total` is no more than its rows. A Team of 12 never asks the server.
+4. **The browser marks the match** in each row (§5.4).
+
+So "does fuzzy search happen on the backend?" Yes. The browser's part is to make it feel as if it didn't.
+
+### 5.2 The matching rules
+
+One set, for every search box, picker and filter.
+
+1. **Fold both sides.** Lower case, accents removed, spaces trimmed and collapsed. "muller" finds "Müller"; "JOSE" finds "José".
+2. **Split what's typed into words.** A row matches when **every word is found in one of its searched fields**, anywhere in it. So "ana sch" finds Ana Schmidt, "schmidt ana" does too, and "ana fabrikam" finds the Anas whose address is at fabrikam.example.
+3. **Close matches, only when nothing matches.** If no row matches and at least 4 characters were typed, the server returns the 20 rows nearest to it: a typo ("andersn" for Andersson), or letters swapped. The page says so: "Nothing matches “andersn” exactly. These are close." They aren't paged, and the count stays 0.
+4. At most 200 characters, as today. A search of only spaces is no search.
+
+**Why close matches aren't mixed in.** A table has a count. If every near miss counted, "an" would match most of the Organization and the count would mean nothing. So the count is of real matches, and near misses appear only when there'd otherwise be an empty table.
+
+**Pickers pad instead.** Team search and Member search show a fixed few, with no count. They list real matches first, and fill what's left of their 8 or 20 with close ones, as Team search does today with "its letters in order". Same matcher, a different amount shown (D5).
+
+### 5.3 Ranking
+
+Real matches are ordered by tier, then by the list's own order (name, then ID). These are Team search's tiers today (`db/queries/teams.sql:17`), with one added.
+
+| Tier | The row's name | "pay" finds |
+|---|---|---|
+| 0 | is what was typed | Pay |
+| 1 | starts with it | **Pay**ments Platform |
+| 2 | has a word that starts with it (after a space, `-`, `_`, `.` or `/`) | Mobile **Pay** |
+| 3 | contains it elsewhere | Pre**pay**ment |
+| 4 | doesn't, but the row matched in another field, or word by word | the member whose address is **pay**roll@… |
+
+Close matches are ordered by how near they are.
+
+A list with a sort the person chose, as the master list has, keeps that sort while searching: the search narrows it and the ranking doesn't apply.
+
+### 5.4 Marking the match
+
+- Each word typed is marked where it was found, once in each field shown: `<mark>`, `--surface-3` fill, the text's own colour at 600, 3px radius.
+- No new token. `--fg` on `--surface-3` is above 12:1 in both themes, and the weight carries it where the fill is faint.
+- It's not the accent: a row's only accent at rest stays its primary button and its accent Pill (`direction.md` §3, Links).
+- Close matches aren't marked, as nothing in them is what was typed.
+- The browser marks, with its copy of the folding. Where its folding and the server's disagree on a rare letter, a row can arrive unmarked. It's still the right row (§14).
+
+### 5.5 Typing
+
+- **150 ms** after typing stops, the server is asked. Today it's 300 ms on pages and 250 ms in Team search. Enter, or leaving the box, asks at once.
+- **A newer search cancels the one in flight**, so answers can't arrive out of order.
+- **From the first character** in a list. Member search stays at 2 characters and 300 ms: non-admins are rate-limited there (`httpapi/membersearchlimit.go:20`), on purpose.
+- **IME composition** is left alone until it's confirmed, as `useUrlSearchBox` does today.
+- The box keeps what's typed, spaces and all, while the URL follows it.
+- Escape clears the box. The ✕ does too, and gives focus back to it.
+
+### 5.6 Budgets
+
+At 10,000 members and 5,000 app registrations, at the 95th percentile.
+
+| Step | Budget | Today |
+|---|---|---|
+| A key shows in the box, and the rows on screen narrow | The same frame, under 16 ms | 1,057 to 3,910 ms |
+| The server's search query | 50 ms | Not a query: 2.8 MB up front |
+| Typing stops to results drawn | 300 ms: 150 waiting, 100 for the request, 50 to draw the rows | 300 ms, then up to 2.4 s frozen |
+| Show more, fetched ahead, at 100 rows | 100 ms | No such thing |
+| Show more, not ready | 400 ms | About 100 ms on the master list |
+| A list's first page from the API, at 100 rows | 100 ms and 30 KB | 50 ms and 2.8 MB |
+| Rows in the page after the first load | 25 | 10,159 |
+| Back to a list of 1,000 rows, within 30 minutes | Drawn in 300 ms, 2 requests at most | Up to 20 requests of 50, or the first page only |
+
+§2's figures sit inside the server's 50 ms with the indexes: the slowest was 40 ms, in a container.
+
+### 5.7 What each list searches
+
+| List | Fields | Placeholder |
+|---|---|---|
+| Members | Name, email, username | Search members… |
+| A Team's Members | Name, email, username | Search this Team's members… |
+| Teams | Name | Search Teams… |
+| Requests | Who asked, the Team, the app registration | Search requests… |
+| App registrations | Name, application (client) ID | Search app registrations… |
+| Invitations | Email | Search invitations… |
+| Member search (picker) | Name, email, username | as today |
+| Team search (picker) | Name | as today |
+| App registration search (picker) | Name, application (client) ID | as today |
+
+The audit log has no free-text search, and gets none: its filters name objects, and each already has a picker.
+
+Privacy doesn't move. The Members list and its search stay for Organization admins (ADR-0012). A Team's member search is for those who can see its Members tab today.
+
+### 5.8 What the server needs
+
+**One migration**, `00066_search.sql`:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+
+-- unaccent() isn't immutable, so it can't be indexed directly. This wrapper names
+-- its dictionary, which makes it safe to mark immutable. It's the documented way.
+CREATE FUNCTION search_fold(text) RETURNS text
+  LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+  AS $$ SELECT lower(public.unaccent('public.unaccent', $1)) $$;
+
+ALTER TABLE accounts ADD COLUMN search_text text GENERATED ALWAYS AS
+  (search_fold(display_name || ' ' || coalesce(email, '') || ' ' || coalesce(username, ''))) STORED;
+CREATE INDEX accounts_search_trgm_idx ON accounts USING gin (search_text gin_trgm_ops);
+CREATE INDEX accounts_sort_name_idx ON accounts (search_fold(display_name), id);
+```
+
+and the same pair, a `search_text` column and its GIN index, on `teams` (the name) and `app_registrations` (the name and the application ID).
+
+- **A generated column**, so no write path has to remember it, and no backfill script: the migration fills it.
+- The migration's two `CREATE EXTENSION IF NOT EXISTS` lines do nothing where the setup's bootstrap has already created them, which is how every setup gets them (below).
+- The index serves a search of 3 letters or more, and all typo matching. One or two letters scan the Organization's rows, which §2 shows is fine.
+
+**The extensions, in every setup** (D6, decided)
+
+**The short version: a fresh install needs no extra step. Each setup's bootstrap creates both extensions itself. A person acts only on an install whose bootstrap has already run, and then it's one command.**
+
+**Why the migration can't do it alone.** Both extensions ship with PostgreSQL, in the image Lookout uses, and both are *trusted* on 17.12 (`trusted = true` in `pg_available_extension_versions`, `pg_trgm` 1.6 and `unaccent` 1.1). Trusted means no superuser is needed to create them, but `CREATE` on the database is. `lookout_owner`, the role `lookout migrate` connects as, doesn't have that: every setup grants it `USAGE, CREATE ON SCHEMA public` and nothing on the database (`compose/postgres/init-roles.sh:27`, `charts/lookout/templates/role-setup-job.yaml:61`, `docs/self-hosting.md:332`). On 17.12 with exactly those grants *(measured)*:
+
+```
+ERROR:  permission denied to create extension "pg_trgm"
+HINT:  Must have CREATE privilege on current database to create this extension.
+```
+
+**The owner's choice: the bootstrap creates them, as the database superuser.** `lookout_owner` keeps the grants it has today and gets nothing new. There's no `GRANT CREATE ON DATABASE`, which would also have let it create schemas, for good.
+
+**Who does what**
+
+- **"The database superuser" is a role, not a person.** It's the role each setup's bootstrap already runs as to create `lookout_owner` and `lookout_app`: `POSTGRES_USER` in Compose (`compose.yaml:65`), the administrator of the Helm chart's role-setup Job, the test stack's `lookout`. The bootstrap is a script the repo ships, and it runs by itself.
+- **Slice 2 adds two lines to each of those bootstraps**, beside the `CREATE ROLE` lines:
+
+  ```sql
+  CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  CREATE EXTENSION IF NOT EXISTS unaccent;
+  ```
+
+- **Migration `00066` has the same two lines.** Where the bootstrap has run, they find the extensions and do nothing, and the owner role then builds `search_fold`, the columns and the indexes on them *(measured on 17.12)*.
+- **So a fresh install of anything this repo ships needs no extra step**, and nobody types a command.
+
+| Setup | What ships in the repo (slice 2) | What a person must do |
+|---|---|---|
+| Docker Compose, a new volume: a new production install, the local demo, the scale demo, the e2e stacks | `compose/postgres/init-roles.sh` creates both, as `POSTGRES_USER`, when the volume is first made | Nothing |
+| **Docker Compose, a volume that exists** | The init script doesn't run again on a volume that exists. `migrate` stops and prints the command | **One command, once, before upgrading** (below) |
+| Helm, with `database.roleSetup.enabled` | `role-setup-job.yaml` creates both. It runs before `migrate` on every install and upgrade, so an existing release gets them on its next upgrade | Nothing |
+| **Helm, with role setup off**, its default, where the roles were made by hand | `migrate` stops and prints the command | **One command, once**, or turn role setup on for one upgrade |
+| **Your own PostgreSQL, set up by hand** from `docs/self-hosting.md` | A new install: the guide's SQL block, "With your own Postgres", gains the two lines, so they're run with the roles | New: nothing more than the guide already asks. **Existing: one command, once** |
+| **A managed PostgreSQL**, such as Azure Database for PostgreSQL | The same guide, with a note | **Allow both extensions first** where the service asks for it (on Azure, add `PG_TRGM` and `UNACCENT` to the `azure.extensions` server parameter), **then the one command**, as the service's administrator role |
+| Go tests, locally and in CI | `dbtest` creates both wherever it makes a database. `compose.go-test.yaml`'s Postgres is the same image, and the tests connect as its superuser (`mise-tasks/test/go:64`) | Nothing |
+| A contributor's own test server, through `LOOKOUT_TEST_DATABASE_URL` | `CONTRIBUTING.md` says the server needs both extensions installed. The official image has them | Nothing with the official image |
+
+**The one command**, for an install whose bootstrap has already run. It's safe to run twice.
+
+With Docker Compose, from the directory with `compose.yaml`:
+
+```sh
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U lookout -d lookout \
+  -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+```
+
+With any other PostgreSQL, connected to Lookout's database as a superuser, or as the role that owns the database:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+```
+
+`-U lookout` is Compose's `POSTGRES_USER`; a deployment that changed it uses its own.
+
+**Where that's written**, all in slice 2:
+
+- **`docs/self-hosting.md`**, a new part of "Upgrading": "Upgrading to the search extensions", with who needs it, the command for each case, and the managed-PostgreSQL note. Its "Database roles" SQL gains the two lines for new installs.
+- **The release notes** of the release that carries migration `00066`, at the top: existing installs run one command before upgrading, with the command.
+- **`lookout migrate`'s own error.** Before migration `00066`, it checks for both extensions. If one is missing and it can't create it, it changes nothing and stops with:
+
+  ```
+  The database needs the pg_trgm and unaccent extensions, and lookout_owner may not create them.
+  Run this once, as a database superuser, then run migrate again:
+
+    CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;
+
+  With Docker Compose:
+    docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+
+  On a managed PostgreSQL, allow both extensions first. See docs/self-hosting.md, "Upgrading to the search extensions".
+  ```
+
+  Never PostgreSQL's bare "permission denied". `api` and `worker` don't start on a database `migrate` hasn't finished, as today, so nothing runs half-upgraded.
+
+**A test for each bootstrap:** the role-setup SQL of Compose, of Helm and of the guide, run on an empty 17.12, leaves both extensions there, and `migrate` as the owner role then succeeds. On a database set up the old way, `migrate` stops with the message above and changes nothing.
+
+**One Go package**, `internal/search`, that every list uses:
+
+- `Terms(q)`: folds and splits what was typed.
+- SQL fragments for the match (`search_text LIKE '%' || term || '%'` a word, escaped), the tier (§5.3), and close matches (`term <% search_text`, ordered by `word_similarity`).
+- Every list's query adds the same three things: the match in `WHERE`, the tier first in `ORDER BY`, and `count(*) OVER ()`.
+
+**The cursor** is opaque, as the master list's is. For a plain list it holds (name, ID); for a search, (tier, name, ID). Search results are few enough that the tier is computed for each match.
+
+**One TypeScript module**, `web/src/search.ts`: `fold`, `matches`, `tier` and `highlight`. It's for the rows on screen, a list held whole, and the marks.
+
+**One file holds both copies to the same rules**: `testdata/search-cases.json`, a table of what was typed, a candidate, whether it matches and its tier. A Go test and a Vitest test both run it.
+
+## 6. Page by page
+
+### 6.1 Members (#390)
+
+Mockup frames 1 to 3.
+
+- The page opens with 25 members by name: one request, about 7 KB.
+- `ListStatus`: "**9,999** members". The Members tab's count is the server's total.
+- One search box, "Search members…", over name, email and username.
+- Columns as today: Name over email, Role, Last sign-in, ⋯. Under 640px, Role and Last sign-in go under the name.
+- "Nothing matches" is an `EmptyState`: "No member matches “qzx”", "The search looks at names and email addresses.", and Clear search.
+- **Invitations** keeps loading whole for now, and moves onto the same parts in the last slice.
+
+### 6.2 A Team's Members tab, and Leave Team (#391)
+
+Mockup frame 5.
+
+**The list**
+
+- 25 members, a search box, and the foot. "**502** members".
+- **Team owners come first, then everyone by name.** At 502 members, the 14 people who can act for the Team are otherwise scattered through twenty pages (D7).
+- Your own row has an outline Pill, "You", after your name. Searching your name finds it.
+- Under 640px the Team role goes under the name, and the row keeps only its ⋯.
+
+**Leave Team, in the header**
+
+The header's one action group, for a Team owner:
+
+`Add a member` · `Leave Team…` · | · `Subscribe` · | · `Delete Team…`
+
+| Action | Variant | Who sees it |
+|---|---|---|
+| Add a member | Primary | Team owners, Organization admins |
+| Leave Team… | Red ghost | Anyone on the Team |
+| Subscribe | Ghost, after a divider | Everyone |
+| Delete Team… | Red ghost, last, after a divider | Team owners, Organization admins |
+
+- It's the order `direction.md` §3 sets: primary, then the red ghost, a divider, the utilities, and the action that removes the object last, after its own divider.
+- **A Team member who isn't an owner** sees `Subscribe` · | · `Leave Team…`. Leaving is then the last action, as the one that removes something of theirs.
+- **An Organization admin who isn't on the Team** has no Leave Team….
+- **"Leave Team" leaves your own row**, both the red button a member has and the item in an owner's ⋯ menu (`pages/org/TeamPage.tsx:542`). One place for an action. Your row's ⋯ keeps what it has for anyone else: changing the role.
+- On a phone the primary is stretched and the rest wrap under it, as the header does today. At 390px they fit one line.
+
+**The dialog**, a `ConfirmDialog` as today, with the subject under the title:
+
+- **Title:** "Leave the Team", then the Team's name.
+- **A member:** "You'll stop getting the Payments Platform Team's email, and can't manage its app registrations. To come back, send a Membership request."
+- **An owner, with others:** "You'll stop being a Team owner of the Payments Platform Team, and stop getting its email. 13 Team owners remain. To come back, send a Membership request."
+- **The only owner:** as today, the dialog asks who takes over, with a Member search over the Team, and Leave Team stays disabled until someone is chosen (`TeamPage.tsx:746`). It adds one sentence: "Or delete the Team instead, with Delete Team…."
+- **Buttons:** "Stay on the Team" (the way out says what stays) and "Leave Team", danger-solid.
+
+**Leave Team and Delete Team**
+
+- They're two red ghosts in one group, so they're never neighbours: Subscribe and two dividers are between them, and Delete Team… is always the last.
+- They can't be confused in the confirming: Delete asks for the Team's name to be typed, and Leave doesn't.
+- The only owner can't simply leave, so the Team is never left ownerless. Their two ways out are both in the header, and the dialog names the other.
+- After leaving, the page stays open, as any Organization member may read a Team's page. A toast says "You left the Payments Platform Team." The header becomes a non-member's (Request to join, Subscribe), and focus goes to the page's title, since the button it came from is gone.
+- An Organization admin who leaves keeps Add a member and Delete Team…, as an admin.
+
+### 6.3 Teams (#392)
+
+Mockup frame 6.
+
+- 25 Teams, the search box, Your Teams and All Teams, and the foot. Every Team can be reached, by Show 25 more or by searching. The line "Showing 200 of 300 Teams. Search by name to narrow the list." goes.
+- The page's search uses the ranking Team search already has, so a Team whose name starts with what was typed comes first.
+- **Team owners: two names, then "+12".** The count is a "more here" link (dotted underline) that opens the rest in a popover, named "12 more Team owners of Payments Platform". Every row is one line, whatever the names (D8).
+- **Under 640px** the row is the Team's name over one 12px line, "14 Team owners · 502 members · Team owner": the owner's name when there's one, else the count, then the members, then your role when you have one. The table is as wide as the page, and each row is two lines.
+
+### 6.4 Requests (#393)
+
+Mockup frame 7.
+
+- **One endpoint lists both kinds**, merged and ordered by the server (§9). Four capped requests merged in the browser can't page or count; one can.
+- **Each tab has its true count**: "To decide **176**", "Yours **1**", "Decided **331**". Decided's tab has none today, and its status line says "200 requests" of about 330. The header Pill, the sidebar's Pill and the Overview's card read the same numbers, so "100+" goes.
+- **Each tab pages**, 25 at a time: To decide oldest first, Decided newest first, as today.
+- The Kind and Team filters stay as they are, in the URL, and become the server's. The status line counts what they leave: "**80** requests · Claim requests".
+- **A search box is new** (D9): who asked, the Team, or the app registration.
+- "Your Teams' pending requests", under Yours, pages the same way.
+- The line on a Team's Members tab, "25 people are asking to join", gets its number from the server for that Team, not from the first 100 of the Organization.
+
+### 6.5 The audit log and Activity
+
+- **The Actor filter becomes a Member search**, the picker every form uses. It asks the server as you type and loads nobody up front. The filter in the URL, `?actor=`, doesn't change.
+- This must ship before the Members endpoint is paged (slice 4 before slice 5), or the filter would list only the first 25 members.
+- Their table and "Load older entries" move onto `ListFoot` and fetch ahead. On a phone they stack per #365 (`audit-table-phone.md`); nothing here changes that.
+
+### 6.6 App registrations
+
+- The name filter moves onto the shared rules: accents fold, words match in any order, the match is marked, and a typo gets close matches. It also finds an application (client) ID.
+- Its foot gains "Showing 25 of 5,000" and Rows at a time, and the next page is fetched ahead. It opens with 25 rows where it has 50 today; someone who wants 50 sets it once.
+- Its columns and phone card are #395's, not this proposal's.
+
+## 7. The rule in `direction.md`
+
+**§3, Page rules**, first paragraph: add "Lists and search" to the list of rules to read.
+
+**§3, a new section "Lists and search", after Tables:**
+
+> ### Lists and search
+>
+> A list shows 25 rows, however many there are, unless the person has set that table's rows at a time. Three parts report it, the same way everywhere:
+>
+> - `ListStatus`, above, counts the whole list: what matches the filters and the search, from the server (**9,999** members; **213** of 9,999 members · “anders”). It's never the number of rows loaded. Only the audit log and each Activity, which have no total, count what's loaded.
+> - The `Table` holds the rows.
+> - `ListFoot`, below, says how many are shown and loads more: "Showing **25** of 9,999" and a secondary small button, **Show 25 more**, which names how many it adds. With none left, "Showing all **502**". A list of 25 or fewer has no foot. Nothing loads on scroll, and there are no numbered pages.
+>
+> The foot ends with **Rows at a time**, a labelled `select` of 25, 50 and 100, 26px tall, its label 12px `--fg-3`. It sets how many rows the table opens with, how many Show more adds, and the API's `limit`. Changing it starts the list again at its top, with focus kept on it. `useRowsAtATime` keeps the choice for each kind of table in this browser, in `localStorage["lookout-rows:<table>"]`, reads wrapped in `try/catch`; the default, 25, is never stored, and the choice is never in the URL. On a phone the foot is three centred lines: the count, a full-width button, the `select`.
+>
+> The next page is fetched once the foot is within a screen of the window, so the button shows it at once. Focus then moves to the name in the first new row, and a `role="status"` line says how many were added.
+>
+> Coming back to a list is all or nothing (Back and Forward). Within 30 minutes of leaving it, every row that was loaded is drawn at once from the cache, and the window is exactly where it was; after that, or after a reload, the list opens at its first page, at the top. A paged list never refetches every page it holds. Rows over a minute old are checked with one request, the first page: the count shown is then the server's, the status line says the rows' age and has Refresh (**9,999** members · loaded 12 min ago), and if the total or the first page has changed, an info `Toast` that stays until dismissed says "This list has changed since it loaded." with **Refresh list**. Nothing is added above the rows after they're drawn, so they don't move. Refresh starts the list again at its top.
+>
+> No endpoint returns a whole collection that can grow with the Organization: it takes `limit` (25, at most 100) and `cursor`, and returns `total` and `nextCursor`. A count on a tab, a Pill or the sidebar is the server's count, never the length of what was loaded.
+>
+> A list with more rows than it shows has one `SearchBox`, before its toggles and filters: a `searchbox` named for what it searches ("Search members"), with a clear button. It's the same search everywhere (`internal/search` on the server, `web/src/search.ts` in the browser, held to the same rules by `testdata/search-cases.json`):
+>
+> - Case and accents are ignored. Every word typed must be in one of the row's searched fields, in any order.
+> - The server searches and ranks: the name is what was typed, starts with it, has a word that starts with it, contains it, then rows that match only in another field. A sort the person chose wins over the ranking.
+> - While the server answers, the rows on screen narrow at once by the same rules, and the status line says "Searching 9,999 members…". A list the browser holds whole is searched there, with no request.
+> - Each word is marked where it matched: `mark`, `--surface-3`, the text's own colour at 600.
+> - When nothing matches and 4 or more characters were typed, the 20 closest rows are shown, under an info `Callout` that says so ("Nothing matches “andersn” exactly. These are close."); the count stays 0, and they aren't marked or paged. A picker, which has no count, fills what's left of its few rows with close matches instead.
+> - The server is asked 150ms after typing stops, at once on Enter or on leaving the box, and a newer search cancels the one before. The search is in the URL (`?q=`) and changes the entry it's on. A new search starts at the first page.
+>
+> Under 640px of its own width a table doesn't scroll sideways: its lesser columns go under the row's name on a 12px line, and the foot's button is the full width.
+
+**§5, Theme switch:** its list of what's kept in `localStorage` gains `lookout-rows:<table>`, with the same `try/catch`.
+
+**§3, Tables:** the sentence about `ListStatus` gains: "It counts the whole list, not the rows shown; `ListFoot` says those (Lists and search)."
+
+**§3, Forms and fields:** Member search and Team search each gain: "It matches by the one search's rules (Lists and search)."
+
+**§3, Buttons and action groups**, after the sentence on the action that removes the object: "An action that takes you out of the object, such as `Leave Team…`, is a red ghost in the header's group too, never on your own row of a table: before the utilities where the object's removing action follows them, and last where it doesn't."
+
+**§3, Toasts:** "Used for successes that don't change the page" gains: "and, with the info tone, an action and no timer, to say a list has changed since it loaded (Lists and search)."
+
+**§3, Back and Forward:** "Pages loaded with Show more come back while they're cached, and after that only the first." becomes:
+
+> A list's rows loaded with Show more come back exactly, with the window where it was, for 30 minutes after the list is left: they're drawn from the cache in one render, and the number shown is kept with the entry (`usePagedList`). After that, or after a reload, the list opens at its first page, at the top of the page, with every row closed. There's nothing between the two (Lists and search).
+
+**`docs/design/proposals/back-forward.md`**, so it doesn't contradict this:
+
+- §2.2, the row "Pages loaded with "Load more"", gains: "*Superseded by `lists-at-scale.md` §4.5: kept 30 minutes, with the number of rows shown, and then the first page at the top.*"
+- §8, the note that ends "A list's "Show more" pages aren't loaded again, so the window gets only as far as the first page reaches", gains: "*Superseded by `lists-at-scale.md` §4.5: once the cache has gone, the list opens at the top, and `RouterRoot` no longer follows a list that comes back shorter.*"
+
+## 8. Components
+
+| Component | Where | New? |
+|---|---|---|
+| `SearchBox` | `components/ui/` | New. The input, lens, spinner and clear, on `useUrlSearchBox`. Replaces three hand-built ones |
+| `ListFoot` | `components/ui/` | New. The count shown, Show more, Rows at a time |
+| `Highlight` | `components/ui/` | New. Text with its marks |
+| `usePagedList` | `web/src/` | New. Pages, rows shown, the fetch ahead, focus after loading, the 30-minute cache and the one-request check |
+| `useRowsAtATime` | `web/src/` | New. A table's rows at a time, kept in this browser |
+| `Toast` | `components/ui/` | Gains an action, and a kind that stays until dismissed |
+| `ListStatus`, `Table`, `EmptyState` | `components/ui/` | Unchanged |
+
+Each new component goes in `/dev/components`, in every state, so `components.spec.ts` screenshots it and runs axe on it in each scheme and theme.
+
+## 9. API changes
+
+All are additions, or a default page size where there was none. `openapi.yaml` changes in both copies.
+
+| Endpoint | Change |
+|---|---|
+| `GET /orgs/{slug}/members` | Adds `q`, `limit` (25; at most 100) and `cursor`. Returns `total` and `nextCursor`, and `closeMatches: true` when the rows are near misses. **It no longer returns everyone**, so slice 4 first moves its two other readers off it |
+| `GET /orgs/{slug}/teams/{id}/members` | The same four. Ordered Team owners first, then by name |
+| `GET /orgs/{slug}/teams` | Adds `cursor` and `nextCursor`; `limit` falls to 25, at most 100. Ranks whenever `q` is given; `match=fuzzy` is accepted and ignored |
+| `GET /orgs/{slug}/requests` | **New.** `tab` (`decide`, `yours`, `teams`, `decided`), `kind`, `teamId`, `q`, `limit`, `cursor`. Returns both kinds in one list, each row saying its kind, with `total` and `nextCursor`. The lists by kind stay, for anything that uses them |
+| `GET /orgs/{slug}/requests/counts` | **New.** `{toDecide, yours, teams, decided}`, and with `teamId`, the Team's pending join requests. For the tabs, the header, the sidebar, the Overview and a Team's join line |
+| `GET /orgs/{slug}/app-registrations` | `name` matches by the shared rules and also finds an application ID. When `name` is set and no `sort` is, the rows are ranked |
+| `GET /orgs/{slug}/member-search` | Matches by the shared rules. Limits unchanged |
+| `GET /orgs/{slug}/invitations`, `/notification-deliveries`, a Registered vault's bindings, `/unregistered-vaults` | Last slice: `limit`, `cursor`, `total`, `nextCursor` |
+
+Every paged endpoint takes the same `limit`: 25 when it's left out, 1 to 100. The master list's and the audit log's defaults and maximums change to match.
+
+A bad `cursor` or a `limit` out of range is a 400 that says what's allowed, as the master list's is.
+
+## 10. Slices
+
+One pull request each, in this order.
+
+| # | Slice | Size | Closes |
+|---|---|---|---|
+| 1 | **The foot, the fetch ahead and Rows at a time**, on the two lists that page today. `ListFoot`, `usePagedList`, `useRowsAtATime`. The master list and `AuditTable` move onto them, and open with 25. `direction.md` gets "Lists and search", less its search half. The API's `limit` becomes 25 by default and 100 at most | M | |
+| 1b | **Coming back to a list.** Its own pull request, after 1. The 30-minute cache for paged lists, the rows shown kept with the entry, the exact scroll, the first page at the top once the cache has gone, the one-request check, the age in the status line, the notice that stays, and a change made from a list no longer refetching every page. `direction.md` and `back-forward.md` get §7's wording | M | |
+| 2 | **The search's foundation.** Migration `00066`. **Both extensions in every setup** (§5.8): each bootstrap creates them as the database superuser (the Compose init script, the Helm job, the self-hosting SQL, `dbtest`), with the one command for an install that exists in the guide's "Upgrading", the release notes and `migrate`'s error, and the test of each bootstrap. `internal/search`. `web/src/search.ts`. The shared cases file. `SearchBox` and `Highlight`, in the gallery. Nothing a person sees yet, except in the gallery | L | |
+| 3 | **Teams.** Cursor paging, ranked search, two owners and "+N", the phone layout. The first list on all of it, and the smallest | M | #392 |
+| 4 | **The Actor filter becomes a Member search**, on the audit log and every Activity. Member search moves onto the shared rules | S | |
+| 5 | **Members.** The endpoint pages and searches; the page uses it | M | #390 |
+| 6 | **A Team's Members tab, and Leave Team in the header.** Paging, search, Team owners first, "You", the dialog's wording | M | #391 |
+| 7 | **Requests.** The two new endpoints. Tabs, header, sidebar, Overview and the Team's join line read true counts. Paging by tab. The search box | L | #393 |
+| 8 | **App registrations and the last picker** move onto the shared rules: the name filter, the marks, close matches, the application ID. Team search's SQL moves into `internal/search` | M | #394 |
+| 9 | **The rest, and the guard.** Invitations, Deliveries, a Registered vault's bindings and Unregistered vaults page. A test fails on a list endpoint with no limit | M | |
+
+- Slices 3 to 7 need 1 and 2. After that 3, 5, 6 and 7 are independent, but **4 must merge before 5**, and **1b before 5 and 6**, whose lists are the ones long enough to need it.
+- Slice 2 changes how a deployment is upgraded, so its pull request says so at the top, and it goes to the local demo and through a real upgrade of an existing volume before production.
+- Slices 1 to 7 fix every issue but #394's last part. Slices 8 and 9 make it one rule with no exceptions.
+
+### As built: slice 1
+
+Slice 1 built §4.2 and §4.4 on the master list (and its Team and Entra tenant views) and on `AuditTable` (the audit log, the platform audit log and every Activity). Where it departs from the text above, or settles what it left open:
+
+- **Two kinds of table so far.** `app-registrations` is the master list and its two views; `audit` is every audit log and Activity, so they share one rows at a time.
+- **How many pages were shown is kept with the history entry already**, as `useEntryOpen` keeps open rows. It's part of §4.5, but without it Back would show the page fetched ahead too, or only the first, where today it shows what was shown. Each entry keeps only the last list each table showed there, by its query's key, so a filter turned off again starts at the first page, as does a list whose rows at a time changed meanwhile. The entry and the key are read together only once the router is idle: mid-navigation, the location and the search change a render apart. The rest of §4.5 (the 30-minute cache, the check, the scroll to the top) is slice 1b's.
+- **The fetch ahead waits out a refetch**, such as on coming back to the window, which would otherwise answer it and fetch nothing; a press made meanwhile asks again once it's done. After Show more, the page after is fetched ahead whether or not the foot is still near, unless the browser asks to save data.
+- **"Within one screen"** is an `IntersectionObserver` with a root margin of 100% above and below the window. Focus entering the foot fetches ahead too.
+- **Focus after Show more** goes to the first link in the first new row, which on the master list is the name. A row with no link, as on the platform audit log, takes focus itself.
+- **While a new rows at a time loads**, the rows already shown, and the foot, stay until the new ones land, so the `select` keeps focus. The button shows "Loading…" meanwhile.
+- **The audit log's foot**, with every row shown, says "Showing all **40**", as any other list's.
+- **`direction.md`** has the paging half of §7's "Lists and search", but not its paragraph on coming back to a list (slice 1b), nor the one on tables under 640px (each list's own slice). The paragraph on endpoints says the lists that still load whole move on in turn, rather than that none does.
+- **The `limit` of the claim and Membership request lists** (100, at most 500) is unchanged: they're Requests' (slice 7).
+
+## 11. Tests for the builder
+
+**Go**
+
+- `internal/search`: every row of `testdata/search-cases.json`: matches or not, and its tier. Folding of accents and case. `%`, `_` and `\` in what's typed match themselves. A search of spaces is no search. 200 characters is the limit.
+- Each paged query, against a real database (`dbtest`): walking every page returns each row exactly once, in order; a row added between two pages neither repeats nor hides another; `total` is right with and without a search and a filter; close matches come back only when nothing matches and 4 or more characters were typed, 20 at most.
+- One test seeds 10,000 members and asserts the plan of a 3-letter search and of a close-match search uses `accounts_search_trgm_idx`. It checks the plan, not the clock, so it can't flake.
+- API tests: `limit` of 0, 101 and "x" are 400; with none it's 25; a cursor that's been changed is 400; a cursor from another list is 400. Authorization is as before: `GET /members` with `q` is still admins only, and a Team's member search is refused to someone who can't see its Members tab.
+- Requests: with 120 pending and 120 decided of each kind, the counts are 240 and 240, every row is reached, and a member who isn't an admin sees and counts only their own scope.
+- Leaving: the only owner without a replacement is still 409 `last_team_owner`.
+- Extensions: on an empty 17.12 set up by each script (Compose's, Helm's, the docs'), both extensions exist and `migrate` succeeds as the owner role. On one set up the old way, `migrate` stops with the message of §5.8, and changes nothing.
+
+**Web, unit**
+
+- `search.test.ts`: the same `search-cases.json`. `highlight` marks each word once, marks nothing for a close match, and returns plain text for text whose folding changes its length.
+- `usePagedList`: shows 25; fetches ahead only once the foot is near; Show more reveals without a request when it's ready, and waits when it isn't; a new search drops the page fetched ahead and starts at the first page.
+- `usePagedList`, coming back: with 40 cached pages over a minute old, mounting makes two requests, not 40; the count becomes the check's; a different total, or a different first page, raises the notice and keeps the rows; rows under a minute old make no request; Refresh leaves one page. A change made from a list with several pages loaded patches the row and doesn't refetch them.
+- `useRowsAtATime`: 25 with nothing stored; a stored 50 or 100 is used; anything else stored is ignored; choosing 25 removes the key; a `localStorage` that throws on read or on write still gives a working control.
+- `ListFoot`: each state of §4.2; no foot at 25 rows or fewer; the `select` is there with all rows shown; changing it asks with the new `limit`, shows that many, and keeps focus.
+- `SearchBox`: 150 ms; Enter and blur ask at once; IME composition asks nothing until confirmed; Escape and ✕ clear; a newer search aborts the one in flight.
+- Team page: Leave Team… is in the header for a Team member and an owner, and absent for an admin who isn't on the Team; no row has it; the only owner's dialog keeps its replacement picker.
+- `tokens.test.ts` needs nothing: no token is added.
+
+**e2e**
+
+- A new `web/e2e/lists.spec.ts`, seeded with 120 members, 120 Teams and a Team of 120:
+  - Each list opens with 25 rows. Show 25 more makes 50, focus is on the first new row's name, and the status line said so.
+  - Rows at a time set to 50 shows 50, survives a reload, and is still 25 on another table. Set back to 25, `localStorage` is empty again.
+  - The second press makes no request that the test waits on: the page was fetched ahead.
+  - A search puts `?q=` in the URL in place of the entry; Back leaves the page; coming back restores the search, the rows shown and the scroll.
+  - "muller" finds Müller. A typo shows the close-matches `Callout` and a count of 0. Nonsense shows the `EmptyState`, and Clear search restores the list.
+  - At 390px and at 320px, Members, a Team's Members, Teams and Requests don't scroll sideways, in the page or in the table.
+  - axe on each, in both themes.
+- `history.spec.ts`: load 100 rows, scroll to the 90th, open it, press Back: the same row is at the same place in the window, to the pixel, and no list request was made within the minute. With the clock moved on 12 minutes, Back makes two list requests, shows the age, and, when a member was added meanwhile, the new count and the notice. With the cache cleared, Back opens the first 25 at the top of the page.
+- Leave Team from the header: a member leaves and gets the toast; an owner among several leaves; the only owner must choose a replacement; Stay on the Team changes nothing.
+- Requests: with over 100 decided of each kind, the Decided tab's count is the true one and the last request can be reached.
+- `components.spec.ts`: new screenshots for `SearchBox`, `ListFoot` and `Highlight`.
+
+**At scale, by hand, before closing #390:** on the demo, the Members page draws 25 rows, its first response is under 10 KB, and a keystroke never freezes the page.
+
+## 12. Decisions
+
+Decided by the owner on 29 Nov 2026. Fifteen as recommended; D2 and D10 changed.
+
+| # | Decision | Decided | Note |
+|---|---|---|---|
+| D1 | How a list pages | **"Show more", with the next page fetched ahead** (§4.1, A), on every list | As recommended. The owner's worry: a Team that starts with "T" is many presses away. Accepted, because people should search |
+| D2 | Page size | **25 by default. Each table's can be set to 25, 50 or 100, remembered in this browser** (§4.2) | **Changed** from 50 everywhere. "I'd like the tighter list because, realistically, I want people leaning into the fuzzy finding in a tighter view." |
+| D3 | Where the two numbers go | **The line above counts the list, as now. The foot says how many are shown** ("Showing 25 of 9,999") | As recommended |
+| D4 | Where search runs | **On the server, which ranks. The browser narrows what's on screen meanwhile, marks matches, and searches alone only a list it holds whole** (§5.1) | As recommended |
+| D5 | How fuzzy | **Words in any order, accents and case ignored. Typos only when nothing else matches: the 20 closest, said to be close.** Pickers fill their few rows with close matches | As recommended |
+| D6 | Add `pg_trgm` and `unaccent` to the database | **Yes, and in every setup**: the production install, the demo, the test stacks and CI. **Each setup's bootstrap creates them as the database superuser; `lookout_owner` keeps only the grants it has, with no `GRANT CREATE ON DATABASE`** (§5.8) | As recommended. The owner asked that no setup be left without them, and chose the bootstrap over a wider grant |
+| D7 | A Team's members: order | **Team owners first, then by name. Your row marked "You"** | Approved for now. Sorting and filtering by column is #404 (§13) |
+| D8 | Teams: the owners column | **Two names, then "+12"**, which opens the rest | Approved for now. Filtering by Team owner is in #404 too (§13) |
+| D9 | A search box on Requests | **Yes**: who asked, the Team or the app registration | As recommended |
+| D10 | Back, after Show more | **Exactly as left, rows and window, while the list is cached: 30 minutes. After that, the first page, at the top** (§4.5) | **Changed** from "as many rows as were shown, up to 200". "I either want to return them exactly to where they were, or just show the initial view." |
+| D11 | Leave Team…: where and how | **In the header, a red ghost after the primary; off your own row** (§6.2). For a plain member it's the last action | As recommended |
+| D12 | The only Team owner leaving | **As today: choose who takes over, in the dialog.** It also names Delete Team… | As recommended |
+| D13 | The audit log's Actor filter | **A Member search**, since the Members endpoint stops returning everyone | As recommended |
+| D14 | The audit log's total | **None, as today** | As recommended |
+| D15 | The match's mark | **`--surface-3` and weight 600**, no new token | As recommended |
+| D16 | The wait before searching | **150 ms** for lists; Member search stays at 300 ms | As recommended |
+| D17 | How far to go | **All the slices** | As recommended |
+
+Two choices inside D2 and D10 were mine, made to carry them out, and the owner approved the revision that has them. Each can be changed without touching the rest:
+
+- **30 minutes** of cache for a paged list (§4.5).
+- **One request checks old rows, and a notice that stays says when they've changed** (§4.5), in place of refetching every page.
+
+## 13. Out of scope
+
+- **Sortable column headings and filters on every table.** The owner wants each table's columns to sort, ascending and descending, and each table to have filters, among them Teams by Team owner. That's #404, not part of this design. Until then the orders are §6's: Team owners first on a Team's members (D7), by name elsewhere, and a search's ranking.
+  - What this design leaves ready for it: every list takes its order from the server, by a keyset cursor that already carries the sort, as the master list's does. A chosen sort wins over a search's ranking (§5.3).
+- **The app registration list's columns and phone card**: #395.
+- **The App registrations "More filters" panel not lining up**: #405.
+- **Compressing the API's responses.** Paging makes it moot for these lists.
+- **A free-text search of the audit log.**
+
+## 14. Unsure of
+
+- **Whether the check on return is enough.** It sees a change in the total or in the first page. It can't see a member far down who was renamed, or one added as another was removed. The age in the status line is the answer to that, and I think it's an honest one, but it asks the reader to notice. A stronger check would have the API return a cheap version of the whole list, such as the newest change to it; that needs a "changed at" on rows that don't have one, so I left it out.
+- **How TanStack Query behaves here.** That a stale infinite query refetches every page it holds, in turn, is from its documentation for version 5, not from a test in this app. Slice 1b's first test should show the 40 requests before it removes them. *(inference)*
+- **Exact scroll and fonts.** The window is exact if the rows are the same height as when they were left. A web font that arrives after the first render, or a row whose text wraps differently, would move it. The font is bundled and cached, so I expect it to hold; slice 1b's e2e test checks it to the pixel.
+- **30 minutes** is a judgement, not a measurement. The memory isn't what bounds it (0.42 MB for 1,000 rows); how old a row may be before someone acts on it is.
+- **The notice is a `Toast` that doesn't go away.** `direction.md` keeps toasts for successes that don't change the page, and things that need reading inline. I used one because nothing inline is on screen 600 rows down, and anything put in above the rows moves them. It's the one exception, and §7 writes it into the rule.
+- **Rows at a time and the storage tests.** I read that the default isn't stored, so `sign-in.spec.ts` and `history.spec.ts` still find storage empty. A test that changes the size and then checks for empty storage would fail, rightly.
+- **`dbtest` and the extensions.** I didn't read how it makes each test's database. If it copies a template, the template needs the extensions; if it runs the migrations as a superuser, they create them. Slice 2 finds out.
+- **A managed PostgreSQL.** I tested the official image only. I haven't checked how any service other than Azure allows extensions.
+- **An install that exists needs a person, once.** A Compose volume that exists, a database set up by hand, a Helm release with role setup off, or a managed server: the bootstrap won't run again, and `migrate` can't create the extensions. §5.8's check makes it fail safely and prints the command. Production is one of these.
+- **The Azure setting's name and values** (`azure.extensions`, `PG_TRGM`, `UNACCENT`) are from memory of its documentation, not checked against it. Slice 2 should confirm them before they go in the guide.
+- **#390 says about 3 s to render; I measured 5.2 s.** Mine is from navigation to the last row drawn, in an automated Chromium with the query cache cold. Either way it's the drawing, not the server.
+- **The timings ran in a container on a Mac.** They're slower than the PostgreSQL 19 figures taken outside one, and a server may be faster or slower than both. They're sizes, not promises.
+- **The two foldings differ a little.** `unaccent` turns "ß" into "ss" and "æ" into "ae" *(measured on 17.12)*; the browser's (Unicode decomposition) doesn't. So a row can come back right and unmarked. The cases file should list the letters that matter and the browser's fold should carry a small table for them.
+- **`search_fold` is marked immutable on trust.** If a PostgreSQL upgrade changes `unaccent`'s rules, the indexes need a `REINDEX`. That belongs in the upgrade notes.
+- **The close-match threshold.** I used `pg_trgm`'s default for word similarity, 0.6. "andersn" found the Anderssons. It may be too loose or too tight on real names, and should be tried on the demo.
+- **Short searches by name order.** "a" returns the first 25 of nearly everyone, ranked, in about 40 ms. It's within budget, and it isn't useful. I left it, as asking for 2 characters makes a one-letter Team name unfindable.
+- **The narrowing on screen can flicker.** The browser narrows the rows on screen, then the server's answer replaces them, usually with other rows. In the mockup it reads as "filling in". If it reads as a jump in the real app, searching on the server only is one line of code away.
+- **Team owners first costs the keyset a column.** The cursor becomes (role, name, ID). It's cheap, and #404, on sorting (§13), may replace it.
+- **The Requests union.** Claim and Membership requests have different scopes for someone who isn't an admin (`claims/claims.go:803`, `tenancy/membership_requests.go:533`). One query has to keep both rules exactly. It's the largest slice for that reason, and wants the most careful review.
+- **Fetching ahead and rate limits.** Nothing limits list requests today that I found. If something does later, the fetch ahead doubles a reader's requests.
+- **The mockup** imitates the rules in a script: its data, its close matching and its "12 min ago" aren't the SQL or the cache.

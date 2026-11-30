@@ -4,6 +4,11 @@ import { ApiError, UnauthorizedError } from "./client";
 import { activityQuery, newQueryClient, retryTransient } from "./queries";
 
 describe("an Activity's query", () => {
+  it("asks for, and is keyed by, its rows at a time", () => {
+    const { queryKey } = activityQuery("contoso", { teamId: "t" }, {}, 100);
+    expect(queryKey.at(-1)).toBe(100);
+  });
+
   const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
   const appId = "c1c1c1c1-0000-4000-8000-000000000001";
 
@@ -18,6 +23,7 @@ describe("an Activity's query", () => {
       "contoso",
       "audit",
       { appRegistrationId: appId, entraTenantId: tenantId },
+      25,
     ]);
   });
 
@@ -34,6 +40,7 @@ describe("an Activity's query", () => {
       appId,
       "activity",
       { group: "claims" },
+      25,
     ]);
   });
 
@@ -50,6 +57,7 @@ describe("an Activity's query", () => {
       "7e7e7e7e-0000-4000-8000-000000000001",
       "activity",
       { appRegistrationId: appId, group: "claims" },
+      25,
     ]);
   });
 
@@ -68,6 +76,7 @@ describe("an Activity's query", () => {
       connectionId,
       "activity",
       { keyVaultConnectionId: connectionId, group: "connections" },
+      25,
     ]);
   });
 });

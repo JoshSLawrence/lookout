@@ -1,9 +1,9 @@
-import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ScrollText, SearchX } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { AuditEntry, AuditObject, AuditPage } from "../api/client";
+import type { AuditEntry, AuditObject } from "../api/client";
+import type { AuditList } from "../auditList";
 import { OpenableObjects, actorLink, sentenceLinks } from "../auditLinks";
 import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
 import {
@@ -11,6 +11,7 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
+  ListFoot,
   ListStatus,
   Pill,
   Row,
@@ -138,7 +139,7 @@ function Who({
 }
 
 /**
- * A page of audit entries, newest first, with a button for older ones,
+ * A page of audit entries, newest first, with a foot that loads older ones,
  * and a status line that counts what's shown. With filtered, it says
  * they match the filters, and an empty log offers Clear filters. With
  * orgSlug, the objects a sentence names link to their places, and Who to
@@ -146,14 +147,14 @@ function Who({
  * own, the page's own object.
  */
 export function AuditTable({
-  query,
+  list,
   label = "Audit log",
   filtered = false,
   onClearFilters,
   orgSlug,
   own,
 }: {
-  query: UseInfiniteQueryResult<InfiniteData<AuditPage>>;
+  list: AuditList;
   /** The table's name, such as Audit log, or Activity of a Team. */
   label?: string;
   filtered?: boolean;
@@ -163,7 +164,8 @@ export function AuditTable({
   /** The page's own object, as an Activity's, which isn't linked. */
   own?: AuditObject;
 }) {
-  const entries = query.data?.pages.flatMap((p) => p.entries);
+  const { query } = list;
+  const entries = list.items;
   const objects = new OpenableObjects(query.data?.pages);
   const loading = entries === undefined && !query.isError;
   return (
@@ -174,7 +176,7 @@ export function AuditTable({
         plural="entries"
         qualifiers={[
           filtered && "matching these filters",
-          query.hasNextPage && "the newest, with older ones below",
+          list.foot.hasMore && "the newest, with older ones below",
         ]}
       />
       {loading && <p className="sr-only">Loading the audit log…</p>}
@@ -219,21 +221,7 @@ export function AuditTable({
           ))}
         </Table>
       )}
-      {query.hasNextPage && (
-        <div className="mt-3.5 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={query.isFetchingNextPage}
-            loadingLabel="Loading…"
-            onClick={() => {
-              void query.fetchNextPage();
-            }}
-          >
-            Load older entries
-          </Button>
-        </div>
-      )}
+      <ListFoot foot={list.foot} older />
       {/* Failing to load older entries keeps the ones already shown. */}
       <ErrorAlert error={query.error} />
     </>

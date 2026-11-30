@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 
 import {
@@ -16,6 +16,7 @@ import {
   validateAuditSearch,
   type AuditFilters,
 } from "../../auditFilters";
+import { useAuditList } from "../../auditList";
 import { AuditExportMenu, type ExportFormat } from "../../components/AuditExportMenu";
 import { AuditFilterBar, type FilterOption } from "../../components/AuditFilterBar";
 import { AuditTable } from "../../components/AuditTable";
@@ -83,10 +84,10 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
   ];
 
   const rangeError = auditRangeError(filters);
-  const audit = useInfiniteQuery({
-    ...orgAuditQuery(orgSlug, toAuditQuery(filters)),
+  const audit = useAuditList((rows) => ({
+    ...orgAuditQuery(orgSlug, toAuditQuery(filters), rows),
     enabled: rangeError === null,
-  });
+  }));
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -117,7 +118,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
       <ErrorAlert error={actions.error} />
       {rangeError === null && (
         <AuditTable
-          query={audit}
+          list={audit}
           orgSlug={orgSlug}
           filtered={isFiltered(filters)}
           onClearFilters={() => {

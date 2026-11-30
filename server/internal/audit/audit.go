@@ -198,9 +198,10 @@ func Record(ctx context.Context, q *dbq.Queries, e Entry) error {
 	return nil
 }
 
-// DefaultPageSize and MaxPageSize bound a page of the audit log.
+// DefaultPageSize and MaxPageSize bound a page of the audit log: a list's
+// page, the same for every list that pages (lists-at-scale.md §4.2).
 const (
-	DefaultPageSize = 50
+	DefaultPageSize = 25
 	MaxPageSize     = 100
 )
 
