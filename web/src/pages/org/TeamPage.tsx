@@ -267,6 +267,7 @@ export function TeamPage() {
                             team={t}
                             showSignIn={showSignIns}
                             self={m.account.id === me.data?.account.id}
+                            orgAdmin={org.data?.role === "admin"}
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
                             onChange={(action, replacement) => change(m, action, replacement)}
@@ -500,6 +501,7 @@ function MemberRow({
   team,
   showSignIn,
   self,
+  orgAdmin,
   lastOwner,
   orgSlug,
   onChange,
@@ -509,6 +511,8 @@ function MemberRow({
   /** Whether to show their last sign-in, which only Organization admins see. */
   showSignIn: boolean;
   self: boolean;
+  /** Whether you're an Organization admin, who manages every Team whatever your Team role. */
+  orgAdmin: boolean;
   /** Whether they're its only Team owner, so a change needs a replacement. */
   lastOwner: boolean;
   /** The Organization to search for a replacement Team owner in. */
@@ -612,6 +616,7 @@ function MemberRow({
             member={member}
             team={team}
             self={self}
+            orgAdmin={orgAdmin}
             action={changing}
             lastOwner={lastOwner}
             orgSlug={orgSlug}
@@ -652,6 +657,7 @@ function MemberChangeDialog({
   member,
   team,
   self,
+  orgAdmin,
   action,
   lastOwner,
   orgSlug,
@@ -662,6 +668,8 @@ function MemberChangeDialog({
   member: TeamMember;
   team: Team;
   self: boolean;
+  /** Whether you're an Organization admin, who can undo your own Team role change. */
+  orgAdmin: boolean;
   action: MemberChange;
   lastOwner: boolean;
   orgSlug: string;
@@ -681,7 +689,11 @@ function MemberChangeDialog({
     onSuccess: () => {
       setOpen(false);
       if (action === "promote") {
-        toast.show({ title: `Made ${name} a Team owner of the ${team.name} Team.` });
+        toast.show({
+          title: self
+            ? `You’re now a Team owner of the ${team.name} Team.`
+            : `Made ${name} a Team owner of the ${team.name} Team.`,
+        });
       } else if (action === "demote") {
         toast.show({
           title: self
@@ -695,7 +707,9 @@ function MemberChangeDialog({
 
   const verb =
     action === "promote"
-      ? `Make ${name} a Team owner`
+      ? self
+        ? "Make yourself a Team owner"
+        : `Make ${name} a Team owner`
       : action === "demote"
         ? self
           ? "Make yourself a Team member"
@@ -707,10 +721,14 @@ function MemberChangeDialog({
   const title = action === "remove" ? `${verb}?` : `${verb} of ${team.name}?`;
   const consequence =
     action === "promote"
-      ? `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
+      ? self
+        ? `As a Team owner, you can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
+        : `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
       : action === "demote"
         ? self
-          ? `You’ll stay on the ${team.name} Team as a Team member, and can no longer manage its members or its app registrations. Another Team owner or an Organization admin can make you a Team owner again.`
+          ? orgAdmin
+            ? `You’ll stay on the ${team.name} Team as a Team member. As an Organization admin, you can still manage it.`
+            : `You’ll stay on the ${team.name} Team as a Team member, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
           : `${name} stays on the ${team.name} Team as a Team member.`
         : self
           ? `You leave the ${team.name} Team. A Team owner can add you back.`
@@ -738,9 +756,12 @@ function MemberChangeDialog({
             type="submit"
             form={formId}
             // A role change is undone with one press, so it's not a red verb,
-            // unless it's your own, which you may not be able to undo.
+            // unless it's your own demotion and you aren't an Organization
+            // admin, who still manages the Team: then you can't undo it.
             variant={
-              action === "remove" || (action === "demote" && self) ? "danger-solid" : "primary"
+              action === "remove" || (action === "demote" && self && !orgAdmin)
+                ? "danger-solid"
+                : "primary"
             }
             disabled={replacing && replacement === undefined}
             loading={confirm.isPending}
