@@ -295,7 +295,7 @@ describe("cleaning up expired client secrets", () => {
       handlers.cleanUpExpiredClientSecretsError(
         409,
         "nothing_to_clean_up",
-        "This client secret can't be cleaned up: it's exempt, so it stays. Remove the exemption first.",
+        "This client secret can't be cleaned up. It's exempt, so it stays. Remove the exemption first.",
       ),
     );
     const table = await show();
@@ -316,7 +316,8 @@ describe("cleaning up expired client secrets", () => {
         {
           keyId: ciRunner.keyId,
           cleanupQueued: false,
-          cleanupError: "Microsoft Graph didn't delete the client secret. Lookout tries again.",
+          cleanupError:
+            "Microsoft Graph didn't delete the client secret. If it keeps failing, check Lookout's logs.",
           cleanupUncertain: false,
         },
       ],
