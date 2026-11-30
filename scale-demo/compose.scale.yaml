@@ -1,0 +1,9 @@
+# Throwaway scale demo: the fake-mode stack, filled with large fake data by
+# scale-demo/seed.sql. Not for merging. See scale-demo/README.md.
+#
+# The worker is off (profile "worker-off" is never enabled), so nothing
+# syncs the seeded Entra tenants against the fake Graph, rotates, or cleans
+# up: the seed stays as it was written.
+services:
+  worker:
+    profiles: ["worker-off"]
