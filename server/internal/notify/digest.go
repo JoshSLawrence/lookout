@@ -214,6 +214,8 @@ var digestCountTones = map[string]string{
 	// secrets awaiting cleanup are amber; deleted ones are a cleanup.
 	"Orphaned client secrets found":   "warning",
 	"Orphaned client secrets deleted": "neutral",
+	// Gone from Entra at someone's asking: a cleanup too.
+	"Expired client secrets cleaned up": "neutral",
 }
 
 // DigestCountTone is the tone of the count pill labelled label, and

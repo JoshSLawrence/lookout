@@ -14,6 +14,7 @@
   "entra-tenant.spec.ts": 53,
   "entra-tenants.spec.ts": 57,
   "exemptions.spec.ts": 29,
+  "expired-cleanup.spec.ts": 39,
   "extra-addresses.spec.ts": 16,
   "history.spec.ts": 317,
   "key-vault-connections.spec.ts": 60,

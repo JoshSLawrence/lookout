@@ -67,6 +67,8 @@ var sinceKinds = []sinceKind{
 	{notify.KindOrphanReported, orphanedCount, audit.OrphanReported, orphanedApps},
 	// Deleted orphans are gone: no filter of the master list finds them.
 	{notify.KindOrphanDeleted, "Orphaned client secrets deleted", audit.OrphanDeleted, nil},
+	// Cleaned up, they're gone too, but only ever from claimed ones.
+	{notify.KindExpiredCleanedUp, "Expired client secrets cleaned up", audit.ExpiredCleanedUp, claimedApps},
 }
 
 // orphanedCount counts the orphaned client secrets found and left in Entra.
@@ -609,7 +611,7 @@ func sinceKey(k notify.Kind, raw []byte) (app, disc string, err error) {
 			return "", "", err
 		}
 		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.VaultURI + "|" + d.KeyVaultSecretName, nil
-	case notify.KindExpired:
+	case notify.KindExpired, notify.KindExpiredCleanedUp:
 		var d notify.UnmanagedClientSecretData
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return "", "", err

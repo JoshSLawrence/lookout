@@ -130,6 +130,9 @@ type fakeTenant struct {
 	// addErr and removeErr are what those failures are, or nil for Graph
 	// being unavailable.
 	addErr, removeErr error
+	// lostRemove is how many more removePassword calls delete the client
+	// secret but answer with an error, as if the answer were lost.
+	lostRemove int
 	// lostAdd is how many more addPassword calls create the client secret
 	// but lose the answer.
 	lostAdd int
@@ -176,6 +179,11 @@ type fakeApp struct {
 	// readErr, with the error Graph refused it with.
 	failReads bool
 	readErr   error
+	// stale, if set, is what the next staleReads reads of it answer: the
+	// app registration as it was, as a Graph replica that hasn't caught up
+	// does.
+	stale      *Application
+	staleReads int
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -564,6 +572,10 @@ func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (
 	if a.failReads {
 		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
 	}
+	if a.stale != nil && a.staleReads > 0 {
+		a.staleReads--
+		return cloneApp(*a.stale), nil
+	}
 	return cloneApp(a.app), nil
 }
 
@@ -760,6 +772,26 @@ func (g *FakeGraph) SetClientSecretStart(tenantID, objectID, keyID uuid.UUID, st
 		if a.app.ClientSecrets[i].KeyID == keyID {
 			s := start.UTC()
 			a.app.ClientSecrets[i].Start = &s
+		}
+	}
+	t.changed(a)
+}
+
+// SetClientSecretEnd changes when Entra says a client secret expires, or
+// with nil gives it no expiry, so tests can make one expire, or Entra
+// disagree with the mirror.
+func (g *FakeGraph) SetClientSecretEnd(tenantID, objectID, keyID uuid.UUID, end *time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	for i := range a.app.ClientSecrets {
+		if a.app.ClientSecrets[i].KeyID == keyID {
+			a.app.ClientSecrets[i].End = nil
+			if end != nil {
+				e := end.UTC()
+				a.app.ClientSecrets[i].End = &e
+			}
 		}
 	}
 	t.changed(a)
@@ -1041,10 +1073,19 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	defer f.g.mu.Unlock()
 	a, ok := t.apps[objectID]
 	if !ok || a.deleted {
-		return ErrNotFound
+		// As the Graph client answers: the app registration being gone is
+		// fine.
+		return nil
 	}
 	if err := t.mayWrite(a); err != nil {
 		return err
+	}
+	if t.lostRemove > 0 && slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
+		t.lostRemove--
+		a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
+		t.changed(a)
+		t.removed++
+		return &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: removePassword acted, but its answer was lost"}}
 	}
 	if t.failRemove > 0 {
 		t.failRemove--
@@ -1162,6 +1203,32 @@ func (g *FakeGraph) RefuseNextRemovePasswords(tenantID uuid.UUID, n int, err err
 	defer g.mu.Unlock()
 	t := g.mustTenant(tenantID)
 	t.failRemove, t.removeErr = n, err
+}
+
+// LoseNextRemovePasswordAnswers makes the next n removePassword calls to a
+// tenant delete the client secret but answer with an error, as a timeout
+// after Graph acted would.
+func (g *FakeGraph) LoseNextRemovePasswordAnswers(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).lostRemove = n
+}
+
+// StaleNextApplicationRead makes the next read of one app registration
+// answer with it as it is now, whatever changes meanwhile, as a Graph
+// replica that hasn't caught up would.
+func (g *FakeGraph) StaleNextApplicationRead(tenantID, objectID uuid.UUID) {
+	g.StaleApplicationReads(tenantID, objectID, 1)
+}
+
+// StaleApplicationReads makes the next n reads of one app registration
+// answer with it as it is now, whatever changes meanwhile.
+func (g *FakeGraph) StaleApplicationReads(tenantID, objectID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.mustApp(g.mustTenant(tenantID), objectID)
+	snapshot := cloneApp(a.app)
+	a.stale, a.staleReads = &snapshot, n
 }
 
 // PasswordsAdded counts the addPassword calls a tenant has answered.

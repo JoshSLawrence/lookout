@@ -1403,6 +1403,28 @@ export async function forceCleanup(
 }
 
 /**
+ * Asks for some of an app registration's Expired client secrets, by key ID,
+ * to be deleted from Entra: the worker reads Entra live and deletes those
+ * that qualify within a minute. It says which were queued and which left.
+ */
+export async function cleanUpExpiredClientSecrets(
+  orgSlug: string,
+  appRegistrationId: string,
+  keyIds: string[],
+) {
+  return unwrap(
+    "Cleaning up the expired client secrets",
+    await api.POST(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
+      {
+        params: { path: { orgSlug, appRegistrationId } },
+        body: { keyIds },
+      },
+    ),
+  );
+}
+
+/**
  * Deletes one Rotation binding, and says what it left: nothing changes in
  * Entra or Key Vault, so the client secrets it tracked stay, unmanaged or
  * exempt.

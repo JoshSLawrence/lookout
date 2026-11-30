@@ -492,6 +492,18 @@ func (o *matrixOrg) freshClaimedApp() api.AppRegistration {
 	return app
 }
 
+// freshExpiredApp is a fresh app registration that team claims, with an
+// unmanaged client secret that expired a day ago, and that client secret's
+// key ID.
+func (o *matrixOrg) freshExpiredApp() (api.AppRegistration, uuid.UUID) {
+	h := o.s.h
+	h.t.Helper()
+	app := o.freshClaimedApp()
+	expired := h.graph.AddClientSecret(o.tenant.TenantID, app.ObjectId, azure.FakeCredential{DisplayName: "expired", Lifetime: -24 * time.Hour})
+	h.sync(o.tenant.TenantID)
+	return h.appRegistration(o.admin, o.slug, app.Id).AppRegistration, expired.KeyID
+}
+
 // freshExemptApp is a fresh app registration that team claims, exempt as
 // a whole, with its first client secret exempt by itself too, which it
 // returns.
@@ -1090,6 +1102,11 @@ var requestBuilders = map[string]requestBuilder{
 		app, b := tg.o.freshRotatedBinding()
 		return tg.at(http.MethodPost, bindingPathOf(app, b)+"/client-secrets/"+b.SupersededClientSecrets[0].KeyId.String()+"/cleanup",
 			api.ForceCleanupRequest{ConfirmAppRegistrationName: app.DisplayName})
+	},
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": func(tg target) opRequest {
+		app, key := tg.o.freshExpiredApp()
+		return tg.at(http.MethodPost, "/app-registrations/"+app.Id.String()+"/client-secrets/clean-up-expired",
+			api.CleanUpExpiredRequest{KeyIds: []uuid.UUID{key}})
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair": func(tg target) opRequest {
 		app, b := tg.o.freshBrokenBinding()

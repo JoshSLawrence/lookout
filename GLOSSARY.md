@@ -161,7 +161,7 @@ _Avoid_: Leaked secret, stray secret, untracked secret
 An Organization's choice of what Lookout does with an orphaned client secret it finds: **Delete** it, the default, or **Report only**. Only Organization admins set it, and Teams can't override it.
 
 **Expired client secret**:
-An unmanaged client secret whose expiry has passed, however long ago, and that is still on its app registration in Entra. Superseded and orphaned client secrets, and those of a connection's app registration, are never counted as expired.
+An unmanaged client secret whose expiry has passed, however long ago, and that is still on its app registration in Entra. Superseded and orphaned client secrets, and those of a connection's app registration, are never counted as expired. Once a Team has claimed its app registration, a Team owner of that Team, or an Organization admin, can clean it up from Lookout, where its Entra tenant's write mode allows.
 _Avoid_: Stale secret, dead secret
 
 **Rotation**:
@@ -175,7 +175,7 @@ How long a rotation holds a new client secret's value in memory before writing i
 _Avoid_: Delay, grace period
 
 **Cleanup**:
-Deleting a superseded client secret from its app registration. It happens on schedule when the client secret expires, or on demand as a **Forced cleanup**.
+Deleting from its app registration a client secret that's finished with: a superseded one, on schedule when it expires or on demand as a **Forced cleanup**, or an Expired client secret, when a Team owner or Organization admin asks.
 
 **Broken binding**:
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.

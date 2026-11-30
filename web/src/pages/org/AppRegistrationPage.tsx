@@ -8,6 +8,7 @@ import {
   type AppRegistration,
   type AppRegistrationDetail,
   type ClientSecret,
+  type ClientSecretCleanup,
   type EntraTenant,
   type ManagedClientSecret,
   type Note,
@@ -34,6 +35,8 @@ import {
   InterruptedRotationLine,
   InterruptedRotationPill,
 } from "../../components/Bindings";
+import { CleanupQueuedPill, ExpiredCleanupDialog } from "../../components/ExpiredCleanup";
+import { cleanableExpired, exemptExpiredCount, whyNoExpiredCleanup } from "../../expiredCleanup";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import {
   AppExemptionCallout,
@@ -50,7 +53,7 @@ import {
   type MarkedBinding,
 } from "../../components/RotationBindings";
 import { SelfRotationStatus } from "../../components/SelfRotation";
-import { TabbedPage } from "../../components/TabbedPage";
+import { PageAction, TabbedPage } from "../../components/TabbedPage";
 import {
   ActionGroup,
   Button,
@@ -761,13 +764,19 @@ function SecretPills({
   app,
   role,
   cleanup,
+  cleanupQueued,
 }: {
   orgSlug: string;
   secret: ClientSecret;
   app: AppRegistration;
   role?: BindingRole;
-  /** Clean up, for a superseded one, if the person can. */
+  /**
+   * Clean up, for a superseded one or an Expired client secret, if the
+   * person can.
+   */
   cleanup?: ReactNode;
+  /** Whether an Expired client secret's cleanup is queued. */
+  cleanupQueued?: boolean;
 }) {
   if (!role) {
     if (secret.exemption) {
@@ -780,9 +789,13 @@ function SecretPills({
       );
     }
     return (
-      <div className="flex flex-wrap gap-1.5">
-        <ClientSecretBadge secret={secret} app={app} />
-        <OrphanedPill secret={secret} />
+      <div className="flex flex-col items-start gap-1.5 self-stretch">
+        <div className="flex flex-wrap gap-1.5">
+          <ClientSecretBadge secret={secret} app={app} />
+          <OrphanedPill secret={secret} />
+          {cleanupQueued && <CleanupQueuedPill />}
+        </div>
+        {cleanup}
       </div>
     );
   }
@@ -822,11 +835,18 @@ function SecretPills({
 }
 
 /**
- * Why a binding's client secret's last cleanup failed, if it did, under its
- * key ID: the widest column, where a long error reads in a line or two.
+ * Why a client secret's last cleanup failed, if it did, under its key ID:
+ * the widest column, where a long error reads in a line or two. A binding's
+ * superseded one says so in the binding's record of it; an Expired client
+ * secret's in its cleanup. One Lookout can't tell was deleted yet isn't a
+ * failure: it says so as it is, in --warning-soft-fg, as an uncertain state
+ * the page shows elsewhere, and Lookout looks again.
  */
-function CleanupError({ role }: { role?: BindingRole }) {
-  const error = role?.secret.cleanupError;
+function CleanupError({ role, expired }: { role?: BindingRole; expired?: ClientSecretCleanup }) {
+  if (expired?.cleanupUncertain && expired.cleanupError) {
+    return <p className="mt-0.5 text-xs text-warning-soft-fg">{expired.cleanupError}</p>;
+  }
+  const error = role?.secret.cleanupError ?? expired?.cleanupError;
   if (!error) return null;
   return <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {error}</p>;
 }
@@ -874,7 +894,7 @@ function ClientSecrets({
    */
   marked?: MarkedBinding;
 }) {
-  const { appRegistration: app, clientSecretNotes, canEditNotes } = detail;
+  const { appRegistration: app, clientSecretNotes, canEditNotes, clientSecretCleanups } = detail;
   const notes = new Map(clientSecretNotes.map((n) => [n.clientSecretId, n.note]));
   const roles = bindingRoles(detail.bindings);
   // Who can clean up from a binding's page can here too.
@@ -884,6 +904,13 @@ function ClientSecrets({
     setMessage(null);
   };
   const expired = expiredUnmanagedCount(app.clientSecrets);
+  // Its Expired client secrets that Lookout may clean up now (#400): each
+  // row's Clean up, and the tab's own action for two or more. Where it
+  // can't, for any of them, one line says why instead.
+  const cleanups = new Map(clientSecretCleanups.map((c) => [c.keyId, c]));
+  const cleanable = cleanableExpired(app, clientSecretCleanups);
+  const cleanableKeys = new Set(cleanable.map((s) => s.keyId));
+  const noCleanup = cleanable.length > 0 ? whyNoExpiredCleanup(app, tenant) : undefined;
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
   // Unmeasured, such as before the first layout, assume room for all.
@@ -900,9 +927,26 @@ function ClientSecrets({
   ];
   return (
     <>
+      {canManage && cleanable.length >= 2 && (
+        <PageAction>
+          <ExpiredCleanupDialog
+            orgSlug={orgSlug}
+            app={app}
+            secrets={cleanable}
+            exempt={exemptExpiredCount(app)}
+            onOpen={clear}
+            onDone={setMessage}
+          />
+        </PageAction>
+      )}
       {message && (
         <Callout tone="success" role="status" className="mb-3">
           <p>{message}</p>
+        </Callout>
+      )}
+      {noCleanup && (
+        <Callout className="mb-3">
+          <p>{noCleanup}</p>
         </Callout>
       )}
       {app.clientSecrets.length > 0 && (
@@ -930,6 +974,7 @@ function ClientSecrets({
             {app.clientSecrets.map((s) => {
               const name = s.displayName ?? "Unnamed client secret";
               const role = roles.get(s.keyId);
+              const expiredCleanup = role ? undefined : cleanups.get(s.keyId);
               const cleanup = canManage && role?.superseded && (
                 <CleanupDialog
                   orgSlug={orgSlug}
@@ -937,6 +982,15 @@ function ClientSecrets({
                   binding={role.binding}
                   secret={role.secret}
                   triggerLabel={`Clean up ${role.secret.displayName ?? role.secret.keyId} of ${role.binding.keyVaultSecretName}`}
+                  onOpen={clear}
+                  onDone={setMessage}
+                />
+              );
+              const cleanupExpired = canManage && cleanableKeys.has(s.keyId) && (
+                <ExpiredCleanupDialog
+                  orgSlug={orgSlug}
+                  app={app}
+                  secrets={[s]}
                   onOpen={clear}
                   onDone={setMessage}
                 />
@@ -966,7 +1020,7 @@ function ClientSecrets({
                             Key ID <code>{s.keyId}</code>
                           </div>
                           {role?.secret.interruptedRotation && <InterruptedRotationLine />}
-                          <CleanupError role={role} />
+                          <CleanupError role={role} expired={expiredCleanup} />
                           {compact && (
                             <div className="mt-2 flex flex-col items-start gap-1.5">
                               <div>
@@ -977,7 +1031,8 @@ function ClientSecrets({
                                 secret={s}
                                 app={app}
                                 role={role}
-                                cleanup={cleanup}
+                                cleanup={cleanup || cleanupExpired}
+                                cleanupQueued={expiredCleanup?.cleanupQueued}
                               />
                             </div>
                           )}
@@ -993,7 +1048,8 @@ function ClientSecrets({
                                 secret={s}
                                 app={app}
                                 role={role}
-                                cleanup={cleanup}
+                                cleanup={cleanup || cleanupExpired}
+                                cleanupQueued={expiredCleanup?.cleanupQueued}
                               />
                             </Cell>
                           </>

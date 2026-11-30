@@ -38,6 +38,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -178,6 +179,11 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, t Target, set S
 			d["from"] = settingsDetails(old.Reason, old.ExpiryWarnings)
 			d["to"] = settingsDetails(set.Reason, set.ExpiryWarnings)
 		} else {
+			// Exempt, it's no Expired client secret to clean up (D16), and
+			// an exemption on the app registration covers all of them.
+			if err := expiredcleanup.Yield(ctx, q, t.AppRegistrationID, c.target.KeyID); err != nil {
+				return err
+			}
 			created = true
 			saved, err = q.InsertExemption(ctx, dbq.InsertExemptionParams{
 				OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, KeyID: c.target.KeyID, TeamID: *c.target.TeamID,

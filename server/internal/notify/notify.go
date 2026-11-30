@@ -154,6 +154,12 @@ const (
 	// Entra, as Orphan handling Delete does. No one is emailed about it at
 	// the time: it's recorded for the next digests only (DigestOnly).
 	KindOrphanDeleted Kind = "orphan_deleted"
+	// KindExpiredCleanedUp is Lookout deleting an Expired client secret from
+	// Entra because a Team owner or an Organization admin asked it to (#400).
+	// No one is emailed about it: an Expired email went out when it expired,
+	// and this is the answer to it. It's recorded for the next digests only
+	// (DigestOnly), with UnmanagedClientSecretData.
+	KindExpiredCleanedUp Kind = "expired_cleaned_up"
 	// KindExtraAddressAdded is the first notice to an extra address: a Team
 	// owner or an Organization admin added it to a Team's email. It says
 	// which groups of the Team's email it will get, and who can remove it,
@@ -164,7 +170,7 @@ const (
 
 // digestOnlyKinds are the kinds no one is emailed about when they happen:
 // they're recorded only for digests to list (Event.DigestOnly).
-var digestOnlyKinds = map[Kind]bool{KindOrphanDeleted: true}
+var digestOnlyKinds = map[Kind]bool{KindOrphanDeleted: true, KindExpiredCleanedUp: true}
 
 // SubscribableKinds are the kinds a Subscription can choose: the events
 // about an app registration's client secrets and Rotation bindings. Each

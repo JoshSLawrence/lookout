@@ -95,6 +95,11 @@ func TestLongJobTimeouts(t *testing.T) {
 	if job := (&bindings.CleanupWorker{}).Timeout(nil); job != bindings.CleanupTimeout+time.Minute || job+time.Minute+rescue.Margin > worker.RescueStuckJobsAfter {
 		t.Errorf("a cleanup's job may run for %s, and record for a minute more", job)
 	}
+	// So does a cleanup of Expired client secrets, whose lease on them
+	// outlasts it.
+	if job := (&bindings.CleanUpExpiredWorker{}).Timeout(nil); job != bindings.ExpiredCleanupTimeout+time.Minute || job+time.Minute+rescue.Margin > worker.RescueStuckJobsAfter {
+		t.Errorf("a cleanup of expired client secrets' job may run for %s, and record for a minute more", job)
+	}
 
 	// River's own deadline for each job is its timeout: what the job does has
 	// less.

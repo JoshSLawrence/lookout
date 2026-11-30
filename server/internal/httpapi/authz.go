@@ -155,6 +155,7 @@ var BindingRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired":                     true,
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,

@@ -400,6 +400,45 @@ func (e EntraTenantSyncMode) Valid() bool {
 	}
 }
 
+// Defines values for ExpiredCleanupSkippedReason.
+const (
+	ExpiredCleanupSkippedReasonAttempted       ExpiredCleanupSkippedReason = "attempted"
+	ExpiredCleanupSkippedReasonExempt          ExpiredCleanupSkippedReason = "exempt"
+	ExpiredCleanupSkippedReasonExpiredRecently ExpiredCleanupSkippedReason = "expired_recently"
+	ExpiredCleanupSkippedReasonManaged         ExpiredCleanupSkippedReason = "managed"
+	ExpiredCleanupSkippedReasonNoExpiry        ExpiredCleanupSkippedReason = "no_expiry"
+	ExpiredCleanupSkippedReasonNotExpired      ExpiredCleanupSkippedReason = "not_expired"
+	ExpiredCleanupSkippedReasonNotFound        ExpiredCleanupSkippedReason = "not_found"
+	ExpiredCleanupSkippedReasonOrphaned        ExpiredCleanupSkippedReason = "orphaned"
+	ExpiredCleanupSkippedReasonRunning         ExpiredCleanupSkippedReason = "running"
+)
+
+// Valid indicates whether the value is a known member of the ExpiredCleanupSkippedReason enum.
+func (e ExpiredCleanupSkippedReason) Valid() bool {
+	switch e {
+	case ExpiredCleanupSkippedReasonAttempted:
+		return true
+	case ExpiredCleanupSkippedReasonExempt:
+		return true
+	case ExpiredCleanupSkippedReasonExpiredRecently:
+		return true
+	case ExpiredCleanupSkippedReasonManaged:
+		return true
+	case ExpiredCleanupSkippedReasonNoExpiry:
+		return true
+	case ExpiredCleanupSkippedReasonNotExpired:
+		return true
+	case ExpiredCleanupSkippedReasonNotFound:
+		return true
+	case ExpiredCleanupSkippedReasonOrphaned:
+		return true
+	case ExpiredCleanupSkippedReasonRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExtraAddressDeliveryStatus.
 const (
 	ExtraAddressDeliveryStatusFailed  ExtraAddressDeliveryStatus = "failed"
@@ -1729,6 +1768,11 @@ type AppRegistrationDetail struct {
 	// Teams the Account is on and its own. Oldest first.
 	ClaimRequests []ClaimRequest `json:"claimRequests"`
 
+	// ClientSecretCleanups The cleanups of its Expired client secrets that are queued, or
+	// whose last try failed, by key ID. A superseded client secret's
+	// cleanup is its Rotation binding's instead.
+	ClientSecretCleanups []ClientSecretCleanup `json:"clientSecretCleanups"`
+
 	// ClientSecretNotes The Notes on its client secrets that someone has written.
 	ClientSecretNotes []ClientSecretNote `json:"clientSecretNotes"`
 
@@ -2039,6 +2083,12 @@ type ClaimResult struct {
 	OwnerCheck OwnerCheck `json:"ownerCheck"`
 }
 
+// CleanUpExpiredRequest defines model for CleanUpExpiredRequest.
+type CleanUpExpiredRequest struct {
+	// KeyIds The key IDs of the Expired client secrets to delete, as the person confirmed them.
+	KeyIds []openapi_types.UUID `json:"keyIds"`
+}
+
 // ClientSecret A client secret on an app registration, as Entra describes it. Lookout never sees its value.
 type ClientSecret struct {
 	DisplayName *string    `json:"displayName"`
@@ -2070,6 +2120,22 @@ type ClientSecret struct {
 	// expire and doesn't count towards `nextExpiryAt` or the master
 	// list's expiry filters.
 	Superseded bool `json:"superseded"`
+}
+
+// ClientSecretCleanup A cleanup of one of the app registration's Expired client secrets, queued or failed.
+type ClientSecretCleanup struct {
+	// CleanupError Why its last try failed, and what to do, if it did; or, while
+	// `cleanupUncertain`, why Lookout can't tell yet whether it was
+	// deleted.
+	CleanupError *string `json:"cleanupError"`
+
+	// CleanupQueued Whether it's queued, and not yet done.
+	CleanupQueued bool `json:"cleanupQueued"`
+
+	// CleanupUncertain Whether Lookout decided to delete it and can't tell yet whether it
+	// did: it looks again in a few minutes. Not a failure.
+	CleanupUncertain bool               `json:"cleanupUncertain"`
+	KeyId            openapi_types.UUID `json:"keyId"`
 }
 
 // ClientSecretCounts defines model for ClientSecretCounts.
@@ -2669,6 +2735,44 @@ type ExemptionEditor struct {
 	DisplayName string             `json:"displayName"`
 	Id          openapi_types.UUID `json:"id"`
 }
+
+// ExpiredCleanupQueued defines model for ExpiredCleanupQueued.
+type ExpiredCleanupQueued struct {
+	// Queued The key IDs queued for deletion, in the order asked.
+	Queued []openapi_types.UUID `json:"queued"`
+
+	// Skipped Those left, and why.
+	Skipped []ExpiredCleanupSkipped `json:"skipped"`
+
+	// SkippedSummary Why those left were left, for the person who asked, to follow what Lookout is deleting: "The other one …" if one was left, or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left.
+	SkippedSummary string `json:"skippedSummary"`
+}
+
+// ExpiredCleanupSkipped defines model for ExpiredCleanupSkipped.
+type ExpiredCleanupSkipped struct {
+	KeyId openapi_types.UUID `json:"keyId"`
+
+	// Message The same, in a sentence for the person who asked.
+	Message string `json:"message"`
+
+	// Reason Why it was left: the mirror no longer has it (`not_found`); it
+	// never expires (`no_expiry`), hasn't expired (`not_expired`), or
+	// expired less than 5 minutes ago (`expired_recently`); a Rotation
+	// binding manages it (`managed`); it's orphaned (`orphaned`) or
+	// exempt (`exempt`); a rotation that hasn't finished may have
+	// created it (`attempted`); or a cleanup of it is already running
+	// (`running`).
+	Reason ExpiredCleanupSkippedReason `json:"reason"`
+}
+
+// ExpiredCleanupSkippedReason Why it was left: the mirror no longer has it (`not_found`); it
+// never expires (`no_expiry`), hasn't expired (`not_expired`), or
+// expired less than 5 minutes ago (`expired_recently`); a Rotation
+// binding manages it (`managed`); it's orphaned (`orphaned`) or
+// exempt (`exempt`); a rotation that hasn't finished may have
+// created it (`attempted`); or a cleanup of it is already running
+// (`running`).
+type ExpiredCleanupSkippedReason string
 
 // ExtraAddressAllowedDomains The email domains extra addresses may be in: exactly one of
 // `domains`, ignoring case, or any domain with `anyDomain`. With
@@ -5869,6 +5973,9 @@ type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
 // CreateClaimRequestJSONRequestBody defines body for CreateClaimRequest for application/json ContentType.
 type CreateClaimRequestJSONRequestBody = CreateClaimRequestRequest
 
+// CleanUpExpiredClientSecretsJSONRequestBody defines body for CleanUpExpiredClientSecrets for application/json ContentType.
+type CleanUpExpiredClientSecretsJSONRequestBody = CleanUpExpiredRequest
+
 // SetClientSecretExemptionJSONRequestBody defines body for SetClientSecretExemption for application/json ContentType.
 type SetClientSecretExemptionJSONRequestBody = SetExemptionRequest
 
@@ -6096,6 +6203,9 @@ type ServerInterface interface {
 	// CreateClaimRequest Request to claim an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
 	CreateClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// CleanUpExpiredClientSecrets Clean up expired client secrets
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired)
+	CleanUpExpiredClientSecrets(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// RemoveClientSecretExemption Remove a client secret's exemption
 	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
 	RemoveClientSecretExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
@@ -7870,6 +7980,41 @@ func (siw *ServerInterfaceWrapper) CreateClaimRequest(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateClaimRequest(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CleanUpExpiredClientSecrets operation middleware
+func (siw *ServerInterfaceWrapper) CleanUpExpiredClientSecrets(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CleanUpExpiredClientSecrets(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12160,6 +12305,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", wrapper.SetAppRegistrationExemption)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.RemoveClientSecretExemption)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.SetClientSecretExemption)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired", wrapper.CleanUpExpiredClientSecrets)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
@@ -14445,6 +14591,114 @@ func (response CreateClaimRequest429JSONResponse) VisitCreateClaimRequestRespons
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecretsRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *CleanUpExpiredClientSecretsJSONRequestBody
+}
+
+type CleanUpExpiredClientSecretsResponseObject interface {
+	VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error
+}
+
+type CleanUpExpiredClientSecrets202JSONResponse ExpiredCleanupQueued
+
+func (response CleanUpExpiredClientSecrets202JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CleanUpExpiredClientSecrets400JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CleanUpExpiredClientSecrets401JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CleanUpExpiredClientSecrets403JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CleanUpExpiredClientSecrets404JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CleanUpExpiredClientSecrets409JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CleanUpExpiredClientSecrets413JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -24502,6 +24756,9 @@ type StrictServerInterface interface {
 	// CreateClaimRequest Request to claim an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
 	CreateClaimRequest(ctx context.Context, request CreateClaimRequestRequestObject) (CreateClaimRequestResponseObject, error)
+	// CleanUpExpiredClientSecrets Clean up expired client secrets
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired)
+	CleanUpExpiredClientSecrets(ctx context.Context, request CleanUpExpiredClientSecretsRequestObject) (CleanUpExpiredClientSecretsResponseObject, error)
 	// RemoveClientSecretExemption Remove a client secret's exemption
 	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
 	RemoveClientSecretExemption(ctx context.Context, request RemoveClientSecretExemptionRequestObject) (RemoveClientSecretExemptionResponseObject, error)
@@ -25644,6 +25901,40 @@ func (sh *strictHandler) CreateClaimRequest(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateClaimRequestResponseObject); ok {
 		if err := validResponse.VisitCreateClaimRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CleanUpExpiredClientSecrets operation middleware
+func (sh *strictHandler) CleanUpExpiredClientSecrets(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request CleanUpExpiredClientSecretsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body CleanUpExpiredClientSecretsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CleanUpExpiredClientSecrets(ctx, request.(CleanUpExpiredClientSecretsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CleanUpExpiredClientSecrets")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CleanUpExpiredClientSecretsResponseObject); ok {
+		if err := validResponse.VisitCleanUpExpiredClientSecretsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

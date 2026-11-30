@@ -32,6 +32,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/prevsecret"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -710,6 +711,12 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 			return ErrConfirmationMismatch
 		}
 		if err := connectionUnused(ctx, q, m, tenantID); err != nil {
+			return err
+		}
+		// Not while a cleanup of Expired client secrets in it is running, or
+		// has deleted one it hasn't recorded yet: removing the tenant would
+		// take its record with it.
+		if err := expiredcleanup.YieldTenant(ctx, q, m.OrgID, tenantID); err != nil {
 			return err
 		}
 		counts, err := q.CountAppRegistrationsByEntraTenant(ctx, m.OrgID)

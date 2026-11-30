@@ -1513,6 +1513,8 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 			api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/repair",
 			api.RepairRotationBindingRequest{ClientSecretId: secretID(t, o.hr, "hr-portal")}},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": {http.MethodPost,
+			appPath(o.build.Id) + "/client-secrets/clean-up-expired", api.CleanUpExpiredRequest{KeyIds: []uuid.UUID{keyOf(t, o.build, "ci")}}},
 	}
 	for route := range httpapi.BindingRoutes {
 		if _, ok := attacks[route]; !ok {

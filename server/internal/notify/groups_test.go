@@ -46,6 +46,7 @@ var notTeamEmail = map[notify.Kind]string{
 	notify.KindCheckRecovered:             "goes to Organization admins",
 	notify.KindOrganizationDigest:         "each member opts in to their own",
 	notify.KindOrphanDeleted:              "emails no one: it's for digests only",
+	notify.KindExpiredCleanedUp:           "emails no one: it's for digests only",
 	notify.KindExtraAddressAdded:          "goes once to the extra address just added, to say so",
 }
 

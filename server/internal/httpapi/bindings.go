@@ -186,6 +186,55 @@ func (s *Server) ForceCleanup(ctx context.Context, req api.ForceCleanupRequestOb
 	return api.ForceCleanup202JSONResponse(out), nil
 }
 
+// CleanUpExpiredClientSecrets implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired.
+func (s *Server) CleanUpExpiredClientSecrets(ctx context.Context, req api.CleanUpExpiredClientSecretsRequestObject) (api.CleanUpExpiredClientSecretsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.Bindings.CleanUpExpired(ctx, m, req.AppRegistrationId, req.Body.KeyIds)
+	if err != nil {
+		return expiredCleanupFailure(err)
+	}
+	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped), SkippedSummary: bindings.QueuedSkippedSummary(res.Skipped)}
+	return api.CleanUpExpiredClientSecrets202JSONResponse(out), nil
+}
+
+func skippedJSON(skipped []bindings.ExpiredSkipped) []api.ExpiredCleanupSkipped {
+	out := make([]api.ExpiredCleanupSkipped, len(skipped))
+	for i, k := range skipped {
+		out[i] = api.ExpiredCleanupSkipped{KeyId: k.KeyID, Reason: api.ExpiredCleanupSkippedReason(k.Reason), Message: k.Reason.Message()}
+	}
+	return out
+}
+
+// expiredCleanupFailure is bindingFailure, in Clean up expired's own words
+// where they differ: who may, and what to do about an unclaimed app
+// registration (D18).
+func expiredCleanupFailure(err error) (apiError, error) {
+	if none, ok := errors.AsType[*bindings.NothingToCleanUpError](err); ok {
+		return apiError{status: http.StatusConflict, code: "nothing_to_clean_up", message: none.Message()}, nil
+	}
+	switch {
+	case errors.Is(err, bindings.ErrNotClaimed):
+		return apiError{status: http.StatusConflict, code: "not_claimed",
+			message: "Lookout cleans up expired client secrets once a Team has claimed the app registration. Claim it first."}, nil
+	case errors.Is(err, bindings.ErrConnectionApp):
+		return apiError{status: http.StatusConflict, code: "connection_app_registration",
+			message: bindings.ExpiredConnectionAppMessage}, nil
+	case errors.Is(err, bindings.ErrDeletedInEntra):
+		return apiError{status: http.StatusConflict, code: "deleted_in_entra",
+			message: bindings.ExpiredDeletedInEntraMessage}, nil
+	case errors.Is(err, tenancy.ErrForbidden):
+		return apiError{status: http.StatusForbidden, code: "forbidden",
+			message: "Only the Team owners of the Team that claims this app registration, and Organization admins, can clean up its expired client secrets. Ask one of them."}, nil
+	}
+	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
+		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.ExpiredWriteModeAdvice(wm.Mode)}, nil
+	}
+	return bindingFailure(err, appRegistrationNotFound)
+}
+
 // RepairRotationBinding implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair.
 func (s *Server) RepairRotationBinding(ctx context.Context, req api.RepairRotationBindingRequestObject) (api.RepairRotationBindingResponseObject, error) {
 	m, err := membershipFrom(ctx)
@@ -534,4 +583,7 @@ func (e apiError) VisitWriteRotationNowResponse(w http.ResponseWriter) error    
 func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitForceCleanupResponse(w http.ResponseWriter) error           { return e.visit(w) }
 func (e apiError) VisitRepairRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitDeleteRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitDeleteRotationBindingResponse(w http.ResponseWriter) error { return e.visit(w) }
