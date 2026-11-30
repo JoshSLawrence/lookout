@@ -15,6 +15,7 @@ import {
 } from "../../api/client";
 import {
   appRegistrationQuery,
+  patchListedAppRegistration,
   entraTenantsQuery,
   keyVaultConnectionsQuery,
   orgQuery,
@@ -122,6 +123,12 @@ export function AppRegistrationPage() {
     refetchInterval: (query) => rotationRefetchMs(query.state.data?.bindings ?? []),
   });
   const tenants = useQuery(entraTenantsQuery(orgSlug));
+  // Whatever changes it here is in the list Back returns to.
+  const queryClient = useQueryClient();
+  const loadedApp = detail.data?.appRegistration;
+  useEffect(() => {
+    if (loadedApp) patchListedAppRegistration(queryClient, orgSlug, loadedApp);
+  }, [queryClient, orgSlug, loadedApp]);
 
   if (detail.isPending) {
     return (
