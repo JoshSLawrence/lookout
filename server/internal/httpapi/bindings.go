@@ -215,7 +215,7 @@ func expiredCleanupFailure(err error) (apiError, error) {
 	if none, ok := errors.AsType[*bindings.NothingToCleanUpError](err); ok {
 		message := "None of these can be cleaned up now. Reload the app registration to see why."
 		if len(none.Skipped) == 1 {
-			message = "This client secret can't be cleaned up: " + strings.ToLower(none.Skipped[0].Reason.Message()[:1]) + none.Skipped[0].Reason.Message()[1:]
+			message = "This client secret can't be cleaned up. " + none.Skipped[0].Reason.Message()
 		}
 		return apiError{status: http.StatusConflict, code: "nothing_to_clean_up", message: message}, nil
 	}

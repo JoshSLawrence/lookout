@@ -16,26 +16,34 @@
 --
 -- lease and lease_until are a job working on it, so two jobs never take
 -- the same one, and no change that would stop it qualifying happens
--- meanwhile (package expiredcleanup). tries counts the tries that failed
--- in a way that may pass, such as Microsoft Graph being unavailable; after
--- the last, it's no longer queued. cleanup_error and failed_at are why the
--- last try failed, which the client secret's row shows until it's asked for
+-- meanwhile (package expiredcleanup). tries counts the tries that surely
+-- failed in a way that may pass, such as Entra unreadable before any
+-- delete; after the last, it's no longer queued. cleanup_error and
+-- failed_at are why the last try failed, or why Lookout can't tell yet what
+-- came of it, which the client secret's row shows until it's asked for
 -- again.
 --
 -- deleting_at and deleting_role are a job's decision, under the
 -- Organization's lock, to delete it as requested_by in that role, with the
--- client secret's display_name, hint and end_at as the mirror had them: set
--- before it calls Graph, and cleared in the transaction that records what
--- came of it, with its audit entry. Until then no change may undo the
+-- client secret's display_name, hint and end_at as the mirror had them:
+-- set before it calls Graph, and cleared in the transaction that records
+-- what came of it, with its audit entry. Until then no change may undo the
 -- decision, and while Lookout can't tell whether it was deleted, it stays:
 -- the next job checks again and reads Entra, and records the deletion if
--- it's gone. recoveries counts the jobs that couldn't tell, as Entra
--- couldn't be read; after the last, the audit log says it may have been
--- deleted. unclear_tries counts the jobs whose removePassword failed in a
--- way that may have deleted it, though Entra still listed it; after the
--- last, it's an ordinary failure, with what Graph said. That's why a row doesn't go
--- with its client secret's mirror row, which a sync may drop first: the
--- cleanup removes it itself. Never a value.
+-- it's gone.
+--
+-- recoveries counts the jobs that couldn't tell because Entra couldn't be
+-- read; after the last, the audit log says it may have been deleted.
+-- unclear_tries counts the jobs whose removePassword failed in a way that
+-- may have deleted it, though Entra still listed it, and saw_bad_request
+-- whether one of those was a 400, which we take to be Graph not knowing
+-- the key ID, as after an earlier try that deleted it. After the last
+-- unclear try, it's an ordinary failure, with what Graph said, unless one
+-- was a 400: then the audit log says it may have been deleted.
+--
+-- A decision must outlive its client secret's mirror row, which a sync may
+-- drop first, so the row isn't tied to the mirror: the cleanup removes it
+-- itself. Never a value.
 CREATE TABLE expired_client_secret_cleanups (
     app_registration_id uuid NOT NULL,
     key_id uuid NOT NULL,
@@ -52,6 +60,7 @@ CREATE TABLE expired_client_secret_cleanups (
     end_at timestamptz,
     recoveries integer NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
     unclear_tries integer NOT NULL DEFAULT 0 CHECK (unclear_tries >= 0),
+    saw_bad_request boolean NOT NULL DEFAULT false,
     tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
     cleanup_error text CHECK (length(cleanup_error) <= 2000),
     failed_at timestamptz,

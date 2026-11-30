@@ -179,9 +179,11 @@ type fakeApp struct {
 	// readErr, with the error Graph refused it with.
 	failReads bool
 	readErr   error
-	// stale, if set, is what the next read of it answers: the app
-	// registration as it was, as a Graph replica that hasn't caught up does.
-	stale *Application
+	// stale, if set, is what the next staleReads reads of it answer: the
+	// app registration as it was, as a Graph replica that hasn't caught up
+	// does.
+	stale      *Application
+	staleReads int
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -570,10 +572,9 @@ func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (
 	if a.failReads {
 		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
 	}
-	if a.stale != nil {
-		stale := *a.stale
-		a.stale = nil
-		return stale, nil
+	if a.stale != nil && a.staleReads > 0 {
+		a.staleReads--
+		return cloneApp(*a.stale), nil
 	}
 	return cloneApp(a.app), nil
 }
@@ -1217,11 +1218,17 @@ func (g *FakeGraph) LoseNextRemovePasswordAnswers(tenantID uuid.UUID, n int) {
 // answer with it as it is now, whatever changes meanwhile, as a Graph
 // replica that hasn't caught up would.
 func (g *FakeGraph) StaleNextApplicationRead(tenantID, objectID uuid.UUID) {
+	g.StaleApplicationReads(tenantID, objectID, 1)
+}
+
+// StaleApplicationReads makes the next n reads of one app registration
+// answer with it as it is now, whatever changes meanwhile.
+func (g *FakeGraph) StaleApplicationReads(tenantID, objectID uuid.UUID, n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := g.mustApp(g.mustTenant(tenantID), objectID)
 	snapshot := cloneApp(a.app)
-	a.stale = &snapshot
+	a.stale, a.staleReads = &snapshot, n
 }
 
 // PasswordsAdded counts the addPassword calls a tenant has answered.
