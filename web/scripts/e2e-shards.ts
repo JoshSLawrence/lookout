@@ -26,10 +26,10 @@ interface Spec {
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
  * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in. Then the mean over the runs that ran the file,
- * unless it had a different number of tests in some of them, as when a
- * pull request added tests: then the newest run's. Rounded, and at least 1,
- * so a file that was timed never counts as untimed.
+ * in every shard it ran in. Then the mean over the runs that ran the file
+ * with as many tests as the newest of them did: a run with another number,
+ * as from before a pull request added tests, times another file. Rounded,
+ * and at least 1, so a file that was timed never counts as untimed.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
   const perRun = runs.map((reports) => {
@@ -55,10 +55,8 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
         return file ? [file] : [];
       });
       const [newest] = seen;
-      const same = seen.every((f) => f.tests === newest?.tests);
-      const seconds = same
-        ? seen.reduce((sum, f) => sum + f.seconds, 0) / seen.length
-        : (newest?.seconds ?? 0);
+      const same = seen.filter((f) => f.tests === newest?.tests);
+      const seconds = same.reduce((sum, f) => sum + f.seconds, 0) / Math.max(1, same.length);
       return [name, Math.max(1, Math.round(seconds))];
     }),
   );

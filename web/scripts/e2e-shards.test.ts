@@ -210,6 +210,15 @@ describe("fileSeconds", () => {
     expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 30, "b.spec.ts": 3 });
   });
 
+  it("takes the mean of the runs with as many tests as the newest", () => {
+    // Newest first: the two newest ran a.spec.ts's three tests, the oldest
+    // its two, from before a pull request added one.
+    const newest = [timed({ "a.spec.ts": [[10_000], [10_000], [10_000]] })];
+    const next = [timed({ "a.spec.ts": [[20_000], [10_000], [10_000]] })];
+    const oldest = [timed({ "a.spec.ts": [[1000], [1000]] })];
+    expect(fileSeconds([newest, next, oldest])).toEqual({ "a.spec.ts": 35 });
+  });
+
   it("counts a file that took no time at all as 1, so it's timed", () => {
     expect(fileSeconds([[timed({ "a.spec.ts": [[100]] })]])).toEqual({ "a.spec.ts": 1 });
   });
