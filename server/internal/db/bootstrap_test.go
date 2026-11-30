@@ -268,8 +268,10 @@ func TestMigrateStopsWithoutTheSearchExtensions(t *testing.T) {
 				}
 			}
 			was := snapshot(t, d.Admin)
+			t.Logf("before: %s, without the extensions", strings.SplitN(was, "\n", 2)[0])
 
 			err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+			t.Logf("migrate stopped:\n%v", err)
 			ext, ok := errors.AsType[*db.SearchExtensionsError](err)
 			if !ok {
 				t.Fatalf("Migrate = %v, want a SearchExtensionsError", err)
@@ -303,6 +305,7 @@ Missing: pg_trgm, unaccent. PostgreSQL said: `, owner)
 			if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
 				t.Fatalf("Migrate, once the extensions exist: %v", err)
 			}
+			t.Logf("after the command, migrate succeeded: %s", strings.SplitN(snapshot(t, d.Admin), "\n", 2)[0])
 		})
 	}
 }
