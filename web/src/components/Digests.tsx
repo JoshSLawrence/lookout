@@ -16,12 +16,17 @@ import {
   organizationDigestQuery,
   sendOrganizationDigest,
   sendTeamDigest,
-  setOrganizationDigest,
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
 import { sameSchedule, scheduleToSave, type Schedule } from "../digests";
 import { describeDigestSchedule } from "../labels";
+import {
+  organizationDigestKeys,
+  organizationDigestOf,
+  organizationDigestTimeError,
+  type OrganizationDigestSettings,
+} from "../notificationSettings";
 import { timeZoneOptions } from "../timeZones";
 import {
   Button,
@@ -40,6 +45,7 @@ import {
   Time,
   linkStyles,
   useToast,
+  type SettingsFormState,
 } from "./ui";
 
 const cadences: [DigestCadence, string][] = [
@@ -58,19 +64,27 @@ const weekdays: [DigestWeekday, string][] = [
   ["sunday", "Sunday"],
 ];
 
-/** The cadence, time of day and, for a weekly digest, weekday of a digest. */
+/**
+ * The cadence, time of day and, for a weekly digest, weekday of a digest.
+ * In a settings form, changed says which differ from what's saved, and
+ * timeError why the time can't be saved.
+ */
 export function ScheduleFields({
   value,
   onChange,
   disabled,
+  changed,
+  timeError,
 }: {
   value: Schedule;
   onChange: (s: Schedule) => void;
   disabled: boolean;
+  changed?: (field: keyof Schedule) => boolean;
+  timeError?: string;
 }) {
   return (
     <>
-      <Field label="How often" className="w-32">
+      <Field label="How often" className="w-32" changed={changed?.("cadence")}>
         <Select
           value={value.cadence}
           disabled={disabled}
@@ -86,7 +100,7 @@ export function ScheduleFields({
         </Select>
       </Field>
       {value.cadence !== "off" && (
-        <Field label="Time of day" className="w-32">
+        <Field label="Time of day" className="w-32" changed={changed?.("time")} error={timeError}>
           <Input
             type="time"
             required
@@ -99,7 +113,7 @@ export function ScheduleFields({
         </Field>
       )}
       {value.cadence === "weekly" && (
-        <Field label="Day" className="w-36">
+        <Field label="Day" className="w-36" changed={changed?.("weekday")}>
           <Select
             value={value.weekday}
             disabled={disabled}
@@ -124,14 +138,16 @@ function TimeZoneSelect({
   value,
   onChange,
   disabled,
+  changed,
 }: {
   label: string;
   value: string;
   onChange: (tz: string) => void;
   disabled: boolean;
+  changed?: boolean;
 }) {
   return (
-    <Field label={label} className="w-64 max-w-full">
+    <Field label={label} className="w-64 max-w-full" changed={changed}>
       <Select
         value={value}
         disabled={disabled}
@@ -152,7 +168,8 @@ function TimeZoneSelect({
 /**
  * Says when a digest next goes out, if it's on, in the time zone its
  * schedule is in: what's saved. While its form differs from that, it says
- * so beside it, in the element unsavedId names, which describes Save.
+ * so beside it, "Not saved yet.", in the element unsavedId names, which
+ * describes a Save of its own, where it has one.
  */
 export function NextDigest({
   at,
@@ -583,15 +600,18 @@ function TeamDigestForm({
 /**
  * The signed-in member's own Organization digest of one Organization, on
  * its Notifications page: its schedule, which they opt in to and change
- * here, and Send now.
+ * here, saved with the page's one Save (form), and Send now.
  */
 export function OrganizationDigestCard({
   orgSlug,
   orgName,
+  form,
 }: {
   orgSlug: string;
   /** The Organization's name, once it has loaded. */
   orgName: string | undefined;
+  /** The Notifications page's settings form, which saves the digest's settings. */
+  form: SettingsFormState;
 }) {
   const queryClient = useQueryClient();
   const query = organizationDigestQuery(orgSlug);
@@ -632,7 +652,7 @@ export function OrganizationDigestCard({
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
-      {d && <OrganizationDigestForm key={formKey(d)} orgSlug={orgSlug} saved={d} />}
+      {d && <OrganizationDigestFields saved={d} form={form} />}
       {d?.extraAddresses ? (
         // Only Organization admins get the count, and see this.
         <p className="mt-3 text-sm text-fg-2">
@@ -692,76 +712,59 @@ export function CadencePill({ cadence }: { cadence: DigestCadence }) {
   );
 }
 
-function OrganizationDigestForm({
-  orgSlug,
+/**
+ * The Organization digest's settings, in the Notifications page's form. A
+ * field its cadence hides goes back to what's saved, so a change is always
+ * one that shows, and the time zone shows unless it's off.
+ */
+function OrganizationDigestFields({
   saved,
+  form,
 }: {
-  orgSlug: string;
   saved: OrganizationDigest;
+  form: SettingsFormState;
 }) {
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Schedule & { timeZone: string }>({
-    cadence: saved.cadence,
-    time: saved.time,
-    weekday: saved.weekday,
-    timeZone: saved.timeZone,
-  });
+  const k = organizationDigestKeys;
+  const shown = organizationDigestOf(form.values);
   const unsavedId = useId();
-  const save = useMutation({
-    mutationFn: (d: Schedule & { timeZone: string }) => setOrganizationDigest(orgSlug, d),
-    onSuccess: (d) => {
-      queryClient.setQueryData(organizationDigestQuery(orgSlug).queryKey, d);
-    },
-  });
-  // The time zone shows, and so is saved, unless it's off.
-  const toSave = {
-    ...scheduleToSave(draft, saved),
-    timeZone: draft.cadence === "off" ? saved.timeZone : draft.timeZone,
+  const unsaved = Object.values(k).some((key) => form.isChanged(key));
+  const show = (next: OrganizationDigestSettings) => {
+    const toSave = scheduleToSave(next, saved);
+    form.set(k.cadence, toSave.cadence);
+    form.set(k.time, toSave.time);
+    form.set(k.weekday, toSave.weekday);
+    form.set(k.timeZone, next.cadence === "off" ? saved.timeZone : next.timeZone);
   };
-  const unsaved = !sameSchedule(toSave, saved) || toSave.timeZone !== saved.timeZone;
   return (
-    <form
-      aria-label="Organization digest"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate(toSave);
-      }}
-    >
+    <>
       <div className="flex flex-wrap items-end gap-3">
         <ScheduleFields
-          value={draft}
+          value={shown}
           onChange={(s) => {
-            setDraft({ ...draft, ...s });
+            show({ ...shown, ...s });
           }}
-          disabled={save.isPending}
+          disabled={false}
+          changed={(field) => form.isChanged(k[field])}
+          timeError={organizationDigestTimeError(form.values)}
         />
-        {draft.cadence !== "off" && (
+        {shown.cadence !== "off" && (
           <TimeZoneSelect
             label="Time zone"
-            value={draft.timeZone}
+            value={shown.timeZone}
             onChange={(timeZone) => {
-              setDraft({ ...draft, timeZone });
+              show({ ...shown, timeZone });
             }}
-            disabled={save.isPending}
+            disabled={false}
+            changed={form.isChanged(k.timeZone)}
           />
         )}
-        {/* Secondary: New Subscription is the page's one primary. */}
-        <Button
-          type="submit"
-          disabled={!unsaved}
-          aria-describedby={unsaved ? unsavedId : undefined}
-          loading={save.isPending}
-          loadingLabel="Saving…"
-        >
-          Save
-        </Button>
       </div>
       <NextDigest
         at={saved.nextDigestAt}
         timeZone={saved.timeZone}
         unsavedId={unsaved ? unsavedId : undefined}
       />
-      <ErrorAlert error={save.error} />
-    </form>
+      <ErrorAlert error={form.errorOf("Organization digest")} />
+    </>
   );
 }

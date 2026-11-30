@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { OrganizationDigest, Team, TeamDigest, TeamEmail } from "../../api/client";
@@ -504,6 +505,17 @@ describe("Organization digest", () => {
     );
   }
 
+  /** The Notifications page's one settings form, which has the digest's settings. */
+  const theForm = () => screen.getByRole("form", { name: "Notifications" });
+  const bar = () => within(theForm()).queryByRole("region", { name: "Unsaved changes" });
+  const saveButton = () =>
+    within(within(theForm()).getByRole("region", { name: "Unsaved changes" })).getByRole("button", {
+      name: "Save",
+    });
+  /** The digest's fields, by their names, saved or not. */
+  const field = (card: HTMLElement, name: string) =>
+    within(card).getByRole("combobox", { name: new RegExp(`^${name}( not saved)?$`) });
+
   it("opts in on the Organization's own Notifications page", async () => {
     const sent: { slug: string | undefined; body: unknown }[] = [];
     useNotificationsPage(fabrikam);
@@ -524,24 +536,21 @@ describe("Organization digest", () => {
     ).toBeVisible();
     // No picker: the page is the Organization's.
     expect(within(card).queryByRole("combobox", { name: "Digest of" })).toBeNull();
-    const form = await within(card).findByRole("form", { name: "Organization digest" });
-    expect(within(form).getByText("It’s off.")).toBeInTheDocument();
-    // Nothing to save until something changes.
-    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "weekly",
-    );
-    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled();
-    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "tuesday");
-    const time = within(form).getByLabelText("Time of day");
+    // Its settings are in the page's one form.
+    expect(theForm()).toContainElement(card);
+    expect(await within(card).findByText("It’s off.")).toBeInTheDocument();
+    // Nothing to save until something changes: no Save at all.
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    await userEvent.selectOptions(field(card, "How often"), "weekly");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    expect(field(card, "How often")).toHaveAccessibleName("How often not saved");
+    await userEvent.selectOptions(field(card, "Day"), "tuesday");
+    const time = within(card).getByLabelText(/^Time of day/);
     await userEvent.clear(time);
     await userEvent.type(time, "07:30");
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "Time zone" }),
-      "Asia/Tokyo",
-    );
-    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await userEvent.selectOptions(field(card, "Time zone"), "Asia/Tokyo");
+    expect(bar()).toHaveTextContent("4 unsaved changes");
+    await userEvent.click(saveButton());
     await waitFor(() => {
       expect(sent).toEqual([
         {
@@ -550,6 +559,12 @@ describe("Organization digest", () => {
         },
       ]);
     });
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("Saved 4 changes.");
+    });
+    // What's saved now shows, with nothing marked.
+    expect(card.querySelector("[data-changed]")).toBeNull();
+    expect(within(card).getByText("Weekly", { selector: "span" })).toBeInTheDocument();
   });
 
   it("says when a change isn't saved yet, the time zone too, until it is", async () => {
@@ -559,34 +574,28 @@ describe("Organization digest", () => {
       handlers.setOrganizationDigest({ ...off, cadence: "daily" }),
     );
     renderApp("/o/fabrikam/notifications");
-    const form = await screen.findByRole("form", { name: "Organization digest" });
-    const save = within(form).getByRole("button", { name: "Save" });
+    const card = await screen.findByRole("region", { name: "Organization digest" });
     // What's saved: it's off, with nothing to save.
-    expect(form).toHaveTextContent(/^.*It’s off\.$/);
-    expect(save).not.toHaveAccessibleDescription();
+    expect(await within(card).findByText("It’s off.")).toBeInTheDocument();
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
 
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "daily",
-    );
+    await userEvent.selectOptions(field(card, "How often"), "daily");
     // Beside what's saved, as the card's Pill still says it's off.
-    expect(within(form).getByText("Not saved yet.")).toBeVisible();
-    expect(form).toHaveTextContent("It’s off. Not saved yet.");
-    expect(save).toHaveAccessibleDescription("Not saved yet.");
+    expect(within(card).getByText("Not saved yet.")).toBeVisible();
+    expect(card).toHaveTextContent("It’s off. Not saved yet.");
+    expect(within(card).getByText("Off", { selector: "span" })).toBeInTheDocument();
+    expect(saveButton()).toHaveAccessibleDescription("1 unsaved change");
 
-    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "How often" }), "off");
-    expect(within(form).queryByText("Not saved yet.")).toBeNull();
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "daily",
-    );
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "Time zone" }),
-      "Asia/Tokyo",
-    );
-    expect(within(form).getByText("Not saved yet.")).toBeVisible();
+    await userEvent.selectOptions(field(card, "How often"), "off");
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
+    expect(bar()).toBeNull();
+    await userEvent.selectOptions(field(card, "How often"), "daily");
+    await userEvent.selectOptions(field(card, "Time zone"), "Asia/Tokyo");
+    expect(within(card).getByText("Not saved yet.")).toBeVisible();
+    expect(field(card, "Time zone")).toHaveAccessibleName("Time zone not saved");
+    expect(saveButton()).toHaveAccessibleDescription("2 unsaved changes");
 
-    await userEvent.click(save);
+    await userEvent.click(saveButton());
     await waitFor(() => {
       expect(screen.queryByText("Not saved yet.")).toBeNull();
     });
@@ -596,19 +605,18 @@ describe("Organization digest", () => {
     useNotificationsPage(fabrikam);
     server.use(handlers.organizationDigest(off));
     renderApp("/o/fabrikam/notifications");
-    const form = await screen.findByRole("form", { name: "Organization digest" });
-    const often = within(form).getByRole("combobox", { name: "How often" });
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    await within(card).findByText("It’s off.");
 
     // A Day and a time zone picked, then hidden again by Off.
-    await userEvent.selectOptions(often, "weekly");
-    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "Time zone" }),
-      "Asia/Tokyo",
-    );
-    await userEvent.selectOptions(often, "off");
-    expect(within(form).queryByText("Not saved yet.")).toBeNull();
-    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.selectOptions(field(card, "How often"), "weekly");
+    await userEvent.selectOptions(field(card, "Day"), "friday");
+    await userEvent.selectOptions(field(card, "Time zone"), "Asia/Tokyo");
+    expect(bar()).toHaveTextContent("3 unsaved changes");
+    await userEvent.selectOptions(field(card, "How often"), "off");
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
+    expect(card.querySelector("[data-changed]")).toBeNull();
+    expect(bar()).toBeNull();
   });
 
   it("saves the saved value of a field its cadence hides", async () => {
@@ -622,20 +630,81 @@ describe("Organization digest", () => {
       }),
     );
     renderApp("/o/fabrikam/notifications");
-    const form = await screen.findByRole("form", { name: "Organization digest" });
-    // A Day changed, then hidden by Daily.
-    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    // A Day changed, then hidden by Daily: only the cadence is a change.
     await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "daily",
+      await within(card).findByRole("combobox", { name: "Day" }),
+      "friday",
     );
-    expect(within(form).getByText("Not saved yet.")).toBeVisible();
-    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await userEvent.selectOptions(field(card, "How often"), "daily");
+    expect(within(card).getByText("Not saved yet.")).toBeVisible();
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    await userEvent.click(saveButton());
     await waitFor(() => {
       expect(sent).toEqual([
         { cadence: "daily", time: "08:00", weekday: "monday", timeZone: "UTC" },
       ]);
     });
+  });
+
+  it("can't save without a time, and says so under it", async () => {
+    const sent: unknown[] = [];
+    useNotificationsPage(fabrikam);
+    server.use(
+      handlers.organizationDigest({ ...off, cadence: "daily" }),
+      handlers.setOrganizationDigest({ ...off, cadence: "daily", time: "09:15" }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp("/o/fabrikam/notifications");
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    const time = await within(card).findByLabelText("Time of day");
+    await userEvent.clear(time);
+    expect(time).toHaveAccessibleDescription("Enter a time as hours and minutes, such as 08:00.");
+    await userEvent.click(saveButton());
+    // Nothing is sent, and focus goes to it.
+    expect(within(theForm()).getByRole("alert")).toHaveTextContent(
+      "1 setting needs fixing before this can save.",
+    );
+    expect(within(theForm()).getByRole("link", { name: "Time of day" })).toBeInTheDocument();
+    expect(time).toHaveFocus();
+    expect(sent).toEqual([]);
+
+    await userEvent.type(time, "09:15");
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { cadence: "daily", time: "09:15", weekday: "monday", timeZone: "UTC" },
+      ]);
+    });
+  });
+
+  it("says why under it, and in the bar, when it doesn't save", async () => {
+    useNotificationsPage(fabrikam);
+    server.use(
+      handlers.organizationDigest(off),
+      http.put("*/api/v1/orgs/:orgSlug/organization-digest", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    renderApp("/o/fabrikam/notifications");
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    await within(card).findByText("It’s off.");
+    await userEvent.selectOptions(field(card, "How often"), "daily");
+    await userEvent.click(saveButton());
+    expect(
+      await within(within(theForm()).getByRole("region", { name: "Unsaved changes" })).findByRole(
+        "alert",
+      ),
+    ).toHaveTextContent(
+      "Nothing was saved.The Organization digest didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
+    expect(within(card).getByText(/couldn’t reach its database/)).toBeInTheDocument();
+    expect(field(card, "How often")).toHaveValue("daily");
+    expect(field(card, "How often")).toHaveAccessibleName("How often not saved");
   });
 
   /** What an Organization admin gets: the counts, and the sends left. */

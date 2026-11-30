@@ -9,7 +9,7 @@ import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
 // asks first. Each form as its slice moves onto it (#388): Defaults first,
-// then a Team's Defaults tab and the Mail connection.
+// then Notifications, then a Team's Defaults tab and the Mail connection.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
@@ -1326,4 +1326,394 @@ test.describe("the Mail connection", () => {
     await leave.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   });
+});
+
+// Notifications (#388, slice 2): the Organization digest and From your Teams
+// are one form, whose Save sends the digest if it changed and a request for
+// each Team that did.
+
+/**
+ * Signs in as an Organization admin of a new Organization with count Teams,
+ * each with them as its Team owner, and opens Notifications.
+ */
+async function openNotifications(page: Page, count = 2) {
+  const org = unique("E2E Save Notif");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const teams: { id: string; name: string }[] = [];
+  for (let i = 1; i <= count; i++) {
+    const name = `Team ${String(i).padStart(2, "0")} ${org.suffix.slice(-6)}`;
+    const res = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
+      headers,
+      data: { name },
+    });
+    expect(res.status()).toBe(201);
+    teams.push({ id: ((await res.json()) as { id: string }).id, name });
+  }
+  await orgTab(page, "Notifications").click();
+  const form = page.getByRole("form", { name: "Notifications" });
+  await expect(form.getByRole("listitem", { name: teams[0]?.name, exact: true })).toBeVisible();
+  const row = (team: string) => form.getByRole("listitem", { name: team, exact: true });
+  return {
+    org,
+    form,
+    teams,
+    path: `/o/${org.slug}/notifications`,
+    row,
+    teamSwitch: (team: string, group: string) =>
+      row(team).getByRole("switch", { name: `${group} from ${team}` }),
+    often: form.getByRole("combobox", { name: "How often" }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("Notifications", () => {
+  test("nothing is sent until Save, which sends the digest and a request for each Team changed", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams.map((t) => t.name);
+    if (!a || !b) throw new Error("two Teams");
+    const writes = recordWrites(page);
+    await expect(n.bar).toHaveCount(0);
+
+    await n.teamSwitch(a, "Routine updates").click();
+    await n.teamSwitch(b, "Team digest").click();
+    await n.often.selectOption("daily");
+    await expect(n.bar).toContainText("3 unsaved changes");
+    await expect(n.teamSwitch(a, "Routine updates")).toHaveAccessibleName(
+      `Routine updates from ${a} not saved`,
+    );
+    await expect(n.often).toHaveAccessibleName("How often not saved");
+
+    // Reloading drops them: the browser asks first, and nothing was sent.
+    page.once("dialog", (dialog) => {
+      expect(dialog.type()).toBe("beforeunload");
+      void dialog.accept();
+    });
+    await page.reload();
+    await expect(n.teamSwitch(a, "Routine updates")).toBeChecked();
+    await expect(n.often).toHaveValue("off");
+    await expect(n.bar).toHaveCount(0);
+    expect(writes).toEqual([]);
+
+    await n.teamSwitch(a, "Routine updates").click();
+    await n.teamSwitch(b, "Team digest").click();
+    await n.often.selectOption("daily");
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.status).toHaveText("Saved 3 changes.");
+    const [idA, idB] = n.teams.map((t) => t.id);
+    expect([...writes].sort()).toEqual(
+      [
+        `PUT /api/v1/orgs/${n.org.slug}/organization-digest`,
+        `PUT /api/v1/orgs/${n.org.slug}/teams/${idA ?? ""}/email/me`,
+        `PUT /api/v1/orgs/${n.org.slug}/teams/${idB ?? ""}/email/me`,
+      ].sort(),
+    );
+    await expect(n.bar).toHaveCount(0, { timeout: 6000 });
+
+    // #385's case, kept: two groups of one Team in one Save, both kept.
+    await n.teamSwitch(b, "Team digest").click();
+    await n.teamSwitch(b, "Routine updates").click();
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.status).toHaveText("Saved 2 changes.");
+
+    // Saved, a reload asks nothing, and shows the new values.
+    await page.reload();
+    await expect(n.teamSwitch(a, "Routine updates")).not.toBeChecked();
+    await expect(n.teamSwitch(b, "Team digest")).toBeChecked();
+    await expect(n.teamSwitch(b, "Routine updates")).not.toBeChecked();
+    await expect(n.often).toHaveValue("daily");
+    await expect(n.bar).toHaveCount(0);
+  });
+
+  test("Discard puts every setting back without asking", async ({ page }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams.map((t) => t.name);
+    if (!a || !b) throw new Error("two Teams");
+    const writes = recordWrites(page);
+    await n.teamSwitch(a, "Routine updates").click();
+    await n.teamSwitch(b, "Team digest").click();
+    await n.often.selectOption("weekly");
+    await n.bar.getByRole("button", { name: "Discard" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(n.bar).toHaveCount(0);
+    await expect(n.status).toHaveText("Discarded 3 changes.");
+    await expect(n.teamSwitch(a, "Routine updates")).toBeChecked();
+    await expect(n.teamSwitch(b, "Team digest")).toBeChecked();
+    await expect(n.often).toHaveValue("off");
+    expect(writes).toEqual([]);
+  });
+
+  test("a save that partly fails keeps the Team that failed, and the next Save sends only it", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams;
+    if (!a || !b) throw new Error("two Teams");
+    const refused = `**/api/v1/orgs/*/teams/${b.id}/email/me`;
+    await page.route(refused, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await n.teamSwitch(a.name, "Routine updates").click();
+    await n.teamSwitch(b.name, "Routine updates").click();
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.bar.getByRole("alert")).toHaveText(
+      `Saved 1 of 2 changes.The choices for the ${b.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
+    );
+    await expect(n.teamSwitch(b.name, "Routine updates")).toHaveAccessibleName(
+      `Routine updates from ${b.name} not saved`,
+    );
+    await expect(n.row(b.name)).toContainText("couldn’t reach its database");
+    await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
+      `Routine updates from ${a.name}`,
+    );
+    await expect(n.bar).toContainText("1 unsaved change");
+
+    await page.unroute(refused);
+    const writes = recordWrites(page);
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.status).toHaveText("Saved 1 change.");
+    expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/teams/${b.id}/email/me`]);
+  });
+
+  test("an email's stop link still saves at once, from its dialog", async ({ page }) => {
+    const n = await openNotifications(page, 1);
+    const [a] = n.teams;
+    if (!a) throw new Error("a Team");
+    await page.goto(`${n.path}?team=${a.id}&stop=routine`);
+    const dialog = page.getByRole("dialog", {
+      name: `Turn off Routine updates from the ${a.name} Team?`,
+    });
+    await expect(dialog).toBeVisible();
+    const writes = recordWrites(page);
+    await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(n.status).toHaveText("Saved 1 change.");
+    expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/teams/${a.id}/email/me`]);
+    await expect(n.teamSwitch(a.name, "Routine updates")).toBeFocused();
+    await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
+      `Routine updates from ${a.name}`,
+    );
+    // Nothing unsaved: leaving doesn't ask.
+    await orgTab(page, "Teams").click();
+    await expect(page).toHaveURL(new RegExp(`/o/${n.org.slug}/teams$`));
+    await expect(n.leave).toHaveCount(0);
+    await page.goBack();
+    await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
+  });
+
+  test("leaving asks: a link, Back, and Sign out", async ({ page }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams.map((t) => t.name);
+    if (!a || !b) throw new Error("two Teams");
+    const teamsUrl = new RegExp(`/o/${n.org.slug}/teams$`);
+    const here = new RegExp(`${n.path}$`);
+    const writes = recordWrites(page);
+
+    await test.step("a link: Keep editing stays, Discard changes goes", async () => {
+      await n.teamSwitch(a, "Routine updates").click();
+      await n.teamSwitch(b, "Team digest").click();
+      await orgTab(page, "Teams").click();
+      await expect(n.leave).toContainText(
+        "You have 2 unsaved changes on Notifications. If you leave, they’re discarded.",
+      );
+      await expect(n.leave.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(n.leave).toHaveCount(0);
+      await expect(page).toHaveURL(here);
+      await expect(n.teamSwitch(a, "Routine updates")).not.toBeChecked();
+
+      await orgTab(page, "Teams").click();
+      await n.leave.getByRole("button", { name: "Discard changes" }).click();
+      await expect(page).toHaveURL(teamsUrl);
+      expect(writes).toEqual([]);
+    });
+
+    await test.step("Back: Keep editing stays on the form's entry, Discard changes goes back", async () => {
+      await orgTab(page, "Notifications").click();
+      await expect(n.teamSwitch(a, "Routine updates")).toBeChecked();
+      await n.teamSwitch(a, "Routine updates").click();
+      await page.goBack();
+      await expect(n.leave).toBeVisible();
+      await n.leave.getByRole("button", { name: "Keep editing" }).click();
+      await expect(page).toHaveURL(here);
+      await expect(n.teamSwitch(a, "Routine updates")).not.toBeChecked();
+      await page.goBack();
+      await n.leave.getByRole("button", { name: "Discard changes" }).click();
+      await expect(page).toHaveURL(teamsUrl);
+      await page.goForward();
+      await expect(n.teamSwitch(a, "Routine updates")).toBeChecked();
+      await expect(n.bar).toHaveCount(0);
+      expect(writes).toEqual([]);
+    });
+
+    await test.step("Save and leave saves every change, then goes", async () => {
+      await n.teamSwitch(a, "Routine updates").click();
+      await n.teamSwitch(b, "Routine updates").click();
+      await orgTab(page, "Teams").click();
+      await n.leave.getByRole("button", { name: "Save and leave" }).click();
+      await expect(page).toHaveURL(teamsUrl);
+      expect(writes).toHaveLength(2);
+      await orgTab(page, "Notifications").click();
+      await expect(n.teamSwitch(a, "Routine updates")).not.toBeChecked();
+      await expect(n.teamSwitch(b, "Routine updates")).not.toBeChecked();
+    });
+
+    await test.step("Sign out asks before it ends the session", async () => {
+      await n.teamSwitch(a, "Team digest").click();
+      const signOut = async () => {
+        await page.getByRole("button", { name: "Account menu" }).click();
+        await page.getByRole("menuitem", { name: "Sign out" }).click();
+      };
+      await signOut();
+      await expect(n.leave).toBeVisible();
+      await n.leave.getByRole("button", { name: "Keep editing" }).click();
+      await expect(n.teamSwitch(a, "Team digest")).not.toBeChecked();
+      expect(writes).toHaveLength(2);
+      await signOut();
+      await n.leave.getByRole("button", { name: "Save and leave" }).click();
+      await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+      expect(writes.slice(2)).toEqual([
+        expect.stringMatching(/\/email\/me$/),
+        expect.stringMatching(/^POST .*\/auth\/logout$/),
+      ]);
+    });
+  });
+
+  test("with the keyboard only: Tab from the last Team reaches Discard, then Save", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams.map((t) => t.name);
+    if (!a || !b) throw new Error("two Teams");
+    await n.teamSwitch(a, "Routine updates").click();
+    // The last setting: the last Team's last switch, locked on but focusable.
+    await n.teamSwitch(b, "Needs attention").focus();
+    await page.keyboard.press("Tab");
+    await expect(n.bar.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(n.bar.getByRole("button", { name: "Save" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(n.status).toHaveText("Saved 1 change.");
+  });
+
+  test("has no axe violations with changes unsaved, or after a save that partly failed, in either theme", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page);
+    const [a, b] = n.teams;
+    if (!a || !b) throw new Error("two Teams");
+    await n.teamSwitch(a.name, "Routine updates").click();
+    await n.often.selectOption("weekly");
+    await expect(n.bar).toContainText("2 unsaved changes");
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await page.route(`**/api/v1/orgs/*/teams/${b.id}/email/me`, (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({
+            status: 503,
+            json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          })
+        : route.fallback(),
+    );
+    await n.teamSwitch(b.name, "Team digest").click();
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.bar.getByRole("alert")).toContainText("Saved 2 of 3 changes.");
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+
+  // The owner's first worry: a long list of Teams, and the Save out of sight.
+  for (const width of [1280, 390]) {
+    test(`the bar stays in view down a long list of Teams, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      // Signed in at the usual width, as the sidebar is a drawer on a phone.
+      const n = await openNotifications(page, 30);
+      await page.setViewportSize({ width, height: 640 });
+      const first = n.teams[0]?.name ?? "";
+      const last = n.teams.at(-1)?.name ?? "";
+      await expect(n.row(last)).toBeAttached();
+      // A change at the top of the list.
+      await n.teamSwitch(first, "Routine updates").click();
+      await expect(n.bar).toBeVisible();
+
+      const { height, headerBottom, stops } = await page.evaluate(async () => {
+        const form = document.querySelector('form[aria-label="Notifications"]');
+        const header = document.querySelector("header");
+        if (!form || !header) throw new Error("No form or top bar");
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        const out: {
+          y: number;
+          form: { top: number; bottom: number };
+          bar: { top: number; bottom: number; height: number } | null;
+        }[] = [];
+        for (let y = 0; ; y = Math.min(max, y + 61)) {
+          window.scrollTo(0, y);
+          await new Promise((r) => requestAnimationFrame(r));
+          const bar = form.querySelector("[data-save-bar]")?.getBoundingClientRect();
+          const f = form.getBoundingClientRect();
+          out.push({
+            y,
+            form: { top: f.top, bottom: f.bottom },
+            bar: bar ? { top: bar.top, bottom: bar.bottom, height: bar.height } : null,
+          });
+          if (y === max) break;
+        }
+        return {
+          height: window.innerHeight,
+          headerBottom: header.getBoundingClientRect().bottom,
+          stops: out,
+        };
+      });
+      const formHeight = (stops[0]?.form.bottom ?? 0) - (stops[0]?.form.top ?? 0);
+      expect(formHeight, "the list is several windows long").toBeGreaterThan(height * 3);
+      let checked = 0;
+      for (const { y, form, bar: b } of stops) {
+        if (!(form.top < height && form.bottom > headerBottom)) continue;
+        expect(b, `the bar at ${String(y)}`).not.toBeNull();
+        if (!b) continue;
+        // Inside the form, which it never leaves.
+        expect(b.bottom).toBeLessThanOrEqual(form.bottom + 0.5);
+        // Wherever enough of the form is on screen to hold it, it's wholly
+        // in the window, under the top bar. (Sticky can't do more as the
+        // form's last pixels scroll away under the top bar: there, the
+        // Subscriptions are what's on screen.)
+        if (form.bottom - headerBottom < b.height) continue;
+        expect(b.top, `the bar's top at ${String(y)}`).toBeGreaterThanOrEqual(headerBottom - 0.5);
+        expect(b.bottom, `the bar's bottom at ${String(y)}`).toBeLessThanOrEqual(height + 0.5);
+        checked++;
+      }
+      expect(checked, "stops down the list").toBeGreaterThan(10);
+
+      // A change at the end of the list: its switch stays clear of the bar.
+      const lastSwitch = n.teamSwitch(last, "Team digest");
+      await lastSwitch.scrollIntoViewIfNeeded();
+      await lastSwitch.click();
+      await expect(n.bar).toContainText("2 unsaved changes");
+      const switchBox = await lastSwitch.boundingBox();
+      const barBox = await n.bar.boundingBox();
+      expect((switchBox?.y ?? 0) + (switchBox?.height ?? 0)).toBeLessThanOrEqual(barBox?.y ?? 0);
+      await expect(n.bar).toBeInViewport({ ratio: 1 });
+      if (width === 390) {
+        // One row on a phone: the count, Discard and Save.
+        const rows = await n.bar.evaluate((el) =>
+          [...el.querySelectorAll("p, button")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+          }),
+        );
+        expect(rows).toHaveLength(3);
+        for (const middle of rows) expect(Math.abs(middle - (rows[0] ?? 0))).toBeLessThanOrEqual(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+    });
+  }
 });

@@ -118,7 +118,7 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
     await page.goto("/account#subscriptions");
     const link = page.getByRole("link", { name: `Notifications in ${org.name}` });
     await expect(link).toBeVisible();
-    await expect(page.getByRole("form", { name: "Organization digest" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Organization digest" })).toHaveCount(0);
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${base}/notifications$`));
     await expect(page.getByRole("heading", { name: "Notifications", level: 1 })).toBeVisible();

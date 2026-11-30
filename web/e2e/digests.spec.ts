@@ -107,13 +107,18 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await expect(
     page.getByRole("region", { name: "From your Teams" }).getByRole("listitem", { name: team }),
   ).toContainText("Team digest: Every day at 06:30, Europe/London.");
-  const mine = page.getByRole("form", { name: "Organization digest" });
+  // Its settings save with the page's one Save.
+  const mine = page.getByRole("region", { name: "Organization digest" });
   await expect(mine).toContainText("It’s off.");
   await mine.getByRole("combobox", { name: "How often" }).selectOption("weekly");
   await mine.getByRole("combobox", { name: "Day" }).selectOption("friday");
   await mine.getByLabel("Time of day").fill("16:00");
   await mine.getByRole("combobox", { name: "Time zone" }).selectOption("America/New_York");
-  await mine.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("form", { name: "Notifications" })
+    .getByRole("region", { name: "Unsaved changes" })
+    .getByRole("button", { name: "Save" })
+    .click();
   await expect(mine).toContainText("The next one is due");
 
   // Each change is audited.

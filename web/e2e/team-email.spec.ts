@@ -45,15 +45,20 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
   const dana = await (await browser.newContext()).newPage();
   await signIn(dana, /Dana Invitee/);
 
-  await test.step("Dana turns off Routine updates and the Team digest, and they stay off", async () => {
+  await test.step("Dana turns off Routine updates and the Team digest, saves, and they stay off", async () => {
     await dana.goto(`/o/${org.slug}/notifications`);
     const routine = teamSwitch(dana, team, "Routine updates");
     await expect(routine).toBeChecked();
     await routine.click();
     await expect(routine).not.toBeChecked();
-    await expect(dana.getByText(`Routine updates from the ${team} Team turned off.`)).toBeVisible();
+    await expect(routine).toHaveAccessibleName(`Routine updates from ${team} not saved`);
     await teamSwitch(dana, team, "Team digest").click();
-    await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
+    // Nothing saves until Save, which saves both.
+    const bar = dana.getByRole("region", { name: "Unsaved changes" });
+    await expect(bar).toContainText("2 unsaved changes");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saved 2 changes.");
+    await expect(routine).toHaveAccessibleName(`Routine updates from ${team}`);
 
     await dana.reload();
     await expect(teamSwitch(dana, team, "Routine updates")).not.toBeChecked();
@@ -268,8 +273,14 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     );
     expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
     await dialog.getByRole("button", { name: "Turn off" }).click();
-    await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
+    // Saved at once: the dialog was the question.
+    await expect(dana.getByRole("region", { name: "Unsaved changes" })).toContainText(
+      "Saved 1 change.",
+    );
     await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
+    await expect(teamSwitch(dana, team, "Team digest")).toHaveAccessibleName(
+      `Team digest from ${team}`,
+    );
     await expect(teamSwitch(dana, team, "Team digest")).toBeFocused();
     expect(new URL(dana.url()).search).toBe("");
     expect(await axeViolations(dana, "main")).toEqual([]);

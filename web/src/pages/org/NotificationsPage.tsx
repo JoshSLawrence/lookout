@@ -1,12 +1,27 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 
-import { meQuery, orgQuery } from "../../api/queries";
+import { meQuery, myTeamEmailQuery, orgQuery, organizationDigestQuery } from "../../api/queries";
 import { OrganizationDigestCard } from "../../components/Digests";
 import { SubscriptionsSection, type NewSubscription } from "../../components/Subscriptions";
 import { YourTeamsEmail } from "../../components/TeamEmail";
-import { PageHeader, linkStyles, pageWidth } from "../../components/ui";
+import {
+  PageHeader,
+  SettingsForm,
+  linkStyles,
+  pageWidth,
+  useSettingsForm,
+  type SettingValues,
+} from "../../components/ui";
+import {
+  organizationDigestInvalid,
+  organizationDigestPart,
+  organizationDigestSettings,
+  teamEmailParts,
+  teamEmailSettings,
+} from "../../notificationSettings";
+import type { StopSearch } from "../../teamEmailStop";
 import {
   defaultEventKinds,
   isDraft,
@@ -20,7 +35,9 @@ import { useOrgSlug } from "./useOrgSlug";
 /**
  * Everything Lookout emails the signed-in Account about this Organization,
  * on one page: their own Organization digest, which groups of each of their
- * Teams' email they get, and their own Subscriptions. Settings live with
+ * Teams' email they get, and their own Subscriptions. The digest and the
+ * Teams' email are one settings form, with one Save (direction.md §3,
+ * Saving settings); a Subscription has its own form. Settings live with
  * whoever owns them: a Team's on the Team, the Organization's under
  * Administration, which Organization admins are pointed to. The Subscribe
  * shortcuts open it with a new Subscription in the URL, pre-filled, and
@@ -61,18 +78,17 @@ export function NotificationsPage() {
         title="Notifications"
         description={`The email Lookout sends you about ${name ?? "this Organization"}${email ? `, at ${email}` : ""}.`}
       />
-      <div className="flex flex-col gap-4">
-        <OrganizationDigestCard orgSlug={orgSlug} orgName={name} />
-        <YourTeamsEmail
-          orgSlug={orgSlug}
-          stopLink={stopLink}
-          onStopLinkRead={() => {
-            // Once read, the link leaves the URL, so a reload doesn't ask
-            // again.
-            void replaceSearch((prev) => ({ ...prev, team: undefined, stop: undefined }));
-          }}
-        />
-      </div>
+      <NotificationSettings
+        key={orgSlug}
+        orgSlug={orgSlug}
+        orgName={name}
+        stopLink={stopLink}
+        onStopLinkRead={() => {
+          // Once read, the link leaves the URL, so a reload doesn't ask
+          // again.
+          void replaceSearch((prev) => ({ ...prev, team: undefined, stop: undefined }));
+        }}
+      />
       <div ref={subscriptions} id="subscriptions" className="scroll-mt-16">
         <SubscriptionsSection
           orgSlug={orgSlug}
@@ -104,5 +120,54 @@ export function NotificationsPage() {
         </p>
       )}
     </main>
+  );
+}
+
+/**
+ * The Organization digest and From your Teams: one form, whose Save sends
+ * the digest if it changed and each Team's choices that changed, a request
+ * for each, then reloads once.
+ */
+function NotificationSettings({
+  orgSlug,
+  orgName,
+  stopLink,
+  onStopLinkRead,
+}: {
+  orgSlug: string;
+  orgName: string | undefined;
+  stopLink: StopSearch | undefined;
+  onStopLinkRead: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const digest = useQuery(organizationDigestQuery(orgSlug));
+  const mine = useQuery(myTeamEmailQuery(orgSlug));
+  const form = useSettingsForm<SettingValues>({
+    saved: { ...organizationDigestSettings(digest.data), ...teamEmailSettings(mine.data) },
+    parts: [organizationDigestPart(orgSlug), ...teamEmailParts(queryClient, orgSlug, mine.data)],
+    invalid: organizationDigestInvalid,
+    // Once, after the last request: the list of every Team, and each Team's
+    // counts of who gets its email, and its Team digest's recipients.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: myTeamEmailQuery(orgSlug).queryKey,
+          exact: true,
+        }),
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
+      ]),
+  });
+  return (
+    <SettingsForm form={form} label="Notifications">
+      <div className="flex flex-col gap-4">
+        <OrganizationDigestCard orgSlug={orgSlug} orgName={orgName} form={form} />
+        <YourTeamsEmail
+          orgSlug={orgSlug}
+          form={form}
+          stopLink={stopLink}
+          onStopLinkRead={onStopLinkRead}
+        />
+      </div>
+    </SettingsForm>
   );
 }

@@ -35,6 +35,7 @@ export {
   LeaveGuardsContext,
   useSettingsForm,
   type SettingValues,
+  type SettingsFormState,
   type SettingsPart,
 } from "./useSettingsForm";
 export { DaysSetting, Setting, type SettingInputProps, type SettingLock } from "./Setting";
