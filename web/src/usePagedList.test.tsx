@@ -1842,6 +1842,239 @@ describe("Coming back to a list", () => {
     await settle();
     expect(notice()).toBeNull();
   });
+  it("says the list has changed when a new visit's check lands while the fetch ahead is out (R5a)", async () => {
+    renderList({
+      before: (client) => {
+        seed(client, 1, 20_000);
+      },
+    });
+    edits.set("Item 02", "Item 02, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    // The check first, then the fetch ahead, which would write the old
+    // first page back over a quiet replace.
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await act(async () => {
+      held[1]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    release();
+    await settle();
+    expect(notice()).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Item 02" })).toBeInTheDocument();
+  });
+
+  it("says the list has changed when a new visit's check lands while Show more waits for its page (R5b)", async () => {
+    renderList({
+      before: (client) => {
+        seed(client, 1, 20_000);
+      },
+    });
+    edits.set("Item 02", "Item 02, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // The foot isn't near, so nothing was fetched ahead: Show more waits.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await act(async () => {
+      held[1]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    release();
+    await settle();
+    await settle();
+    expect(rows()).toHaveLength(50);
+    expect(notice()).toBeInTheDocument();
+  });
+
+  it("keeps the rows Show more showed when its page lands in the same tick as a new visit's check (R5c)", async () => {
+    renderList({
+      before: (client) => {
+        seed(client, 1, 20_000);
+      },
+    });
+    edits.set("Item 02", "Item 02, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    // Show more's page, then the check, before React has drawn the first.
+    await act(async () => {
+      held[1]?.();
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    held = [];
+    holding = false;
+    await settle();
+    expect(rows()).toHaveLength(50);
+    expect(shownLine()).toHaveTextContent("Showing 50 of 60");
+    expect(notice()).toBeInTheDocument();
+  });
+
+  it("takes the notice away when the list is back as it was loaded (R5d)", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 65;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    // Back to the 60 on screen.
+    listSize = 60;
+    later(2 * 60_000);
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    // The one shown before has gone, as its list was left.
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^60 items$/);
+    // And it stays away, as nothing has changed since.
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("doesn't bring the notice back for the person's own change to a row only the last check had (R5e)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Someone else takes Item 05 out: Item 26 moves onto the server's first page.
+    taken.add("Item 05");
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    // The person's own claim of Item 26, which no cached page has.
+    act(() => {
+      changeOnServer(queryClient, "Item 26", "Item 26, claimed");
+    });
+    later(2 * 60_000);
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("never brings back a dismissed notice from a check the person's own action started (R5f)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    // An action on the page, such as a toggle, marks the list out of date,
+    // and its first page has changed: the first notice is shown.
+    edits.set("Item 03", "Item 03, by the toggle");
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // Three more toggles, each with a change: the count follows, quietly.
+    for (const [i, size] of [61, 62, 63].entries()) {
+      edits.set(`Item 0${String(i + 4)}`, `Item 0${String(i + 4)}, by the toggle`);
+      listSize = size;
+      act(() => {
+        void queryClient.invalidateQueries({ queryKey: ["items"] });
+      });
+      await waitFor(() => {
+        expect(screen.getAllByRole("status")[0]).toHaveTextContent(
+          new RegExp(`^${String(size)} items$`),
+        );
+      });
+      await settle();
+      expect(notice()).toBeNull();
+    }
+  });
 });
 
 describe("A change made from a list", () => {

@@ -175,9 +175,11 @@ interface RowsState {
   checked?: { first: unknown; total: number | undefined; changed: boolean };
   /**
    * The notice that the list has changed, once a check has found it: its
-   * wording, as the first check that found the change put it, and whether
-   * the person has dismissed it, after which it isn't shown again for
-   * these rows.
+   * wording, as the last check that found a change put it, and whether the
+   * person has dismissed it. A check that finds another change since words
+   * it afresh and shows it again, unless the person's own action on the
+   * page started that check; one that finds the rows as they were loaded
+   * takes it away.
    */
   notice?: { change: string | undefined; dismissed: boolean };
 }
@@ -252,35 +254,38 @@ export function patchPagedLists<TPage, TItem>(
 ) {
   const rowId = id(row);
   const json = JSON.stringify(row);
+  /** The page with row in place of the row with its ID, or the page itself if it has none, or it's the same. */
+  const patched = (page: TPage) => {
+    const rows = items(page);
+    const at = rows.findIndex((r) => id(r) === rowId);
+    if (at < 0 || JSON.stringify(rows[at]) === json) return page;
+    return withItems(page, rows.with(at, row));
+  };
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     const data = query.state.data as Partial<InfiniteData<TPage>> | undefined;
     if (!Array.isArray(data?.pages) || !Array.isArray(data.pageParams)) continue;
     const was = data.pages;
-    const pages = was.map((page) => {
-      const rows = items(page);
-      const at = rows.findIndex((r) => id(r) === rowId);
-      if (at < 0 || JSON.stringify(rows[at]) === json) return page;
-      return withItems(page, rows.with(at, row));
-    });
-    if (pages.every((page, i) => page === was[i])) continue;
+    const pages = was.map(patched);
+    const inPages = pages.some((page, i) => page !== was[i]);
+    // What the last check found has it too, as the next check compares
+    // with that: also where no cached page has it, as when it moved onto
+    // the server's first page since the rows loaded.
     const state = rowsState(query);
-    queryClient.setQueryData(
-      query.queryKey,
-      { pages, pageParams: data.pageParams },
-      { updatedAt: query.state.dataUpdatedAt },
-    );
-    if (own) {
-      state.own.add(rowId);
-    } else if (state.checked !== undefined) {
-      // The server's row as it is now, so the next check compares with it
-      // too, rather than finding it changed.
-      const first = state.checked.first as TPage;
-      const rows = items(first);
-      const at = rows.findIndex((r) => id(r) === rowId);
-      if (at >= 0) {
-        state.checked = { ...state.checked, first: withItems(first, rows.with(at, row)) };
-      }
+    const checked = state.checked;
+    const checkedFirst = checked === undefined ? undefined : (checked.first as TPage);
+    const nextFirst = checkedFirst === undefined ? undefined : patched(checkedFirst);
+    if (!inPages && nextFirst === checkedFirst) continue;
+    if (inPages) {
+      queryClient.setQueryData(
+        query.queryKey,
+        { pages, pageParams: data.pageParams },
+        { updatedAt: query.state.dataUpdatedAt },
+      );
     }
+    if (checked !== undefined && nextFirst !== checkedFirst) {
+      state.checked = { ...checked, first: nextFirst };
+    }
+    if (own) state.own.add(rowId);
   }
 }
 
@@ -511,6 +516,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     const count = itemsOf(added).length;
     const after = all.slice(0, from + 1).flatMap(itemsOf).length;
     before.current = new Set(rowsAbove(footEl.current));
+    // At once, for a check that lands before React has drawn it.
+    shownNow.current = from + 1;
     setState((s) => ({ ...s, shown: from + 1 }));
     setResizedTo(undefined);
     setAheadFor(key);
@@ -621,7 +628,13 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   });
   const differs = (was: TPage, now: TPage, own: ReadonlySet<string>) =>
     firstPageDiffers(itemsOf(was), itemsOf(now), own, idOf);
-  const startCheck = useEffectEvent((visit = false) => {
+  /**
+   * A check, on coming back to rows (return), on a new visit (visit), or
+   * after something the person did on the page marked them out of date
+   * (change), which never brings back a notice they dismissed.
+   */
+  const startCheck = useEffectEvent((why: "return" | "visit" | "change" = "return") => {
+    const visit = why === "visit";
     const queryFn = base.queryFn;
     const data = queryClient.getQueryData<InfiniteData<TPage, string>>(base.queryKey);
     const first = data?.pages[0];
@@ -701,33 +714,33 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       const page = fresh.value;
       const was = totalOf?.(first);
       const now = totalOf?.(page);
-      if (visit) {
-        // The same first page keeps every cached page, for the entries
-        // that showed more of it. Another replaces them with it, quietly,
-        // while only the first page is shown; once Show more has shown
-        // more meanwhile, those rows are the person's, and it says the list
-        // has changed instead, as on coming back.
-        if (was === now && !differs(first, page, new Set())) {
-          // As they were: checked, which answers the mark that they were
-          // out of date and the person's own changes, and what the next
-          // check compares with.
-          rows.checked = { first: page, total: now, changed: rows.checked?.changed === true };
-          rows.own = new Set();
-          rows.outOfDate = false;
-          setMarks((n) => n + 1);
-          return;
-        }
-        if (shownNow.current <= 1) {
-          // Rows loaded since, as by a refetch, were ruled out above; a page
-          // fetched ahead meanwhile goes with the rest.
-          queryClient.setQueryData<InfiniteData<TPage, string>>(
-            base.queryKey,
-            (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
-          );
-          rowsLoaded(listQuery, Date.now());
-          setCheck(undefined);
-          return;
-        }
+      // The first page and total are as the rows on screen have them: the
+      // list matches what's shown, so there's nothing to say, even of a
+      // change found before. It answers the mark that they were out of date
+      // and the person's own changes, and is what the next check compares with.
+      if (was === now && !differs(first, page, new Set())) {
+        rows.checked = { first: page, total: now, changed: false };
+        rows.notice = undefined;
+        rows.own = new Set();
+        rows.outOfDate = false;
+        setCheck({ key: at, loadedAt: loadedWhen, total: now, changed: false });
+        setMarks((n) => n + 1);
+        return;
+      }
+      // Another first page, on a new visit, replaces every cached page with
+      // it, quietly, while only the first page is shown and nothing is being
+      // fetched, as a fetch under way would write the old first page back
+      // with its own. Otherwise those rows are the person's, or about to be,
+      // and it says the list has changed, as on coming back. Rows loaded
+      // since the check was asked were ruled out above.
+      if (visit && shownNow.current <= 1 && listQuery.state.fetchStatus === "idle") {
+        queryClient.setQueryData<InfiniteData<TPage, string>>(
+          base.queryKey,
+          (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
+        );
+        rowsLoaded(listQuery, Date.now());
+        setCheck(undefined);
+        return;
       }
       // Compared with what the last check found, if there was one, else with
       // the rows loaded. The person's own changes since count quietly, as
@@ -752,8 +765,12 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       rows.outOfDate = false;
       // Worded by the check that found a change, and shown again only for a
       // change found since: one that only answers the person's own changes
-      // neither rewords it nor brings it back once dismissed.
-      if (found) rows.notice = { change: changeOf(was, now, noun), dismissed: false };
+      // neither rewords it nor brings it back once dismissed, and nor does
+      // one their own action on the page started, whatever it finds.
+      const dismissed = rows.notice?.dismissed === true;
+      if (found && !(why === "change" && dismissed)) {
+        rows.notice = { change: changeOf(was, now, noun), dismissed: false };
+      }
       setCheck({ key: at, loadedAt: loadedWhen, total: now, changed });
     })();
   });
@@ -787,7 +804,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     if (state.exact) {
       if (isOld()) startCheck();
     } else if (!now.kept && loadedAt < now.at) {
-      startCheck(true);
+      startCheck("visit");
     }
   });
   useEffect(() => {
@@ -821,7 +838,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       checking.current?.abort();
       void query.refetch();
     } else {
-      startCheck();
+      startCheck("change");
     }
   });
   useEffect(
@@ -868,10 +885,10 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // window is, and keeps the rows: the person chose their place, and
   // decides when to give it up. Leaving the list, or refreshing it, takes
   // the notice away.
-  // Its wording is the first check's that found the change, so a later
-  // check, as after the person's own change, neither rewords it nor shows
-  // it again; once dismissed, it isn't shown again for these rows. The
-  // notice is one object for the rows, so it changes only with them.
+  // Its wording is the last check's that found a change (RowsState.notice):
+  // a check that only answers the person's own changes neither rewords it
+  // nor shows it again once dismissed. The notice is one object until a
+  // check words it afresh, so the toast changes only with it.
   const notice = checked?.changed === true ? known?.notice : undefined;
   const noticeShown = notice !== undefined && !notice.dismissed ? notice : undefined;
   useEffect(() => {
