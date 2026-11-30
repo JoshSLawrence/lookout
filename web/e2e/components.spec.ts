@@ -752,6 +752,82 @@ test("a one-line name that fits has no title, and one cut by under a pixel has, 
   );
 });
 
+test("a name one layout unit too wide for its box isn't cut, and one two units too wide is", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await page.evaluate(() => document.fonts.ready);
+  /** Sets name's box to its link's text's width less short layout units. */
+  const short = async (name: Locator, units: number) => {
+    const text = await name.getByRole("link").evaluate((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a.firstChild ?? a);
+      return range.getBoundingClientRect().width;
+    });
+    await name.evaluate(
+      (n, w) => {
+        n.style.width = `${String(w)}px`;
+        n.style.maxWidth = "none";
+      },
+      (Math.round(text * 64) - units) / 64,
+    );
+    // Two frames, so its ResizeObserver has measured it before a test that
+    // it has no title, which would otherwise pass before it had.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              done(undefined);
+            }),
+          ),
+        ),
+    );
+  };
+
+  // One line: 1/64px short draws no ellipsis, and has no title; 2/64px
+  // short is cut, with its title. With names of many widths, as a box's
+  // computed width is a string rounded to 3 decimals, which is exact for
+  // some widths and not for others.
+  const oneLine = page.getByTestId("names-one-line").locator("[data-name]");
+  for (const team of [
+    "Payments Platform",
+    "Billing",
+    "Identity and Access",
+    "Data Platform",
+    "Commerce Squad",
+    "Analytics",
+    "Site Reliability",
+    "Customer Support Tools",
+    "Fabrikam Payroll",
+    "Northwind Traders",
+    "Edge Services",
+    "Mobile Apps EMEA",
+  ]) {
+    await oneLine.getByRole("link").evaluate((a, t) => {
+      a.textContent = t;
+    }, team);
+    await short(oneLine, 0);
+    await expect(oneLine, `${team}, exactly as wide`).not.toHaveAttribute("title");
+    await short(oneLine, 1);
+    await expect(oneLine, `${team}, 1/64px short`).not.toHaveAttribute("title");
+    await short(oneLine, 2);
+    await expect(oneLine, `${team}, 2/64px short`).toHaveAttribute("title", team);
+  }
+
+  // Two lines: as wide as its text, or 1/64px short, it's whole, on one line
+  // or wrapped to two, with no title. Short by more, it wraps, and is still
+  // whole: a two-line name is cut below, not at the side.
+  const twoLines = page
+    .getByTestId("names-narrow")
+    .locator("[data-name]")
+    .filter({ has: page.getByRole("link", { name: "Payments", exact: true }) });
+  for (const units of [0, 1, 2]) {
+    await short(twoLines, units);
+    await expect(twoLines, `two lines, ${String(units)}/64px short`).not.toHaveAttribute("title");
+  }
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });
