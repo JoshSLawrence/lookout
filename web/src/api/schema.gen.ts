@@ -2362,8 +2362,15 @@ export interface paths {
          *     binding manages, as current, superseded or pending; an orphaned or
          *     exempt one; one that hasn't expired, has no expiry, or expired less
          *     than 5 minutes ago. If that's all of them, it answers 409
-         *     `nothing_to_clean_up`. Asking again for one already queued does
-         *     nothing more.
+         *     `nothing_to_clean_up`. Asking again for one already queued queues
+         *     nothing more: the latest asker's rights are checked when it runs.
+         *
+         *     While the worker is deleting one, a change that would stop it
+         *     qualifying answers 409 `cleanup_in_progress`, to try again in a
+         *     minute: adopting it into a Rotation binding, as one is created or
+         *     repaired, exempting it or its app registration, releasing the app
+         *     registration or deleting the claiming Team. Such a change while one
+         *     is only queued drops it from the queue.
          */
         post: operations["cleanUpExpiredClientSecrets"];
         delete?: never;
