@@ -34,7 +34,7 @@ import { fakeContoso, signIn, unique } from "./helpers";
 // and the mono font is the system's, so it would measure differently on
 // macOS and on CI's Linux.
 
-/** The pages that don't pass yet, each with the finding and slice that fix it. */
+/** The pages that don't pass yet, each with the finding and the slice or issue that fixes it. */
 const knownFailures = new Map<string, string>([
   ["Overview at 1280px: Your Teams scrolls sideways", "F2, slice 6"],
   // A Team with unmanaged client secrets: its share's sr-only text, which is
@@ -405,7 +405,7 @@ test("no page scrolls sideways, and no table is too wide or too tall, with long 
   expect
     .soft(
       unexpected.map(([key, where]) => `${key} (${where})`),
-      "Problems that aren't in knownFailures: fix them. Add one to the list only for a page a later slice of ui-review-at-scale.md fixes.",
+      "Problems that aren't in knownFailures: fix them. Add one to the list only with the finding and the slice or issue that fixes it, in ui-review-at-scale.md or an issue.",
     )
     .toEqual([]);
   const fixed = [...knownFailures.keys()].filter((key) => !found.has(key));
