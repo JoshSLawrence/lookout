@@ -1,15 +1,32 @@
 import {
+  focusManager,
   hashKey,
   useInfiniteQuery,
+  useQueryClient,
   type InfiniteData,
+  type QueryFunctionContext,
   type QueryKey,
   type UseInfiniteQueryOptions,
   type UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 import { useMatch, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
+import { useToast } from "./components/ui/useToast";
 import { EntryMemory, entryKey } from "./entryMemory";
+import {
+  attachCheckHost,
+  knownRows,
+  pagedListMeta,
+  requestCheck,
+  rowsState,
+  stopChecks,
+  watchPagedLists,
+  type CheckOutcome,
+  type CheckWhy,
+} from "./pagedListChecks";
+import { openAtTop } from "./scrollMemory";
+import { forgetOpenRows } from "./useEntryOpen";
 import { useRowsAtATime, type RowsAtATime, type RowsTable } from "./useRowsAtATime";
 
 /**
@@ -19,7 +36,29 @@ import { useRowsAtATime, type RowsAtATime, type RowsTable } from "./useRowsAtATi
  * at once, and then fetches the page after. A page is the table's rows at
  * a time (useRowsAtATime). A change of the query's key, such as a filter,
  * starts again at the first page and drops the page fetched ahead.
+ *
+ * Coming back to a list is all or nothing (§4.5): while it's cached, for
+ * 30 minutes after its page is left, every row that was shown is drawn in
+ * the first render, so the window comes back exactly where it was; after
+ * that it opens at its first page, at the top. It never refetches itself,
+ * as an infinite query would ask for every page it holds, one after
+ * another: rows a minute old or more are checked with the first page, and
+ * the page fetched ahead is fetched again, never more than two requests.
  */
+
+/** How long a paged list stays cached once its page is left. Everything else keeps TanStack Query's 5 minutes. */
+export const pagedListGcMs = 30 * 60_000;
+
+export {
+  firstPageDiffers,
+  markChangedElsewhere,
+  pagedListCheckDeadlineMs,
+  patchPagedLists,
+  type PagedRows,
+} from "./pagedListChecks";
+
+/** How old a paged list's rows are before the status line says so, and coming back checks them. */
+export const pagedListFreshMs = 60_000;
 
 /** What a list's foot (ListFoot) shows, and does. */
 export interface PagedListFoot {
@@ -44,12 +83,36 @@ export interface PagedListFoot {
   footRef: (el: HTMLElement | null) => void;
 }
 
+/** What a list's status line (ListStatus) says of its rows' age, and does. */
+export interface PagedListStatus {
+  /** When the rows were loaded, or undefined until they are. */
+  loadedAt: number | undefined;
+  /** Whether something has marked them out of date since, when the line says their age whatever it is. */
+  outOfDate: boolean;
+  /** Starts the list again at its first page, at the top of the window, with focus on the status line. */
+  refresh: () => void;
+  /** The status line's count, which takes focus once refresh has started the list again. */
+  ref: (el: HTMLElement | null) => void;
+}
+
 export interface PagedList<TItem, TPage = unknown> {
   /** The rows shown, or undefined until the first page loads. */
   items: TItem[] | undefined;
   /** The query, whose pages include the one fetched ahead. */
   query: UseInfiniteQueryResult<InfiniteData<TPage>>;
   foot: PagedListFoot;
+  status: PagedListStatus;
+}
+
+/** What a check of rows loaded a while ago found: the first page again, with the true total. */
+interface Check {
+  /** The list's key, and when the rows it checked were loaded. */
+  key: string;
+  loadedAt: number;
+  /** The server's total now. */
+  total: number | undefined;
+  /** Whether the total or the first page's rows differ from those loaded. */
+  changed: boolean;
 }
 
 /** The last list a table showed in a history entry: its query's key, and how many pages. */
@@ -123,6 +186,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     items: itemsOf,
     total: totalOf,
     describe,
+    noun,
+    id: idOf,
   }: {
     /** A page's rows. */
     items: (page: TPage) => TItem[];
@@ -130,8 +195,14 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     total?: (page: TPage) => number;
     /** What the hidden status line says once Show more has added some. */
     describe: (added: number, shown: number, total: number | undefined) => string;
+    /** What one row is, and several, for the notice that the list has changed. */
+    noun?: { one: string; many: string };
+    /** A row's ID, so a check knows the rows the person's own changes put in place (patchPagedLists). */
+    id?: (item: TItem) => string;
   },
 ): PagedList<TItem, TPage> {
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const [rows, storeRows] = useRowsAtATime(table);
   const base = options(rows);
   const key = hashKey(base.queryKey);
@@ -142,8 +213,19 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const resizing = resizedTo === key;
   const query = useInfiniteQuery({
     ...base,
+    gcTime: pagedListGcMs,
+    // Never stale, so it never refetches itself: not on mounting, focus or
+    // reconnecting, nor when it's invalidated, each of which would ask for
+    // every page it holds, one after another (40 for 1,000 rows). It's
+    // checked instead, below. A list not yet loaded still loads.
+    staleTime: "static",
+    meta: { ...base.meta, [pagedListMeta]: true },
     placeholderData: (previous) => (resizing ? previous : undefined),
   });
+  // Before the hook's own subscriptions, so it knows of an invalidation first.
+  useEffect(() => {
+    watchPagedLists(queryClient);
+  }, [queryClient]);
   const placeholder = query.isPlaceholderData;
   // While a new rows at a time loads, the old first page stands in.
   const pages = placeholder ? query.data.pages.slice(0, 1) : query.data?.pages;
@@ -163,23 +245,36 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const idle = useRouterState({ select: (s) => s.status === "idle" });
   const pathname = useMatch({ strict: false, select: (m) => m.pathname });
   const place = `${pathname} ${table}`;
-  const restore = () => {
+  // As many pages as the entry showed, exactly, while the cache still
+  // holds them all; else the first, and the window at the top, if this
+  // list was shown there before (lists-at-scale.md §4.5).
+  // exact is whether it's coming back to rows it showed there.
+  const restore = (): { shown: number; top: boolean; exact: boolean } => {
     const kept = shownPages.get(entry)?.get(place);
-    return kept?.key !== key ? 1 : Math.max(1, Math.min(kept.pages, loaded));
+    if (kept === undefined) return { shown: 1, top: false, exact: false };
+    if (kept.key === key && loaded >= kept.pages) {
+      return { shown: kept.pages, top: false, exact: true };
+    }
+    return { shown: 1, top: true, exact: false };
   };
+  // The check of the rows, while it's of these: a new key drops it.
+  const [check, setCheck] = useState<Check>();
   // Mounted mid-navigation, the entry isn't settled: the first idle render restores.
   const [state, setState] = useState(() => ({
     key,
     entry: idle ? entry : undefined,
-    shown: restore(),
+    ...restore(),
   }));
   let shown = state.shown;
   if (state.key !== key || state.entry !== entry) {
     if (!idle) {
-      shown = state.key === key ? state.shown : restore();
+      shown = state.key === key ? state.shown : restore().shown;
     } else {
-      shown = state.entry !== entry ? restore() : 1;
-      setState({ key, entry, shown });
+      const next = state.entry !== entry ? restore() : { shown: 1, top: false, exact: false };
+      shown = next.shown;
+      setState({ key, entry, ...next });
+      // So a filter turned on and off again doesn't bring back the notice.
+      if (state.key !== key) setCheck(undefined);
     }
   }
   const settledIn = state.key === key ? state.entry : undefined;
@@ -188,10 +283,39 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       rememberShown(settledIn, place, { key, pages: shown });
     }
   }, [settledIn, place, key, shown, loaded, placeholder]);
+  // Back or Forward to it once the cache has let it go: the first page, at
+  // the top, with every row closed, as they belong to rows that aren't
+  // there. A filter, which changes the entry it's on, keeps the window.
+  const toTop = state.top && settledIn !== undefined;
+  useEffect(() => {
+    if (!toTop) return;
+    openAtTop(settledIn);
+    forgetOpenRows(settledIn, pathname);
+  }, [toTop, settledIn, pathname]);
+  // Known as it mounts, before the router has rendered the page: asked
+  // then, the window isn't put where it was, even for a frame.
+  const mountedToTop = useRef(state.top ? entry : undefined);
+  useLayoutEffect(() => {
+    if (mountedToTop.current !== undefined) openAtTop(mountedToTop.current);
+  }, []);
+
+  // When the rows were loaded, which a page added since doesn't change,
+  // whether they're marked out of date, and the check of them, while it's
+  // of these rows.
+  const cached = queryClient.getQueryCache().find({ queryKey: base.queryKey, exact: true });
+  const known = cached === undefined ? undefined : knownRows(cached);
+  const loadedAt =
+    placeholder || query.data === undefined ? 0 : (known?.loadedAt ?? query.dataUpdatedAt);
+  const outOfDate = known?.outOfDate === true;
+  // A render on an invalidation, which changes nothing the query's result says.
+  const [, setMarks] = useState(0);
+  const checked = check?.key === key && check.loadedAt === loadedAt ? check : undefined;
 
   const items = pages?.slice(0, shown).flatMap(itemsOf);
   const shownCount = items?.length ?? 0;
+  // The count is the server's: the check's, once there's one.
   const totalIn = (all: readonly TPage[] | undefined) => {
+    if (checked?.total !== undefined) return checked.total;
     const first = all?.[0];
     return first === undefined || totalOf === undefined ? undefined : totalOf(first);
   };
@@ -232,6 +356,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     const count = itemsOf(added).length;
     const after = all.slice(0, from + 1).flatMap(itemsOf).length;
     before.current = new Set(rowsAbove(footEl.current));
+    // At once, for a check that lands before React has drawn it.
+    shownNow.current = from + 1;
     setState((s) => ({ ...s, shown: from + 1 }));
     setResizedTo(undefined);
     setAheadFor(key);
@@ -323,6 +449,207 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     storeRows(next);
   };
 
+  // The check of rows a minute old or more (lists-at-scale.md §4.5), which
+  // the query's runner runs (pagedListChecks.ts), this list its host while
+  // it's mounted with this key: on coming back to them, the first page,
+  // which carries the true total, and the page fetched ahead again, with
+  // the rows shown kept as they are; on a new visit, the first page only.
+  // How many pages are shown now, for a check that lands later.
+  const shownNow = useRef(shown);
+  useEffect(() => {
+    shownNow.current = shown;
+  });
+  /** The list's query in the cache, which its runner is for. */
+  const listQuery = () =>
+    queryClient.getQueryCache().find({ queryKey: base.queryKey, exact: true });
+  /** Asks the runner for a check, for why, now or once the one in flight has ended. */
+  const ask = (why: CheckWhy) => {
+    const at = listQuery();
+    if (at !== undefined) requestCheck(queryClient, at, why);
+  };
+  // What the host gives the runner: the latest of each, whenever it asks.
+  // Each for the key it was attached for: for one commit after a new key,
+  // they'd answer for the new one, which the old key's check isn't of.
+  const hostStart = useEffectEvent((forKey: string) => {
+    if (forKey !== key) return undefined;
+    const data = queryClient.getQueryData<InfiniteData<TPage, string>>(base.queryKey);
+    const first = data?.pages[0];
+    if (placeholder || data === undefined || first === undefined) return undefined;
+    return { first, pageParams: data.pageParams, pages: data.pages.length, shown };
+  });
+  const hostFetch = useEffectEvent(
+    (forKey: string, context: QueryFunctionContext<QueryKey, string>) => {
+      const queryFn = base.queryFn;
+      if (forKey !== key) {
+        return Promise.reject(new Error("The list has another key now: its check is given up."));
+      }
+      if (typeof queryFn !== "function") {
+        return Promise.reject(new Error("A paged list's query has no queryFn to check it with."));
+      }
+      return Promise.resolve(queryFn({ ...context, queryKey: base.queryKey }));
+    },
+  );
+  const hostShow = useEffectEvent(
+    (forKey: string, outcome: CheckOutcome<TPage>, from: { loadedAt: number }) => {
+      if (forKey !== key) return;
+      if (outcome.kind === "replace") {
+        setCheck(undefined);
+      } else if (outcome.kind !== "stale") {
+        const changed = outcome.kind === "checked" && outcome.changed;
+        setCheck({ key, loadedAt: from.loadedAt, total: outcome.total, changed });
+      }
+      setMarks((n) => n + 1);
+    },
+  );
+  // When something marks it out of date, such as a change made from it.
+  // Showing one page, and holding no more than a page ahead, it's
+  // refetched, as any query is: two requests at most. Showing more, or
+  // holding more, as for another entry that showed more of it, it's
+  // checked, and a change made from it has been put in place in its rows
+  // (patchPagedLists): the person's own, unless the caller said someone
+  // else's (markChangedElsewhere).
+  const hostInvalidated = useEffectEvent((forKey: string) => {
+    if (forKey !== key) return;
+    setMarks((n) => n + 1);
+    if (placeholder) return;
+    const at = listQuery();
+    if (at === undefined) return;
+    if (shown <= 1 && loaded <= 2) {
+      // A check still out would land over what the refetch brings.
+      stopChecks(queryClient, at);
+      void query.refetch();
+    } else {
+      requestCheck(queryClient, at, "own");
+    }
+  });
+  // The host for this key, until it unmounts or the key changes, which
+  // stops its check in flight and drops the one queued.
+  const hostRules = useEffectEvent(() => ({ items: itemsOf, total: totalOf, id: idOf, noun }));
+  // The query by its hash, which is the key: a new one if it was removed
+  // from the cache while the list is mounted, which the host moves to.
+  const cachedQuery = queryClient.getQueryCache().get(key);
+  useEffect(() => {
+    if (cachedQuery === undefined) return;
+    return attachCheckHost(queryClient, cachedQuery, {
+      start: () => hostStart(key),
+      fetchPage: (context) => hostFetch(key, context),
+      shown: () => shownNow.current,
+      rules: () => hostRules(),
+      show: (outcome, from) => {
+        hostShow(key, outcome, from);
+      },
+      invalidated: () => {
+        hostInvalidated(key);
+      },
+    });
+  }, [queryClient, key, cachedQuery]);
+  /** Whether the rows are a minute old or more, or something has marked them out of date. */
+  const isOld = () => {
+    const at = listQuery();
+    if (at?.state.data === undefined) return false;
+    const rows = rowsState(at);
+    return rows.outOfDate || Date.now() - rows.loadedAt >= pagedListFreshMs;
+  };
+  const checkIfOld = useEffectEvent(() => {
+    if (isOld()) ask("return");
+  });
+  // Once it's settled in its entry with its rows. Coming back to rows it
+  // showed there, it keeps them, and checks them if they're old. A new
+  // visit, or a filter, has no place to keep: rows that were cached before
+  // it are checked with the first page, whatever their age, as a list that
+  // isn't paged is refetched on mounting.
+  const hasRows = loaded > 0 && !placeholder;
+  // When it settled, and whether it was showing these rows already, as a
+  // list that stays mounted in a hidden tab is while another tab opens an
+  // entry: that isn't a new visit to them.
+  const settledAt = useRef<{ key: string; entry: string; at: number; kept: boolean }>(undefined);
+  const onSettled = useEffectEvent((at: string) => {
+    const before = settledAt.current;
+    if (before?.key !== key || before.entry !== at) {
+      settledAt.current = { key, entry: at, at: Date.now(), kept: before?.key === key };
+    }
+    const now = settledAt.current;
+    if (!hasRows || now === undefined) return;
+    if (state.exact) {
+      if (isOld()) ask("return");
+    } else if (!now.kept && loadedAt < now.at) {
+      ask("visit");
+    }
+  });
+  useEffect(() => {
+    if (settledIn !== undefined) onSettled(settledIn);
+  }, [settledIn, key, hasRows]);
+  // When a window that's been in the background for a minute or more comes
+  // back to the front.
+  useEffect(() => {
+    let hiddenSince: number | undefined;
+    return focusManager.subscribe((focused) => {
+      if (!focused) {
+        hiddenSince ??= Date.now();
+        return;
+      }
+      const away = hiddenSince === undefined ? 0 : Date.now() - hiddenSince;
+      hiddenSince = undefined;
+      if (away >= pagedListFreshMs) checkIfOld();
+    });
+  }, []);
+
+  const statusEl = useRef<HTMLElement | null>(null);
+  const statusRef = useCallback((el: HTMLElement | null) => {
+    statusEl.current = el;
+  }, []);
+  /** Starts the list again at its first page, at the top, with focus on the status line. */
+  const refresh = () => {
+    const at = listQuery();
+    if (at !== undefined) stopChecks(queryClient, at);
+    setCheck(undefined);
+    setWaitingFor(undefined);
+    setAheadFor(undefined);
+    setState((s) => ({ ...s, shown: 1, top: false, exact: false }));
+    queryClient.setQueryData<InfiniteData<TPage, string>>(
+      base.queryKey,
+      (d) => d && { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) },
+      { updatedAt: query.dataUpdatedAt },
+    );
+    void query.refetch();
+    window.scrollTo({ left: 0, top: 0 });
+    const line = statusEl.current;
+    if (line) {
+      if (!line.hasAttribute("tabindex")) line.tabIndex = -1;
+      line.focus({ preventScroll: true });
+    }
+  };
+  const onRefreshList = useEffectEvent(refresh);
+
+  // A check that found a change says so until it's dismissed, wherever the
+  // window is, and keeps the rows: the person chose their place, and
+  // decides when to give it up. Leaving the list, or refreshing it, takes
+  // the notice away.
+  // Its wording is the last check's that found a change (RowsState.notice):
+  // a check that only answers the person's own changes neither rewords it
+  // nor shows it again once dismissed. The notice is one object until a
+  // check words it afresh, so the toast changes only with it.
+  const notice = checked?.changed === true ? known?.notice : undefined;
+  const noticeShown = notice !== undefined && !notice.dismissed ? notice : undefined;
+  useEffect(() => {
+    if (noticeShown === undefined) return;
+    return toast.show({
+      title: "This list has changed since it loaded.",
+      ...(noticeShown.change === undefined ? {} : { description: noticeShown.change }),
+      tone: "info",
+      persistent: true,
+      action: {
+        label: "Refresh list",
+        onClick: () => {
+          onRefreshList();
+        },
+      },
+      onDismiss: () => {
+        noticeShown.dismissed = true;
+      },
+    });
+  }, [noticeShown, toast]);
+
   return {
     items,
     query,
@@ -339,5 +666,6 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       announcement: resizing ? (placeholder ? "" : showing(shownCount, total)) : announcement,
       footRef,
     },
+    status: { loadedAt: loadedAt === 0 ? undefined : loadedAt, outOfDate, refresh, ref: statusRef },
   };
 }

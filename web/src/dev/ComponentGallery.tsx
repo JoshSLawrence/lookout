@@ -787,7 +787,7 @@ function Overlays() {
   return (
     <Section
       title="Overlays"
-      description="Dialog, ConfirmDialog, DropdownMenu (with external links and a line of text), Toast and Tooltip."
+      description="Dialog, ConfirmDialog, DropdownMenu (with external links and a line of text), Toast (and the one that stays, with an action) and Tooltip."
     >
       <div className="flex flex-wrap items-center gap-3">
         <Dialog
@@ -868,6 +868,20 @@ function Overlays() {
             Toast: {tone}
           </Button>
         ))}
+        <Button
+          variant="ghost"
+          onClick={() => {
+            toast.show({
+              title: "This list has changed since it loaded.",
+              description: "It has 5 more members now.",
+              tone: "info",
+              persistent: true,
+              action: { label: "Refresh list", onClick: () => undefined },
+            });
+          }}
+        >
+          Toast: a list has changed
+        </Button>
         <Tooltip content="16 Nov 2026, 09:46:12">
           <Button variant="ghost">Hover for a tooltip</Button>
         </Tooltip>

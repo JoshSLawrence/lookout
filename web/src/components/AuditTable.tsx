@@ -178,6 +178,7 @@ export function AuditTable({
           filtered && "matching these filters",
           list.foot.hasMore && "the newest, with older ones below",
         ]}
+        loaded={list.status}
       />
       {loading && <p className="sr-only">Loading the audit log…</p>}
       {entries?.length === 0 &&

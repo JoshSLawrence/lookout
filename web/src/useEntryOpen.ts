@@ -16,6 +16,18 @@ function record(entry: string, row: string, open: boolean) {
 }
 
 /**
+ * Closes every row a page has open in a history entry, as a paged list
+ * does once it comes back without its rows (lists-at-scale.md §4.5): the
+ * rows that were open aren't there. page is its pathname.
+ */
+export function forgetOpenRows(entry: string, page: string) {
+  const rows = openRows.get(entry);
+  if (rows === undefined) return;
+  const kept = [...rows].filter((name) => !name.startsWith(`${page} `));
+  if (kept.length < rows.size) openRows.set(entry, new Set(kept));
+}
+
+/**
  * Whether a row is open, such as an app registration's in a list, which is
  * kept with the history entry rather than in the URL (direction.md §3, Back
  * and Forward): Back and Forward open the rows that were open when the

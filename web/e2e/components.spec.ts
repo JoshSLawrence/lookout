@@ -131,6 +131,15 @@ for (const palette of palettes) {
           );
           expect(await axeViolations(page, { withToasts: true })).toEqual([]);
         });
+
+        // An info toast with an action, which stays until it's dismissed.
+        test("with the notice that a list has changed showing", async ({ page }) => {
+          await page.getByRole("button", { name: "Toast: a list has changed" }).click();
+          const notice = page.getByRole("region", { name: "Notifications" });
+          await expect(notice).toContainText("This list has changed since it loaded.");
+          await expect(notice.getByRole("button", { name: "Refresh list" })).toBeVisible();
+          expect(await axeViolations(page, { withToasts: true })).toEqual([]);
+        });
       });
     });
   }

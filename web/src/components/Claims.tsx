@@ -8,6 +8,7 @@ import {
   createClaimRequest,
   myOrgTeamsQuery,
   orgQuery,
+  patchListedAppRegistration,
   releaseAppRegistration,
   teamSearchQuery,
 } from "../api/queries";
@@ -67,10 +68,16 @@ function useManageableTeams(orgSlug: string): {
   };
 }
 
-/** After a claim changes, reload what shows claims. */
+/**
+ * After a claim changes, reload what shows claims. Given the app
+ * registration as the API answered, its row is put in place first in the
+ * lists that page, so one that shows more than a page isn't refetched
+ * whole (lists-at-scale.md §4.5).
+ */
 function useReloadClaims(orgSlug: string) {
   const queryClient = useQueryClient();
-  return async () => {
+  return async (changed?: AppRegistration) => {
+    if (changed) patchListedAppRegistration(queryClient, orgSlug, changed, { own: true });
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "claim-requests"] }),
@@ -299,7 +306,7 @@ export function ClaimDialog({
   const claim = useMutation({
     mutationFn: (t: TeamRef) => claimAppRegistration(orgSlug, app.id, t.id),
     onSuccess: async (result, t) => {
-      await reload();
+      await reload(result.appRegistration.appRegistration);
       const how =
         result.method === "entraOwner" ? " directly, as one of its Entra owners" : " directly";
       toast.show({
@@ -485,8 +492,8 @@ export function ReleaseDialog({
     app.clientSecrets.filter((s) => s.exemption && !s.exemption.inherited).length;
   const release = useMutation({
     mutationFn: () => releaseAppRegistration(orgSlug, app.id),
-    onSuccess: async () => {
-      await reload();
+    onSuccess: async (result) => {
+      await reload(result.appRegistration.appRegistration);
       toast.show({
         title: `Released ${app.displayName} from the ${teamName} Team.`,
         description: "It’s unclaimed now.",
@@ -571,7 +578,7 @@ export function PendingClaimRequests({
   const reload = useReloadClaims(orgSlug);
   const cancel = useMutation({
     mutationFn: (id: string) => cancelClaimRequest(orgSlug, id),
-    onSuccess: reload,
+    onSuccess: () => reload(),
   });
   if (requests.length === 0) return null;
   return (
