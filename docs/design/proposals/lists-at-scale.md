@@ -745,6 +745,25 @@ Slice 1b built the rest of §4.5 into `usePagedList`, on the same two lists. Whe
 - **Known, and accepted:** a runner has one host; two lists on screen with the same query would share it, which no page does today.
 - **Known, and accepted:** a check's queries are under the list's own key, so an invalidation of the list reaches them too; it does nothing to them, as they're never active.
 
+### As built: slice 2
+
+Slice 2 built §5.8's migration and extensions, `internal/search`, `web/src/search.ts`, the shared cases, and `SearchBox` and `Highlight`, which no list uses yet. Where it departs from the text above, or settles what it left open:
+
+- **The migration is `00069_search.sql`**, as `00066` to `00068` were taken.
+- **`search_fold` trims and collapses spaces too**, as §5.2's first rule asks and the SQL in §5.8 didn't, and every name in it is qualified. The generated columns are a member's name, email and username; a Team's name; an app registration's name and application (client) ID. Going down leaves the extensions, which the owner role didn't create and may not drop.
+- **`migrate` checks on every run**, before it applies anything, not only before `00069`, so a database that has lost an extension stops too. It tries to create what's missing in a transaction it always rolls back: a role that may, such as a superuser, goes on, and `00069` creates them. The message is §5.8's, naming the role `migrate` connects as rather than `lookout_owner`, with a last line of what's missing and what PostgreSQL said, as a managed server's refusal differs from "permission denied". `lookout migrate` prints it as plain lines on standard error as well as in its JSON log, which writes line breaks as `\n`.
+- **One Compose command everywhere**, the message's and the guide's alike, without `-v ON_ERROR_STOP=1`, which changes nothing with `-c`.
+- **Release notes.** The repository keeps none in files: releases are tags. The upgrade note is at the top of the guide's "Upgrading", pointing to its new "Upgrading to the search extensions", and the pull request's description carries it for the release.
+- **`dbtest`** creates both extensions as the test server's administrator wherever it makes a database; copies of the template have them already. `NewBare` makes a database with no roles or extensions, for the bootstrap tests.
+- **The bootstrap tests** take each bootstrap's SQL from its file, Compose's script, the Helm Job and the guide, and run it on an empty database with a little of psql (its variables, `\gexec` and `\password`). The e2e stacks' new volumes run Compose's script for real.
+- **`Terms` splits; it doesn't fold.** What was typed is folded by `search_fold` in the same query as the rows, so both sides are folded by one function. The fragments take `pgx.NamedArgs`, as the master list's query does: `Match`, a `LIKE` for each word, which the trigram index serves; `Tier`, which compares the whole of what was typed with the name; `CloseMatch`, `<%` and `word_similarity`.
+- **The close-match threshold stays 0.6** (§14). A missing letter is found ("andersn"), and so are two letters swapped near a word's end ("williasm"), but not two swapped mid-way through a short word: "schmdit" is 0.5 from "Ana Schmidt", "schimdt" 0.375. Try it on the demo.
+- **The cases file is `server/internal/search/testdata/search-cases.json`**, beside the Go tests, as the rotation policy's shared vectors are. It has a list of folds too, which `search_fold` and the browser's `fold` must agree on.
+- **The browser's fold** goes a character at a time: lower case; the marks kept on the few Cyrillic letters that `unaccent` keeps, such as й; otherwise the marks removed after decomposing it; then a table of the letters and punctuation that `unaccent` folds and decomposition doesn't (ß, æ, ø, ł, đ, þ, ’, –, ﬁ and so on). Of 1,431 characters tried against PostgreSQL 17.12 (Latin, Greek, Cyrillic, punctuation, ligatures), 177 still fold differently: phonetic letters, rare ones of Latin Extended-B, and symbols such as © and ½.
+- **`highlight`** leaves text unmarked when folding changes any of its characters' length, such as ß, Æ, or an accent typed as a separate mark.
+- **IME composition** follows #374, not §11's "asks nothing until confirmed": what's typed while an input method composes is searched for, as keyboards that suggest words, such as Android's, compose every word. The URL never rewrites the box mid-composition, and the Enter and Escape that confirm or cancel it are the input method's.
+- **`SearchBox`'s spinner takes the ✕'s place** while a search is out, as in the mockup. `Dialog` leaves Escape to a combobox but doesn't know `SearchBox`; none is in a dialog.
+
 ## 11. Tests for the builder
 
 **Go**
