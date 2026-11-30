@@ -69,11 +69,17 @@ export function SelfRotationSummary({
 export function SelfRotationStatus({
   selfRotation: sr,
   label,
+  rotatesItself = false,
   onToggle,
 }: {
   selfRotation: SelfRotation;
   /** What the toggle names, such as "the Entra connection of Contoso". */
   label: string;
+  /**
+   * Whether it's an Entra connection, which rotates its own client secret,
+   * rather than one rotated through its Entra tenant's Entra connection.
+   */
+  rotatesItself?: boolean;
   onToggle?: (enabled: boolean) => Promise<unknown>;
 }) {
   return (
@@ -124,7 +130,15 @@ export function SelfRotationStatus({
           </p>
         </Callout>
       )}
-      {onToggle && <SelfRotationToggle enabled={sr.enabled} label={label} onToggle={onToggle} />}
+      {onToggle && (
+        <SelfRotationToggle
+          enabled={sr.enabled}
+          problem={sr.problem}
+          label={label}
+          rotatesItself={rotatesItself}
+          onToggle={onToggle}
+        />
+      )}
     </div>
   );
 }
@@ -136,16 +150,23 @@ export function SelfRotationStatus({
  */
 function SelfRotationToggle({
   enabled,
+  problem,
   label,
+  rotatesItself,
   onToggle,
 }: {
   enabled: boolean;
+  /** What stops Lookout rotating it, if anything. */
+  problem: string | null;
   label: string;
+  rotatesItself: boolean;
   onToggle: (enabled: boolean) => Promise<unknown>;
 }) {
   // What the open dialog turns it to, fixed as it opens, so a reload under
-  // it can't change what's sent; null while it's closed.
+  // it can't change what's sent; null while it's closed. So is the problem
+  // it shows.
   const [turnOn, setTurnOn] = useState<boolean | null>(null);
+  const [shownProblem, setShownProblem] = useState<string | null>(null);
   const toggle = useMutation({
     mutationFn: onToggle,
     onSuccess: () => {
@@ -163,6 +184,7 @@ function SelfRotationToggle({
           if (open) {
             toggle.reset();
             setTurnOn(!enabled);
+            setShownProblem(problem);
           } else {
             setTurnOn(null);
           }
@@ -178,7 +200,7 @@ function SelfRotationToggle({
         title={shown ? "Turn on self-rotation?" : "Turn off self-rotation?"}
         description={
           shown
-            ? `Lookout will replace the client secret of ${label} itself, before it expires, and remove the old one once it expires. Turn it off here at any time.`
+            ? `Lookout itself will replace the client secret of ${label} before it expires, ${rotatesItself ? "" : "when the Entra connection of its Entra tenant can, "}and remove the old one once it expires. Turn it off here at any time.`
             : `Lookout will stop replacing the client secret of ${label}, and email Organization admins Expiry warnings before it expires instead. Turn it back on here at any time.`
         }
         footer={
@@ -192,8 +214,10 @@ function SelfRotationToggle({
               variant="primary"
               loading={toggle.isPending}
               loadingLabel={shown ? "Turning on…" : "Turning off…"}
+              // Focus stays on it while it's sent, and after a failure.
+              keepFocus
               onClick={() => {
-                toggle.mutate(shown);
+                if (!toggle.isPending) toggle.mutate(shown);
               }}
             >
               {shown ? "Turn on self-rotation" : "Turn off self-rotation"}
@@ -201,8 +225,17 @@ function SelfRotationToggle({
           </>
         }
       >
-        {/* Nothing until a try fails, so the dialog has no empty body. */}
-        {toggle.error ? <ErrorAlert error={toggle.error} /> : undefined}
+        {/* Nothing unless there's a problem or a failure, so the dialog has no empty body. */}
+        {shownProblem !== null || toggle.error ? (
+          <>
+            {shownProblem !== null && (
+              <Callout tone="warning">
+                <p>{shownProblem}</p>
+              </Callout>
+            )}
+            <ErrorAlert error={toggle.error} />
+          </>
+        ) : undefined}
       </Dialog>
       {!enabled && (
         <p className="mt-1.5 text-xs text-fg-3">

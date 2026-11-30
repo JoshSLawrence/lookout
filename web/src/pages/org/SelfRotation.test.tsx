@@ -435,6 +435,8 @@ interface Place {
   path: string;
   /** How its trigger and group name the connection. */
   label: string;
+  /** What the dialog says of when Lookout can rotate it, if anything. */
+  when: string;
   /** The PUT that turns it on or off. */
   put: string;
   /** Answers the page's GETs, with the connection's self-rotation as given. */
@@ -446,6 +448,7 @@ const places: Place[] = [
     page: "the Mail connection",
     path: "/o/contoso/email",
     label: "the Mail connection",
+    when: "when the Entra connection of its Entra tenant can, ",
     put: "*/api/v1/orgs/:orgSlug/mail-connection/self-rotation",
     use: (sr) => {
       server.use(
@@ -467,6 +470,8 @@ const places: Place[] = [
     page: "an Entra tenant",
     path: `/o/contoso/entra-tenants/${tenant.tenantId}`,
     label: "the Entra connection of Contoso",
+    // It rotates its own client secret.
+    when: "",
     put: "*/api/v1/orgs/:orgSlug/entra-tenants/:tenantId/self-rotation",
     use: (sr) => {
       server.use(handlers.entraTenant({ ...tenant, selfRotation: sr }));
@@ -476,6 +481,7 @@ const places: Place[] = [
     page: "a Key Vault connection",
     path: `/o/contoso/key-vaults/connections/${id(1)}`,
     label: "the Key Vault connection Vault writer",
+    when: "when the Entra connection of its Entra tenant can, ",
     put: "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/self-rotation",
     use: (sr) => {
       const c = writer({ selfRotation: sr });
@@ -496,9 +502,9 @@ const off = selfRotation({ enabled: false, status: "disabled" });
  * PUT answers with what fail says, or else 200, after a short wait, so a
  * second press of the verb would land while the first is out.
  */
-function openPlace(place: Place, enabled: boolean, fail?: string) {
+function openPlace(place: Place, enabled: boolean, fail?: string, sr?: SelfRotation) {
   const sent: unknown[] = [];
-  place.use(enabled ? on : off);
+  place.use(sr ?? (enabled ? on : off));
   server.use(
     http.put(place.put, async ({ request }) => {
       sent.push(await request.json());
@@ -556,13 +562,28 @@ describe.each(places)("self-rotation on $page", (place) => {
     await userEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "Turn on self-rotation?" });
     expect(dialog).toHaveAccessibleDescription(
-      `Lookout will replace the client secret of ${place.label} itself, before it expires, and remove the old one once it expires. Turn it off here at any time.`,
+      `Lookout itself will replace the client secret of ${place.label} before it expires, ${place.when}and remove the old one once it expires. Turn it off here at any time.`,
     );
+    // With no problem, it has nothing more to say.
+    expect(within(dialog).queryByRole("alert")).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
     expect(button).toHaveFocus();
     await settle();
     expect(sent).toEqual([]);
+  });
+
+  it("says what stops Lookout rotating it, as the dialog opens", async () => {
+    const problem = "Add the Entra connection as an owner of this app registration.";
+    openPlace(
+      place,
+      false,
+      undefined,
+      selfRotation({ enabled: false, status: "disabled", problem }),
+    );
+    await userEvent.click(await trigger(place, "on"));
+    const dialog = screen.getByRole("dialog", { name: "Turn on self-rotation?" });
+    expect(within(dialog).getByText(problem)).toBeInTheDocument();
   });
 
   it.each([

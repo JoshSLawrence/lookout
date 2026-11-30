@@ -371,6 +371,7 @@ function ConnectionTab({
             <SelfRotationStatus
               selfRotation={sr}
               label={label}
+              rotatesItself
               onToggle={async (enabled) => {
                 await setEntraSelfRotation(orgSlug, t.tenantId, enabled);
                 // This page's, the list's, and the audit log's, which records it.
