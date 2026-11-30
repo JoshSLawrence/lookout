@@ -151,6 +151,10 @@ type Rotator struct {
 	Wait WaitFunc
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// BeforeSending, if set, runs just before a rotation records its client
+	// secret as sent to Key Vault, after any propagation wait. Tests stall a
+	// rotation there.
+	BeforeSending func()
 	// RemoveWait is how long to wait between reads looking for a lost
 	// client secret, and between tries to remove one: by default
 	// removeWait. Tests shorten it.
@@ -555,6 +559,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// recorded before it might, and is never marked as left with no sign it
 	// did (#272). If this can't be recorded, it isn't written. A crash after
 	// this only leaves a mark off, which says less.
+	if r.BeforeSending != nil {
+		r.BeforeSending()
+	}
 	if err := r.recordSeenKey(ctx, row.ID, newSecret.KeyID); err != nil {
 		created.Value = ""
 		if ctx.Err() != nil {
@@ -620,8 +627,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		saw = append(saw, seen...)
 		switch found {
 		case writeFound:
-			// The read that found it recorded it (findOwnWrite), as the
-			// record before the write did.
+			// Recorded before the write, and by the read that found it, if
+			// that worked; again, as after any write that succeeded.
+			r.recordOwnWrite(ctx, log, row.ID, newSecret.KeyID)
 			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
 				"key_id", newSecret.KeyID, "error", err)
 			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil, saw)

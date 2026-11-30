@@ -6,8 +6,9 @@
 -- with no sign its value reached a Key Vault secret: it was never sent to Key
 -- Vault or seen there (seen_in_vault), and the binding hasn't moved since the
 -- rotation that created it began, so it was written, if at all, where Lookout
--- looks. A later sighting clears it: a check or a read that finds it, or the
--- stalled write of the rotation that created it. Only a superseded one can
+-- looks. A later record or sighting clears it: a check or a read that finds
+-- it, or the rotation that created it, stalled, recording it as sent just
+-- before its write, and again after the write, as a backup. Only a superseded one can
 -- be: it was never current (#272).
 --
 -- Existing ones stay unmarked: what earlier checks found wasn't kept, so

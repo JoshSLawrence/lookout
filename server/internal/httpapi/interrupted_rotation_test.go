@@ -1613,6 +1613,93 @@ func (o *waitingOrg) ownerExec(sql string) {
 	}
 }
 
+// TestStalledBeforeTheRecordClearsTheMark covers a worker that passed its
+// propagation wait and stalled before recording its client secret as sent to
+// Key Vault: its lease expired, and another rotation succeeded meanwhile,
+// tracking that client secret as superseded and marking it. Resumed, its
+// pending row is gone, so its record before the write clears the mark, which
+// stays cleared though its record after the write fails.
+func TestStalledBeforeTheRecordClearsTheMark(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	t.Cleanup(o.restoreUpdate)
+	var key uuid.UUID
+	var marked []uuid.UUID
+	h.rotator.BeforeSending = func() {
+		h.rotator.BeforeSending = nil
+		if err := h.pool.QueryRow(t.Context(), `SELECT key_id FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		// It stalls here; its lease expires, and another rotation runs.
+		o.later(crashedFor)
+		o.next(bindings.OutcomeRotated)
+		marked = o.marked()
+		h.hooks.afterSetSecret = func() error {
+			h.hooks.afterSetSecret = nil
+			o.withoutUpdate("rotation_pending_client_secrets", "binding_client_secrets")
+			return nil
+		}
+	}
+	o.requestRotation()
+	out, err := h.rotator.Rotate(t.Context(), o.b.Id)
+	t.Logf("the stalled rotation: %s, %v", out, err)
+	o.restoreUpdate()
+	if h.hooks.afterSetSecret != nil || key == uuid.Nil {
+		t.Fatal("the stalled rotation didn't stall, or didn't write")
+	}
+	if !slices.Equal(marked, []uuid.UUID{key}) {
+		t.Fatalf("while it stalled, marked %v, want %s", marked, key)
+	}
+	vs := h.keyVault.Versions(vaultURI(t, testVault), o.b.KeyVaultSecretName)
+	if got := vs[len(vs)-1].Tags[azure.TagKeyID]; got != key.String() {
+		t.Fatalf("the Key Vault secret's latest version is %s, want the stalled write's %s", got, key)
+	}
+	if !o.supersedes(key) {
+		t.Error("the stalled rotation's client secret isn't superseded")
+	}
+	if m := o.marked(); len(m) != 0 {
+		t.Errorf("Lookout wrote it to Key Vault, but it's marked: %v", m)
+	}
+}
+
+// TestRecordBeforeTheWriteFails covers a rotation that can't record its client
+// secret as sent to Key Vault: it doesn't write it, removes it from Entra, and
+// says why.
+func TestRecordBeforeTheWriteFails(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	t.Cleanup(o.restoreUpdate)
+	before, versions, added := o.bindingsOrg.inEntra(o.hr.ObjectId), o.versions(), o.added()
+	slices.SortFunc(before, uuidOrder)
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		o.withoutUpdate("rotation_pending_client_secrets")
+	}
+	o.requestRotation()
+	err := o.nextFails()
+	o.restoreUpdate()
+	if h.hooks.afterAddPassword != nil || o.added() != added+1 {
+		t.Fatalf("the rotation created %d client secrets", o.added()-added)
+	}
+	if o.versions() != versions {
+		t.Errorf("%d versions written to Key Vault, want none", o.versions()-versions)
+	}
+	after := o.bindingsOrg.inEntra(o.hr.ObjectId)
+	slices.SortFunc(after, uuidOrder)
+	if !slices.Equal(after, before) {
+		t.Errorf("in Entra %v, want %v: the client secret it created wasn't removed", after, before)
+	}
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message,
+		"Lookout couldn't record in its database that it was about to write the new client secret to Key Vault, so it didn't write it.") {
+		t.Errorf("rotation = %v", err)
+	}
+}
+
+func uuidOrder(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }
+
 // TestStalledWriteThatAnotherRotationOverwrites covers the stalled worker of
 // TestStalledWriteThatLandsLate, whose write lands while another
 // rotation is about to write, which overwrites it: no check ever finds it, but
@@ -1772,9 +1859,14 @@ func TestSightingDuringTheTrackingIsRead(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE rotation_pending_client_secrets SET seen_in_vault = true WHERE key_id = $1`, left); err != nil {
 		t.Fatal(err)
 	}
+	var holder int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
-		out, err := h.rotator.Rotate(ctx, o.b.Id)
+		// With the test's context, so it ends with the test.
+		out, err := h.rotator.Rotate(t.Context(), o.b.Id)
 		if err == nil && out != bindings.OutcomeRotated {
 			err = fmt.Errorf("rotation: %s", out)
 		}
@@ -1784,7 +1876,7 @@ func TestSightingDuringTheTrackingIsRead(t *testing.T) {
 	deadline := time.Now().Add(time.Minute)
 	waiting := func() bool {
 		var n int
-		if err := other.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+		if err := other.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pg_blocking_pids(pid) @> ARRAY[$1]::integer[]`, holder).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n > 0
