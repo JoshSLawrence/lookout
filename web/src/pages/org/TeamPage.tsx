@@ -117,6 +117,18 @@ export function TeamPage() {
   if (teamId === undefined) throw new Error("TeamPage is only for /o/$orgSlug/teams/$teamId");
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
+  // Set when a dialog found the Team deleted: once the reload says so,
+  // focus goes to the page's title, which then says the Team wasn't found.
+  const titleOnceGone = useRef(false);
+  useEffect(() => {
+    if (!titleOnceGone.current || !team.isError) return;
+    titleOnceGone.current = false;
+    const title = document.querySelector<HTMLElement>("main h1");
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }, [team.isError]);
   const canManage = team.data?.canManage === true;
   const org = useQuery(orgQuery(orgSlug));
   const canSeeActivity =
@@ -285,7 +297,8 @@ export function TeamPage() {
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
                             onChange={(action, replacement) => change(m, action, replacement)}
-                            onReload={() => {
+                            onReload={(teamGone) => {
+                              titleOnceGone.current = teamGone;
                               void refresh();
                             }}
                           />
@@ -536,8 +549,8 @@ function MemberRow({
   /** The Organization to search for a replacement Team owner in. */
   orgSlug: string;
   onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
-  /** Reloads the Team and its members. */
-  onReload: () => void;
+  /** Reloads the Team and its members, saying whether the Team was found deleted. */
+  onReload: (teamGone: boolean) => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
@@ -705,8 +718,11 @@ function MemberChangeDialog({
   orgSlug: string;
   onConfirm: (replacement: string | undefined) => Promise<void>;
   onClose: () => void;
-  /** Reloads the Team, once the dialog has closed on someone who isn't on it any more. */
-  onGone: () => void;
+  /**
+   * Reloads the Team, once the dialog has closed on someone who isn't on it
+   * any more, or on a Team that's been deleted (teamGone).
+   */
+  onGone: (teamGone: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
@@ -755,6 +771,9 @@ function MemberChangeDialog({
   const { orgAdmin, replacing } = confirm.isPending || confirm.isSuccess ? confirm.variables : live;
   const sending = confirm.isPending || confirm.isSuccess;
   const verbButton = useRef<HTMLButtonElement>(null);
+  const alertId = useId();
+  const lastOwnerRefused =
+    confirm.error instanceof ApiError && confirm.error.code === "last_team_owner";
   const formElement = useRef<HTMLFormElement>(null);
   // A failure that leaves it asking who takes over, such as the server
   // saying they're now the last Team owner, disables the verb, which had
@@ -805,12 +824,21 @@ function MemberChangeDialog({
         if (!confirm.isPending) setOpen(o);
       }}
       onCloseAutoFocus={(event) => {
-        onCloseAutoFocus(event);
+        // They've left the Team, or the Organization, or the Team is gone,
+        // since the page loaded: the page is reloaded now the dialog that
+        // said so has closed. Not before, as a reload without them would
+        // take the dialog away with their row. Their row's button is about
+        // to go, so focus goes to the Members tab instead.
+        const gone =
+          confirm.error instanceof ApiError && confirm.error.status === 404 ? confirm.error : null;
+        if (gone) {
+          event.preventDefault();
+          document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
+        } else {
+          onCloseAutoFocus(event);
+        }
         onClose();
-        // They've left the Team, or the Organization, since the page loaded:
-        // reload it now the dialog that said so has closed. Not before, as a
-        // reload without them would take the dialog away with their row.
-        if (confirm.error instanceof ApiError && confirm.error.status === 404) onGone();
+        if (gone) onGone(gone.code === "team_not_found");
       }}
       title={title}
       description={consequence}
@@ -871,10 +899,16 @@ function MemberChangeDialog({
               value={sending ? confirm.variables.replacement : replacement}
               onChange={setReplacement}
               readOnly={sending}
+              // Told why it's asking now, once focus has moved here.
+              describedBy={lastOwnerRefused ? alertId : undefined}
             />
           </>
         )}
-        <ErrorAlert error={confirm.error} />
+        {confirm.error && (
+          <div id={alertId}>
+            <ErrorAlert error={confirm.error} />
+          </div>
+        )}
       </form>
     </Dialog>
   );

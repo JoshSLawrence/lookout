@@ -1820,10 +1820,11 @@ describe("A Team role change", () => {
     );
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(lastTeamOwner);
     const search = await within(dialog).findByRole("combobox", { name: "Replacement Team owner" });
-    // The verb it had is disabled now: focus goes to the search.
+    // The verb it had is disabled now: focus goes to the search, which says why.
     await waitFor(() => {
       expect(search).toHaveFocus();
     });
+    expect(search).toHaveAccessibleDescription(expect.stringContaining(lastTeamOwner));
     expect(
       within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
     ).toBeDisabled();
@@ -1907,7 +1908,11 @@ describe("A Team role change", () => {
     expect(search).toHaveAttribute("readonly");
     await userEvent.type(search, "{Backspace}{Backspace}da");
     expect(search).toHaveValue("bl");
-    // Nor does pressing another result pick it.
+    // Nor does pressing another result pick it, and its results say so.
+    expect(within(dialog).getByRole("option", { name: "Dana Invitee" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.click(within(dialog).getByRole("option", { name: "Dana Invitee" }));
     expect(within(dialog).getByRole("option", { name: "Dana Invitee" })).toHaveAttribute(
       "aria-selected",
@@ -1964,5 +1969,44 @@ describe("A Team role change", () => {
       expect(screen.queryByRole("row", { name: /Dana Invitee/ })).toBeNull();
     });
     expect(reloads).toBeGreaterThan(0);
+    // Her row's button has gone: focus is on the Members tab's panel.
+    expect(screen.getByRole("tabpanel")).toHaveFocus();
+  });
+
+  it("goes to the page's title once a dialog that found the Team deleted is closed", async () => {
+    useTeam([avery]);
+    const teamNotFound = {
+      code: "team_not_found",
+      message: "This Organization has no Team with this ID. Reload the list of Teams.",
+    };
+    server.use(
+      http.put(rolePath, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json(teamNotFound, { status: 404 });
+      }),
+    );
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    // The Team was deleted in another tab.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
+        HttpResponse.json(teamNotFound, { status: 404 }),
+      ),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", () =>
+        HttpResponse.json(teamNotFound, { status: 404 }),
+      ),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("no Team with this ID");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const title = await screen.findByRole("heading", { level: 1, name: "Team not found" });
+    await waitFor(() => {
+      expect(title).toHaveFocus();
+    });
   });
 });

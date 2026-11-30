@@ -29,6 +29,7 @@ export function MemberSearch({
   value,
   onChange,
   readOnly = false,
+  describedBy,
   className,
 }: {
   orgSlug: string;
@@ -43,6 +44,8 @@ export function MemberSearch({
    * picks nobody, such as while what was picked is being sent.
    */
   readOnly?: boolean;
+  /** The ids of more that describes the search, such as an alert about who to pick. */
+  describedBy?: string;
   className?: string;
 }) {
   const listId = useId();
@@ -135,6 +138,7 @@ export function MemberSearch({
       <Field
         label={label}
         help={`Type at least ${String(memberSearchMinLength)} characters of a name, email or username.`}
+        describedBy={describedBy}
       >
         <Input
           role="combobox"
@@ -173,6 +177,8 @@ export function MemberSearch({
               id={optionId(a)}
               role="option"
               aria-selected={selected}
+              // Read-only, it picks nobody, and says so.
+              aria-disabled={readOnly || undefined}
               data-active={a.id === activeId ? true : undefined}
               // Focus stays in the search box.
               onMouseDown={(e) => {
@@ -182,8 +188,9 @@ export function MemberSearch({
                 pick(a);
               }}
               className={cx(
-                "group flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-[13.5px] text-fg",
-                "hover:bg-surface-2 data-active:bg-surface-2 data-active:shadow-[inset_0_0_0_2px_var(--ring)]",
+                "group flex items-center gap-2.5 rounded-sm px-2 py-1.5 text-[13.5px] text-fg",
+                !readOnly && "cursor-pointer hover:bg-surface-2",
+                "data-active:bg-surface-2 data-active:shadow-[inset_0_0_0_2px_var(--ring)]",
                 "aria-selected:bg-accent-soft aria-selected:text-accent-soft-fg",
               )}
             >
