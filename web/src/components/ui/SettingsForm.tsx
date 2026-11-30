@@ -1,0 +1,505 @@
+import { useBlocker, useRouter } from "@tanstack/react-router";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { LeaveDialog } from "./LeaveDialog";
+import { SaveBar, type SaveBarProblem } from "./SaveBar";
+import {
+  LeaveGuardsContext,
+  changes,
+  type SaveOutcome,
+  type SettingToFix,
+  type useSettingsForm,
+} from "./useSettingsForm";
+import { linkStyles } from "./styles";
+
+/** What a SettingsForm needs of useSettingsForm's state, whatever its settings. */
+type SettingsFormControl = Pick<
+  ReturnType<typeof useSettingsForm>,
+  | "count"
+  | "saving"
+  | "outcome"
+  | "save"
+  | "discard"
+  | "discardPart"
+  | "attach"
+  | "noteFocus"
+  | "firstInvalid"
+  | "focusLastSetting"
+  | "afterSave"
+  | "unsaved"
+>;
+
+function needs(n: number) {
+  return `${String(n)} ${n === 1 ? "setting needs" : "settings need"} fixing before this can save.`;
+}
+
+/** A link to each setting that can't be saved as it is, by its label. */
+function FixLinks({ fix }: { fix: SettingToFix[] }) {
+  return (
+    <ul className="mt-0.5 flex flex-wrap gap-x-3" aria-label="Settings to fix">
+      {fix.map(({ id, label }) => (
+        <li key={id}>
+          <a
+            href={`#${id}`}
+            className={linkStyles}
+            onClick={(e) => {
+              e.preventDefault();
+              document.getElementById(id)?.focus();
+            }}
+          >
+            {label}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What the bar says above its row about the last Save, if anything. */
+function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem | undefined {
+  if (outcome?.kind === "blocked") {
+    return {
+      tone: "danger",
+      title: needs(outcome.fix.length),
+      children: <FixLinks fix={outcome.fix} />,
+    };
+  }
+  if (outcome?.kind !== "failed") return undefined;
+  if (outcome.conflict) {
+    return {
+      tone: "warning",
+      title: outcome.conflict.message,
+      children: (
+        <p>
+          {count === 0
+            ? "What they saved matches your changes, so nothing is left to save."
+            : `Your ${changes(count)} ${count === 1 ? "wasn’t" : "weren’t"} saved. Discard yours to see theirs, then change what you still need.`}
+        </p>
+      ),
+    };
+  }
+  const reasons = outcome.failures.filter((f) => f.refused === null);
+  const { fix, unshown } = outcome;
+  // Only settings to fix, each marked with why: the bar names them.
+  if (outcome.saved === 0 && reasons.length === 0 && unshown.length === 0) {
+    return {
+      tone: "danger",
+      title: needs(outcome.fix.length),
+      children: <FixLinks fix={outcome.fix} />,
+    };
+  }
+  return {
+    tone: "danger",
+    title:
+      outcome.saved > 0
+        ? `Saved ${String(outcome.saved)} of ${changes(outcome.total)}.`
+        : "Nothing was saved.",
+    children: (
+      <>
+        {reasons.map((f) => (
+          <p key={f.name}>
+            The {f.name} didn’t save: {f.error.message}
+          </p>
+        ))}
+        {unshown.map(({ name, message }) => (
+          <p key={`${name} ${message}`}>
+            The {name} didn’t save: {message}
+          </p>
+        ))}
+        {fix.length > 0 && (
+          <>
+            <p>{needs(fix.length)}</p>
+            <FixLinks fix={fix} />
+          </>
+        )}
+        {outcome.saved === 0 && <p>Your changes are still here.</p>}
+      </>
+    ),
+  };
+}
+
+/**
+ * A page's or a tab's settings, as one form with one save bar (direction.md
+ * §3, Saving settings). Give it useSettingsForm's state. Nothing applies
+ * until Save; Discard puts every setting back. While something is saving,
+ * every setting inside is disabled, so a second save can't start.
+ *
+ * Leaving it with changes unsaved asks first: a link, another tab of the
+ * page, Back, Forward and Sign out open "Leave without saving?", and
+ * closing or reloading the browser tab gets the browser's own question.
+ * Going to sign-in because the session has ended doesn't ask: nothing
+ * could save them.
+ */
+export function SettingsForm({
+  form,
+  label,
+  place = label,
+  className,
+  children,
+}: {
+  form: SettingsFormControl;
+  /** The form's accessible name, such as "Organization defaults". */
+  label: string;
+  /** Where the changes are, in the question on leaving: "on Organization defaults". */
+  place?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { count, saving, outcome, attach } = form;
+  const messageId = useId();
+  const dirty = count > 0;
+
+  // The question on leaving. Every way out that comes while it's open waits
+  // for the same answer.
+  const router = useRouter();
+  const [asking, setAsking] = useState(false);
+  const [leaveSaving, setLeaveSaving] = useState(false);
+  // Whether ways out are waiting for an answer, the question's or a save's.
+  const [grouped, setGrouped] = useState(false);
+  const waiting = useRef<Waiter[]>([]);
+  // The history entry the form is on, from when the question opened.
+  const formEntry = useRef<number | undefined>(undefined);
+  // While the form takes the browser back to its own entry, that move
+  // isn't a way out.
+  const returning = useRef(false);
+  const focusAfterQuestion = useRef<HTMLElement | null>(null);
+  // What had focus as the question opened, such as a link in the drawer.
+  const opener = useRef<Element | null>(null);
+  const dirtyRef = useRef(dirty);
+  useLayoutEffect(() => {
+    dirtyRef.current = dirty;
+  });
+
+  /**
+   * Joins the group of ways out waiting for one answer, the question's or
+   * a save's (shouldBlock), opening the question unless open is false, as
+   * for a save's. Resolves true to block. A move through the history
+   * (Back, Forward) is never blocked: the browser has already moved, and
+   * the history would undo it relative to where it thinks the browser is,
+   * which a second Back while the question is open makes wrong (#388). So
+   * the form puts the browser back itself, then lets the move through to
+   * the entry it's on.
+   */
+  const wait = useCallback(
+    (through: WayOut, { open = true }: { open?: boolean } = {}) =>
+      new Promise<boolean>((resolve) => {
+        if (waiting.current.length === 0) {
+          formEntry.current = indexOf(router.history.location.state);
+          opener.current = document.activeElement;
+          setGrouped(true);
+          if (open) setAsking(true);
+        }
+        waiting.current.push({ through, resolve });
+      }),
+    [router],
+  );
+  const { afterSave, unsaved } = form;
+  // A decision waiting for what a save reloaded to render, cleared as the
+  // form goes.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /**
+   * Runs decide once what a save just reloaded has rendered. TanStack Query
+   * tells components about new data on a timer of its own, set as the data
+   * came, during the save, so a page whose saved values come from a query
+   * in a parent, as Defaults' do, renders them only after that. This
+   * timer, set after it, runs after that render has committed, so
+   * unsaved() is current.
+   */
+  const afterReload = useCallback((decide: () => void) => {
+    clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(decide, 0);
+  }, []);
+  useEffect(
+    () => () => {
+      clearTimeout(reloadTimer.current);
+    },
+    [],
+  );
+  // The latest answer, for a save that settles the ways out waiting on it.
+  const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
+  /**
+   * Whether to block a way out. Every way out joins one group, settled by
+   * one answer (answer below), so two can't race: the question's, or, while
+   * a save is under way, the save's. A save that saves everything lets the
+   * group go, as leaving does; one that leaves something unsaved opens the
+   * question over the same group.
+   */
+  const shouldBlock = useCallback(
+    (through: WayOut): Promise<boolean> => {
+      // A group is waiting already: the question's, or a save's.
+      if (waiting.current.length > 0) return wait(through);
+      const saving = afterSave();
+      if (saving) {
+        const decided = wait(through, { open: false });
+        // Once the save has ended, and what it reloaded has rendered: the
+        // group goes if nothing is left unsaved, as after a conflict whose
+        // reload of theirs matched every change; otherwise the question
+        // opens over it. A save that threw has ended too.
+        const settle = () => {
+          afterReload(() => {
+            if (unsaved() === 0) void answerRef.current(true);
+            else setAsking(true);
+          });
+        };
+        void saving.then((clean) => {
+          // Everything saved: nothing is unsaved, whatever has rendered, so
+          // the group goes at once, and no way out can come between the
+          // save and its answer.
+          if (clean) void answerRef.current(true);
+          else settle();
+        }, settle);
+        return decided;
+      }
+      if (!dirtyRef.current) return Promise.resolve(false);
+      return wait(through);
+    },
+    [wait, afterSave, unsaved, afterReload],
+  );
+  const ask = useCallback(() => shouldBlock("sign out").then((block) => !block), [shouldBlock]);
+
+  /**
+   * Puts the browser back on the form's entry, if a move through the
+   * history took it away. False if it couldn't be sure it got there.
+   */
+  const returnToForm = async (): Promise<boolean> => {
+    const target = formEntry.current;
+    const now = indexOf(window.history.state);
+    if (target === undefined || now === undefined || now === target) return true;
+    returning.current = true;
+    const arrived = await new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        window.removeEventListener("popstate", onPop);
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const onPop = () => {
+        done(true);
+      };
+      // In case the browser can't go there, so nothing waits for good.
+      const timer = setTimeout(() => {
+        done(false);
+      }, 2000);
+      window.addEventListener("popstate", onPop);
+      window.history.go(target - now);
+    });
+    returning.current = false;
+    return arrived;
+  };
+
+  /** Settles every way out waiting, with leave or stay. */
+  const answer = async (leave: boolean) => {
+    const waiters = waiting.current;
+    waiting.current = [];
+    setAsking(false);
+    setGrouped(false);
+    if (leave) {
+      // A link, then Back or Forward under the same question: Back is the
+      // later intent, and the browser is already there, so it goes, and the
+      // link doesn't. Letting both through would push the link's entry on
+      // top of the one Back reached, leaving the URL and the page apart.
+      const historyMoved = waiters.some((w) => w.through === "history");
+      for (const { through, resolve } of waiters) resolve(through === "link" && historyMoved);
+      return;
+    }
+    // Staying, the browser comes back first, so every move through the
+    // history then lands on the form's entry. If it didn't get there,
+    // nothing moves, and the same ways out wait on the question again, so
+    // the page stays on the form, with the changes, and the person chooses
+    // again: Discard changes then goes where the browser is.
+    if (!(await returnToForm())) {
+      waiting.current = [...waiters, ...waiting.current];
+      setGrouped(true);
+      setAsking(true);
+      return;
+    }
+    for (const { through, resolve } of waiters) resolve(through !== "history");
+  };
+  useEffect(() => {
+    answerRef.current = answer;
+  });
+
+  // A group of ways out still waiting as the form goes, on the question or
+  // on a save, such as on the session ending, is let through: nothing
+  // blocks.
+  useEffect(
+    () => () => {
+      const waiters = waiting.current;
+      waiting.current = [];
+      for (const { resolve } of waiters) resolve(false);
+    },
+    [],
+  );
+
+  useBlocker({
+    shouldBlockFn: useCallback(
+      async ({ current, next, action }: { current: Place; next: Place; action: string }) => {
+        if (returning.current) return false;
+        // Nothing unsaved, no save under way that might leave some, and no
+        // ways out waiting on one, which this one joins.
+        if (!dirtyRef.current && !afterSave() && waiting.current.length === 0) return false;
+        // The session ended, or Sign out has already asked.
+        if (next.pathname === "/sign-in") return false;
+        // A link within the view, such as to one of its cards.
+        if (
+          next.pathname === current.pathname &&
+          JSON.stringify(next.search) === JSON.stringify(current.search)
+        ) {
+          return false;
+        }
+        return shouldBlock(action === "PUSH" || action === "REPLACE" ? "link" : "history");
+      },
+      [shouldBlock, afterSave],
+    ),
+    enableBeforeUnload: dirty,
+    // On while ways out wait for an answer, even with nothing unsaved, as
+    // after a conflict whose reload matched every change, until it comes.
+    disabled: !dirty && !grouped,
+  });
+
+  // Sign out ends the session before it navigates, so it asks first.
+  const guards = use(LeaveGuardsContext);
+  useEffect(
+    () => guards?.add(() => (dirtyRef.current || afterSave() ? ask() : Promise.resolve(true))),
+    [guards, ask, afterSave],
+  );
+
+  const announcement = saving
+    ? `Saving ${changes(count)}…`
+    : outcome?.kind === "saved"
+      ? `Saved ${changes(outcome.count)}.`
+      : outcome?.kind === "discarded"
+        ? `Discarded ${changes(outcome.count)}.`
+        : dirty
+          ? changes(count, "unsaved")
+          : "";
+  const conflict = outcome?.kind === "failed" ? outcome.conflict : undefined;
+  // A conflict stays in view even with nothing left unsaved, after its
+  // reload of theirs matched every change, so its reason is seen. Any other
+  // failed save goes with the last change, such as when a reload shows what
+  // the person chose.
+  const showBar = dirty || saving || outcome?.kind === "saved" || conflict !== undefined;
+
+  // An open question about nothing, as when what a save reloaded matches
+  // every change, answers itself: there's nothing to lose by leaving.
+  useLayoutEffect(() => {
+    if (asking && !dirty && !leaveSaving && !saving) void answerRef.current(true);
+  }, [asking, dirty, leaveSaving, saving]);
+
+  return (
+    <>
+      <form
+        ref={attach}
+        noValidate
+        aria-label={label}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void form.save();
+        }}
+        onFocus={(e) => {
+          // The setting that last had focus, which gets it back after a
+          // save or a discard takes the bar's buttons away.
+          if (e.target instanceof HTMLElement && !e.target.closest("[data-save-bar]")) {
+            form.noteFocus(e.target);
+          }
+        }}
+      >
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+          {children}
+        </fieldset>
+        {/* In the page while there's nothing to say, so the first change is heard. */}
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+        {showBar && (
+          <SaveBar
+            count={count}
+            saving={saving}
+            saved={outcome?.kind === "saved" ? outcome.count : undefined}
+            problem={problemOf(outcome, count)}
+            conflict={conflict !== undefined}
+            onDiscard={form.discard}
+            onDiscardTheirs={() => {
+              if (conflict) void form.discardPart(conflict.part);
+            }}
+            messageId={messageId}
+          />
+        )}
+      </form>
+      <LeaveDialog
+        open={asking}
+        count={count}
+        place={place}
+        saving={leaveSaving}
+        onDiscard={() => {
+          form.discard();
+          void answer(true);
+        }}
+        onKeep={() => {
+          void answer(false);
+        }}
+        onSave={() => {
+          setLeaveSaving(true);
+          void form.save().then((saved) => {
+            afterReload(() => {
+              setLeaveSaving(false);
+              // Saved, or with nothing left unsaved, as after a conflict
+              // whose reload of theirs matched every change, it goes, as a
+              // held Back does. Otherwise it stays, and the bar says why;
+              // focus goes to the first setting that can't be saved, if
+              // one can't.
+              const leave = saved || unsaved() === 0;
+              focusAfterQuestion.current = leave ? null : form.firstInvalid();
+              void answer(leave);
+            });
+          });
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = focusAfterQuestion.current;
+          focusAfterQuestion.current = null;
+          const from = opener.current;
+          opener.current = null;
+          if (target?.isConnected) {
+            event.preventDefault();
+            target.focus();
+          } else if (!(from instanceof HTMLElement) || !from.isConnected) {
+            // What opened it has gone, such as a link in the drawer, which
+            // closed: focus goes back to the setting that last had it.
+            event.preventDefault();
+            form.focusLastSetting();
+          }
+        }}
+      />
+    </>
+  );
+}
+
+/** A way out waiting for the question's answer, which resolves true to block it. */
+interface Waiter {
+  through: WayOut;
+  resolve: (block: boolean) => void;
+}
+
+/** How a way out comes: a link (a push), Back or Forward, or Sign out. */
+type WayOut = "link" | "history" | "sign out";
+
+/** A history entry's number, as the router keeps it in its state. */
+function indexOf(state: unknown): number | undefined {
+  const index = (state as { __TSR_index?: unknown } | null)?.__TSR_index;
+  return typeof index === "number" ? index : undefined;
+}
+
+/** The part of a router location the guard compares. */
+interface Place {
+  pathname: string;
+  search: unknown;
+}

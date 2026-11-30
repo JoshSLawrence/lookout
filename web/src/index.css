@@ -241,6 +241,7 @@
   --animate-toast-in: toast-in 260ms cubic-bezier(0.2, 0, 0, 1);
   --animate-toast-out: toast-out 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
   --animate-drawer-in: drawer-in 260ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-bar-in: bar-in 180ms cubic-bezier(0.2, 0, 0, 1);
 
   @keyframes fade-in {
     from {
@@ -271,6 +272,12 @@
       transform: translateY(6px);
     }
   }
+  @keyframes bar-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
   @keyframes drawer-in {
     from {
       transform: translateX(-100%);
@@ -291,6 +298,12 @@
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+
+  /* While a settings form's save bar shows, a setting that takes focus
+     scrolls clear of it (direction.md §3, Saving settings). */
+  html:has([data-save-bar]) {
+    scroll-padding-bottom: 96px;
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { createContext, use, useId, type ComponentProps, type ReactNode } from "react";
 
+import { ChangedMark, NotSavedText } from "./ChangedMark";
 import { cx, inputStyles } from "./styles";
 
 interface FieldControl {
@@ -37,6 +38,7 @@ export function Field({
   label,
   help,
   error,
+  changed,
   className,
   children,
 }: {
@@ -44,6 +46,8 @@ export function Field({
   help?: ReactNode;
   /** Why the value isn't valid. It marks the control invalid. */
   error?: ReactNode;
+  /** Whether it differs from what's saved, in a settings form: a dot, and "not saved". */
+  changed?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -57,7 +61,9 @@ export function Field({
   return (
     <div className={cx("flex min-w-0 flex-col gap-1", className)}>
       <label htmlFor={id} className="text-xs font-medium text-fg-2">
+        <ChangedMark changed={changed} />
         {label}
+        <NotSavedText changed={changed} />
       </label>
       <FieldContext value={{ id, describedBy, invalid: hasError }}>{children}</FieldContext>
       {help !== undefined && (

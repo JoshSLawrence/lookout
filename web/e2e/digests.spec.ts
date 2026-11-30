@@ -66,9 +66,10 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await defaults
     .getByRole("combobox", { name: "Organization time zone" })
     .selectOption("Europe/London");
-  await defaults.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
-  await expect(defaults.getByRole("button", { name: "Save defaults" })).toBeDisabled();
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
+  // Saved, the bar has no Save, and soon goes.
+  await expect(defaults.getByRole("button", { name: "Save" })).toHaveCount(0);
 
   // A new Team's digest is weekly, on Monday at 08:00, in that time zone.
   await orgTab(page, "Teams").click();

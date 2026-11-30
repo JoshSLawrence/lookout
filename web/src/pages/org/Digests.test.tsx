@@ -756,14 +756,16 @@ describe("Organization time zone", () => {
     const form = await screen.findByRole("form", { name: "Organization defaults" });
     const select = await within(form).findByRole("combobox", { name: "Organization time zone" });
     expect(select).toHaveValue("UTC");
-    const save = within(form).getByRole("button", { name: "Save defaults" });
-    expect(save).toBeDisabled();
+    // No Save until something changes.
+    expect(within(form).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     await userEvent.selectOptions(select, "America/New_York");
-    await userEvent.click(save);
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(sent).toEqual([{ timeZone: "America/New_York" }]);
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    await waitFor(() => {
+      expect(within(form).getByRole("status")).toHaveTextContent("Saved 1 change.");
+    });
   });
 });
 

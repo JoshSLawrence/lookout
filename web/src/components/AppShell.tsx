@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { Menu, RefreshCw, TriangleAlert } from "lucide-react";
 import { Dialog as RadixDialog } from "radix-ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { entraTenantsQuery, signOut } from "../api/queries";
 import { cantSync, lastSyncFailed } from "../entraTenants";
@@ -12,7 +12,7 @@ import { Breadcrumbs } from "./Breadcrumbs";
 import { HelpMenu } from "./HelpMenu";
 import { Sidebar } from "./Sidebar";
 import { SignOutContext, type SignOut } from "./SignOut";
-import { Button, pageWidth } from "./ui";
+import { Button, LeaveGuards, LeaveGuardsContext, pageWidth } from "./ui";
 
 // Below this width the sidebar is a drawer (direction.md §3).
 const drawerQuery = "(width < 860px)";
@@ -31,6 +31,12 @@ export function AppShell({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The settings forms on the page, which Sign out asks before it ends the
+  // session, as the router can't once the session has gone.
+  const [leaveGuards] = useState(() => new LeaveGuards());
+  // Whether Sign out is waiting for the forms' answer, so a second press,
+  // such as during a save, doesn't sign out twice.
+  const confirming = useRef(false);
   const signOutMutation = useMutation({
     // Recorded first, so a request that finds the session gone before the
     // navigation below lands on the signed-out page too.
@@ -47,7 +53,16 @@ export function AppShell({
   });
   const signOutControl: SignOut = {
     signOut: () => {
-      signOutMutation.mutate();
+      if (confirming.current || signOutMutation.isPending) return;
+      confirming.current = true;
+      void leaveGuards
+        .confirm()
+        .then((leave) => {
+          if (leave) signOutMutation.mutate();
+        })
+        .finally(() => {
+          confirming.current = false;
+        });
     },
     signingOut: signOutMutation.isPending,
   };
@@ -94,7 +109,9 @@ export function AppShell({
               {signOutMutation.error.message}
             </p>
           )}
-          <SignOutContext value={signOutControl}>{children}</SignOutContext>
+          <LeaveGuardsContext value={leaveGuards}>
+            <SignOutContext value={signOutControl}>{children}</SignOutContext>
+          </LeaveGuardsContext>
         </div>
         <RadixDialog.Portal>
           <RadixDialog.Overlay

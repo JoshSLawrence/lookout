@@ -73,15 +73,30 @@ for (const theme of ["light", "dark"] as const) {
 
     await test.step("Defaults", async () => {
       await orgTab(page, "Defaults").click();
-      await expect(page.getByRole("button", { name: "Save defaults" })).toBeVisible();
-      // An error and a change waiting to be saved.
+      const defaults = page.getByRole("form", { name: "Organization defaults" });
+      await expect(
+        defaults.getByRole("textbox", { name: "Rotation threshold (days)" }),
+      ).toHaveValue("30");
+      expect(await pageAxeViolations(page)).toEqual([]);
+      // An error and a change waiting to be saved, with the save bar saying so.
       await page.getByRole("textbox", { name: "Rotation threshold (days)" }).fill("abc");
       await expect(page.getByText("Enter a whole number of days.")).toBeVisible();
+      await defaults.getByRole("button", { name: "Save" }).click();
+      await expect(
+        defaults.getByRole("region", { name: "Unsaved changes" }).getByRole("alert"),
+      ).toContainText("1 setting needs fixing before this can save.");
       expect(await pageAxeViolations(page)).toEqual([]);
+      // Leaving asks first.
+      await orgTab(page, "Audit log").click();
+      const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+      await expect(leave).toBeVisible();
+      expect(await pageAxeViolations(page)).toEqual([]);
+      await leave.getByRole("button", { name: "Discard changes" }).click();
     });
 
     await test.step("Audit log", async () => {
-      await orgTab(page, "Audit log").click();
+      // Left with Discard changes, just now.
+      await expect(page.getByRole("heading", { level: 1, name: "Audit log" })).toBeVisible();
       await expect(page.getByRole("row", { name: /Registered the Entra tenant/ })).toBeVisible();
       await page.getByRole("button", { name: "More filters" }).click();
       await page.getByRole("combobox", { name: "Action" }).selectOption("group:connections");
@@ -102,8 +117,9 @@ test("an Organization admin sets Orphan handling to Report only, and the audit l
   const handling = page.getByRole("combobox", { name: "Orphan handling" });
   await expect(handling).toHaveValue("delete");
   await handling.selectOption("report_only");
-  await page.getByRole("button", { name: "Save defaults" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved.");
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("button", { name: "Save" }).click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
 
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Orphan handling" })).toHaveValue("report_only");

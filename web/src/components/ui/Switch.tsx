@@ -1,13 +1,17 @@
 import { Lock } from "lucide-react";
 import { useId } from "react";
 
+import { ChangedMark, NotSavedText, notSaved } from "./ChangedMark";
 import { controlMotion, cx } from "./styles";
 
 /**
- * A setting that is on or off and takes effect as soon as it's pressed,
- * such as which of a Team's email you get: a button with role="switch".
- * Its state is written beside it, On or Off, so colour isn't the only
- * signal. Space and Enter press it, as any button.
+ * A setting that is on or off, such as which of a Team's email you get: a
+ * button with role="switch". In a SettingsForm it's saved with the form's
+ * Save, like any other setting, and while it differs from what's saved
+ * (changed) it has a dot before it and its name ends "not saved"; the pages
+ * not yet moved onto one save it as it's pressed. Its state is written
+ * beside it, On or Off, so colour isn't the only signal. Space and Enter
+ * press it, as any button.
  *
  * Disabled, it can't be pressed or focused. Locked, it can't be changed
  * either, but it stays focusable and says why beside it, in place of its
@@ -21,9 +25,12 @@ export function Switch({
   labelHidden = false,
   disabled = false,
   locked,
+  changed,
   className,
 }: {
   checked: boolean;
+  /** Whether it differs from what's saved, in a settings form. */
+  changed?: boolean;
   onCheckedChange?: (checked: boolean) => void;
   /** Its name. Shown before it, unless labelHidden, when only a screen reader reads it. */
   label: string;
@@ -46,15 +53,18 @@ export function Switch({
             disabled || isLocked ? "cursor-not-allowed" : "cursor-pointer",
           )}
         >
+          <ChangedMark changed={changed} />
           {label}
+          <NotSavedText changed={changed} />
         </label>
       )}
+      {labelHidden && <ChangedMark changed={changed} className="mr-0" />}
       <button
         id={id}
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={labelHidden ? label : undefined}
+        aria-label={labelHidden ? (changed === true ? `${label}${notSaved}` : label) : undefined}
         disabled={disabled}
         aria-disabled={isLocked ? true : undefined}
         aria-describedby={isLocked ? reasonId : undefined}
