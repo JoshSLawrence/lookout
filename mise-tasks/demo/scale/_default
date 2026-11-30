@@ -26,6 +26,7 @@ use_scale_env
 require_own_scale_project
 
 build="${usage_build:-false}"
+reseed_run="run 'mise run demo:scale --reseed' to seed it again from scratch."
 reseed_hint="Run 'mise run demo:scale --reseed' to seed it again from scratch."
 
 # refresh_seeded -> re-date the seeded stack's recent activity, and, after a
@@ -37,6 +38,8 @@ refresh_seeded() {
   [[ "$build" != true ]] || scale_check_personas
   scale_summary
 }
+
+cant_tell="Its data is kept. If a migration changed what the seed made, $reseed_run"
 
 if [[ "${usage_reseed:-false}" == true ]]; then
   scale_down ", to seed it again"
@@ -53,28 +56,45 @@ elif [[ -s "$SCALE_STATE" ]] && scale_has_volume; then
     compose_up --no-build
   fi
   wait_for_url "$SCALE_URL/api/v1/meta"
-  if scale_seeded; then
+  case "$(scale_seed_state)" in
+  seeded)
     refresh_seeded
     exit 0
+    ;;
+  unfinished)
+    # After a rebuild, more likely the new schema than an unfinished seed:
+    # keep the data, as --build promises.
+    [[ "$build" != true ]] || die "The rebuilt scale demo $SCALE_PROJECT holds no Teams: its migrations may have changed what the seed made, or it never finished seeding. $reseed_hint"
+    log_warn "The scale demo $SCALE_PROJECT never finished seeding, so it starts over."
+    scale_down ""
+    ;;
+  *) die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed (see any error above). $cant_tell" ;;
+  esac
+elif scale_has_containers; then
+  # Its passwords file is gone, but its containers still have the passwords
+  # they were made with: `docker compose start` runs them as they were, where
+  # `up` would remake them without. A rebuild would remake them.
+  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so --build can't keep its data. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
+  if ! scale_running; then
+    log_step "Starting the scale demo $SCALE_PROJECT's containers as they were: its passwords file, $SCALE_STATE, is gone"
+    run docker compose start
   fi
-  # After a rebuild, more likely the new schema than an unfinished seed: keep
-  # the data, as --build promises.
-  [[ "$build" != true ]] || die "The rebuilt scale demo $SCALE_PROJECT doesn't hold a seed this checkout recognises: its migrations may have changed what the seed made, or it never finished seeding. $reseed_hint"
-  log_warn "The scale demo $SCALE_PROJECT never finished seeding, so it starts over."
-  scale_down ""
-elif scale_running && scale_seeded; then
-  # Seeded, but its passwords are gone. It runs with them, so the refresh,
-  # over the container's socket, works; a rebuild would start it without.
-  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it can't be rebuilt: it would start without them. $reseed_hint"
-  log_ok "The scale demo $SCALE_PROJECT is already running. Run with --reseed to start it over."
-  refresh_seeded
-  exit 0
-elif scale_has_containers || scale_has_volume; then
-  # Its passwords are gone, so nothing could connect to its database: it can
-  # only start over, which --build promises not to do.
-  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so --build can't keep its data. $reseed_hint"
-  log_warn "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it starts over."
-  scale_down ""
+  wait_for_url "$SCALE_URL/api/v1/meta"
+  case "$(scale_seed_state)" in
+  seeded)
+    log_ok "The scale demo $SCALE_PROJECT is running, without its passwords file. Run with --reseed to start it over."
+    refresh_seeded
+    exit 0
+    ;;
+  unfinished)
+    log_warn "The scale demo $SCALE_PROJECT never finished seeding, and its passwords are gone, so it starts over."
+    scale_down ""
+    ;;
+  *) die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed (see any error above). $cant_tell" ;;
+  esac
+elif scale_has_volume; then
+  # No containers to start with the passwords they had, so no way to look.
+  die "The scale demo $SCALE_PROJECT has a database volume, but no containers, and no passwords in $SCALE_STATE, so it can't be started to check what it holds. Its data is kept. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
 fi
 
 use_scale_secrets
@@ -87,5 +107,6 @@ scale_run_sql prepare.sql
 scale_bootstrap
 scale_run_sql seed.sql
 scale_check_personas
+scale_mark_seeded
 log_ok "Seeded in $(($(date +%s) - started))s"
 scale_summary

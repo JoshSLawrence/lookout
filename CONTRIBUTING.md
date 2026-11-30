@@ -173,10 +173,13 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   again re-dates only the last syncs and the dozen rotations in progress,
   which show as in progress for 70 minutes; everything else, such as expiry
   dates and the audit log, ages from when it was seeded, until `--reseed`.
-  A project left with only its database volume, and no containers, is checked
-  by its name alone: the tasks remove a `lookout-scale` or
-  `lookout-scale-<name>` volume they have no passwords for, whichever checkout
-  made it.
+  Only `--reseed` and `demo:scale:down` remove a seed that finished; a plain
+  run starts over only when it finds no data, or a seed that never finished,
+  and otherwise stops and says what to do. A project left with only its
+  database volume, and no containers, is checked by its name alone: `--reseed`
+  and `demo:scale:down` remove a `lookout-scale` or `lookout-scale-<name>`
+  volume whichever checkout made it. A second `mise run demo:scale` that
+  starts while another is still seeding the same stack starts it over.
 
 ## Commits and pull requests
 

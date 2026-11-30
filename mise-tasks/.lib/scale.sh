@@ -40,7 +40,8 @@ use_scale_env() {
   local value
   for name in LOOKOUT_SCALE_WEB_PORT LOOKOUT_SCALE_POSTGRES_PORT LOOKOUT_SCALE_MAILPIT_UI_PORT LOOKOUT_SCALE_MAILPIT_SMTP_PORT; do
     value="${!name:-}"
-    [[ -z "$value" || ("$value" =~ ^[0-9]+$ && "$value" -ge 1 && "$value" -le 65535) ]] ||
+    # No leading zero, which bash's arithmetic reads as octal.
+    [[ -z "$value" || ("$value" =~ ^[1-9][0-9]{0,4}$ && "$value" -le 65535) ]] ||
       die "$name is '$value', which isn't a port. Set it to a number from 1 to 65535, or unset it for the default."
   done
   local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
@@ -160,14 +161,28 @@ scale_run_sql() {
   scale_psql <"$SCALE_SQL_DIR/$1"
 }
 
-# scale_seeded -> whether the scale demo's database holds a finished seed:
-# seed.sql commits all of it, or nothing.
-scale_seeded() {
+# scale_seed_state -> print whether the scale demo's database holds a
+# finished seed: seeded, unfinished or unknown. seed.sql commits all of it or
+# nothing, and the bootstrap before it makes no Teams, so Teams mean a seed
+# that finished. It's unknown when the query fails, as after a migration
+# changed what it reads, and when there are no Teams but SCALE_STATE says a
+# seed finished (scale_mark_seeded): only an unfinished one may be removed.
+scale_seed_state() {
   local teams
-  teams="$(scale_psql --tuples-only --no-align -c \
-    "SELECT count(*) FROM teams t JOIN organizations o ON o.id = t.organization_id WHERE o.slug = 'contoso'" 2>/dev/null)" ||
-    return 1
-  [[ "$teams" =~ ^[0-9]+$ && "$teams" -gt 0 ]]
+  if ! teams="$(scale_psql --tuples-only --no-align -c "SELECT count(*) FROM teams")" || [[ ! "$teams" =~ ^[0-9]+$ ]]; then
+    echo unknown
+  elif [[ "$teams" -gt 0 ]]; then
+    echo seeded
+  elif grep -q '^# seeded' "$SCALE_STATE" 2>/dev/null; then
+    echo unknown
+  else
+    echo unfinished
+  fi
+}
+
+# scale_mark_seeded -> record in SCALE_STATE that the seed finished.
+scale_mark_seeded() {
+  printf '# seeded %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$SCALE_STATE"
 }
 
 # scale_sign_in JAR IDENTITY -> sign in to the scale demo as IDENTITY, a key
@@ -272,6 +287,13 @@ scale_summary() {
   local postgres="${LOOKOUT_POSTGRES_PORT:-}" mailpit="${LOOKOUT_MAILPIT_UI_PORT:-}" with
   # The overrides this run had, so the commands below run the same stack.
   with="$(env | grep -E '^LOOKOUT_SCALE_[A-Z_]+=' | sort | sed 's/$/ /' | tr -d '\n')" || with=""
+  # Without its passwords file, it has no passwords to show, and can't be rebuilt.
+  local passwords="" rebuild=""
+  if [[ -s "$SCALE_STATE" ]]; then
+    passwords=", passwords in $SCALE_STATE"
+    rebuild="'${with}mise run demo:scale --build' to rebuild it from this checkout, keeping its data,
+"
+  fi
   cat >&2 <<EOF
 
 ${C_BOLD}The scale demo is on $SCALE_URL${C_RESET} (Compose project $SCALE_PROJECT, fake mode, worker off)
@@ -286,10 +308,9 @@ Open it and pick an identity on the fake sign-in page:
 Mallory and Casey are always turned away, as in any fake-mode stack.
 To switch persona, open $SCALE_URL/api/v1/auth/login.
 
-Mailpit: http://localhost:$mailpit. Postgres: 127.0.0.1:$postgres, passwords in $SCALE_STATE.
+Mailpit: http://localhost:$mailpit. Postgres: 127.0.0.1:$postgres$passwords.
 Run '${with}mise run demo:scale' again to re-date its syncs and rotations in progress,
-'${with}mise run demo:scale --build' to rebuild it from this checkout, keeping its data,
-'${with}mise run demo:scale --reseed' to start over, and
+$rebuild'${with}mise run demo:scale --reseed' to start over, and
 '${with}mise run demo:scale:down' to remove it.
 EOF
 }
