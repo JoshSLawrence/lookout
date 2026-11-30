@@ -303,11 +303,13 @@ test("removing a member and deleting a Team are each the last action in the page
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team owner");
   await page.getByRole("button", { name: "Make Team member: Avery Operator" }).click();
   // It asks first.
-  await page
-    .getByRole("dialog", { name: `Make yourself a Team member of ${team}?` })
-    .getByRole("button", { name: "Make yourself a Team member" })
-    .click();
+  const demote = page.getByRole("dialog", { name: `Make yourself a Team member of ${team}?` });
+  // As an Organization admin, Avery still manages the Team.
+  await expect(demote).toContainText("As an Organization admin, you can still manage it.");
+  await demote.getByRole("button", { name: "Make yourself a Team member" }).click();
   await expect(teamRole(page, /Avery Operator/)).toHaveText("Team member");
+  // Her row's button stays, now to undo it, and has focus back.
+  await expect(page.getByRole("button", { name: "Make Team owner: Avery Operator" })).toBeFocused();
 
   await test.step("remove Dana, naming who takes over", async () => {
     await orgTab(page, "Members").click();
