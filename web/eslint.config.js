@@ -19,9 +19,9 @@ const hoverUnderline = "/\\bhover:underline\\b/";
 // a class string with a width or maximum width, w-* or max-w-*, and
 // truncate, text-ellipsis or line-clamp-* (or line-clamp-[N]), in either
 // order, either with ! for important before or after. full, none, 0, auto,
-// fit, min, max, screen and px aren't a width of a name's own. It reads the
-// code as written, so it doesn't catch the classes in separate strings, as
-// in cx("max-w-32", "truncate").
+// fit, min, max, screen, px, dvw, svw and lvw aren't a width of a name's
+// own. It reads the code as written, so it doesn't catch the classes in
+// separate strings, as in cx("max-w-32", "truncate").
 const cutName =
   "/(?=.*(?:^|[\\s:])!?(?:max-)?w-(?!(?:full|none|0|auto|fit|min|max|screen|px|dvw|svw|lvw)\\b))(?=.*(?:^|[\\s:])!?(?:truncate|text-ellipsis|line-clamp-(?:\\d|\\[))\\b)/";
 
