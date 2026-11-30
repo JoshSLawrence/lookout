@@ -153,9 +153,12 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // it last did, while that was this list and the cache still holds them;
   // a new entry, or a new key in the same entry, such as a filter, the
   // first. While the router navigates, the location and the search the key
-  // is made from change a render apart, in either order, so the entry and
-  // the count are only settled, and remembered, once it's idle; meanwhile
-  // the list shows what's remembered for the new location and key.
+  // is made from change a render apart, in either order, so the entry is
+  // only settled once it's idle. Meanwhile the list keeps what it shows
+  // until its key changes, as the page being left stays on screen until
+  // the next one loads, and then shows what's remembered for the new
+  // location and key. The count is remembered for the entry it was
+  // settled in, while the key is still the one it showed there.
   const entry = useRouterState({ select: (s) => entryKey(s.location) });
   const idle = useRouterState({ select: (s) => s.status === "idle" });
   const pathname = useMatch({ strict: false, select: (m) => m.pathname });
@@ -173,16 +176,18 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   let shown = state.shown;
   if (state.key !== key || state.entry !== entry) {
     if (!idle) {
-      shown = restore();
+      shown = state.key === key ? state.shown : restore();
     } else {
       shown = state.entry !== entry ? restore() : 1;
       setState({ key, entry, shown });
     }
   }
-  const settled = idle && state.key === key && state.entry === entry;
+  const settledIn = state.key === key ? state.entry : undefined;
   useEffect(() => {
-    if (settled && !placeholder && loaded > 0) rememberShown(entry, place, { key, pages: shown });
-  }, [settled, entry, place, key, shown, loaded, placeholder]);
+    if (settledIn !== undefined && !placeholder && loaded > 0) {
+      rememberShown(settledIn, place, { key, pages: shown });
+    }
+  }, [settledIn, place, key, shown, loaded, placeholder]);
 
   const items = pages?.slice(0, shown).flatMap(itemsOf);
   const shownCount = items?.length ?? 0;
@@ -253,18 +258,19 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     setWaitingFor(at);
     void (async () => {
       let result = await fetchNextPage({ cancelRefetch: false });
-      // A refetch that was running answers that, and fetches no next page:
-      // once it's done, ask again, as the person did.
+      // A refetch that was running answers that, and fetches no next page,
+      // whether it worked or failed: once it's done, ask again, as the
+      // person did.
       if (
         current.current === at &&
-        !result.isError &&
+        !result.isFetchNextPageError &&
         (result.data?.pages.length ?? 0) <= from &&
         result.hasNextPage
       ) {
         result = await fetchNextPage({ cancelRefetch: false });
       }
       setWaitingFor((w) => (w === at ? undefined : w));
-      if (current.current !== at || result.isError) return;
+      if (current.current !== at || result.isFetchNextPageError) return;
       reveal(from, result.data?.pages ?? []);
     })();
   };

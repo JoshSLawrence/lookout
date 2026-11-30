@@ -39,6 +39,10 @@ interface Asked {
 let asked: Asked[] = [];
 let holding = false;
 let held: (() => void)[] = [];
+/** Whether the next request for a first page fails. */
+let failFirstPage = false;
+/** What /slow's beforeLoad waits on, as an app route's waits on the session. */
+let slowGate: Promise<void> = Promise.resolve();
 
 function items(filter: string) {
   return Array.from({ length: 60 }, (_, i) => `${filter} ${String(i + 1).padStart(2, "0")}`);
@@ -50,6 +54,10 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
     await new Promise<void>((resolve) => {
       held.push(resolve);
     });
+  }
+  if (failFirstPage && cursor === "") {
+    failFirstPage = false;
+    throw new Error("The first page didn’t load.");
   }
   const all = items(filter);
   const from = cursor === "" ? 0 : Number(cursor);
@@ -172,8 +180,14 @@ function renderList() {
     path: "/other",
     component: () => <p>Elsewhere</p>,
   });
+  const slow = createRoute({
+    getParentRoute: () => root,
+    path: "/slow",
+    beforeLoad: () => slowGate,
+    component: () => <p>Slow</p>,
+  });
   const history = createMemoryHistory({ initialEntries: ["/"] });
-  const router = createRouter({ routeTree: root.addChildren([list, other]), history });
+  const router = createRouter({ routeTree: root.addChildren([list, other, slow]), history });
   // A replaced entry is the same entry under a new key, as RouterRoot says.
   let current = entryKey(history.location);
   const unsubscribe = history.subscribe(({ location, action }) => {
@@ -190,7 +204,7 @@ function renderList() {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { history, queryClient };
+  return { history, queryClient, router };
 }
 
 /** Waits a little, for what would happen next if anything were going to. */
@@ -207,6 +221,8 @@ beforeEach(() => {
   asked = [];
   holding = false;
   held = [];
+  failFirstPage = false;
+  slowGate = Promise.resolve();
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
 });
@@ -484,6 +500,69 @@ describe("usePagedList", () => {
     });
     // The first page, its refetch, then the page the press asked for.
     expect(asked[2]).toEqual({ filter: "Item", cursor: "25", limit: 25 });
+  });
+
+  it("asks again on a press made while a refetch runs that then fails", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    holding = true;
+    failFirstPage = true;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    release();
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+    expect(asked[2]).toEqual({ filter: "Item", cursor: "25", limit: 25 });
+  });
+
+  it("keeps what it shows while the router leaves for a page that's slow to load", async () => {
+    const { history, router } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    // The page after is fetched ahead.
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 10 more" })).toBeEnabled();
+    });
+
+    let open: () => void = () => undefined;
+    slowGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    act(() => {
+      history.push("/slow");
+    });
+    await waitFor(() => {
+      expect(router.state.status).toBe("pending");
+    });
+    await settle();
+    expect(rows()).toHaveLength(50);
+    // A press meanwhile isn't lost, and is remembered.
+    await userEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
+    expect(rows()).toHaveLength(60);
+    expect(router.state.status).toBe("pending");
+
+    await act(async () => {
+      open();
+      await slowGate;
+    });
+    await screen.findByText("Slow");
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    expect(rows()).toHaveLength(60);
   });
 
   it("fetches ahead once a refetch it waited on is done (R4)", async () => {
