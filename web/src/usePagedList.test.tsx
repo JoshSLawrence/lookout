@@ -1559,6 +1559,142 @@ describe("Coming back to a list", () => {
     });
     expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^56 items$/);
   });
+  it("says nothing of a row a page loaded, after an earlier check (A)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(2 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    // An exemption on the row's own page, which loads it as the server has it.
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, exempt", { own: false });
+    });
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Item 10, exempt" })).toBeInTheDocument();
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("answers the out-of-date mark when a new visit's check finds no change (B)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    const before = asked.length;
+    later(5_000);
+    act(() => {
+      history.push("/");
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    await settle();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  });
+
+  it("doesn't put older rows back when a new visit's check answers after a refetch (C)", async () => {
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 1, 20_000);
+      },
+    });
+    edits.set("Item 02", "Item 02, renamed");
+    holding = true;
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    // A claim from the list, which refetches it, while the check is out.
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed");
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await act(async () => {
+      held[1]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(await screen.findByRole("link", { name: "Item 10, claimed" })).toBeInTheDocument();
+    // The check, answered last, with the row as it was when it was asked.
+    edits.delete("Item 10");
+    await act(async () => {
+      held[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    held = [];
+    holding = false;
+    await settle();
+    await settle();
+    expect(screen.getByRole("link", { name: "Item 10, claimed" })).toBeInTheDocument();
+  });
+
+  it("keeps the notice's wording, and doesn't show it again once dismissed, after the person's own change (D)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    listSize = 65;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getByText("It has 5 more items now.")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // The person's own claim, which takes a row out, and is checked.
+    const before = asked.length;
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", { leaves: true });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^64 items$/);
+    });
+    await settle();
+    expect(notice()).toBeNull();
+    expect(screen.queryByText(/^It has/)).toBeNull();
+  });
 });
 
 describe("A change made from a list", () => {

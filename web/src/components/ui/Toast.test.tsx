@@ -127,6 +127,42 @@ describe("Toast", () => {
     expect(region).toBeEmptyDOMElement();
   });
 
+  it("tells who showed it when the person dismisses it, not when it goes otherwise", () => {
+    vi.useFakeTimers();
+    const dismissed = vi.fn();
+    let hide: () => void = () => undefined;
+    function Shower() {
+      const toast = useToast();
+      return (
+        <Button
+          onClick={() => {
+            hide = toast.show({ title: "Changed.", persistent: true, onDismiss: dismissed });
+          }}
+        >
+          Show
+        </Button>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Shower />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole("region", { name: "Notifications" });
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    act(() => {
+      hide();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(region).toBeEmptyDOMElement();
+    expect(dismissed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(within(region).getByRole("button", { name: "Dismiss: Changed." }));
+    expect(dismissed).toHaveBeenCalledOnce();
+  });
+
   it("needs a ToastProvider", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => render(<Saver />)).toThrow(/ToastProvider/);

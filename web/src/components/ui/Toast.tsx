@@ -129,6 +129,7 @@ function ToastItem({ toast, onDismiss }: { toast: ShownToast; onDismiss: (id: nu
         icon={X}
         aria-label={`Dismiss: ${toast.title}`}
         onClick={() => {
+          toast.onDismiss?.();
           onDismiss(id);
         }}
       />

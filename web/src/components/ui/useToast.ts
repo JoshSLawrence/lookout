@@ -22,6 +22,8 @@ export interface ToastOptions {
    * screen wherever the window is (direction.md §3, Toasts).
    */
   persistent?: boolean;
+  /** Called when the person dismisses it with its button, not when it goes by itself or by its action. */
+  onDismiss?: () => void;
 }
 
 export interface Toaster {

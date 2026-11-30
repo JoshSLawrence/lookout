@@ -174,6 +174,13 @@ interface RowsState {
    * from the rows shown by then.
    */
   checked?: { first: unknown; total: number | undefined; changed: boolean };
+  /**
+   * The notice that the list has changed, once a check has found it: its
+   * wording, as the first check that found the change put it, and whether
+   * the person has dismissed it, after which it isn't shown again for
+   * these rows.
+   */
+  notice?: { change: string | undefined; dismissed: boolean };
 }
 
 /** A cached query, as far as its rows' state needs it. */
@@ -263,7 +270,18 @@ export function patchPagedLists<TPage, TItem>(
       { pages, pageParams: data.pageParams },
       { updatedAt: query.state.dataUpdatedAt },
     );
-    if (own) state.own.add(rowId);
+    if (own) {
+      state.own.add(rowId);
+    } else if (state.checked !== undefined) {
+      // The server's row as it is now, so the next check compares with it
+      // too, rather than finding it changed.
+      const first = state.checked.first as TPage;
+      const rows = items(first);
+      const at = rows.findIndex((r) => id(r) === rowId);
+      if (at >= 0) {
+        state.checked = { ...state.checked, first: withItems(first, rows.with(at, row)) };
+      }
+    }
   }
 }
 
@@ -657,6 +675,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
           base.queryKey,
           (d) =>
             d !== undefined &&
+            listQuery.state.dataUpdatedAt === updatedWhen &&
             shownNow.current <= ahead &&
             d.pages.length === ahead + 1 &&
             d.pageParams[ahead] === aheadParam
@@ -666,6 +685,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
         );
       }
       if (fresh.status === "rejected" || fresh.value === undefined) return;
+      // Rows loaded again meanwhile, as by a refetch, aren't the ones it checked.
+      if (rowsState(listQuery).loadedAt !== loadedWhen) return;
       // Checked, the list is no longer marked out of date in the query
       // (TanStack Query tells of an invalidation only of a query that isn't
       // already), so the next change made from it is answered too. Its rows
@@ -684,11 +705,23 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
         // while only the first page is shown; once Show more has shown
         // more meanwhile, those rows are the person's, and it says the list
         // has changed instead, as on coming back.
-        if (was === now && !differs(first, page, new Set())) return;
+        if (was === now && !differs(first, page, new Set())) {
+          // As they were: checked, which answers the mark that they were
+          // out of date and the person's own changes, and what the next
+          // check compares with.
+          rows.checked = { first: page, total: now, changed: rows.checked?.changed === true };
+          rows.own = new Set();
+          rows.outOfDate = false;
+          setMarks((n) => n + 1);
+          return;
+        }
         if (shownNow.current <= 1) {
-          queryClient.setQueryData<InfiniteData<TPage, string>>(
-            base.queryKey,
-            (d) => d && { pages: [page], pageParams: d.pageParams.slice(0, 1) },
+          // Not over rows loaded since, as by a refetch.
+          if (listQuery.state.dataUpdatedAt !== updatedWhen) return;
+          queryClient.setQueryData<InfiniteData<TPage, string>>(base.queryKey, (d) =>
+            d && listQuery.state.dataUpdatedAt === updatedWhen
+              ? { pages: [page], pageParams: d.pageParams.slice(0, 1) }
+              : d,
           );
           rowsLoaded(listQuery, Date.now());
           setCheck(undefined);
@@ -714,6 +747,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       rows.checked = { first: page, total: now, changed };
       rows.own = new Set();
       rows.outOfDate = false;
+      // Worded once, by the check that found the change.
+      if (changed) rows.notice ??= { change: changeOf(was, now, noun), dismissed: false };
       setCheck({ key: at, loadedAt: loadedWhen, was, total: now, changed });
     })();
   });
@@ -776,8 +811,13 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const onInvalidated = useEffectEvent(() => {
     setMarks((n) => n + 1);
     if (placeholder) return;
-    if (shown <= 1 && loaded <= 2) void query.refetch();
-    else startCheck();
+    if (shown <= 1 && loaded <= 2) {
+      // A check still out would land over what the refetch brings.
+      checking.current?.abort();
+      void query.refetch();
+    } else {
+      startCheck();
+    }
   });
   useEffect(
     () =>
@@ -823,13 +863,17 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // window is, and keeps the rows: the person chose their place, and
   // decides when to give it up. Leaving the list, or refreshing it, takes
   // the notice away.
-  const changed = checked?.changed === true;
-  const change = changeOf(checked?.was, checked?.total, noun);
+  // Its wording is the first check's that found the change, so a later
+  // check, as after the person's own change, neither rewords it nor shows
+  // it again; once dismissed, it isn't shown again for these rows. The
+  // notice is one object for the rows, so it changes only with them.
+  const notice = checked?.changed === true ? known?.notice : undefined;
+  const noticeShown = notice !== undefined && !notice.dismissed ? notice : undefined;
   useEffect(() => {
-    if (!changed) return;
+    if (noticeShown === undefined) return;
     return toast.show({
       title: "This list has changed since it loaded.",
-      ...(change === undefined ? {} : { description: change }),
+      ...(noticeShown.change === undefined ? {} : { description: noticeShown.change }),
       tone: "info",
       persistent: true,
       action: {
@@ -838,8 +882,11 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
           onRefreshList();
         },
       },
+      onDismiss: () => {
+        noticeShown.dismissed = true;
+      },
     });
-  }, [changed, change, toast]);
+  }, [noticeShown, toast]);
 
   return {
     items,
