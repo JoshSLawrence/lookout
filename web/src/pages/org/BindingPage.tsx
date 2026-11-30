@@ -579,9 +579,9 @@ function SecretName({
         Key ID <code>{s.keyId}</code>
       </div>
       {s.interruptedRotation && <InterruptedRotationLine />}
-      {/* Lookout found no sign an app has one an interrupted rotation left,
-          so it gets no restart hint, and without that "Works until" only
-          repeats Expires. */}
+      {/* Lookout found no sign it reached Key Vault, so no app should have
+          read it from there: it gets no restart hint, and without that "Works
+          until" only repeats Expires. */}
       {superseded && !s.interruptedRotation && s.endAt && stillWorks(b, s) && (
         <div className="mt-0.5 text-xs text-fg-2">
           Works until <Time at={s.endAt} />

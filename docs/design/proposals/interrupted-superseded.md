@@ -1,17 +1,21 @@
 # Say which superseded client secret an interrupted rotation left
 
-**Status: approved, with D1 to D8 as recommended. Slice 1 is built (§9); slice 2 isn't yet.** Design for #272.
+**Status: approved, with D1 to D7 as recommended, and D8 changed after review (no backfill, below). Slice 1 is built (§9); slice 2 isn't yet.** Design for #272.
 
 **As built (slice 1):**
 
-- **Migration `00067_binding_client_secret_interrupted.sql`**, not `00066`: #377 took that number for `binding_client_secrets.written`. It adds `interrupted` and its constraint, and backfills by `added_at = superseded_at`, as §5 says.
+- **Migration `00067_binding_client_secret_interrupted.sql`**, not `00066`: #377 took that number for `binding_client_secrets.written`. It adds `interrupted` and its constraint, and no backfill (D8, next).
+- **D8 changed after review, by the orchestrator: no backfill.** Existing superseded client secrets stay unmarked. The backfill by `added_at = superseded_at` wasn't exact in the way that matters: equal timestamps say a client secret was tracked from pending, not that no check saw it. Before `00067`, a failed rotation could end its lease early, and the retry's check then saw the earlier client secret in the Key Vault secret but found it too recent to record; the same goes for one written before a move. The backfill would mark those, and the sentence would be false of them. Counted read-only on both of the owner's deployments, it would have marked none, so it gained nothing and could only be wrong elsewhere.
+- **Pending client secrets that exist at the upgrade count as seen** (`seen_in_vault = true` in `00067`): what an older worker's checks found isn't known, and unknown means no mark.
 - **A tracked one is marked only if Lookout has no sign it reached a Key Vault secret.** `findWritten` declines some client secrets that the Key Vault secret's latest version does name: one expired or gone from Entra, one whose version is disabled, one so recent it may still be being removed, and one written before a move to a vault where a copy is. §2's first row assumed those are recorded as current; they're tracked as superseded instead. So:
   - Each rotation's overwrite-tag check records a pending client secret it finds (`rotation_pending_client_secrets.seen_in_vault`, also in `00067`), before it does anything else, so a sighting by a rotation that then fails still counts. Two writes whose answers were lost, each retried too soon to record, are both seen.
+  - A rotation also goes by what its own two checks found, kept in memory, so one its second check (just before its write) saw is never marked by it, even if the database didn't record that sighting.
+  - A check that finds a superseded client secret that's marked, as a stalled worker's late write can put it there after another rotation tracked it, clears the mark.
   - A pending one whose rotation began before the binding's last move isn't marked: that rotation wrote, if at all, where no later check looks (`movedSince`, the clause `findWritten` already used, now shared).
-  - Such ones are superseded unmarked, and keep "Works until …; restart apps…", which says less. The backfill can't tell them apart, as nothing recorded sightings or moves against them, so any such row from before this ships is marked.
-- **The API field is `interruptedRotation` on `ManagedClientSecret`**, as §5 says. It's the same for everyone who may see the binding: it's fixed when the row is tracked, and no move or change of connection changes it, so it tells an outsider nothing of the vault (ADR-0013).
+  - Such ones are superseded unmarked, and keep "Works until …; restart apps…", which says less. Before a binding's first write, a rotation asked for since the interrupted one began looks like a move to `movedSince`, so the mark is left off then too.
+- **The API field is `interruptedRotation` on `ManagedClientSecret`**, as §5 says. It's the same for everyone who may see the binding. It's set when the row is tracked, and only ever cleared after, by a check that finds the client secret in the Key Vault secret; no move or change of connection changes it. A Team member could see that clearing as a change, but it says only that a rotation's check found that client secret, which the binding's Activity says of every rotation anyway, so it tells an outsider nothing of the vault (ADR-0013).
 - **The sentence is one constant**, `interruptedRotationSentence` in `web/src/bindings.ts`. `InterruptedRotationPill` and `InterruptedRotationLine` in `components/Bindings.tsx` render it on the two pages, for slice 2's master list to reuse.
-- **The backfill was checked against the demo's database**, read-only: 7 superseded client secrets, each one either recorded as current by a Rotated entry or adopted when its binding was created. None has `added_at = superseded_at`, so none is marked. The shortest time one was current was 0.9 seconds, in another transaction. The demo has never tracked an interrupted rotation's client secret, so the data has no row that should be marked.
+- **The backfill was checked before it was dropped**, read-only, against the demo's database: 7 superseded client secrets, each one either recorded as current by a Rotated entry or adopted when its binding was created. None had `added_at = superseded_at`, so it would have marked none.
 
 **Mockup:** [`interrupted-superseded/mock.html`](interrupted-superseded/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control; frame 2 also shows both themes side by side. It shows the binding's page today and as proposed, the same at 390px with two left, the app registration's Client secrets tab, the Clean up dialog, the master list's open row, the two emails, and Activity.
 
@@ -25,7 +29,7 @@ Code references are `path:line` on `main` at `620e4c1c`. A sentence marked *(inf
 2. **One pill beside `Superseded`:** `Interrupted rotation`, an outline pill. It's what tells two superseded rows apart at a glance, and it's all the master list's open row has room for.
 3. **No restart hint, and no "Works until".** The line replaces both on the binding's page. The client secret that the rotation really replaced keeps its hint, so the two rows now read differently.
 4. **Nothing says it's safe to delete.** The sentence says what Lookout found, not what's true of Key Vault. Clean up is unchanged, and its dialog still says "Anything still signing in with it stops working at once."
-5. **The server can't tell them apart today.** It needs one boolean column on `binding_client_secrets`, set where a pending client secret becomes superseded, and one API field. The rows that exist can be backfilled exactly (§5).
+5. **The server can't tell them apart today.** It needs one boolean column on `binding_client_secrets`, set where a pending client secret becomes superseded, and one API field. The rows that exist can be backfilled exactly (§5). *As built: they aren't; equal timestamps can't rule out a check that saw one (As built, D8).*
 6. **Two slices: S, then S** (§9).
 
 One thing I didn't expect: this client secret outlives the one beside it by about a whole Lifetime. It was created minutes before the current one, so it's valid, and listed, for as long. That makes the mark worth more than it first looks, and it's why people will want Clean up for it.
@@ -107,9 +111,11 @@ UPDATE binding_client_secrets SET interrupted = true
 WHERE role = 'superseded' AND added_at = superseded_at;
 ```
 
+*As built: no `UPDATE` (As built, D8). The paragraph below is right about which rows were tracked from pending, but that isn't the same as no check having seen them.*
+
 **The backfill is exact** *(inference, from reading every writer)*. `TrackSupersededClientSecret` is the only statement that inserts a row already superseded, and it takes `added_at` and `superseded_at` from the same `now()`, which Postgres holds still for a transaction, so they're equal. Every other superseded row was inserted as current in one transaction (`bindings.go:881`, `lifecycle.go:188`, `rotate.go:1061`) and superseded by a later one (`SupersedeCurrentClientSecret`), so they differ.
 
-**Writes.** `TrackSupersededClientSecret` sets `interrupted = true`. Nothing else sets it.
+**Writes.** `TrackSupersededClientSecret` sets `interrupted = true`. Nothing else sets it. *As built: only for a client secret no check saw and written since the binding's last move; and a later check that finds it clears it (As built).*
 
 **Reads.**
 
@@ -152,7 +158,7 @@ And one sentence added to **Superseded client secret**: "One that an interrupted
 - **Expired.** `Cleanup due`, and the sentence stays.
 - **After Clean up.** As any superseded one: `Cleanup queued` while it waits, then the row goes, the Deleted email is sent (with the sentence, D5), and Activity says "Deleted the superseded client secret … from Entra, as forced". A failed cleanup shows "Last cleanup failed: …" under the sentence.
 - **The binding is deleted (#377), or the app registration released.** The row goes with the binding, and the client secret reads Unmanaged, unmarked. #377's proposal already lists that as an open edge for pending ones.
-- **Rows from before this ships.** Backfilled (§5), so they're marked from the first load.
+- **Rows from before this ships.** Backfilled (§5), so they're marked from the first load. *As built: not backfilled, so they stay unmarked (As built, D8).*
 
 ## 7. Accessibility
 
@@ -171,7 +177,7 @@ And one sentence added to **Superseded client secret**: "One that an interrupted
 - A rotation that finds the pending one in Key Vault (`findWritten`) records it as current, with `interrupted = false`, including once it's superseded later.
 - A client secret found by its name (`findOrphans`, not removing), then a successful rotation: marked.
 - The constraint refuses `interrupted` on a current row.
-- The migration's backfill: a row with `added_at = superseded_at` is marked, and one superseded in a later transaction isn't.
+- The migration's backfill: a row with `added_at = superseded_at` is marked, and one superseded in a later transaction isn't. *As built: no backfill, so the test checks that no existing row is marked (As built, D8).*
 - The API returns `interruptedRotation` for both, and `false` for the current one; the OpenAPI runtime check passes.
 - Cleanup of a marked one deletes it and emits Deleted with `Interrupted` set.
 - With D5: golden files `deletion_warning_interrupted` and `deleted_interrupted`, in HTML, text and subject. With D6: the audit details and its sentence, singular and plural.
@@ -202,13 +208,13 @@ And one sentence added to **Superseded client secret**: "One that an interrupted
 5. **The Deletion warning and Deleted emails.** Recommended: **add the sentence to both.** They tell people that anything still using it must switch, which is the restart hint again, by email. Other options: leave them; or don't send a Deletion warning for a marked one at all, which I don't recommend, as a late write can't be ruled out.
 6. **Record it in Activity.** Recommended: **yes**: `interruptedKeyIds` on the rotation's audit entry, and "…, and found 1 client secret an interrupted rotation left" on its sentence. Today nothing in the audit log says where such a client secret came from. Other option: leave Activity as it is.
 7. **"Works until" goes with the restart hint.** Recommended: **yes** (§4). Other option: keep "Works until 26 Nov 2027, 09:41" and add the sentence after it, which is two lines under every marked row.
-8. **Backfill the rows that exist.** Recommended: **yes**, by `added_at = superseded_at` (§5). Other option: mark only those tracked from now on, which leaves today's ones looking as they do.
+8. **Backfill the rows that exist.** Recommended: **yes**, by `added_at = superseded_at` (§5). *Approved, then changed by the orchestrator after review: no backfill (As built).* Other option: mark only those tracked from now on, which leaves today's ones looking as they do.
 
 ## 11. Unsure of
 
 - **Whether a marked one should be cleaned up sooner.** It's valid for a whole Lifetime with, as far as Lookout knows, nothing using it. Deleting it automatically isn't safe for the reason #272 gives. But Clean up could read the Key Vault secret's `lookout-key-id` tag first and refuse, or warn, if it names this client secret, which would make "found no sign" a fresh finding and not one from the day it was superseded. That's a change to Clean up, so it's outside #272. I'd raise it as its own issue.
 - **The found-by-name case.** I believe its value never left the worker, so Lookout could say more than "found no sign". I read the order of the code, not a run, and one sentence is simpler, so I haven't split it out.
-- **The backfill.** I read every writer on `main`. I didn't read older releases' writers, though any that inserted a row already superseded would also have had equal timestamps. A builder should check it against the demo's data before trusting it.
+- **The backfill.** I read every writer on `main`. I didn't read older releases' writers, though any that inserted a row already superseded would also have had equal timestamps. A builder should check it against the demo's data before trusting it. *As built: dropped after review (As built, D8).*
 - **Deletion warnings for a marked one.** It gets one, about a year later, like any superseded client secret. With D5 it carries the sentence. Whether that email is worth sending at all is D5's third option.
 - **A connection's Self-rotation.** I didn't check whether it can leave a client secret the same way. It doesn't use `binding_client_secrets`.
 - **The durations in the mockup** ("Cleanup in 12 months") are written by hand, not taken from `describeSpan`.
