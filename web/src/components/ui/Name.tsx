@@ -23,10 +23,11 @@ import { cx } from "./styles";
  * what it renders is one element and nothing else, that element is what's
  * cut, so a link's focus ring, outside its own box, isn't clipped as it
  * would be by a box around it; it's as wide as its text, so the ring and
- * what can be clicked end where the name does. Anything else, such as text, or a Fragment of
- * text and links, is cut by the box. A name is cut only where it links to
- * its page, or where the page it's on shows it whole, so nobody needs the
- * tooltip.
+ * what can be clicked end where the name does. Anything else, such as text,
+ * or a Fragment of text and links, is cut by the box. A name is cut only
+ * where it links to its page, or where the page it's on shows it whole, so
+ * nobody needs the tooltip, which holds the name as it's seen: words only a
+ * screen reader hears (`sr-only`) aren't in it.
  *
  * It never sets a width. For a name column in a table that can run short of
  * room, put a `min-w-*` on the Name and set `anywhere`: the column keeps that
@@ -123,26 +124,43 @@ function holdsOneElement(box: HTMLElement) {
 }
 
 /**
- * Whether el's text is wider than its content box, to a fraction of a pixel:
- * the text's own width, from a Range, against the box's width less its
- * padding and border. scrollWidth and clientWidth are whole pixels, which
- * can hide an overflow of under one. jsdom has no Range rectangles, so
- * there it compares those.
+ * Whether el's text is wider than its content box. Whole pixels first,
+ * scrollWidth against clientWidth with a pixel of slack, which also sees
+ * what overflows that isn't text, such as a pseudo-element. Then, for the
+ * pixel those can't see, the text's own width, from a Range, against the
+ * box's width less its padding and border, to a layout unit, 1/64px. A
+ * Range counts every text in el, also text placed outside the flow, such as
+ * a screen reader's (sr-only), whose width has nothing to do with the
+ * box's: so only a text within 2px of the box's width counts. Both are in
+ * layout pixels, so a box drawn scaled, as a dialog is as it opens, isn't
+ * taken for cut. jsdom has no Range rectangles, so there it's whole pixels
+ * alone.
  */
 function widerThan(el: Element): boolean {
+  if (el.scrollWidth > el.clientWidth + 1) return true;
   const range = document.createRange();
-  if (typeof range.getBoundingClientRect !== "function") {
-    return el.scrollWidth > el.clientWidth;
+  if (typeof range.getBoundingClientRect !== "function" || !(el instanceof HTMLElement)) {
+    return false;
   }
   range.selectNodeContents(el);
-  const text = range.getBoundingClientRect().width;
+  const drawn = el.getBoundingClientRect().width;
+  // offsetWidth is the layout width in whole pixels: only a difference of
+  // more than one is a transform, such as scale(0.98).
+  const scale =
+    el.offsetWidth > 0 && Math.abs(drawn - el.offsetWidth) > 1 ? drawn / el.offsetWidth : 1;
   const style = getComputedStyle(el);
   const sides = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] as const;
   const inner =
-    el.getBoundingClientRect().width -
-    sides.reduce((sum, side) => sum + parseFloat(style[side]), 0);
-  // A layout unit, 1/64px, of slack for rounding.
-  return text > inner + 1 / 64;
+    drawn / scale - sides.reduce((sum, side) => sum + (parseFloat(style[side]) || 0), 0);
+  const text = range.getBoundingClientRect().width / scale;
+  return text > inner + 1 / 64 && text <= inner + 2;
+}
+
+/** The name as it's seen: its text without words only a screen reader hears. */
+function seenText(box: HTMLElement): string {
+  const copy = box.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+  return copy.textContent;
 }
 
 /**
@@ -175,7 +193,7 @@ function useCutTitle(
       // At the side, none: one line cut by a fraction of a pixel still shows
       // its ellipsis.
       const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
-      setTitle(more ? box.textContent : undefined);
+      setTitle(more ? seenText(box) : undefined);
     };
     measure();
     const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
