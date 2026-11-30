@@ -75,16 +75,17 @@ describe("useReplaceSearch", () => {
   });
 
   describe("with ignoreBlocker, while a Back waits on a settings form's question", () => {
-    /** Puts the browser on another entry than the router shows, as a held Back does. */
-    function browserOn(index: number | undefined) {
-      window.history.replaceState(index === undefined ? null : { __TSR_index: index }, "");
+    /** Puts the browser on an entry, by its key, as a held Back moves it to another. */
+    function browserOn(key: string | undefined) {
+      window.history.replaceState(key === undefined ? null : { __TSR_key: key }, "");
     }
 
     it("waits until the browser is back on the page's entry, then cleans up", async () => {
       const { history } = renderPages();
       await screen.findByRole("button", { name: "filter" });
       const index = history.location.state.__TSR_index;
-      browserOn(index - 1);
+      const key = history.location.state.__TSR_key;
+      browserOn("the entry before");
       let done = false;
       void kept.replaceSearch?.({ q: "pay" }, { ignoreBlocker: true }).then(() => {
         done = true;
@@ -95,7 +96,7 @@ describe("useReplaceSearch", () => {
       expect(done).toBe(false);
 
       // Keep editing brings the browser back.
-      browserOn(index);
+      browserOn(key);
       act(() => {
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
@@ -110,8 +111,7 @@ describe("useReplaceSearch", () => {
     it("drops the clean-up if the page is left", async () => {
       const { history } = renderPages();
       await screen.findByRole("button", { name: "filter" });
-      const index = history.location.state.__TSR_index;
-      browserOn(index - 1);
+      browserOn("the entry before");
       let done = false;
       void kept.replaceSearch?.({ q: "pay" }, { ignoreBlocker: true }).then(() => {
         done = true;
@@ -126,6 +126,33 @@ describe("useReplaceSearch", () => {
       });
       expect(history.location.pathname).toBe("/other");
       expect(history.location.search).toBe("");
+      browserOn(undefined);
+    });
+
+    it("drops the clean-up if the router goes to another entry, even of the same page", async () => {
+      const { history } = renderPages();
+      await screen.findByRole("button", { name: "filter" });
+      const key = history.location.state.__TSR_key;
+      browserOn("the entry before");
+      let done = false;
+      void kept.replaceSearch?.({ q: "pay" }, { ignoreBlocker: true }).then(() => {
+        done = true;
+      });
+      // Another entry of the page, as a Back that reached one would be.
+      act(() => {
+        history.push("/?from=elsewhere");
+      });
+      await waitFor(() => {
+        expect(done).toBe(true);
+      });
+      expect(history.location.search).toBe("?from=elsewhere");
+      // The browser coming back to the old entry's key cleans nothing up.
+      browserOn(key);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(history.location.search).toBe("?from=elsewhere");
       browserOn(undefined);
     });
   });

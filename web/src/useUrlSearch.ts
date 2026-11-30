@@ -58,8 +58,15 @@ export function useReplaceSearch() {
           ...(state === undefined ? {} : { state }),
           ...(ignoreBlocker ? { ignoreBlocker } : {}),
         });
+      // The entry the page is on now, which is the one to clean up.
+      const entry = keyOf(router.history.location.state);
+      const browserOnEntry = () => {
+        const browser = keyOf(window.history.state);
+        // Where either can't say, as with a history in memory, it is.
+        return entry === undefined || browser === undefined || browser === entry;
+      };
       // Without ignoreBlocker a held way out is the blocker's to deal with.
-      if (!ignoreBlocker || onRoutersEntry(router)) {
+      if (!ignoreBlocker || browserOnEntry()) {
         if (onPage()) await replace();
         return;
       }
@@ -75,9 +82,11 @@ export function useReplaceSearch() {
         function check() {
           setTimeout(() => {
             if (done) return;
-            if (!onPage()) {
+            // Another entry, as Discard changes lets the Back go to, even
+            // one of this page: there's nothing of this one's to clean.
+            if (!onPage() || keyOf(router.history.location.state) !== entry) {
               finish();
-            } else if (onRoutersEntry(router)) {
+            } else if (browserOnEntry()) {
               finish();
               void replace();
             }
@@ -92,19 +101,13 @@ export function useReplaceSearch() {
 }
 
 /**
- * Whether the browser is on the history entry the router shows, rather than
- * one that a Back or Forward, held by a settings form's question, has
- * already taken it to. Where either can't say, as with a history in memory,
- * it is.
+ * A history entry's key, as the router keeps it in its state, to tell the
+ * entry the page is on from one a Back or Forward, held by a settings
+ * form's question, has already taken the browser to.
  */
-function onRoutersEntry(router: { history: { location: { state: unknown } } }): boolean {
-  const index = (state: unknown) => {
-    const i = (state as { __TSR_index?: unknown } | null)?.__TSR_index;
-    return typeof i === "number" ? i : undefined;
-  };
-  const shown = index(router.history.location.state);
-  const browser = index(window.history.state);
-  return shown === undefined || browser === undefined || shown === browser;
+function keyOf(state: unknown): string | undefined {
+  const key = (state as { __TSR_key?: unknown } | null)?.__TSR_key;
+  return typeof key === "string" ? key : undefined;
 }
 
 /** Whether two paths are one, whether or not either ends in a slash. */
