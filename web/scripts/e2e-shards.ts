@@ -25,31 +25,41 @@ interface Spec {
 
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
- * runs: in each run, every attempt of every test of the file, in every shard
- * it ran in; then the mean of the runs that ran the file. Rounded, and at
- * least 1, so a file that was timed never counts as untimed.
+ * runs, newest first: in each run, every attempt of every test of the file,
+ * in every shard it ran in. Then the mean over the runs that ran the file,
+ * unless it had a different number of tests in some of them, as when a
+ * pull request added tests: then the newest run's. Rounded, and at least 1,
+ * so a file that was timed never counts as untimed.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
   const perRun = runs.map((reports) => {
-    const seconds = new Map<string, number>();
+    const files = new Map<string, { seconds: number; tests: number }>();
     const visit = (suite: Suite) => {
       for (const spec of suite.specs) {
         for (const test of spec.tests) {
           const ms = (test.results ?? []).reduce((sum, r) => sum + r.duration, 0);
-          seconds.set(spec.file, (seconds.get(spec.file) ?? 0) + ms / 1000);
+          const file = files.get(spec.file) ?? { seconds: 0, tests: 0 };
+          files.set(spec.file, { seconds: file.seconds + ms / 1000, tests: file.tests + 1 });
         }
       }
       for (const s of suite.suites ?? []) visit(s);
     };
     for (const report of reports) for (const suite of report.suites) visit(suite);
-    return seconds;
+    return files;
   });
-  const files = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
+  const names = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
   return Object.fromEntries(
-    files.map((file) => {
-      const seen = perRun.flatMap((m) => (m.has(file) ? [m.get(file) ?? 0] : []));
-      const mean = seen.reduce((a, b) => a + b, 0) / seen.length;
-      return [file, Math.max(1, Math.round(mean))];
+    names.map((name) => {
+      const seen = perRun.flatMap((m) => {
+        const file = m.get(name);
+        return file ? [file] : [];
+      });
+      const [newest] = seen;
+      const same = seen.every((f) => f.tests === newest?.tests);
+      const seconds = same
+        ? seen.reduce((sum, f) => sum + f.seconds, 0) / seen.length
+        : (newest?.seconds ?? 0);
+      return [name, Math.max(1, Math.round(seconds))];
     }),
   );
 }
@@ -192,10 +202,10 @@ const usage = `Usage:
                                              of N of the tests in LIST, a --list JSON report, one a line
   node scripts/e2e-shards.ts check DIR...    Check that the shards whose results are in DIR..., each with a
                                              list.json and a run.json, ran every test once and passed
-  node scripts/e2e-shards.ts seconds RUN...  Print e2e/shard-seconds.json timed again from runs, each RUN a
-                                             directory of a run's results, one subdirectory with a run.json
-                                             a shard; files no run ran keep the seconds they had, and files
-                                             that aren't in e2e/ are left out`;
+  node scripts/e2e-shards.ts seconds RUN...  Print e2e/shard-seconds.json timed again from runs, newest first,
+                                             each RUN a directory of a run's results, one subdirectory with a
+                                             run.json a shard; files no run ran keep the seconds they had, and
+                                             files that aren't in e2e/ are left out`;
 
 const secondsFile = join(import.meta.dirname, "../e2e/shard-seconds.json");
 

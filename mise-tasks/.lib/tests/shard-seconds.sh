@@ -16,8 +16,9 @@ failures=0
 mkdir -p "$work/bin"
 
 # The fake gh "downloads" a run's results: one shard whose run.json has
-# smoke.spec.ts take as many seconds as the run's ID, mail.spec.ts 1.5s,
-# and a.spec.ts, which web/e2e doesn't have, 1s.
+# smoke.spec.ts take as many seconds as the run's ID, mail.spec.ts 1.5s (in
+# run 9, with a second test of 7.5s), and a.spec.ts, which web/e2e doesn't
+# have, 1s.
 cat >"$work/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -37,7 +38,11 @@ cat >"$dir/e2e-results-1/run.json" <<JSON
   {"title": "smoke.spec.ts", "file": "smoke.spec.ts", "specs": [{"title": "t", "file": "smoke.spec.ts",
     "tests": [{"projectName": "chromium", "status": "expected", "results": [{"duration": ${id}000}]}]}]},
   {"title": "mail.spec.ts", "file": "mail.spec.ts", "specs": [{"title": "t", "file": "mail.spec.ts",
-    "tests": [{"projectName": "chromium", "status": "expected", "results": [{"duration": 1500}]}]}]},
+    "tests": [{"projectName": "chromium", "status": "expected", "results": [{"duration": 1500}]}]}$(
+  if [[ "$id" == 9 ]]; then
+    printf '%s' ', {"title": "u", "file": "mail.spec.ts", "tests": [{"projectName": "chromium", "status": "expected", "results": [{"duration": 7500}]}]}'
+  fi
+)]},
   {"title": "a.spec.ts", "file": "a.spec.ts", "specs": [{"title": "t", "file": "a.spec.ts",
     "tests": [{"projectName": "chromium", "status": "expected", "results": [{"duration": 1000}]}]}]}
 ]}
@@ -60,6 +65,11 @@ expect "a file no run ran keeps its estimate" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$root/web/e2e/shard-seconds.json")" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$work/out.json")"
 expect "a file that isn't in web/e2e is left out" undefined "$(node -e 'console.log(require(process.argv[1])["a.spec.ts"])' "$work/out.json")"
+# Run 9, named first, is the newest, and mail.spec.ts has a test more in it.
+shard_seconds 9 10 20 >/dev/null
+expect "a file whose number of tests changed takes the newest run's time, named first" 9 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+shard_seconds 20 10 9 >/dev/null
+expect "whatever the runs' IDs' order" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 expect_match "a run that can't be downloaded fails, and says why" "kept for a day" "$(shard_seconds 10 404 || true)"
 expect_match "something that isn't a run ID fails, and says why" "isn't a run ID" "$(shard_seconds abc || true)"
 

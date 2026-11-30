@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Time web/e2e/shard-seconds.json again, which plans CI's e2e shards, from CI runs' e2e results"
 #MISE depends=["deps:web"]
-#USAGE arg "<runs>..." var=#true help="IDs of CI runs to time from, such as the last few that succeeded: gh run list --workflow ci.yml --status success. Their results are kept for a day"
+#USAGE arg "<runs>..." var=#true help="IDs of CI runs to time from, newest first, such as the last few that succeeded: gh run list --workflow ci.yml --status success. Their results are kept for a day"
 #USAGE flag "--out <file>" help="Where to write the estimates. Default: web/e2e/shard-seconds.json"
 set -euo pipefail
 
@@ -21,15 +21,19 @@ out="${usage_out:-$(project_root)/web/e2e/shard-seconds.json}"
 
 work="" # pre-declare: shellcheck can't see assignments made by name
 make_tmpdir work
+# In the order they're named, newest first, which decides a file whose
+# number of tests changed.
+dirs=()
 for id in "${runs[@]}"; do
   [[ "$id" =~ ^[0-9]+$ ]] || die "'$id' isn't a run ID. Give the numbers that 'gh run list --workflow ci.yml' shows."
   log_step "Downloading run $id's e2e results"
   gh run download "$id" --pattern 'e2e-results-*' --dir "$work/runs/$id" ||
     die "Couldn't download run $id's e2e results. They're kept for a day: name a run from the last day."
+  dirs+=("$work/runs/$id")
 done
 
 cd "$(project_root)/web"
-node scripts/e2e-shards.ts seconds "$work/runs"/* >"$work/seconds.json" ||
+node scripts/e2e-shards.ts seconds "${dirs[@]}" >"$work/seconds.json" ||
   die "Couldn't time the runs (see the error above)."
 mv "$work/seconds.json" "$out"
 log_ok "Wrote $out from ${#runs[@]} run(s). Check the files they didn't run, which kept their estimates."
