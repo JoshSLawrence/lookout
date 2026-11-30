@@ -2306,6 +2306,11 @@ func TestCleanUpExpiredStopsWhatMayBeDone(t *testing.T) {
 	unclaimed := left(o.build.Id, obj, o.blake, "unclaimed")
 	h.exec(`DELETE FROM claims WHERE app_registration_id = $1`, o.build.Id)
 	stops("unclaimed", o.build.Id, unclaimed, "No Team claims the app registration any more"+may)
+	// No Team claims it now: the entry names the one that did when asked.
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleanup_unconfirmed'
+		AND details->>'keyId' = $1 AND team_id = $2`, unclaimed.String(), o.payments.Id); n != 1 {
+		t.Error("giving up on one no Team claims doesn't name the Team that asked")
+	}
 }
 
 // TestCleanUpExpiredBadRequestNeedsADecision: what Graph said to a 400 is
