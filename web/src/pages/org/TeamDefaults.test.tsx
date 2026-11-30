@@ -14,7 +14,7 @@ import {
   summary,
   testMeWithOrgs,
 } from "../../test/handlers";
-import { teamRotationDefaultsQuery } from "../../api/queries";
+import { teamQuery, teamRotationDefaultsQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -771,6 +771,36 @@ describe("A Team's Defaults tab", () => {
       await saveAll("1 change");
       expect(sent.map((b) => b.version)).toEqual([3, 3, 4]);
     });
+  });
+
+  it("keeps the form and its changes when a reload of the Team fails", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    await userEvent.type(threshold, "25");
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    await lastQueryClient
+      ?.refetchQueries({ queryKey: teamQuery("contoso", payments.id).queryKey, exact: true })
+      .catch(() => undefined);
+    // The page stays, with why between its header and its tabs.
+    const why = await screen.findByText(/couldn’t reach its database/);
+    expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toBeInTheDocument();
+    expect(
+      why.compareDocumentPosition(screen.getByRole("tablist", { name: "Team" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(theForm()).toBe(form);
+    expect(threshold).toHaveValue("25");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+    expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
   });
 
   it("keeps the form and its changes when a reload of the defaults fails", async () => {

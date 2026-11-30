@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
-import { orgDefaultsQuery, rotationOverridesQuery } from "../../api/queries";
+import { orgDefaultsQuery, orgQuery, rotationOverridesQuery } from "../../api/queries";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -834,6 +834,37 @@ describe("Organization defaults' one save bar", () => {
     await userEvent.click(lock);
     expect(bar()).not.toBeInTheDocument();
     expect(formStatus()).toHaveTextContent(/^$/);
+  });
+
+  it("keeps the form and its changes when a reload of the Organization fails, but not when it's gone", async () => {
+    useDefaults();
+    const { queryClient } = renderApp("/o/contoso/defaults");
+    const threshold = await changeThreshold();
+    const form = theForm();
+    const failWith = (status: number, code: string, message: string) => {
+      server.use(
+        http.get("*/api/v1/orgs/:orgSlug", () => HttpResponse.json({ code, message }, { status })),
+      );
+      return queryClient
+        .refetchQueries({ queryKey: orgQuery("contoso").queryKey, exact: true })
+        .catch(() => undefined);
+    };
+    await failWith(503, "internal", "Lookout couldn’t reach its database. Try again.");
+    expect(await screen.findByText(/couldn’t reach its database/)).toBeInTheDocument();
+    expect(theForm()).toBe(form);
+    expect(threshold).toHaveValue("25");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+
+    // Gone, the Organization says so, in place of the page.
+    await failWith(
+      404,
+      "organization_not_found",
+      "There's no Organization contoso that you're a member of.",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Organization not found" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Organization defaults" })).toBeNull();
   });
 
   it("compares numbers as numbers: 030 days is no change from 30", async () => {

@@ -21,8 +21,11 @@ export function OrgLayout() {
       </main>
     );
   }
-  if (org.isError) {
-    const notFound = org.error instanceof ApiError && org.error.status === 404;
+  const notFound = org.error instanceof ApiError && org.error.status === 404;
+  // A reload that fails for a moment keeps the page, so a settings form
+  // keeps its unsaved changes, under why. An Organization that's gone
+  // doesn't.
+  if (org.data === undefined || notFound) {
     return (
       <main className={`${pageWidth} py-8`}>
         <h1 className="text-title">
@@ -32,5 +35,14 @@ export function OrgLayout() {
       </main>
     );
   }
-  return <Outlet />;
+  return (
+    <>
+      {org.isError && (
+        <div className={`${pageWidth} pt-4`}>
+          <ErrorAlert error={org.error} />
+        </div>
+      )}
+      <Outlet />
+    </>
+  );
 }

@@ -201,8 +201,10 @@ export function TeamPage() {
       </main>
     );
   }
-  if (team.isError) {
-    const notFound = team.error instanceof ApiError && team.error.status === 404;
+  const notFound = team.error instanceof ApiError && team.error.status === 404;
+  // A reload that fails for a moment leaves the page as it was, with a
+  // settings form's unsaved changes, under why. A Team that's gone doesn't.
+  if (team.data === undefined || notFound) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader title={notFound ? "Team not found" : "Couldn’t load the Team"} />
@@ -260,6 +262,7 @@ export function TeamPage() {
           </>
         }
       />
+      <ErrorAlert error={team.error} />
 
       <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         <Tabs
