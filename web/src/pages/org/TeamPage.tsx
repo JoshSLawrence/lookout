@@ -663,7 +663,7 @@ function MemberChangeDialog({
   member,
   team,
   self,
-  orgAdmin,
+  orgAdmin: liveOrgAdmin,
   action,
   lastOwner,
   orgSlug,
@@ -685,13 +685,27 @@ function MemberChangeDialog({
 }) {
   const formId = useId();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
+  // Whether you're an Organization admin decides its words, so it's reloaded
+  // as it opens.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: orgQuery(orgSlug).queryKey, exact: true });
+  }, [queryClient, orgSlug]);
   // Who takes over is asked only when the last Team owner is demoted or removed.
-  const replacing = lastOwner && action !== "promote";
+  const live = { orgAdmin: liveOrgAdmin, replacing: lastOwner && action !== "promote" };
+  // What it was sent with, so a reload that lands while it's sent can't
+  // change its words, its verb's colour or its replacement; null until it's
+  // sent, and again after a failure, to show what's true now.
+  const [sentWith, setSentWith] = useState<typeof live | null>(null);
+  const { orgAdmin, replacing } = sentWith ?? live;
   const confirm = useMutation({
     mutationFn: () => onConfirm(replacing ? replacement?.id : undefined),
+    onError: () => {
+      setSentWith(null);
+    },
     onSuccess: () => {
       setOpen(false);
       if (action === "promote") {
@@ -734,7 +748,7 @@ function MemberChangeDialog({
         ? self
           ? orgAdmin
             ? `You’ll stay on the ${team.name} Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.`
-            : `You’ll stay on the ${team.name} Team as a Team member, no longer sent its Team owners’ emails, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
+            : `You’ll stay on the ${team.name} Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
           : `${name} stays on the ${team.name} Team as a Team member.`
         : self
           ? orgAdmin
@@ -788,7 +802,9 @@ function MemberChangeDialog({
         onSubmit={(e) => {
           e.preventDefault();
           // Enter in the form while it's sent sends nothing more.
-          if (!confirm.isPending) confirm.mutate();
+          if (confirm.isPending) return;
+          setSentWith(live);
+          confirm.mutate();
         }}
       >
         {replacing && (

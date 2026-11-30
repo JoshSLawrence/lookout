@@ -1494,7 +1494,7 @@ describe("A Team role change", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
     expect(dialog).toHaveAccessibleDescription(
-      "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.",
+      "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.",
     );
     // Dana is a Team owner too, so nobody needs to take over.
     expect(within(dialog).queryByRole("combobox")).toBeNull();
@@ -1619,5 +1619,68 @@ describe("A Team role change", () => {
     const toast = await toasts();
     expect(toast).toHaveTextContent("Made Dana Invitee a Team member of the Payments Team.");
     expect(toast).toHaveTextContent("Blake Member is a Team owner now.");
+  });
+
+  const adminDemotion =
+    "You’ll stay on the Payments Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.";
+  const memberDemotion =
+    "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.";
+
+  it("reloads whether you're an Organization admin as it opens, to ask in the right words", async () => {
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    const button = await screen.findByRole("button", { name: "Make Team member: Avery Operator" });
+    // Avery stopped being an Organization admin since the page loaded.
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    await waitFor(() => {
+      expect(dialog).toHaveAccessibleDescription(memberDemotion);
+    });
+    expect(within(dialog).getByRole("button", { name: "Make yourself a Team member" })).toHaveClass(
+      "bg-danger",
+    );
+  });
+
+  it("keeps its words and its verb while it's sent, though a reload lands meanwhile", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    // The reload as it opens has answered.
+    await settle();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
+    expect(verb).toHaveClass("bg-accent");
+    // After the change, the Organization's reload answers at once, saying
+    // Avery isn't an Organization admin now, and Dana has left as Team
+    // owner; the Team's members answer late, so the dialog is still sending.
+    let orgReloads = 0;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug", () => {
+        orgReloads++;
+        return HttpResponse.json({ ...contoso, role: "member" });
+      }),
+      handlers.team({ ...payments, owners: [avery], myRole: "owner", canManage: true }),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return HttpResponse.json({
+          members: [teamMember(avery, "member"), teamMember(dana, "member")],
+        });
+      }),
+    );
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(orgReloads).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    expect(verb).toHaveClass("bg-accent");
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(sent).toEqual([{ role: "member" }]);
   });
 });
