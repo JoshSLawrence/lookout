@@ -1382,6 +1382,42 @@ describe("Organization defaults' one save bar", () => {
       expect(signedOut).toHaveLength(1);
     });
 
+    it("signs out once, after the save, however often Sign out is pressed while it saves", async () => {
+      let release = () => {};
+      const putHeld = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const signedOut: Request[] = [];
+      useDefaults();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/defaults", async ({ request }) => {
+          const body = (await request.json()) as object;
+          await putHeld;
+          return HttpResponse.json(body);
+        }),
+        handlers.signOut((request) => {
+          signedOut.push(request);
+        }),
+        handlers.getMeta(),
+      );
+      renderApp("/o/contoso/defaults");
+      await changeThreshold();
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("Saving 1 change…");
+      });
+      for (let i = 0; i < 2; i++) {
+        await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+        await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+      }
+      // Nothing asks about changes that are saving, and nothing signs out yet.
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      expect(signedOut).toEqual([]);
+      release();
+      expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
+      expect(signedOut).toHaveLength(1);
+    });
+
     it("has the browser ask before the tab closes, only while something isn't saved", async () => {
       useDefaults();
       server.use(handlers.setOrgDefaults());

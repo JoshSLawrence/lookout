@@ -306,6 +306,105 @@ describe("SettingsForm", () => {
     });
   });
 
+  /** A promise the test settles, for a save held until it does. */
+  function held() {
+    let settle: (fail?: Error) => void = () => {};
+    const promise = new Promise<void>((resolve, reject) => {
+      settle = (fail) => {
+        if (fail) reject(fail);
+        else resolve();
+      };
+    });
+    return { promise, settle };
+  }
+
+  it("ends a save that throws, and asks the way out waiting on it", async () => {
+    const save = held();
+    const parts: SettingsPart<Values>[] = [
+      {
+        name: "Team defaults",
+        keys: ["a"],
+        save: () => save.promise,
+        conflict: () => {
+          throw new Error("The conflict callback broke.");
+        },
+      },
+    ];
+    const { router } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saving 1 change…");
+    });
+    // A link waits on the save.
+    router.history.push("/elsewhere");
+    save.settle(new Error("version_conflict"));
+
+    // The save ends: the settings come back, and the bar says it failed.
+    // The question opens over them, hiding them from a screen reader.
+    const under = { hidden: true };
+    const barUnder = () => screen.getByRole("region", { name: "Unsaved changes", ...under });
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: /^A/, ...under })).toBeEnabled();
+    });
+    expect(barUnder()).not.toHaveTextContent("Saving 1 change");
+    expect(barUnder()).toHaveTextContent("The settings didn’t save: The conflict callback broke.");
+    // The change is still unsaved, so the link's question opens.
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+  });
+
+  /** A part whose save meets a conflict, after which the server holds theirs: the same as a's change. */
+  function sameAsMine() {
+    let server: Values = { a: "1", b: "1", c: "1" };
+    const save = held();
+    const parts: SettingsPart<Values>[] = [
+      {
+        name: "Team defaults",
+        keys: ["a"],
+        queryKey: sampleKey,
+        save: async () => {
+          await save.promise;
+          server = { a: "2", b: "1", c: "1" };
+          throw new Error("version_conflict");
+        },
+        conflict: () => "Sam Rivera changed the Team defaults at 10:14, after you opened them.",
+      },
+    ];
+    return { save, parts, server: () => server };
+  }
+
+  it("keeps a conflict's reason in view when theirs matches every change, with nothing to save", async () => {
+    const { save, parts, server } = sameAsMine();
+    renderSample({ saved, parts, server });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    save.settle();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Sam Rivera changed the Team defaults at 10:14, after you opened them.They saved what you’d changed it to, so nothing is left to save.",
+    );
+    expect(theBar()).not.toHaveTextContent(/unsaved change/);
+    expect(within(theBar()).queryByRole("button")).not.toBeInTheDocument();
+    expect(input("A")).toHaveValue("2");
+    expect(input("A")).toHaveAccessibleName("A");
+  });
+
+  it("lets a way out waiting on a save go when theirs matches every change, without asking about 0", async () => {
+    const { save, parts, server } = sameAsMine();
+    const { router } = renderSample({ saved, parts, server });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    router.history.push("/elsewhere");
+    save.settle();
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("asks before leaving, but not on going to sign in, as the session has ended", async () => {
     const { parts } = partsFor();
     const { router } = renderSample({ saved, parts });

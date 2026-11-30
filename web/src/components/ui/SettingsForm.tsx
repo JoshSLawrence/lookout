@@ -1,5 +1,14 @@
 import { useBlocker, useRouter } from "@tanstack/react-router";
-import { use, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { LeaveDialog } from "./LeaveDialog";
 import { SaveBar, type SaveBarProblem } from "./SaveBar";
@@ -26,6 +35,7 @@ type SettingsFormControl = Pick<
   | "firstInvalid"
   | "focusLastSetting"
   | "afterSave"
+  | "unsaved"
 >;
 
 function needs(n: number) {
@@ -70,8 +80,9 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
       title: outcome.conflict.message,
       children: (
         <p>
-          Your {changes(count)} {count === 1 ? "wasn’t" : "weren’t"} saved. Discard yours to see
-          theirs, then change what you still need.
+          {count === 0
+            ? "They saved what you’d changed it to, so nothing is left to save."
+            : `Your ${changes(count)} ${count === 1 ? "wasn’t" : "weren’t"} saved. Discard yours to see theirs, then change what you still need.`}
         </p>
       ),
     };
@@ -162,17 +173,19 @@ export function SettingsForm({
   // What had focus as the question opened, such as a link in the drawer.
   const opener = useRef<Element | null>(null);
   const dirtyRef = useRef(dirty);
-  useEffect(() => {
+  useLayoutEffect(() => {
     dirtyRef.current = dirty;
   });
 
   /**
-   * Asks, or joins the question already open. Resolves true to block. A
-   * move through the history (Back, Forward) is never blocked: the browser
-   * has already moved, and the history would undo it relative to where it
-   * thinks the browser is, which a second Back while the question is open
-   * makes wrong (#388). So the form puts the browser back itself, then lets
-   * the move through to the entry it's on.
+   * Joins the group of ways out waiting for one answer, the question's or
+   * a save's (shouldBlock), opening the question unless open is false, as
+   * for a save's. Resolves true to block. A move through the history
+   * (Back, Forward) is never blocked: the browser has already moved, and
+   * the history would undo it relative to where it thinks the browser is,
+   * which a second Back while the question is open makes wrong (#388). So
+   * the form puts the browser back itself, then lets the move through to
+   * the entry it's on.
    */
   const wait = useCallback(
     (through: WayOut, { open = true }: { open?: boolean } = {}) =>
@@ -186,7 +199,7 @@ export function SettingsForm({
       }),
     [router],
   );
-  const { afterSave } = form;
+  const { afterSave, unsaved } = form;
   // The latest answer, for a save that settles the ways out waiting on it.
   const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
   /**
@@ -203,16 +216,21 @@ export function SettingsForm({
       const saving = afterSave();
       if (saving) {
         const decided = wait(through, { open: false });
-        void saving.then((clean) => {
-          if (clean) void answerRef.current(true);
+        // Once the save has ended: the group goes if nothing is left
+        // unsaved, as after a conflict whose reload of theirs matched
+        // every change; otherwise the question opens over it. A save that
+        // threw has ended too.
+        const settle = () => {
+          if (unsaved() === 0) void answerRef.current(true);
           else setAsking(true);
-        });
+        };
+        void saving.then(settle, settle);
         return decided;
       }
       if (!dirtyRef.current) return Promise.resolve(false);
       return wait(through);
     },
-    [wait, afterSave],
+    [wait, afterSave, unsaved],
   );
   const ask = useCallback(() => shouldBlock("sign out").then((block) => !block), [shouldBlock]);
 
@@ -275,8 +293,9 @@ export function SettingsForm({
     answerRef.current = answer;
   });
 
-  // A question left open as the form goes, such as on the session ending,
-  // blocks nothing.
+  // A group of ways out still waiting as the form goes, on the question or
+  // on a save, such as on the session ending, is let through: nothing
+  // blocks.
   useEffect(
     () => () => {
       const waiters = waiting.current;
@@ -325,7 +344,10 @@ export function SettingsForm({
         : dirty
           ? changes(count, "unsaved")
           : "";
-  const showBar = dirty || saving || outcome?.kind === "saved";
+  // A failed save stays in view even with nothing left unsaved, as after a
+  // conflict whose reload of theirs matched every change, so its reason is
+  // seen.
+  const showBar = dirty || saving || outcome?.kind === "saved" || outcome?.kind === "failed";
   const conflict = outcome?.kind === "failed" ? outcome.conflict : undefined;
 
   return (

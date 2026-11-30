@@ -52,6 +52,9 @@ export function SaveBar({
   className?: string;
 }) {
   const showSaved = saved !== undefined && !saving && count === 0;
+  // Nothing left to save, such as after a conflict whose reload of theirs
+  // matched every change: only why, until the next change.
+  const onlyProblem = problem !== undefined && !saving && saved === undefined && count === 0;
   return (
     <div
       role="region"
@@ -72,7 +75,7 @@ export function SaveBar({
           {problem.children}
         </Callout>
       )}
-      {showSaved ? (
+      {onlyProblem ? null : showSaved ? (
         <p
           id={messageId}
           className="flex min-h-[34px] min-w-0 flex-auto items-center gap-2 text-[13.5px] font-medium text-success-soft-fg"

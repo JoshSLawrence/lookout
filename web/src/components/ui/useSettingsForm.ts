@@ -1,5 +1,13 @@
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { createContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 /**
@@ -239,7 +247,9 @@ export function useSettingsForm<V extends SettingValues>({
 
   // Kept for the save, which reads them after awaiting.
   const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
-  useEffect(() => {
+  // In layout, so it's current as soon as a flushSync has rendered, such
+  // as at the end of a save (unsaved below).
+  useLayoutEffect(() => {
     latest.current = { saved, edits, parts, invalid, refusal, onSettled, count };
   });
 
@@ -338,100 +348,126 @@ export function useSettingsForm<V extends SettingValues>({
     savingNow.current = true;
     setSaving(true);
     setOutcome(null);
-    // No reload that started before the save may answer after it.
-    const cancel = (queryKey: QueryKey | undefined) =>
-      queryKey ? queryClient.cancelQueries({ queryKey, exact: true }) : Promise.resolve();
-    await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
-    const results = await settleAtMost(
-      todo.map(({ part }) => async () => {
-        const answer = await part.save(toSend);
-        // Cancel, then write: a reload that started during the save may
-        // have read what was saved before.
-        if (part.queryKey && answer !== undefined) {
-          await cancel(part.queryKey);
-          queryClient.setQueryData(part.queryKey, answer);
-        }
-      }),
-      AT_ONCE,
-    );
-    const savedKeys = new Set<string>();
-    const failures: PartFailure[] = [];
-    let conflict: { part: string; message: ReactNode } | undefined;
-    todo.forEach(({ part, held }, i) => {
-      const result = results[i];
-      if (result?.status === "fulfilled") {
-        for (const key of held) savedKeys.add(key);
-        return;
-      }
-      const error =
-        result?.reason instanceof Error ? result.reason : new Error(String(result?.reason));
-      const said = part.conflict?.(error);
-      if (said !== undefined && said !== null && said !== false && !conflict) {
-        conflict = { part: part.name, message: said };
-      }
-      failures.push({
-        name: part.name,
-        error,
-        count: held.length,
-        refused: now.refusal(error),
-      });
-    });
-    // One reload: of what the parts change elsewhere, and of a part
-    // someone else changed first, to have theirs to show.
-    const theirs = now.parts.find((p) => p.name === conflict?.part)?.queryKey;
-    await Promise.all([
-      now.onSettled?.(),
-      theirs && queryClient.invalidateQueries({ queryKey: theirs, exact: true }),
-    ]).catch(() => undefined);
-    savingNow.current = false;
     const total = keys.length;
-    if (failures.length === 0) {
-      // At once, so the settings are enabled again to take focus back.
+    // Whatever goes wrong, the save ends: a throw, such as from a part's
+    // conflict callback, is a failed save, and the settings come back.
+    try {
+      return await sendParts();
+    } catch (thrown) {
+      const error = thrown instanceof Error ? thrown : new Error(String(thrown));
       flushSync(() => {
-        setEdits({});
         setSaving(false);
-        setOutcome({ kind: "saved", count: total });
+        setOutcome({
+          kind: "failed",
+          saved: 0,
+          total,
+          failures: [{ name: "settings", error, count: total, refused: null }],
+          fix: [],
+          unshown: [],
+        });
       });
-      savedTimer.current = setTimeout(() => {
-        setOutcome((o) => (o?.kind === "saved" ? null : o));
-      }, SAVED_MS);
       restoreFocus();
-      return true;
-    }
-    // Shown at once, so the settings the API refused are marked, and the
-    // bar can name them.
-    flushSync(() => {
-      setEdits((e) => without(e, savedKeys));
+      return false;
+    } finally {
+      savingNow.current = false;
       setSaving(false);
-      setOutcome({
-        kind: "failed",
-        saved: savedKeys.size,
-        total,
-        failures,
-        fix: [],
-        unshown: [],
-        conflict,
-      });
-    });
-    const refusals = failures.filter((f) => f.refused !== null);
-    const fix = refusals.length > 0 ? invalidControls(formRef.current) : [];
-    // What the API said that the page now shows nowhere, such as of a
-    // setting it has no control for, goes in the bar.
-    const shown = formRef.current?.textContent ?? "";
-    const unshown = refusals.flatMap(({ name, refused }) =>
-      (refused ?? []).filter((m) => !shown.includes(m)).map((message) => ({ name, message })),
-    );
-    // A refusal that names no setting and says nothing the page shows
-    // says the API's own message.
-    if (fix.length === 0) {
-      for (const { name, error } of refusals) {
-        if (!unshown.some((u) => u.name === name)) unshown.push({ name, message: error.message });
-      }
     }
-    setOutcome((o) => (o?.kind === "failed" ? { ...o, fix, unshown } : o));
-    if (fix.length > 0) focusFirst(fix);
-    else restoreFocus();
-    return false;
+
+    async function sendParts(): Promise<boolean> {
+      // No reload that started before the save may answer after it.
+      const cancel = (queryKey: QueryKey | undefined) =>
+        queryKey ? queryClient.cancelQueries({ queryKey, exact: true }) : Promise.resolve();
+      await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
+      const results = await settleAtMost(
+        todo.map(({ part }) => async () => {
+          const answer = await part.save(toSend);
+          // Cancel, then write: a reload that started during the save may
+          // have read what was saved before.
+          if (part.queryKey && answer !== undefined) {
+            await cancel(part.queryKey);
+            queryClient.setQueryData(part.queryKey, answer);
+          }
+        }),
+        AT_ONCE,
+      );
+      const savedKeys = new Set<string>();
+      const failures: PartFailure[] = [];
+      let conflict: { part: string; message: ReactNode } | undefined;
+      todo.forEach(({ part, held }, i) => {
+        const result = results[i];
+        if (result?.status === "fulfilled") {
+          for (const key of held) savedKeys.add(key);
+          return;
+        }
+        const error =
+          result?.reason instanceof Error ? result.reason : new Error(String(result?.reason));
+        const said = part.conflict?.(error);
+        if (said !== undefined && said !== null && said !== false && !conflict) {
+          conflict = { part: part.name, message: said };
+        }
+        failures.push({
+          name: part.name,
+          error,
+          count: held.length,
+          refused: now.refusal(error),
+        });
+      });
+      // One reload: of what the parts change elsewhere, and of a part
+      // someone else changed first, to have theirs to show.
+      const theirs = now.parts.find((p) => p.name === conflict?.part)?.queryKey;
+      await Promise.all([
+        now.onSettled?.(),
+        theirs && queryClient.invalidateQueries({ queryKey: theirs, exact: true }),
+      ]).catch(() => undefined);
+      savingNow.current = false;
+      if (failures.length === 0) {
+        // At once, so the settings are enabled again to take focus back.
+        flushSync(() => {
+          setEdits({});
+          setSaving(false);
+          setOutcome({ kind: "saved", count: total });
+        });
+        savedTimer.current = setTimeout(() => {
+          setOutcome((o) => (o?.kind === "saved" ? null : o));
+        }, SAVED_MS);
+        restoreFocus();
+        return true;
+      }
+      // Shown at once, so the settings the API refused are marked, and the
+      // bar can name them.
+      flushSync(() => {
+        setEdits((e) => without(e, savedKeys));
+        setSaving(false);
+        setOutcome({
+          kind: "failed",
+          saved: savedKeys.size,
+          total,
+          failures,
+          fix: [],
+          unshown: [],
+          conflict,
+        });
+      });
+      const refusals = failures.filter((f) => f.refused !== null);
+      const fix = refusals.length > 0 ? invalidControls(formRef.current) : [];
+      // What the API said that the page now shows nowhere, such as of a
+      // setting it has no control for, goes in the bar.
+      const shown = formRef.current?.textContent ?? "";
+      const unshown = refusals.flatMap(({ name, refused }) =>
+        (refused ?? []).filter((m) => !shown.includes(m)).map((message) => ({ name, message })),
+      );
+      // A refusal that names no setting and says nothing the page shows
+      // says the API's own message.
+      if (fix.length === 0) {
+        for (const { name, error } of refusals) {
+          if (!unshown.some((u) => u.name === name)) unshown.push({ name, message: error.message });
+        }
+      }
+      setOutcome((o) => (o?.kind === "failed" ? { ...o, fix, unshown } : o));
+      if (fix.length > 0) focusFirst(fix);
+      else restoreFocus();
+      return false;
+    }
   };
 
   /** Sends each part that changed: send, one save at a time. */
@@ -450,6 +486,12 @@ export function useSettingsForm<V extends SettingValues>({
    * about changes that may be about to save.
    */
   const afterSave = useCallback((): Promise<boolean> | null => inFlight.current, []);
+
+  /**
+   * How many settings differ from what's saved, as last rendered, for a
+   * save's end: a reload of theirs after a conflict can leave none.
+   */
+  const unsaved = useCallback(() => latest.current.count, []);
 
   /** Why a part didn't save in the last Save, if it didn't. */
   const errorOf = (name: string): Error | null =>
@@ -485,6 +527,7 @@ export function useSettingsForm<V extends SettingValues>({
     firstInvalid,
     focusLastSetting,
     afterSave,
+    unsaved,
   };
 }
 
