@@ -59,7 +59,7 @@ shard_seconds() {
 
 log_step "ci:shard-seconds"
 shard_seconds 10 20 >/dev/null
-expect "a file's estimate is the mean over the runs" 15 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
+expect "a file's estimate is the most it took in any of the runs" 20 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
 expect "a file's seconds are rounded" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 expect "a file no run ran keeps its estimate" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$root/web/e2e/shard-seconds.json")" \

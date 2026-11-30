@@ -6,9 +6,11 @@
 set -euo pipefail
 
 # Each run's e2e-results artifacts hold a run.json for each shard, with how
-# long each test took. A file's estimate is the mean over the runs that ran
-# it (scripts/e2e-shards.ts seconds); a file none of them ran keeps the one
-# it had, so estimate a new spec by hand from how long it takes here.
+# long each test took. A file's estimate is the most it took in the runs
+# that ran it with as many tests as the newest did, so a shard finishes on a
+# slow runner (scripts/e2e-shards.ts seconds); a file none of them ran keeps
+# the one it had, so estimate a new spec by hand from how long it takes here
+# and how much slower CI is.
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"

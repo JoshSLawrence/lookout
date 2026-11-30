@@ -26,10 +26,13 @@ interface Spec {
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
  * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in. Then the mean over the runs that ran the file
- * with as many tests as the newest of them did: a run with another number,
- * as from before a pull request added tests, times another file. Rounded,
- * and at least 1, so a file that was timed never counts as untimed.
+ * in every shard it ran in. Then the most it took in any run that ran the
+ * file with as many tests as the newest of them did: a run with another
+ * number, as from before a pull request added tests, times another file.
+ * The most, not the mean, as CI's runners differ: the same tests have
+ * taken 1.8 times as long on one as on another, and a shard must finish
+ * within its timeout on the slow one. Rounded, and at least 1, so a file
+ * that was timed never counts as untimed.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
   const perRun = runs.map((reports) => {
@@ -56,7 +59,7 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
       });
       const [newest] = seen;
       const same = seen.filter((f) => f.tests === newest?.tests);
-      const seconds = same.reduce((sum, f) => sum + f.seconds, 0) / Math.max(1, same.length);
+      const seconds = Math.max(0, ...same.map((f) => f.seconds));
       return [name, Math.max(1, Math.round(seconds))];
     }),
   );

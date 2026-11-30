@@ -197,26 +197,29 @@ describe("fileSeconds", () => {
     expect(fileSeconds([run])).toEqual({ "a.spec.ts": 6 });
   });
 
-  it("takes the mean over the runs that ran a file", () => {
+  it("takes the most a file took over the runs that ran it, as a shard must finish on a slow runner", () => {
     const one = [timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[3000]] })];
     const two = [timed({ "a.spec.ts": [[20_000]] })];
-    expect(fileSeconds([one, two])).toEqual({ "a.spec.ts": 15, "b.spec.ts": 3 });
+    const three = [timed({ "a.spec.ts": [[12_000]] })];
+    expect(fileSeconds([one, two, three])).toEqual({ "a.spec.ts": 20, "b.spec.ts": 3 });
   });
 
   it("takes the newest run's time for a file whose number of tests changed", () => {
-    // Newest first: a pull request added a test to a.spec.ts.
-    const newest = [timed({ "a.spec.ts": [[10_000], [20_000]], "b.spec.ts": [[4000]] })];
-    const older = [timed({ "a.spec.ts": [[12_000]], "b.spec.ts": [[2000]] })];
-    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 30, "b.spec.ts": 3 });
+    // Newest first: a pull request added a test to a.spec.ts, and none to
+    // b.spec.ts, which takes the most of both.
+    const newest = [timed({ "a.spec.ts": [[10_000], [20_000]], "b.spec.ts": [[2000]] })];
+    const older = [timed({ "a.spec.ts": [[40_000]], "b.spec.ts": [[4000]] })];
+    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 30, "b.spec.ts": 4 });
   });
 
-  it("takes the mean of the runs with as many tests as the newest", () => {
+  it("takes the most of the runs with as many tests as the newest, and not an older run's", () => {
     // Newest first: the two newest ran a.spec.ts's three tests, the oldest
-    // its two, from before a pull request added one.
+    // its two, from before a pull request added one. The oldest, on a slow
+    // runner, took longest, but times another file.
     const newest = [timed({ "a.spec.ts": [[10_000], [10_000], [10_000]] })];
     const next = [timed({ "a.spec.ts": [[20_000], [10_000], [10_000]] })];
-    const oldest = [timed({ "a.spec.ts": [[1000], [1000]] })];
-    expect(fileSeconds([newest, next, oldest])).toEqual({ "a.spec.ts": 35 });
+    const oldest = [timed({ "a.spec.ts": [[50_000], [50_000]] })];
+    expect(fileSeconds([newest, next, oldest])).toEqual({ "a.spec.ts": 40 });
   });
 
   it("counts a file that took no time at all as 1, so it's timed", () => {
