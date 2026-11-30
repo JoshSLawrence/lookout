@@ -507,10 +507,10 @@ export function watchPagedLists(client: QueryClient) {
       action.manual !== true &&
       query.state.fetchMeta?.fetchMore === undefined
     ) {
-      // Loaded afresh: any change someone else made is in them.
+      // Loaded afresh. Marks of someone else's change wait for the next
+      // check that answers: with the notice gone with the old rows, only
+      // one can have been dismissed since.
       setRows(query, loadedRows(query.state.dataUpdatedAt));
-      const runner = runnerOf(client, query);
-      runner.answered = runner.marks;
     }
   });
 }

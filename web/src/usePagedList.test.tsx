@@ -2785,6 +2785,84 @@ describe("Coming back to a list", () => {
       expect(notice()).toBeInTheDocument();
     });
   });
+  it("stops its check, and drops the one queued, when the list is left (the runner's queue)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // Queued behind it.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    const checking = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ["items", "Item", 25, "check"] })
+        .some((q) => q.state.fetchStatus === "fetching");
+    expect(checking()).toBe(true);
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    expect(checking()).toBe(false);
+    release();
+    await settle();
+    await settle();
+    expect(asked.length).toBe(before + 1);
+  });
+
+  it("drops the queued check for good on Refresh: a later check runs alone (the runner's queue)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    });
+    await settle();
+    // Two pages shown, so a change made from it is checked, not refetched.
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    const after = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(after);
+    });
+    await settle();
+    await settle();
+    // The first page and the page ahead: one check, not the dropped one after it.
+    expect(asked.length - after).toBe(2);
+  });
 });
 
 describe("A change made from a list", () => {
