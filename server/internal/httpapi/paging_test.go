@@ -28,9 +28,8 @@ const (
 // 100, or one that isn't a number, and take 100.
 func TestPagedListsTakeOneLimit(t *testing.T) {
 	parallel(t)
-	// The harness's request validation writes the spec's default limit into
-	// a request that has none, so over HTTP these tests see openapi.yaml's
-	// default. In production the handlers' own apply: check they agree.
+	// The spec's defaults, which a harness writes into a request that has
+	// no limit, and the handlers' own, which production applies, agree.
 	if entra.DefaultPageSize != wantDefaultLimit || entra.MaxPageSize != wantMaxLimit ||
 		audit.DefaultPageSize != wantDefaultLimit || audit.MaxPageSize != wantMaxLimit {
 		t.Fatalf("page sizes: master list %d to %d, audit log %d to %d; want %d to %d for both",
@@ -59,6 +58,43 @@ func TestPagedListsTakeOneLimit(t *testing.T) {
 			wantStatus(t, h.get(avery.Client, path+"?limit="+limit), http.StatusOK)
 		}
 	}
+	// With no limit, each handler gives 25 of its own accord, so each list
+	// gets more than 25: app registrations, and audit entries for the
+	// Organization, the Team, the app registration and the platform. The
+	// Team claims the app registration, whose Note is edited 30 times, and
+	// 30 more Organizations are created.
+	if _, err := o.h.pool.Exec(t.Context(),
+		`INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name, owner_object_ids)
+		SELECT t.organization_id, t.tenant_id, gen_random_uuid(), gen_random_uuid(), 'Bulk ' || lpad(i::text, 3, '0'), '{}'
+		FROM entra_tenants t, generate_series(1, 30) AS i WHERE t.tenant_id = $1`, o.contoso); err != nil {
+		t.Fatal(err)
+	}
+	app := o.apps[0].Id
+	wantStatus(t, o.h.call(o.avery, http.MethodPost, appPath(app)+"/claim", api.ClaimAppRegistrationRequest{TeamId: payments}), http.StatusOK)
+	for version := range 30 {
+		wantStatus(t, o.h.setNote(o.avery, "contoso", app, nil, fmt.Sprintf("Edit %d.", version+1), version), http.StatusOK)
+	}
+	for i := range 30 {
+		o.h.createOrg(o.avery, fmt.Sprintf("Fabrikam %02d", i), fmt.Sprintf("fabrikam-%02d", i))
+	}
+	own := newHarness(t, harnessOptions{handlerDefaults: true, pool: o.h.pool})
+	ownAvery := own.signedIn("operator")
+	for path, count := range map[string]func(*response) int{
+		"/api/v1/orgs/contoso/app-registrations": func(r *response) int {
+			return len(decode[api.AppRegistrationPage](t, r).AppRegistrations)
+		},
+		"/api/v1/orgs/contoso/audit":                auditCount(t),
+		"/api/v1/platform/audit":                    auditCount(t),
+		teamPath("contoso", payments) + "/activity": auditCount(t),
+		appPath(app) + "/activity":                  auditCount(t),
+	} {
+		res := own.get(ownAvery.Client, path)
+		wantStatus(t, res, http.StatusOK)
+		if n := count(res); n != wantDefaultLimit {
+			t.Errorf("%s with no limit: %d, want %d", path, n, wantDefaultLimit)
+		}
+	}
+
 	// The message says what's allowed.
 	res := h.get(avery.Client, "/api/v1/orgs/contoso/app-registrations?limit=101")
 	if !strings.Contains(string(res.Body), "between 1 and 100") {
@@ -190,4 +226,12 @@ func entryID(t *testing.T, e api.AuditEntry) int64 {
 		t.Fatalf("audit entry ID %q: %v", e.Id, err)
 	}
 	return id
+}
+
+// auditCount reads how many entries a page of an audit log or Activity has.
+func auditCount(t *testing.T) func(*response) int {
+	return func(r *response) int {
+		t.Helper()
+		return len(decode[api.AuditPage](t, r).Entries)
+	}
 }

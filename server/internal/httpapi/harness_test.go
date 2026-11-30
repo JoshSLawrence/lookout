@@ -161,6 +161,9 @@ type harnessOptions struct {
 	identity  func(cfg config.Config) auth.IdentityProvider
 	// invalidRequests lets the test send requests the spec forbids.
 	invalidRequests bool
+	// handlerDefaults leaves a parameter the request leaves out to the
+	// handler's own default, as in production, rather than the spec's.
+	handlerDefaults bool
 	// pool, if set, is the database to use, so two harnesses can share one.
 	pool *pgxpool.Pool
 	// mailer, if set, receives Invitation emails instead of the
@@ -328,6 +331,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	var vopts []apitest.Option
 	if opts.invalidRequests {
 		vopts = append(vopts, apitest.AllowInvalidRequests())
+	}
+	if opts.handlerDefaults {
+		vopts = append(vopts, apitest.SkipDefaults())
 	}
 	srv.Config.Handler = apitest.Validate(t, h, vopts...)
 	srv.StartTLS()

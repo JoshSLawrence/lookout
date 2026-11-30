@@ -56,12 +56,20 @@ func load() (routers.Router, error) {
 // Option changes what Validate checks.
 type Option func(*options)
 
-type options struct{ allowInvalidRequests bool }
+type options struct{ allowInvalidRequests, skipDefaults bool }
 
 // AllowInvalidRequests stops Validate failing the test when a request
 // doesn't match the spec. Responses are still validated.
 func AllowInvalidRequests() Option {
 	return func(o *options) { o.allowInvalidRequests = true }
+}
+
+// SkipDefaults stops Validate writing the spec's default for a parameter
+// the request leaves out into the request, which it does otherwise, so h
+// sees the request as the client sent it and applies its own default, as
+// in production.
+func SkipDefaults() Option {
+	return func(o *options) { o.skipDefaults = true }
 }
 
 // Validate returns h wrapped so that each request and response is checked
@@ -83,6 +91,7 @@ func Validate(t TB, h http.Handler, with ...Option) http.Handler {
 		AuthenticationFunc:    openapi3filter.NoopAuthenticationFunc,
 		IncludeResponseStatus: true,
 		MultiError:            true,
+		SkipSettingDefaults:   o.skipDefaults,
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
