@@ -132,6 +132,33 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
       children: <FixLinks fix={outcome.fix} />,
     };
   }
+  // Once a saveOnly has saved since, "Nothing was saved" isn't true of the
+  // page: the first of what this Save didn't save heads the bar instead.
+  const lines = [
+    ...reasons.map((f) => `${f.subject} didn’t save: ${f.error.message}`),
+    ...unshown.map(({ subject, message }) => `${subject} didn’t save: ${message}`),
+  ];
+  const [first, ...rest] = lines;
+  if (outcome.savedSince && outcome.saved === 0 && first !== undefined) {
+    return {
+      tone: "danger",
+      title: first,
+      children: (
+        <>
+          {rest.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          {fix.length > 0 && (
+            <>
+              <p>{needs(fix.length)}</p>
+              <FixLinks fix={fix} />
+            </>
+          )}
+          <p>Your changes are still here.</p>
+        </>
+      ),
+    };
+  }
   return {
     tone: "danger",
     title:
@@ -500,7 +527,9 @@ export function SettingsForm({
         open={asking}
         count={count}
         place={place}
-        saving={leaveSaving}
+        // Busy while any save is under way, such as a stop link's Turn off
+        // pressed over it: its answer is decided on what that save leaves.
+        saving={leaveSaving || saving}
         onDiscard={() => {
           form.discard();
           void answer(true);

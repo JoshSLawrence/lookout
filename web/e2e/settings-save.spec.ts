@@ -1582,6 +1582,105 @@ test.describe("Notifications", () => {
     });
   });
 
+  for (const answer of ["Discard changes", "Save and leave"] as const) {
+    test(`a stop link's Turn off over the question on Back: ${answer} waits for its save`, async ({
+      page,
+    }) => {
+      const org = unique("E2E Save Stop Back");
+      await signIn(page, /Avery Operator/);
+      await createOrganization(page, org);
+      const headers = await csrf(page);
+      const name = `Team 01 ${org.suffix.slice(-6)}`;
+      const created = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
+        headers,
+        data: { name },
+      });
+      expect(created.status()).toBe(201);
+      const teamId = ((await created.json()) as { id: string }).id;
+      const path = `/o/${org.slug}/notifications`;
+      const teamsUrl = new RegExp(`/o/${org.slug}/teams$`);
+
+      // A slow Team list, and a Turn off that fails, a second after it's
+      // sent, the first time only.
+      let releaseList = () => {};
+      const listGate = new Promise<void>((resolve) => {
+        releaseList = resolve;
+      });
+      await page.route("**/api/v1/orgs/*/team-email", async (route) => {
+        await listGate;
+        return route.fallback();
+      });
+      const teamPuts: string[] = [];
+      await page.route(`**/api/v1/orgs/*/teams/${teamId}/email/me`, async (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        teamPuts.push(route.request().postData() ?? "");
+        if (teamPuts.length > 1) return route.fallback();
+        await new Promise((r) => setTimeout(r, 1000));
+        return route.fulfill({
+          status: 503,
+          json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+        });
+      });
+      const writes = recordWrites(page);
+
+      // From Teams, through the stop link, as a link would, in the page.
+      await orgTab(page, "Teams").click();
+      await expect(page).toHaveURL(teamsUrl);
+      await page.evaluate((to) => {
+        window.history.pushState(null, "", to);
+      }, `${path}?team=${teamId}&stop=routine`);
+      const form = page.getByRole("form", { name: "Notifications" });
+      const often = form.getByRole("combobox", { name: "How often" });
+      await often.selectOption("daily");
+      await page.goBack();
+      const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+      await expect(leave).toBeVisible();
+
+      // The Teams load, and the stop link's dialog opens over the question.
+      releaseList();
+      const stop = page.getByRole("dialog", {
+        name: `Turn off Routine updates from the ${name} Team?`,
+      });
+      await stop.getByRole("button", { name: "Turn off" }).click();
+      await expect(stop).toHaveCount(0);
+      // While Turn off saves, the question can't be answered.
+      await expect(leave.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+      await expect(leave.getByRole("button", { name: /^Sav/ })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      // It fails: the question stays, over the bar saying why.
+      await expect(leave.getByRole("button", { name: "Discard changes" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(leave).toBeVisible();
+      await expect(page.locator('[data-save-bar] [role="alert"]')).toHaveText(
+        `Your email from the ${name} Team didn’t save: Lookout couldn’t reach its database. Try again.Your other changes aren’t saved yet.`,
+      );
+      expect(teamPuts).toHaveLength(1);
+
+      await leave.getByRole("button", { name: answer }).click();
+      await expect(page).toHaveURL(teamsUrl);
+      await orgTab(page, "Notifications").click();
+      const routine = form
+        .getByRole("listitem", { name, exact: true })
+        .getByRole("switch", { name: `Routine updates from ${name}` });
+      if (answer === "Discard changes") {
+        // Nothing more was sent, and nothing saved.
+        expect(writes.filter((w) => w.includes("organization-digest"))).toEqual([]);
+        expect(teamPuts).toHaveLength(1);
+        await expect(routine).toBeChecked();
+        await expect(often).toHaveValue("off");
+      } else {
+        // Both saved, then it went.
+        expect(writes.filter((w) => w.includes("organization-digest"))).toHaveLength(1);
+        expect(teamPuts).toHaveLength(2);
+        await expect(routine).not.toBeChecked();
+        await expect(often).toHaveValue("daily");
+      }
+    });
+  }
+
   /**
    * The stop link's page, its Teams held, with the digest changed and
    * saving, held; then, in order, Turn off and a link to Teams, either way

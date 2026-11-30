@@ -95,6 +95,11 @@ export type SaveOutcome =
        * so the bar says what they didn't save, not "Nothing was saved".
        */
       only?: string[];
+      /**
+       * Whether a saveOnly has saved since, so "Nothing was saved" is no
+       * longer true of the page, though what this Save tried still isn't.
+       */
+      savedSince?: boolean;
     };
 
 /** What a save says of a part it couldn't make sense of, after "The X didn’t save: ". */
@@ -231,7 +236,18 @@ export function useSettingsForm<V extends SettingValues>({
   // How many changes the save under way sends, which may be fewer than
   // are unsaved, as for saveOnly.
   const [savingCount, setSavingCount] = useState(0);
-  const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
+  const [outcome, setOutcomeState] = useState<SaveOutcome | null>(null);
+  // What the last Save said, as soon as it's said, before it renders: a
+  // saveOnly chained onto a save reads it the moment that save ends.
+  const outcomeNow = useRef<SaveOutcome | null>(null);
+  const setOutcome = useCallback(
+    (next: SaveOutcome | null | ((o: SaveOutcome | null) => SaveOutcome | null)) => {
+      const value = typeof next === "function" ? next(outcomeNow.current) : next;
+      outcomeNow.current = value;
+      setOutcomeState(value);
+    },
+    [],
+  );
   const formRef = useRef<HTMLFormElement>(null);
   // The setting that last had focus, to give it back after a save or a
   // discard takes away the button that had it.
@@ -277,22 +293,25 @@ export function useSettingsForm<V extends SettingValues>({
   if (orphaned.length > 0) setEdits((e) => without(e, orphaned));
 
   // Kept for the save, which reads them after awaiting.
-  const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count, outcome });
+  const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
   // In layout, so it's current as soon as a flushSync has rendered, such
   // as at the end of a save (unsaved below).
   useLayoutEffect(() => {
-    latest.current = { saved, edits, parts, invalid, refusal, onSettled, count, outcome };
+    latest.current = { saved, edits, parts, invalid, refusal, onSettled, count };
   });
 
-  const set = useCallback(<K extends keyof V & string>(key: K, value: V[K]) => {
-    if (savingNow.current) return;
-    clearTimeout(savedTimer.current);
-    setOutcome(null);
-    // A setting put back is no longer a change.
-    setEdits((e) =>
-      same(value, latest.current.saved[key]) ? without(e, [key]) : { ...e, [key]: value },
-    );
-  }, []);
+  const set = useCallback(
+    <K extends keyof V & string>(key: K, value: V[K]) => {
+      if (savingNow.current) return;
+      clearTimeout(savedTimer.current);
+      setOutcome(null);
+      // A setting put back is no longer a change.
+      setEdits((e) =>
+        same(value, latest.current.saved[key]) ? without(e, [key]) : { ...e, [key]: value },
+      );
+    },
+    [setOutcome],
+  );
 
   /** Gives focus back to the setting that last had it, or to the page's heading. */
   const restoreFocus = () => {
@@ -519,11 +538,17 @@ export function useSettingsForm<V extends SettingValues>({
                   ...before,
                   failures: kept,
                   unshown: before.unshown.filter((u) => !tried.includes(u.name)),
+                  savedSince: true,
                 }
               : { kind: "saved", count: total },
           );
         });
-        if (kept.length === 0) {
+        if (kept.length > 0) {
+          // The settings still marked as refused, now that the parts it
+          // saved no longer are.
+          const fix = invalidControls(formRef.current);
+          setOutcome((o) => (o?.kind === "failed" ? { ...o, fix } : o));
+        } else {
           savedTimer.current = setTimeout(() => {
             setOutcome((o) => (o?.kind === "saved" ? null : o));
           }, SAVED_MS);
@@ -548,7 +573,9 @@ export function useSettingsForm<V extends SettingValues>({
         });
       });
       const refusals = failures.filter((f) => f.refused !== null);
-      const fix = refusals.length > 0 ? invalidControls(formRef.current) : keptFix;
+      // A saveOnly's kept settings to fix are those still marked: not those
+      // of a part it has just saved.
+      const fix = refusals.length > 0 || only ? invalidControls(formRef.current) : [];
       // What the API said that the page now shows nowhere, such as of a
       // setting it has no control for, goes in the bar.
       const shown = formRef.current?.textContent ?? "";
@@ -627,7 +654,7 @@ export function useSettingsForm<V extends SettingValues>({
 
   /** Makes these changes, and sends only them: saveOnly's work. */
   const sendOnly = (changes: Partial<V>) => {
-    const before = latest.current.outcome;
+    const before = outcomeNow.current;
     const keys = Object.keys(changes) as (keyof V & string)[];
     // send clears "Saved 3 changes." once it has something to send: with
     // nothing, the bar keeps saying it, and its timer still takes it away.
