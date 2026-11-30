@@ -44,8 +44,9 @@ const toasts = 'section[aria-label="Notifications"][aria-live="polite"] > *';
 async function settle(page: Page, withToasts: boolean) {
   if (!withToasts) {
     // Clicked by script, which moves neither the pointer nor the focus. One
-    // that's leaving already may go before it's clicked.
-    await page.locator(`${toasts} button`).evaluateAll((buttons) => {
+    // that's leaving already may go before it's clicked. Only each one's
+    // Dismiss: an action, such as Refresh list, would change the page.
+    await page.locator(`${toasts} button[aria-label^="Dismiss:"]`).evaluateAll((buttons) => {
       for (const button of buttons) (button as HTMLElement).click();
     });
     await expect(page.locator(toasts), "toasts still showing").toHaveCount(0);

@@ -1179,6 +1179,140 @@ async function moreAppRegistrations(page: Page, api: string, { paged }: { paged:
   };
 }
 
+/**
+ * Gives the master list count app registrations, copies of fake Contoso's
+ * named Fabrikam copy 001 and on, served a page at a time by the limit and
+ * the cursor asked for, with the true total, as a long list's are. Its
+ * answers wait while held, and it counts the list's requests. Setting
+ * count changes the list, as an app registration synced meanwhile does.
+ */
+async function manyAppRegistrations(page: Page, api: string, count = 120) {
+  let held: Promise<void> | undefined;
+  const list = { count, requests: [] as string[] };
+  await page.route(
+    (url) => url.pathname === `${api}/app-registrations` && url.searchParams.get("limit") !== "1",
+    async (route) => {
+      const url = new URL(route.request().url());
+      const cursor = url.searchParams.get("cursor") ?? "";
+      const limit = Number(url.searchParams.get("limit") ?? "25");
+      list.requests.push(cursor);
+      await held;
+      url.searchParams.delete("cursor");
+      const response = await route.fetch({ url: url.toString() });
+      const body = (await response.json()) as {
+        appRegistrations: { id: string; displayName: string }[];
+        total: number;
+        nextCursor: string | null;
+      };
+      const real = body.appRegistrations;
+      const all = Array.from({ length: list.count }, (_, i) => ({
+        ...real[i % real.length],
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        displayName: `Fabrikam copy ${String(i + 1).padStart(3, "0")}`,
+      }));
+      const from = cursor === "" ? 0 : Number(cursor);
+      const to = Math.min(all.length, from + limit);
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          appRegistrations: all.slice(from, to),
+          total: all.length,
+          nextCursor: to < all.length ? String(to) : null,
+        },
+      });
+    },
+  );
+  return {
+    list,
+    /** Holds the answers until the function it returns is called. */
+    hold: () => {
+      let release: () => void = () => undefined;
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = undefined;
+        release();
+      };
+    },
+  };
+}
+
+/** The master list's rows that manyAppRegistrations made. */
+function copies(page: Page) {
+  return page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ });
+}
+
+/**
+ * Gives the Teams list 20 more Teams, copies of Payments named Payments
+ * copy 01 to 20, so its page is taller than the window. It isn't a paged
+ * list: it loads with one request. Its answers wait while held.
+ */
+async function moreTeams(page: Page, api: string) {
+  let held: Promise<void> | undefined;
+  await page.route(
+    (url) => url.pathname === `${api}/teams` && url.searchParams.get("limit") !== "1",
+    async (route) => {
+      await held;
+      const response = await route.fetch();
+      const body = (await response.json()) as { teams: { id: string; name: string }[] };
+      const first = body.teams[0];
+      if (first) {
+        body.teams.push(
+          ...Array.from({ length: 20 }, (_, i) => ({
+            ...first,
+            id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
+            name: `Payments copy ${String(i + 1).padStart(2, "0")}`,
+          })),
+        );
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+  return {
+    hold: () => {
+      let release: () => void = () => undefined;
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = undefined;
+        release();
+      };
+    },
+  };
+}
+
+/** The Teams list's rows that moreTeams made. */
+function teamCopies(page: Page) {
+  return page.getByRole("main").getByRole("link", { name: /^Payments copy/ });
+}
+
+/** Waits for the page to lay out what it has drawn. */
+async function layout(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
+/** Opens a page of the Organization from the sidebar, which a phone opens from its menu. */
+async function openOrgPage(page: Page, name: string) {
+  const menu = page.getByRole("button", { name: "Open navigation" });
+  if (await menu.isVisible()) await menu.click();
+  await orgTab(page, name).click();
+}
+
+/** Where a row's name is in the window, to the pixel. */
+async function topOf(page: Page, name: string) {
+  const box = await page.getByRole("main").getByRole("link", { name }).boundingBox();
+  if (!box) throw new Error(`${name} isn't on the page`);
+  return box.y;
+}
+
 test.describe("how a page was left comes back with its entry", () => {
   test("the master list: where it was scrolled, its open rows and what it showed more of", async ({
     page,
@@ -1219,39 +1353,53 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the master list, once it has gone from the cache: where it was, once it has loaded, and afresh after a reload", async ({
+  test("the master list, once it has gone from the cache: its first page, at the top, with every row closed, and afresh after a reload", async ({
     page,
   }) => {
     const p = await setUp(page, { tenant: true });
     const list = at(`${p.o}/app-registrations`);
-    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    const answers = await manyAppRegistrations(page, p.api);
     await page.setViewportSize({ width: 1280, height: 500 });
     await page.clock.install();
     await openOverview(page, p.org);
     await orgTab(page, "App registrations").click();
-    await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
-    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+    await page.getByRole("button", { name: "Show 25 more" }).click();
+    await expect(copies(page)).toHaveCount(50);
+    await page
+      .getByRole("button", { name: "Show the client secrets of Fabrikam copy 003" })
+      .click();
+    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 003" });
     await expect(open).toHaveAttribute("aria-expanded", "true");
     const y = await scrollWindow(page);
     expect(y).toBeGreaterThan(0);
 
     await orgTab(page, "Teams").click();
     await expect(heading(page, "Teams")).toBeVisible();
-    // Six minutes on, the list has gone from the query cache, and on Back
-    // it loads again, slowly: the page is short until it has.
-    await page.clock.fastForward("06:00");
+    // 31 minutes on, the list has gone from the query cache, and on Back
+    // it loads again, slowly (lists-at-scale.md §4.5).
+    await page.clock.fastForward("31:00");
     const release = answers.hold();
     await back(page, list);
     await expect(page.getByText("Loading app registrations…")).toBeAttached();
     release();
-    await expect(open).toHaveAttribute("aria-expanded", "true");
-    await expect.poll(() => scrollY(page)).toBe(y);
+    // Its first page, at the top, and the row that was open is closed.
+    await expect(copies(page)).toHaveCount(25);
+    await expect(
+      page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 003" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await layout(page);
+    expect(await scrollY(page)).toBe(0);
+    await expect(page.getByRole("button", { name: "Show 25 more" })).toBeVisible();
 
     // They're kept in memory, not browser storage: a reload starts afresh,
     // at the top, with every row closed.
+    await page
+      .getByRole("button", { name: "Show the client secrets of Fabrikam copy 003" })
+      .click();
+    await scrollWindow(page);
     await page.reload();
     await expect(
-      page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
+      page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 003" }),
     ).toHaveAttribute("aria-expanded", "false");
     await expect.poll(() => scrollY(page)).toBe(0);
     // The list loads again behind the page: let what's in flight finish.
@@ -1290,26 +1438,54 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the master list, once it has gone from the cache: moving the window stops it following", async ({
+  // A list that isn't paged loads again with one request, so the window
+  // follows its page as it grows. A paged one opens at the top instead (above).
+  test("the Teams list, once it has gone from the cache: where it was, once it has loaded", async ({
     page,
   }) => {
-    const p = await setUp(page, { tenant: true });
-    const list = at(`${p.o}/app-registrations`);
-    const answers = await moreAppRegistrations(page, p.api, { paged: false });
-    await page.setViewportSize({ width: 1280, height: 300 });
+    const p = await setUp(page);
+    const list = at(`${p.o}/teams`);
+    const answers = await moreTeams(page, p.api);
+    await page.setViewportSize({ width: 1280, height: 500 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "App registrations").click();
-    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
-      6,
-    );
-    const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();
-    await expect(heading(page, "Teams")).toBeVisible();
+    await expect(teamCopies(page)).toHaveCount(20);
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await orgTab(page, "Members").click();
+    await expect(heading(page, "Members")).toBeVisible();
+    // Six minutes on, the list has gone from the query cache, and on Back
+    // it loads again, slowly: the page is short until it has.
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    await expect(page.getByText("Loading Teams…")).toBeAttached();
+    release();
+    await expect(teamCopies(page)).toHaveCount(20);
+    await expect.poll(() => scrollY(page)).toBe(y);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the Teams list, once it has gone from the cache: moving the window stops it following", async ({
+    page,
+  }) => {
+    const p = await setUp(page);
+    const list = at(`${p.o}/teams`);
+    const answers = await moreTeams(page, p.api);
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "Teams").click();
+    await expect(teamCopies(page)).toHaveCount(20);
+    const y = await scrollWindow(page);
+    await orgTab(page, "Members").click();
+    await expect(heading(page, "Members")).toBeVisible();
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading Teams…")).toBeAttached();
     // The short page stopped the window short of where it was.
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
@@ -1317,40 +1493,31 @@ test.describe("how a page was left comes back with its entry", () => {
     // Moved without a key, a wheel or a touch, as by dragging the scrollbar.
     const moved = await scrollWindow(page, short - 20);
     release();
-    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
-      6,
-    );
+    await expect(teamCopies(page)).toHaveCount(20);
     // Once the page has laid out what loaded, the window is where it was moved.
-    await page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(resolve));
-        }),
-    );
+    await layout(page);
     expect(await scrollY(page)).toBe(moved);
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the master list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+  test("the Teams list, once it has gone from the cache: a move as the page grows still stops it following", async ({
     page,
   }) => {
-    const p = await setUp(page, { tenant: true });
-    const list = at(`${p.o}/app-registrations`);
-    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    const p = await setUp(page);
+    const list = at(`${p.o}/teams`);
+    const answers = await moreTeams(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "App registrations").click();
-    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
-      6,
-    );
-    const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();
-    await expect(heading(page, "Teams")).toBeVisible();
+    await expect(teamCopies(page)).toHaveCount(20);
+    const y = await scrollWindow(page);
+    await orgTab(page, "Members").click();
+    await expect(heading(page, "Members")).toBeVisible();
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    await expect(page.getByText("Loading Teams…")).toBeAttached();
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
     // The page grows below the window as it's moved, in one go, as a click
@@ -1374,15 +1541,8 @@ test.describe("how a page was left comes back with its entry", () => {
     );
     expect(moved).toBe(short - 20);
     release();
-    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
-      6,
-    );
-    await page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(resolve));
-        }),
-    );
+    await expect(teamCopies(page)).toHaveCount(20);
+    await layout(page);
     expect(await scrollY(page)).toBe(moved);
     expect(moved).toBeLessThan(y);
     await page.unrouteAll({ behavior: "wait" });
@@ -1418,6 +1578,105 @@ test.describe("how a page was left comes back with its entry", () => {
     await expect.poll(() => scrollY(page)).toBe(0);
     await back(page, at(payroll.path, "?tab=details"));
     await expect.poll(() => scrollY(page)).toBe(y);
+  });
+});
+
+// Coming back to a list is all or nothing (lists-at-scale.md §4.5): every
+// row that was loaded, and the window exactly where it was, while the list
+// is cached; its first page, at the top, once it isn't.
+test.describe("a long list comes back exactly", () => {
+  for (const { width, height } of [
+    { width: 1280, height: 700 },
+    { width: 390, height: 800 },
+  ]) {
+    test(`at ${String(width)}px: 100 rows, the 90th where it was to the pixel, and no request within the minute`, async ({
+      page,
+    }) => {
+      const p = await setUp(page, { tenant: true });
+      const list = at(`${p.o}/app-registrations`);
+      const answers = await manyAppRegistrations(page, p.api);
+      await page.setViewportSize({ width, height });
+      await openOverview(page, p.org);
+      await openOrgPage(page, "App registrations");
+      for (const shown of [50, 75, 100]) {
+        await page.getByRole("button", { name: "Show 25 more" }).click();
+        await expect(copies(page)).toHaveCount(shown);
+      }
+      // The 90th row, part of the way down the window.
+      const row = page.getByRole("main").getByRole("link", { name: "Fabrikam copy 090" });
+      await row.evaluate((el) => {
+        el.scrollIntoView({ block: "center" });
+      });
+      await layout(page);
+      const y = await scrollY(page);
+      const top = await topOf(page, "Fabrikam copy 090");
+      expect(y).toBeGreaterThan(0);
+
+      await openOrgPage(page, "Teams");
+      await expect(heading(page, "Teams")).toBeVisible();
+      const before = answers.list.requests.length;
+      await back(page, list);
+      await expect(copies(page)).toHaveCount(100);
+      await expect.poll(() => scrollY(page)).toBe(y);
+      expect(await topOf(page, "Fabrikam copy 090")).toBe(top);
+      // Nothing above the rows moved them afterwards, and nothing was asked.
+      await page.waitForTimeout(500);
+      expect(await scrollY(page)).toBe(y);
+      expect(await topOf(page, "Fabrikam copy 090")).toBe(top);
+      expect(answers.list.requests.length).toBe(before);
+      await page.unrouteAll({ behavior: "wait" });
+    });
+  }
+
+  test("12 minutes on: two requests, the rows' age, and a list that has changed says so until Refresh list", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await manyAppRegistrations(page, p.api);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await openOrgPage(page, "App registrations");
+    await page.getByRole("button", { name: "Show 25 more" }).click();
+    await expect(copies(page)).toHaveCount(50);
+    // The page after is fetched ahead.
+    await expect.poll(() => answers.list.requests).toContain("50");
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await openOrgPage(page, "Teams");
+    await expect(heading(page, "Teams")).toBeVisible();
+    await page.clock.fastForward("12:00");
+    // One was added meanwhile.
+    answers.list.count = 121;
+    const before = answers.list.requests.length;
+    await back(page, list);
+    await expect(copies(page)).toHaveCount(50);
+    const status = page.getByRole("main").getByRole("status").first();
+    await expect(status).toHaveText("121 app registrations");
+    await expect(status.locator("..")).toHaveText(
+      "121 app registrations · loaded 12 min ago Refresh",
+    );
+    // The first page, with the true total, and the page fetched ahead again.
+    await expect.poll(() => answers.list.requests.slice(before)).toEqual(["", "50"]);
+    const notice = page.getByRole("region", { name: "Notifications" });
+    await expect(notice).toContainText("This list has changed since it loaded.");
+    await expect(notice).toContainText("It has 1 more app registration now.");
+    // The rows are kept, and so is the window.
+    await expect(copies(page)).toHaveCount(50);
+    expect(await scrollY(page)).toBe(y);
+    // It stays: a toast would have gone in 6 seconds.
+    await page.clock.fastForward("00:10");
+    await expect(notice).toContainText("This list has changed since it loaded.");
+
+    await notice.getByRole("button", { name: "Refresh list" }).click();
+    await expect(copies(page)).toHaveCount(25);
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await expect(status).toBeFocused();
+    await expect(notice).not.toContainText("This list has changed since it loaded.");
+    await expect(status.locator("..")).toHaveText("121 app registrations");
+    await page.unrouteAll({ behavior: "wait" });
   });
 });
 
