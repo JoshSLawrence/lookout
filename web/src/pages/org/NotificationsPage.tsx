@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { meQuery, myTeamEmailQuery, orgQuery, organizationDigestQuery } from "../../api/queries";
 import { OrganizationDigestCard } from "../../components/Digests";
@@ -85,8 +85,11 @@ export function NotificationsPage() {
         stopLink={stopLink}
         onStopLinkRead={() => {
           // Once read, the link leaves the URL, so a reload doesn't ask
-          // again.
-          void replaceSearch((prev) => ({ ...prev, team: undefined, stop: undefined }));
+          // again. That's the page's own clean-up, not leaving, so the
+          // settings form doesn't ask about its changes.
+          void replaceSearch((prev) => ({ ...prev, team: undefined, stop: undefined }), {
+            ignoreBlocker: true,
+          });
         }}
       />
       <div ref={subscriptions} id="subscriptions" className="scroll-mt-16">
@@ -94,8 +97,9 @@ export function NotificationsPage() {
           orgSlug={orgSlug}
           start={start}
           onStarted={() => {
+            // The draft leaves the URL: the page's own clean-up, as above.
             if (start) {
-              void replaceSearch({});
+              void replaceSearch({}, { ignoreBlocker: true });
             }
           }}
         />
@@ -142,20 +146,34 @@ function NotificationSettings({
   const queryClient = useQueryClient();
   const digest = useQuery(organizationDigestQuery(orgSlug));
   const mine = useQuery(myTeamEmailQuery(orgSlug));
+  // The Teams whose choices the save under way has saved, for the reload
+  // after: one set for the form's life, added to and read only by the save.
+  const [savedTeams] = useState(() => new Set<string>());
   const form = useSettingsForm<SettingValues>({
     saved: { ...organizationDigestSettings(digest.data), ...teamEmailSettings(mine.data) },
-    parts: [organizationDigestPart(orgSlug), ...teamEmailParts(queryClient, orgSlug, mine.data)],
+    parts: [
+      organizationDigestPart(orgSlug),
+      ...teamEmailParts(queryClient, orgSlug, mine.data, (teamId) => {
+        savedTeams.add(teamId);
+      }),
+    ],
     invalid: organizationDigestInvalid,
-    // Once, after the last request: the list of every Team, and each Team's
-    // counts of who gets its email, and its Team digest's recipients.
-    onSettled: () =>
-      Promise.all([
+    // Once, after the last request: the list of every Team, and, of each
+    // Team whose choices saved, its counts of who gets its email and its
+    // Team digest's recipients.
+    onSettled: () => {
+      const teams = [...savedTeams];
+      savedTeams.clear();
+      return Promise.all([
         queryClient.invalidateQueries({
           queryKey: myTeamEmailQuery(orgSlug).queryKey,
           exact: true,
         }),
-        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
-      ]),
+        ...teams.map((teamId) =>
+          queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
+        ),
+      ]);
+    },
   });
   return (
     <SettingsForm form={form} label="Notifications">

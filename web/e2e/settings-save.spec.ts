@@ -1466,7 +1466,7 @@ test.describe("Notifications", () => {
     await n.teamSwitch(b.name, "Routine updates").click();
     await n.bar.getByRole("button", { name: "Save" }).click();
     await expect(n.bar.getByRole("alert")).toHaveText(
-      `Saved 1 of 2 changes.The choices for the ${b.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
+      `Saved 1 of 2 changes.Your email from the ${b.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
     );
     await expect(n.teamSwitch(b.name, "Routine updates")).toHaveAccessibleName(
       `Routine updates from ${b.name} not saved`,
@@ -1496,6 +1496,10 @@ test.describe("Notifications", () => {
     const writes = recordWrites(page);
     await dialog.getByRole("button", { name: "Turn off" }).click();
     await expect(n.status).toHaveText("Saved 1 change.");
+    // From an email, a toast says what stopped, as well as the bar.
+    await expect(
+      page.getByText(`Routine updates from the ${a.name} Team turned off.`),
+    ).toBeVisible();
     expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/teams/${a.id}/email/me`]);
     await expect(n.teamSwitch(a.name, "Routine updates")).toBeFocused();
     await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(

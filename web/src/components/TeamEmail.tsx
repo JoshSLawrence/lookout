@@ -416,6 +416,7 @@ function TeamEmailRow({
   useEffect(() => {
     if (highlighted) row.current?.scrollIntoView({ block: "center" });
   }, [highlighted]);
+  const toast = useToast();
   const teamId = team.team.id;
   /** What the page shows this Team gets: what's saved, with any change over it. */
   const receives = teamReceivesOf(form.values, teamId);
@@ -425,6 +426,30 @@ function TeamEmailRow({
   const name = team.team.name;
   // Why its last Save didn't save it, under it, as the bar says too.
   const failed = form.errorOf(teamEmailPartName(name));
+  /**
+   * Saves a stop link's group off at once, as the dialog was the question,
+   * and only that: any other change on the page stays unsaved, for the
+   * bar. A save already under way ends first, so this one isn't lost. The
+   * person came from an email, so a toast says what stopped, as well as
+   * the bar.
+   */
+  const turnOff = async (group: TeamEmailGroup) => {
+    await form.afterSave();
+    const key = teamEmailKey(teamId, group);
+    // Rendered first, so the save has it.
+    flushSync(() => {
+      form.set(key, false);
+    });
+    // The switch gets focus back after, as it's disabled while the form saves.
+    const target = switchOf(group);
+    if (target) form.noteFocus(target);
+    if (await form.saveOnly([key])) {
+      toast.show({
+        title: `${teamEmailGroupLabel[group]} from the ${name} Team turned off.`,
+        tone: "success",
+      });
+    }
+  };
   /** Focus goes to the switch the dialog was about, as it closes. */
   const focusSwitch = (event: Event) => {
     const target = switchOf(confirmStop);
@@ -460,17 +485,9 @@ function TeamEmailRow({
               <Button
                 variant="primary"
                 onClick={() => {
-                  // The page has no changes yet, so this saves only the one:
-                  // at once, as the dialog was the question. Rendered first,
-                  // so the save has it. The switch gets focus back after,
-                  // as it's disabled while the form saves.
-                  flushSync(() => {
-                    form.set(teamEmailKey(teamId, confirmStop), false);
-                  });
-                  const target = switchOf(confirmStop);
-                  if (target) form.noteFocus(target);
-                  void form.save();
+                  const group = confirmStop;
                   onStopClosed?.();
+                  void turnOff(group);
                 }}
               >
                 Turn off

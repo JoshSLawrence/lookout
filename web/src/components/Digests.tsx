@@ -667,11 +667,12 @@ export function OrganizationDigestCard({
 }
 
 /**
- * A digest's saved settings, as its form's key: the form starts again
+ * A Team digest's saved settings, as its form's key: the form starts again
  * from them when they change, but not when only a count does, such as
- * after a send.
+ * after a send. (The Organization digest's settings are the Notifications
+ * page's form's, which lays its changes over what's saved instead.)
  */
-function formKey(d: TeamDigest | OrganizationDigest): string {
+function formKey(d: TeamDigest): string {
   return JSON.stringify({ ...d, sendsToRecipientsLeft: null });
 }
 

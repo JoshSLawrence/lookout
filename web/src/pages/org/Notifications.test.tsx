@@ -598,7 +598,7 @@ describe("From your Teams", () => {
 
     const alert = await within(theBar()).findByRole("alert");
     expect(alert).toHaveTextContent(
-      `Saved 1 of 2 changes.The choices for the Identity Team didn’t save: ${ownerMessage}`,
+      `Saved 1 of 2 changes.Your email from the Identity Team didn’t save: ${ownerMessage}`,
     );
     // What saved is saved; what didn't keeps its change and its mark, and
     // says why under its row.
@@ -647,10 +647,10 @@ describe("From your Teams", () => {
     const alert = await within(theBar()).findByRole("alert");
     expect(alert).toHaveTextContent(/^Nothing was saved\./);
     expect(alert).toHaveTextContent(
-      "The choices for the Payments Team didn’t save: Lookout couldn’t save that. Try again.",
+      "Your email from the Payments Team didn’t save: Lookout couldn’t save that. Try again.",
     );
     expect(alert).toHaveTextContent(
-      "The choices for the Identity Team didn’t save: Lookout couldn’t save that. Try again.",
+      "Your email from the Identity Team didn’t save: Lookout couldn’t save that. Try again.",
     );
     expect(alert).toHaveTextContent("Your changes are still here.");
     expect(theBar()).toHaveTextContent("2 unsaved changes");
@@ -689,6 +689,78 @@ describe("From your Teams", () => {
     expect(sent).toEqual([
       { teamId: identity, body: { digest: true, routine: false, attention: false } },
     ]);
+  });
+
+  it("doesn't ask as a Subscribe shortcut's draft leaves the URL, with a change unsaved", async () => {
+    usePage();
+    useServerTeamEmail();
+    // What the new Subscription's form previews as it opens.
+    server.use(handlers.subscriptionPreview({ matchCount: 2, matches: "appRegistrations" }));
+    renderApp("/o/contoso/notifications?subscribe=true&teamNamePattern=*pay*");
+    const subscription = await screen.findByRole("form", { name: "New Subscription" });
+    await userEvent.click(switchFrom(await row("Payments"), "Routine updates", "Payments"));
+    // Closing the new Subscription takes its draft out of the URL: the
+    // page's own clean-up, not leaving.
+    await userEvent.click(within(subscription).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    expect(window.location.pathname).toBe("/o/contoso/notifications");
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+    expect(switchFrom(await row("Payments"), "Routine updates", "Payments")).not.toBeChecked();
+  });
+
+  it("drops a change to a Team that leaves the list, rather than count what it can't send", async () => {
+    usePage();
+    const sent = useServerTeamEmail();
+    const { queryClient } = renderApp("/o/contoso/notifications");
+    await userEvent.click(switchFrom(await row("Identity"), "Team digest", "Identity"));
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+    // The Account leaves Identity, elsewhere: the reload has only Payments.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/team-email", () =>
+        HttpResponse.json({
+          ...yourTeamsEmail,
+          teams: yourTeamsEmail.teams.filter((t) => t.team.id !== identity),
+        }),
+      ),
+    );
+    await act(() => queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "team-email"] }));
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("region", { name: "From your Teams" })).queryByRole("listitem", {
+          name: "Identity",
+        }),
+      ).toBeNull();
+    });
+    expect(bar()).toBeNull();
+    expect(theForm().querySelector("[data-changed]")).toBeNull();
+    expect(sent).toEqual([]);
+
+    // Back on it, the old change doesn't come back.
+    server.use(handlers.myTeamEmail(yourTeamsEmail));
+    await act(() => queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "team-email"] }));
+    expect(switchFrom(await row("Identity"), "Team digest", "Identity")).not.toBeChecked();
+    expect(bar()).toBeNull();
+  });
+
+  it("reloads, after a save, only the Teams whose choices saved, and the list", async () => {
+    usePage();
+    const sent = useServerTeamEmail((_body, teamId) =>
+      Promise.resolve(teamId === identity ? refused(ownerMessage) : undefined),
+    );
+    const { queryClient } = renderApp("/o/contoso/notifications");
+    const teamKey = (teamId: string) => ["orgs", "contoso", "teams", teamId, "email"];
+    queryClient.setQueryData(teamKey(payments), { members: 3 });
+    queryClient.setQueryData(teamKey(identity), { members: 2 });
+    await userEvent.click(switchFrom(await row("Payments"), "Routine updates", "Payments"));
+    await userEvent.click(switchFrom(await row("Identity"), "Team digest", "Identity"));
+    await userEvent.click(saveButton());
+    await within(theBar()).findByRole("alert");
+    expect(sent).toHaveLength(2);
+    expect(queryClient.getQueryState(teamKey(payments))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(teamKey(identity))?.isInvalidated).toBe(false);
   });
 
   // #385: a reload that started while a save was out answered after it, and
@@ -949,7 +1021,7 @@ describe("From your Teams", () => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
       expect(within(theBar()).getByRole("alert")).toHaveTextContent(
-        `Nothing was saved.The choices for the Identity Team didn’t save: ${ownerMessage}`,
+        `Nothing was saved.Your email from the Identity Team didn’t save: ${ownerMessage}`,
       );
       expect(window.location.pathname).toBe("/o/contoso/notifications");
       expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
@@ -1069,6 +1141,10 @@ describe("From your Teams", () => {
       expect(theBar()).toHaveTextContent("Saved 1 change.");
       expect(within(theBar()).queryByRole("button")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
+      // As the person came from an email, a toast says what stopped, too.
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
       // The Team's row stays marked, with its switch now off, saved and focused.
       const identityRow = await row("Identity");
       expect(identityRow).toHaveAttribute("data-highlighted", "true");
@@ -1091,7 +1167,7 @@ describe("From your Teams", () => {
       });
       await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
       expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
-        `Nothing was saved.The choices for the Identity Team didn’t save: ${ownerMessage}`,
+        `Nothing was saved.Your email from the Identity Team didn’t save: ${ownerMessage}`,
       );
       const identityRow = await row("Identity");
       const attention = switchFrom(identityRow, "Needs attention", "Identity");
@@ -1102,6 +1178,105 @@ describe("From your Teams", () => {
       await waitFor(() => {
         expect(attention).toHaveFocus();
       });
+      // Not saved, so no toast says it stopped.
+      expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
+    });
+
+    // The digest can load, and be changed, before the Teams do and the link
+    // is read (#388, review of slice 2).
+    it("saves only its own change, and asks nothing as the link leaves the URL, with a digest change unsaved", async () => {
+      const digestSent: unknown[] = [];
+      usePage();
+      server.use(
+        handlers.setOrganizationDigest({ ...weekly, cadence: "daily" }, (r) => {
+          void r.json().then((b: unknown) => digestSent.push(b));
+        }),
+      );
+      const list = held();
+      const sent = useServerTeamEmail(undefined, () => list.gate);
+      renderApp(stopLink(identity, "attention"));
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: /^How often/ }),
+        "daily",
+      );
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+      list.release();
+
+      // Reading the link takes it out of the URL: the page's own clean-up,
+      // which doesn't ask about the digest's change.
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Identity Team?",
+      });
+      await waitFor(() => {
+        expect(window.location.search).toBe("");
+      });
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+      ]);
+      expect(digestSent).toEqual([]);
+      // The digest's change is still there, unsaved, for the bar.
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("1 unsaved change");
+      });
+      expect(within(theForm()).getByRole("combobox", { name: /^How often/ })).toHaveValue("daily");
+      expect(within(theForm()).getByRole("combobox", { name: /^How often/ })).toHaveAccessibleName(
+        "How often not saved",
+      );
+      const attention = switchFrom(await row("Identity"), "Needs attention", "Identity");
+      expect(attention).not.toBeChecked();
+      expect(attention).toHaveAccessibleName("Needs attention from Identity");
+    });
+
+    it("waits for a save already under way, then saves its own change alone", async () => {
+      const digestSave = held();
+      const digestSent: unknown[] = [];
+      usePage();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/organization-digest", async ({ request }) => {
+          digestSent.push(await request.json());
+          await digestSave.gate;
+          return HttpResponse.json({ ...weekly, cadence: "daily" });
+        }),
+      );
+      const list = held();
+      const sent = useServerTeamEmail(undefined, () => list.gate);
+      renderApp(stopLink(identity, "attention"));
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: /^How often/ }),
+        "daily",
+      );
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("Saving 1 change…");
+      });
+      list.release();
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Identity Team?",
+      });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      // Nothing of its own yet: the digest's save is still out.
+      expect(sent).toEqual([]);
+      digestSave.release();
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+      ]);
+      expect(digestSent).toHaveLength(1);
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      const attention = switchFrom(await row("Identity"), "Needs attention", "Identity");
+      expect(attention).not.toBeChecked();
+      expect(attention).toHaveAccessibleName("Needs attention from Identity");
+      expect(theForm().querySelector("[data-changed]")).toBeNull();
     });
 
     it("changes nothing on Keep getting them", async () => {

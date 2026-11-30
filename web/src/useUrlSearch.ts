@@ -17,7 +17,10 @@ type SearchChange = object | ((prev: Record<string, unknown>) => object);
  * keepScroll leaves the page where it is, as for a filter within a tab;
  * otherwise it goes to the top, as a list that starts over does. state
  * changes the entry's history state too, such as to take out what a
- * navigation left for the page once it's read.
+ * navigation left for the page once it's read. ignoreBlocker makes the
+ * change without asking a settings form on the page about its unsaved
+ * changes: for the page's own clean-up of its URL, such as a link's
+ * one-time instruction once read, which isn't leaving.
  *
  * It changes nothing once the URL is another page's, as when a change comes
  * just as the page is left: that entry isn't this page's to change.
@@ -34,7 +37,11 @@ export function useReplaceSearch() {
   return useCallback(
     async (
       search: SearchChange,
-      { keepScroll = false, state }: { keepScroll?: boolean; state?: Options["state"] } = {},
+      {
+        keepScroll = false,
+        state,
+        ignoreBlocker = false,
+      }: { keepScroll?: boolean; state?: Options["state"]; ignoreBlocker?: boolean } = {},
     ) => {
       if (samePath(router.latestLocation.pathname, page)) {
         await navigate({
@@ -44,6 +51,7 @@ export function useReplaceSearch() {
           replace: true,
           resetScroll: !keepScroll,
           ...(state === undefined ? {} : { state }),
+          ...(ignoreBlocker ? { ignoreBlocker } : {}),
         });
       }
     },

@@ -111,9 +111,9 @@ export function teamReceivesOf(values: SettingValues, teamId: string): TeamEmail
   };
 }
 
-/** A Team's choices as a part of the form, after "The": "choices for the Payments Team". */
+/** A Team's choices as a part of the form, after "The": "email from the Payments Team". */
 export function teamEmailPartName(teamName: string): string {
-  return `choices for the ${teamName} Team`;
+  return `email from the ${teamName} Team`;
 }
 
 /**
@@ -122,19 +122,23 @@ export function teamEmailPartName(teamName: string): string {
  * into the cached list of every Team itself, cancelling any load of the
  * list first, as the form does for a part's own query: a load from before
  * the save, landing between two Teams' answers, would put back the first.
+ * onSaved hears each Team that saved, for the reload after.
  */
 export function teamEmailParts(
   queryClient: QueryClient,
   orgSlug: string,
   list: MyTeamEmailList | undefined,
+  onSaved?: (teamId: string) => void,
 ): SettingsPart<SettingValues>[] {
   const listKey = myTeamEmailQuery(orgSlug).queryKey;
   return (list?.teams ?? []).map(({ team }) => ({
     name: teamEmailPartName(team.name),
+    subject: `Your email from the ${team.name} Team`,
     keys: groups.map((g) => teamEmailKey(team.id, g)),
     queryKey: listKey,
     save: async (values) => {
       const saved = await setMyTeamEmail(orgSlug, team.id, teamReceivesOf(values, team.id));
+      onSaved?.(team.id);
       await queryClient.cancelQueries({ queryKey: listKey, exact: true });
       queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
         old ? { ...old, teams: old.teams.map((t) => (t.team.id === team.id ? saved : t)) } : old,
