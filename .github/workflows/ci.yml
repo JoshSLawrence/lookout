@@ -337,14 +337,16 @@ jobs:
   # browser draws, at three densities and in WebKit and Firefox. It's slow,
   # and only the paths in mise-tasks/.lib/names.sh can change what it checks,
   # so the e2e shards leave it out, and this runs it for a pull request only
-  # when one of them changed. It always runs and reports, so it can be a
-  # required check: with nothing to check, it passes in seconds, before
-  # anything is installed. The nightly run and a run started by hand run it
-  # whatever changed. It needs no images or stack: the tests run against the
-  # gallery's own Vite dev server, and WebKit and Firefox in the pinned
-  # Playwright container. Its timeout is the tests' 14 minutes or so in CI
-  # (web/e2e/shard-seconds.json counts them at 850 seconds, on two workers)
-  # and the set-up, with room for a slow run.
+  # when one of them changed. It always runs, and the e2e job below requires
+  # it to succeed, so it needs no required check of its own: with nothing to
+  # check, it succeeds in seconds, before anything is installed. The nightly
+  # run and a run started by hand run it whatever changed. It needs no images
+  # or stack: the tests run against the gallery's own Vite dev server, and
+  # WebKit and Firefox in the pinned Playwright container. Its timeout: the
+  # tests are about 750 test-seconds in CI (here, Chromium's take about 160
+  # seconds and CI runs Chromium about twice as slowly; the container's take
+  # about 430, as fast in CI), about 6.5 minutes on two workers, and the
+  # set-up about 2 to 3, so about 9 minutes, with room for a slow run.
   e2e-names:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -388,8 +390,9 @@ jobs:
       - name: Check names' ellipses
         if: steps.names.outputs.run == 'true'
         run: mise run test:e2e name-ellipsis.spec.ts --workers 2
+      # Also when it ran out of time, which cancels it.
       - name: Upload the Playwright report
-        if: failure() && steps.names.outputs.run == 'true'
+        if: (failure() || cancelled()) && steps.names.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-names
@@ -399,10 +402,11 @@ jobs:
 
   # The required check for all of the above but contract, by this exact name.
   # It always runs, as a job that's skipped passes, and `mise run ci:e2e-gate`
-  # decides: it passes only when images, every shard and emails succeeded.
-  # Only a docs-only pull request skips it, as that skipped the jobs.
+  # decides: it passes only when images, every shard, emails and e2e-names
+  # succeeded. Only a docs-only pull request skips it, as that skipped the
+  # jobs.
   e2e:
-    needs: [changes, images, e2e-shard, emails]
+    needs: [changes, images, e2e-shard, emails, e2e-names]
     if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -420,6 +424,7 @@ jobs:
           IMAGES_RESULT: ${{ needs.images.result }}
           SHARDS_RESULT: ${{ needs.e2e-shard.result }}
           EMAILS_RESULT: ${{ needs.emails.result }}
+          NAMES_RESULT: ${{ needs.e2e-names.result }}
         run: mise run ci:e2e-gate
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
