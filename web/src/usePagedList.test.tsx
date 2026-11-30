@@ -2863,6 +2863,131 @@ describe("Coming back to a list", () => {
     // The first page and the page ahead: one check, not the dropped one after it.
     expect(asked.length - after).toBe(2);
   });
+  it("asks a queued check's page ahead afresh, never an earlier check's, and draws no row twice (B1)", async () => {
+    const errors = vi.spyOn(console, "error");
+    listSize = 100;
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 001" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "25", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    later(12 * 60_000);
+    holding = true;
+    // Back's check: the first page, and the page ahead, "25".
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 001" });
+    await waitFor(() => {
+      expect(held.length).toBe(2);
+    });
+    // Show more shows the page ahead, and the next, "50", is fetched ahead.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(held.length).toBe(3);
+    });
+    // Queued behind Back's check.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await settle();
+    // The fetch ahead lands, then Back's check, then the queued one.
+    const fetchAhead = held.splice(2, 1)[0];
+    act(() => {
+      fetchAhead?.();
+    });
+    await settle();
+    release();
+    await settle();
+    await settle();
+    // "25" was asked by the first fetch ahead and Back's check, and not again:
+    // the queued check's page ahead is "50".
+    expect(asked.filter((a) => a.cursor === "25")).toHaveLength(2);
+    expect(asked.at(-1)).toEqual({ filter: "Item", cursor: "50", limit: 25 });
+    await userEvent.click(screen.getByRole("button", { name: /^Show \d+ more$/ }));
+    const names = rows().map((r) => r.textContent);
+    expect(names).toHaveLength(75);
+    expect(new Set(names).size).toBe(75);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("doesn't put the page ahead back once Show more has shown it, with nothing fetched after it (S2)", async () => {
+    listSize = 100;
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 001" });
+    // The page ahead is fetched while the browser doesn't save data.
+    footNear();
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "25", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // Then it does: nothing is fetched ahead after Show more.
+    Object.defineProperty(navigator, "connection", {
+      value: { saveData: true },
+      configurable: true,
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(navigator, "connection");
+    });
+    // Someone else renames a row on the page ahead.
+    edits.set("Item 030", "Item 030, renamed");
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 001" });
+    // Back's check: the first page and the page ahead, held.
+    await waitFor(() => {
+      expect(asked.slice(before)).toEqual([
+        { filter: "Item", cursor: "", limit: 25 },
+        { filter: "Item", cursor: "25", limit: 25 },
+      ]);
+    });
+    // Show more shows the page ahead from the cache while the check is out.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    release();
+    await settle();
+    await settle();
+    // The rows the person is reading stay as they were.
+    expect(asked.length).toBe(before + 2);
+    expect(screen.getByRole("link", { name: "Item 030" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Item 030, renamed" })).toBeNull();
+  });
+
+  it("still answers an invalidation after its query was removed from the cache while it's on screen (N4)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      queryClient.removeQueries({ queryKey: ["items", "Item", 25], exact: true });
+    });
+    // The next render takes up a new query, which loads.
+    const before = asked.length;
+    footNear();
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    const after = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(after);
+    });
+  });
 });
 
 describe("A change made from a list", () => {

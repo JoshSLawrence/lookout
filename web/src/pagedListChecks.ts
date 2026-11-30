@@ -304,6 +304,8 @@ interface Runner {
   answered: number;
   /** How many of the person's own changes have been put in place (patchPagedLists). */
   ownCount: number;
+  /** How many checks it has started, which numbers each check's own queries. */
+  checks: number;
 }
 
 const runners = new WeakMap<object, Runner>();
@@ -312,7 +314,7 @@ const runners = new WeakMap<object, Runner>();
 function runnerOf(client: QueryClient, query: Pick<Query, "queryKey">): Runner {
   let runner = runners.get(query);
   if (runner === undefined) {
-    runner = { client, queryKey: query.queryKey, marks: 0, answered: 0, ownCount: 0 };
+    runner = { client, queryKey: query.queryKey, marks: 0, answered: 0, ownCount: 0, checks: 0 };
     runners.set(query, runner);
   }
   return runner;
@@ -386,7 +388,11 @@ function startCheck(query: Query, runner: Runner, asked: CheckWhy) {
   if (query.state.isInvalidated) query.setState({ isInvalidated: false });
   const updatedWhen = query.state.dataUpdatedAt;
   const controller = new AbortController();
-  const checkKey = [...runner.queryKey, "check"];
+  // Its own queries, numbered, never another check's: TanStack Query keeps a
+  // finished query a moment, and asked for again with the same key it would
+  // fetch the old page, not this check's.
+  runner.checks += 1;
+  const checkKey = [...runner.queryKey, "check", runner.checks];
   // A check that never answers is given up, as if it had failed, so the
   // one queued behind it still runs.
   const deadline = setTimeout(() => {
@@ -472,6 +478,7 @@ function startCheck(query: Query, runner: Runner, asked: CheckWhy) {
   // its requests aren't tried again, and are given up at the deadline.
   void work.finally(() => {
     clearTimeout(deadline);
+    runner.client.removeQueries({ queryKey: checkKey });
     if (runner.running !== running) return;
     runner.running = undefined;
     const queued = runner.queued;

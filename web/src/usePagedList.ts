@@ -468,28 +468,39 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     if (at !== undefined) requestCheck(queryClient, at, why);
   };
   // What the host gives the runner: the latest of each, whenever it asks.
-  const hostStart = useEffectEvent(() => {
+  // Each for the key it was attached for: for one commit after a new key,
+  // they'd answer for the new one, which the old key's check isn't of.
+  const hostStart = useEffectEvent((forKey: string) => {
+    if (forKey !== key) return undefined;
     const data = queryClient.getQueryData<InfiniteData<TPage, string>>(base.queryKey);
     const first = data?.pages[0];
     if (placeholder || data === undefined || first === undefined) return undefined;
     return { first, pageParams: data.pageParams, pages: data.pages.length, shown };
   });
-  const hostFetch = useEffectEvent((context: QueryFunctionContext<QueryKey, string>) => {
-    const queryFn = base.queryFn;
-    if (typeof queryFn !== "function") {
-      return Promise.reject(new Error("A paged list's query has no queryFn to check it with."));
-    }
-    return Promise.resolve(queryFn({ ...context, queryKey: base.queryKey }));
-  });
-  const hostShow = useEffectEvent((outcome: CheckOutcome<TPage>, from: { loadedAt: number }) => {
-    if (outcome.kind === "replace") {
-      setCheck(undefined);
-    } else if (outcome.kind !== "stale") {
-      const changed = outcome.kind === "checked" && outcome.changed;
-      setCheck({ key, loadedAt: from.loadedAt, total: outcome.total, changed });
-    }
-    setMarks((n) => n + 1);
-  });
+  const hostFetch = useEffectEvent(
+    (forKey: string, context: QueryFunctionContext<QueryKey, string>) => {
+      const queryFn = base.queryFn;
+      if (forKey !== key) {
+        return Promise.reject(new Error("The list has another key now: its check is given up."));
+      }
+      if (typeof queryFn !== "function") {
+        return Promise.reject(new Error("A paged list's query has no queryFn to check it with."));
+      }
+      return Promise.resolve(queryFn({ ...context, queryKey: base.queryKey }));
+    },
+  );
+  const hostShow = useEffectEvent(
+    (forKey: string, outcome: CheckOutcome<TPage>, from: { loadedAt: number }) => {
+      if (forKey !== key) return;
+      if (outcome.kind === "replace") {
+        setCheck(undefined);
+      } else if (outcome.kind !== "stale") {
+        const changed = outcome.kind === "checked" && outcome.changed;
+        setCheck({ key, loadedAt: from.loadedAt, total: outcome.total, changed });
+      }
+      setMarks((n) => n + 1);
+    },
+  );
   // When something marks it out of date, such as a change made from it.
   // Showing one page, and holding no more than a page ahead, it's
   // refetched, as any query is: two requests at most. Showing more, or
@@ -497,7 +508,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // checked, and a change made from it has been put in place in its rows
   // (patchPagedLists): the person's own, unless the caller said someone
   // else's (markChangedElsewhere).
-  const hostInvalidated = useEffectEvent(() => {
+  const hostInvalidated = useEffectEvent((forKey: string) => {
+    if (forKey !== key) return;
     setMarks((n) => n + 1);
     if (placeholder) return;
     const at = listQuery();
@@ -513,23 +525,24 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   // The host for this key, until it unmounts or the key changes, which
   // stops its check in flight and drops the one queued.
   const hostRules = useEffectEvent(() => ({ items: itemsOf, total: totalOf, id: idOf, noun }));
+  // The query by its hash, which is the key: a new one if it was removed
+  // from the cache while the list is mounted, which the host moves to.
+  const cachedQuery = queryClient.getQueryCache().get(key);
   useEffect(() => {
-    // The query by its hash, which is the key.
-    const at = queryClient.getQueryCache().get(key);
-    if (at === undefined) return;
-    return attachCheckHost(queryClient, at, {
-      start: () => hostStart(),
-      fetchPage: (context) => hostFetch(context),
+    if (cachedQuery === undefined) return;
+    return attachCheckHost(queryClient, cachedQuery, {
+      start: () => hostStart(key),
+      fetchPage: (context) => hostFetch(key, context),
       shown: () => shownNow.current,
       rules: () => hostRules(),
       show: (outcome, from) => {
-        hostShow(outcome, from);
+        hostShow(key, outcome, from);
       },
       invalidated: () => {
-        hostInvalidated();
+        hostInvalidated(key);
       },
     });
-  }, [queryClient, key]);
+  }, [queryClient, key, cachedQuery]);
   /** Whether the rows are a minute old or more, or something has marked them out of date. */
   const isOld = () => {
     const at = listQuery();
