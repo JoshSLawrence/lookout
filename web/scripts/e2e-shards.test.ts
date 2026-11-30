@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { checkShards, planShards, shardArguments, testsIn, type Report } from "./e2e-shards";
+import {
+  checkShards,
+  fileSeconds,
+  planShards,
+  shardArguments,
+  testsIn,
+  type Report,
+} from "./e2e-shards";
 
 /** A test as a report has it, in the file a.spec.ts of the chromium project. */
 function ran(title: string, status = "expected") {
@@ -155,5 +162,64 @@ describe("checkShards", () => {
     expect(checkShards([first, { ...second, errors: ["wrote no run.json"] }])).toEqual([
       "2: wrote no run.json",
     ]);
+  });
+});
+
+/** A report of one shard: each file's tests, with how long each attempt took, in ms. */
+function timed(files: Record<string, number[][]>): Report {
+  return {
+    suites: Object.entries(files).map(([file, tests]) => ({
+      title: file,
+      file,
+      specs: tests.map((attempts, i) => ({
+        title: `test ${String(i)}`,
+        file,
+        tests: [
+          {
+            projectName: "chromium",
+            status: "expected",
+            results: attempts.map((duration) => ({ duration })),
+          },
+        ],
+      })),
+    })),
+  };
+}
+
+describe("fileSeconds", () => {
+  it("adds up each file's tests, and every attempt of a test that was retried", () => {
+    const run = [timed({ "a.spec.ts": [[2000], [3000, 1000]], "b.spec.ts": [[500]] })];
+    expect(fileSeconds([run])).toEqual({ "a.spec.ts": 6, "b.spec.ts": 1 });
+  });
+
+  it("adds up a file over the shards of a run", () => {
+    const run = [timed({ "a.spec.ts": [[2000]] }), timed({ "a.spec.ts": [[4000]] })];
+    expect(fileSeconds([run])).toEqual({ "a.spec.ts": 6 });
+  });
+
+  it("takes the mean over the runs that ran a file", () => {
+    const one = [timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[3000]] })];
+    const two = [timed({ "a.spec.ts": [[20_000]] })];
+    expect(fileSeconds([one, two])).toEqual({ "a.spec.ts": 15, "b.spec.ts": 3 });
+  });
+
+  it("counts a file that took no time at all as 1, so it's timed", () => {
+    expect(fileSeconds([[timed({ "a.spec.ts": [[100]] })]])).toEqual({ "a.spec.ts": 1 });
+  });
+
+  it("finds tests in nested suites", () => {
+    const [inner] = timed({ "a.spec.ts": [[7000]] }).suites;
+    if (!inner) throw new Error("no suite");
+    const report: Report = {
+      suites: [
+        {
+          title: "a.spec.ts",
+          file: "a.spec.ts",
+          specs: [],
+          suites: [{ ...inner, title: "a group" }],
+        },
+      ],
+    };
+    expect(fileSeconds([[report]])).toEqual({ "a.spec.ts": 7 });
   });
 });

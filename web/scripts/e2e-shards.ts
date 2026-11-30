@@ -1,7 +1,7 @@
 // Splits the end-to-end tests into shards, and checks afterwards that the
 // shards ran all of them. `mise run test:e2e --shard` and CI's e2e job use
 // it (see `main`, below).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The part of a Playwright JSON report read here. */
@@ -20,7 +20,38 @@ interface Suite {
 interface Spec {
   title: string;
   file: string;
-  tests: { projectName: string; status: string }[];
+  tests: { projectName: string; status: string; results?: { duration: number }[] }[];
+}
+
+/**
+ * How long each file's tests took, in seconds, from the JSON reports of
+ * runs: in each run, every attempt of every test of the file, in every shard
+ * it ran in; then the mean of the runs that ran the file. Rounded, and at
+ * least 1, so a file that was timed never counts as untimed.
+ */
+export function fileSeconds(runs: Report[][]): Record<string, number> {
+  const perRun = runs.map((reports) => {
+    const seconds = new Map<string, number>();
+    const visit = (suite: Suite) => {
+      for (const spec of suite.specs) {
+        for (const test of spec.tests) {
+          const ms = (test.results ?? []).reduce((sum, r) => sum + r.duration, 0);
+          seconds.set(spec.file, (seconds.get(spec.file) ?? 0) + ms / 1000);
+        }
+      }
+      for (const s of suite.suites ?? []) visit(s);
+    };
+    for (const report of reports) for (const suite of report.suites) visit(suite);
+    return seconds;
+  });
+  const files = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
+  return Object.fromEntries(
+    files.map((file) => {
+      const seen = perRun.flatMap((m) => (m.has(file) ? [m.get(file) ?? 0] : []));
+      const mean = seen.reduce((a, b) => a + b, 0) / seen.length;
+      return [file, Math.max(1, Math.round(mean))];
+    }),
+  );
 }
 
 /** A test in a report: what identifies it, and how it ended if it ran. */
@@ -160,7 +191,13 @@ const usage = `Usage:
   node scripts/e2e-shards.ts plan K/N LIST   Print the 'playwright test' arguments that run shard K
                                              of N of the tests in LIST, a --list JSON report, one a line
   node scripts/e2e-shards.ts check DIR...    Check that the shards whose results are in DIR..., each with a
-                                             list.json and a run.json, ran every test once and passed`;
+                                             list.json and a run.json, ran every test once and passed
+  node scripts/e2e-shards.ts seconds RUN...  Print e2e/shard-seconds.json timed again from runs, each RUN a
+                                             directory of a run's results, one subdirectory with a run.json
+                                             a shard; files no run ran keep the seconds they had, and files
+                                             that aren't in e2e/ are left out`;
+
+const secondsFile = join(import.meta.dirname, "../e2e/shard-seconds.json");
 
 function main(argv: string[]): number {
   const [command, ...args] = argv;
@@ -172,9 +209,7 @@ function main(argv: string[]): number {
       return 2;
     }
     const tests = testsIn(readReport(list));
-    const seconds = JSON.parse(
-      readFileSync(join(import.meta.dirname, "../e2e/shard-seconds.json"), "utf8"),
-    ) as Record<string, number>;
+    const seconds = JSON.parse(readFileSync(secondsFile, "utf8")) as Record<string, number>;
     const plan = planShards(tests, seconds, Number(n));
     const own = plan[Number(k) - 1];
     if (!own || own.files.length === 0) {
@@ -204,6 +239,34 @@ function main(argv: string[]): number {
       "The shards together didn't run every test once and pass it: see the problems above.",
     );
     return 1;
+  }
+  if (command === "seconds" && args.length > 0) {
+    const runs = args.map((dir) =>
+      readdirSync(dir)
+        .filter((shard) => existsSync(join(dir, shard, "run.json")))
+        .map((shard) => readReport(join(dir, shard, "run.json"))),
+    );
+    const empty = args.filter((_, i) => runs[i]?.length === 0);
+    if (empty.length > 0) {
+      console.error(
+        `No shard's run.json in ${empty.join(", ")}: give each run's directory of results.`,
+      );
+      return 2;
+    }
+    const merged: Record<string, number> = {
+      ...(JSON.parse(readFileSync(secondsFile, "utf8")) as Record<string, number>),
+      ...fileSeconds(runs),
+    };
+    // Only the specs there are: a run of another branch may have had more.
+    const e2e = join(import.meta.dirname, "../e2e");
+    const sorted = Object.fromEntries(
+      Object.keys(merged)
+        .filter((f) => existsSync(join(e2e, f)))
+        .toSorted()
+        .map((f) => [f, merged[f]]),
+    );
+    console.log(JSON.stringify(sorted, null, 2));
+    return 0;
   }
   console.error(usage);
   return 2;
