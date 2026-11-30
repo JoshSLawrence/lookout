@@ -47,6 +47,20 @@ for (const palette of palettes) {
         });
       });
 
+      // Saving settings' question on leaving, which is only ever open.
+      test("asks on leaving as it did", { tag: "@visual" }, async ({ page }, testInfo) => {
+        requireScreenshotBrowser(testInfo);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await openGallery(page, palette);
+        await page.getByRole("button", { name: "Leave without saving?…" }).click();
+        const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
+        await expect(dialog).toBeVisible();
+        await page.waitForFunction(() =>
+          document.getAnimations().every((a) => a.playState !== "running"),
+        );
+        await expect(dialog).toHaveScreenshot(`leave-${palette.id}-${theme}.png`);
+      });
+
       // The whole gallery, with each overlay open in a test of its own:
       // axe over the whole gallery takes seconds on a slow runner, so one
       // test of every state could run out of time (#354).
@@ -76,6 +90,19 @@ for (const palette of palettes) {
           const teams = await openTeams(page);
           await teams.fill("zebra");
           await expect(page.getByText("No Teams match “zebra”.").first()).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with the question on leaving open", async ({ page }) => {
+          await page.getByRole("button", { name: "Leave without saving?…" }).click();
+          await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with the working form's save bar showing", async ({ page }) => {
+          const form = page.getByRole("form", { name: "Sample settings" });
+          await form.getByRole("textbox", { name: "Team name" }).fill("Payments platform");
+          await expect(form.getByRole("region", { name: "Unsaved changes" })).toBeVisible();
           expect(await axeViolations(page)).toEqual([]);
         });
 

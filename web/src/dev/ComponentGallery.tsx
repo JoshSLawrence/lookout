@@ -89,6 +89,7 @@ import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { ListFoots } from "./ListFootDemos";
+import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
 import { RotationValueList } from "../components/RotationValues";
@@ -141,6 +142,7 @@ export function ComponentGallery() {
       <Cards />
       <StatCards />
       <Settings />
+      <SavingSettings />
       <VaultPickers />
       <PalettePickers />
     </main>

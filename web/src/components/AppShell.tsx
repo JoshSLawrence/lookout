@@ -12,7 +12,7 @@ import { Breadcrumbs } from "./Breadcrumbs";
 import { HelpMenu } from "./HelpMenu";
 import { Sidebar } from "./Sidebar";
 import { SignOutContext, type SignOut } from "./SignOut";
-import { Button, pageWidth } from "./ui";
+import { Button, LeaveGuards, LeaveGuardsContext, pageWidth } from "./ui";
 
 // Below this width the sidebar is a drawer (direction.md §3).
 const drawerQuery = "(width < 860px)";
@@ -31,6 +31,9 @@ export function AppShell({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The settings forms on the page, which Sign out asks before it ends the
+  // session, as the router can't once the session has gone.
+  const [leaveGuards] = useState(() => new LeaveGuards());
   const signOutMutation = useMutation({
     // Recorded first, so a request that finds the session gone before the
     // navigation below lands on the signed-out page too.
@@ -47,7 +50,9 @@ export function AppShell({
   });
   const signOutControl: SignOut = {
     signOut: () => {
-      signOutMutation.mutate();
+      void leaveGuards.confirm().then((leave) => {
+        if (leave) signOutMutation.mutate();
+      });
     },
     signingOut: signOutMutation.isPending,
   };
@@ -94,7 +99,9 @@ export function AppShell({
               {signOutMutation.error.message}
             </p>
           )}
-          <SignOutContext value={signOutControl}>{children}</SignOutContext>
+          <LeaveGuardsContext value={leaveGuards}>
+            <SignOutContext value={signOutControl}>{children}</SignOutContext>
+          </LeaveGuardsContext>
         </div>
         <RadixDialog.Portal>
           <RadixDialog.Overlay

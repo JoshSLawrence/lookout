@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 
+import { ChangedMark, NotSavedText, notSaved } from "./ChangedMark";
 import { Input } from "./Field";
 
 /** A setting's Lock. Without one, the setting has no Lock. */
@@ -7,6 +8,8 @@ export interface SettingLock {
   locked: boolean;
   label: string;
   onChange: (locked: boolean) => void;
+  /** Whether the Lock differs from what's saved: a dot before it, and "not saved". */
+  changed?: boolean;
 }
 
 /** What a setting's input needs to be labelled and described. */
@@ -31,11 +34,17 @@ export function Setting({
   warnings = [],
   lock,
   group = false,
+  changed,
   input,
   children,
 }: {
   label: string;
   help: ReactNode;
+  /**
+   * Whether its value differs from what's saved, in a settings form: a dot
+   * before its label, and "not saved" after it. Its Lock has its own.
+   */
+  changed?: boolean;
   errors?: string[];
   /** Each shown after "Warning:". */
   warnings?: string[];
@@ -55,11 +64,15 @@ export function Setting({
       <div className="flex min-w-0 flex-col gap-1">
         {group ? (
           <span id={`${id}-label`} className={labelClass}>
+            <ChangedMark changed={changed} />
             {label}
+            <NotSavedText changed={changed} />
           </span>
         ) : (
           <label htmlFor={id} className={labelClass}>
+            <ChangedMark changed={changed} />
             {label}
+            <NotSavedText changed={changed} />
           </label>
         )}
         {input({
@@ -96,12 +109,15 @@ export function Setting({
               type="checkbox"
               className="size-4 cursor-pointer accent-accent"
               checked={lock.locked}
-              aria-label={lock.label}
+              aria-label={lock.changed === true ? `${lock.label}${notSaved}` : lock.label}
               onChange={(e) => {
                 lock.onChange(e.target.checked);
               }}
             />
-            Locked
+            <span>
+              <ChangedMark changed={lock.changed} className="mr-1" />
+              Locked
+            </span>
           </label>
         )}
       </div>
@@ -121,6 +137,7 @@ export function DaysSetting({
 }: {
   label: string;
   help: ReactNode;
+  changed?: boolean;
   value: string;
   inputMode?: "numeric" | "text";
   placeholder?: string;

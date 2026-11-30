@@ -34,6 +34,7 @@ function escapeIsForCombobox(target: EventTarget | null): boolean {
 export function Dialog({
   open,
   onOpenChange,
+  onOpenAutoFocus,
   onCloseAutoFocus,
   trigger,
   title,
@@ -46,6 +47,8 @@ export function Dialog({
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Runs as focus is about to go to its first field or button; preventDefault to send it elsewhere. */
+  onOpenAutoFocus?: (event: Event) => void;
   /** Runs as focus is about to go back to the trigger; preventDefault to send it elsewhere. */
   onCloseAutoFocus?: (event: Event) => void;
   /** The button that opens it, when it isn't opened from state alone. */
@@ -86,6 +89,7 @@ export function Dialog({
           ref={setFrame}
           // Without a description, there's nothing to point aria-describedby at.
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
+          onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => {
             // A combobox with its list open, or with text in it that isn't
