@@ -2,6 +2,7 @@ import { useRef } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { cx } from "./styles";
 import { changes } from "./useSettingsForm";
 
 /**
@@ -9,12 +10,20 @@ import { changes } from "./useSettingsForm";
  * §3, Saving settings): Discard changes, Keep editing, which has focus, so
  * Enter and Escape both stay, and Save and leave. Under 480px the buttons
  * stack, each the full width, Save and leave on top.
+ *
+ * While a save it didn't start is under way (busy), such as a stop link's
+ * Turn off pressed over it, Discard changes and Save and leave wait for it,
+ * as what it leaves decides them; Keep editing, and Escape, still stay, as
+ * they lose nothing. Its status line says what that save is doing, and if
+ * it failed, why.
  */
 export function LeaveDialog({
   open,
   count,
   place,
   saving = false,
+  busy = false,
+  status,
   onDiscard,
   onKeep,
   onSave,
@@ -26,6 +35,10 @@ export function LeaveDialog({
   place: string;
   /** Whether Save and leave is saving. */
   saving?: boolean;
+  /** Whether a save it didn't start is under way. */
+  busy?: boolean;
+  /** What that save is doing, or why it failed, for its status line. */
+  status?: { text: string; failed: boolean };
   onDiscard: () => void;
   onKeep: () => void;
   onSave: () => void;
@@ -45,12 +58,27 @@ export function LeaveDialog({
         keep.current?.focus();
       }}
       title="Leave without saving?"
-      description={`You have ${changes(count, "unsaved")} on ${place}. If you leave, they’re discarded.`}
+      description={
+        <>
+          You have {changes(count, "unsaved")} on {place}. If you leave, they’re discarded.
+          {/* In the dialog while it has nothing to say, so what it says is heard. */}
+          <span
+            role="status"
+            className={
+              status
+                ? cx("mt-2 block font-medium", status.failed ? "text-danger" : "text-fg")
+                : "sr-only"
+            }
+          >
+            {status?.text}
+          </span>
+        </>
+      }
       footer={
         <div className="flex w-full flex-col-reverse gap-2 min-[481px]:flex-row min-[481px]:justify-end">
           <Button
             variant="danger"
-            disabled={saving}
+            disabled={saving || busy}
             onClick={onDiscard}
             className="max-[480px]:w-full min-[481px]:mr-auto"
           >
@@ -64,8 +92,9 @@ export function LeaveDialog({
             loading={saving}
             loadingLabel="Saving…"
             keepFocus
+            disabled={busy}
             onClick={() => {
-              if (!saving) onSave();
+              if (!saving && !busy) onSave();
             }}
             className="max-[480px]:w-full"
           >

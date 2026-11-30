@@ -317,6 +317,15 @@ export function useSettingsForm<V extends SettingValues>({
   const restoreFocus = () => {
     const form = formRef.current;
     const active = document.activeElement;
+    // A dialog that has focus keeps it, such as "Leave without saving?"
+    // over a stop link's Turn off: the setting is behind it.
+    if (
+      active instanceof HTMLElement &&
+      !form?.contains(active) &&
+      active.closest("[role=dialog]")
+    ) {
+      return;
+    }
     // Still on something of the form's, such as Save after a part failed.
     if (active instanceof HTMLElement && active !== document.body && form?.contains(active)) {
       if (!(active instanceof HTMLButtonElement && active.disabled)) return;
@@ -419,6 +428,10 @@ export function useSettingsForm<V extends SettingValues>({
         ? before.unshown.filter((u) => !tried.includes(u.name))
         : [];
     const keptFix = only && before?.kind === "failed" && kept.length > 0 ? before.fix : [];
+    const keptFixIds = new Set(keptFix.map((c) => c.id));
+    // What's marked invalid as it starts, such as a setting a saveOnly
+    // doesn't send, which isn't its to list, or to move focus to.
+    const markedBefore = new Set(invalidControls(formRef.current).map((c) => c.id));
     setOutcome(kept.length > 0 ? before : null);
     const total = keys.length;
     // The settings that saved, kept here so that even a save that throws
@@ -539,14 +552,16 @@ export function useSettingsForm<V extends SettingValues>({
                   failures: kept,
                   unshown: before.unshown.filter((u) => !tried.includes(u.name)),
                   savedSince: true,
+                  // Its parts have saved: nothing of it is the bar's to say.
+                  only: undefined,
                 }
               : { kind: "saved", count: total },
           );
         });
         if (kept.length > 0) {
           // The settings still marked as refused, now that the parts it
-          // saved no longer are.
-          const fix = invalidControls(formRef.current);
+          // saved no longer are: of those the last Save listed.
+          const fix = invalidControls(formRef.current).filter((c) => keptFixIds.has(c.id));
           setOutcome((o) => (o?.kind === "failed" ? { ...o, fix } : o));
         } else {
           savedTimer.current = setTimeout(() => {
@@ -575,7 +590,16 @@ export function useSettingsForm<V extends SettingValues>({
       const refusals = failures.filter((f) => f.refused !== null);
       // A saveOnly's kept settings to fix are those still marked: not those
       // of a part it has just saved.
-      const fix = refusals.length > 0 || only ? invalidControls(formRef.current) : [];
+      const marked = refusals.length > 0 || only ? invalidControls(formRef.current) : [];
+      // A saveOnly lists what the last Save listed that's still marked, and
+      // what its own refusal has just marked: not every mark on the page.
+      const fix = only
+        ? marked.filter(
+            (c) => keptFixIds.has(c.id) || (refusals.length > 0 && !markedBefore.has(c.id)),
+          )
+        : marked;
+      // Focus goes to one only it has marked, not to one already listed.
+      const fresh = fix.filter((c) => !keptFixIds.has(c.id));
       // What the API said that the page now shows nowhere, such as of a
       // setting it has no control for, goes in the bar.
       const shown = formRef.current?.textContent ?? "";
@@ -596,7 +620,7 @@ export function useSettingsForm<V extends SettingValues>({
       setOutcome((o) =>
         o?.kind === "failed" ? { ...o, fix, unshown: [...unshown, ...keptUnshown] } : o,
       );
-      if (fix.length > 0) focusFirst(fix);
+      if (fresh.length > 0) focusFirst(fresh);
       else restoreFocus();
       return false;
     }

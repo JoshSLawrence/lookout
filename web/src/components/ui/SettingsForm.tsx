@@ -92,9 +92,9 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
   const { fix, unshown } = outcome;
   // A saveOnly sent only its own changes: the bar says what of them didn't
   // save, and that the rest are still to save, not "Nothing was saved".
-  if (outcome.only) {
-    const only = outcome.only;
-    const tried = outcome.failures.filter((f) => only.includes(f.name));
+  const only = outcome.only ?? [];
+  const tried = outcome.failures.filter((f) => only.includes(f.name));
+  if (tried.length > 0) {
     const triedCount = tried.reduce((n, f) => n + f.count, 0);
     return {
       tone: "danger",
@@ -456,6 +456,25 @@ export function SettingsForm({
     [guards, ask, afterSave],
   );
 
+  // What the question says of a save it didn't start: that it's saving,
+  // then, if it failed, why, as the bar behind it does, until it closes.
+  const busy = saving && !leaveSaving;
+  const [wasBusy, setWasBusy] = useState(false);
+  const [busyFailed, setBusyFailed] = useState<string | null>(null);
+  if (asking && busy !== wasBusy) {
+    setWasBusy(busy);
+    setBusyFailed(busy ? null : failureLine(outcome));
+  } else if (!asking && (wasBusy || busyFailed !== null)) {
+    setWasBusy(false);
+    setBusyFailed(null);
+  }
+  const questionStatus =
+    asking && busy
+      ? { text: savingCount === 1 ? "Saving your change…" : "Saving your changes…", failed: false }
+      : busyFailed !== null
+        ? { text: busyFailed, failed: true }
+        : undefined;
+
   const announcement = saving
     ? `Saving ${changes(savingCount)}…`
     : outcome?.kind === "saved"
@@ -527,9 +546,11 @@ export function SettingsForm({
         open={asking}
         count={count}
         place={place}
-        // Busy while any save is under way, such as a stop link's Turn off
-        // pressed over it: its answer is decided on what that save leaves.
-        saving={leaveSaving || saving}
+        saving={leaveSaving}
+        // A save it didn't start, such as a stop link's Turn off pressed
+        // over it: its answer is decided on what that save leaves.
+        busy={busy}
+        status={questionStatus}
         onDiscard={() => {
           form.discard();
           void answer(true);
@@ -571,6 +592,16 @@ export function SettingsForm({
       />
     </>
   );
+}
+
+/** What the last save didn't save, in the bar's words, if it failed. */
+function failureLine(outcome: SaveOutcome | null): string | null {
+  if (outcome?.kind !== "failed") return null;
+  const only = outcome.only ?? [];
+  const tried = outcome.failures.filter((f) => only.includes(f.name));
+  const failures = tried.length > 0 ? tried : outcome.failures;
+  const line = failures.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" ");
+  return line === "" ? null : line;
 }
 
 /** A way out waiting for the question's answer, which resolves true to block it. */

@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   MyTeamEmailList,
@@ -1317,6 +1317,71 @@ describe("From your Teams", () => {
       expect(sent).toEqual([]);
       expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
     });
+
+    for (const close of ["Keep getting them", "Turn off"] as const) {
+      it(`leaves focus in "Leave without saving?" when ${close} closes the stop link's dialog over it`, async () => {
+        usePage();
+        server.use(handlers.teams({ teams: [] }), handlers.emptySummary());
+        const turnOff = held();
+        const list = held();
+        const sent = useServerTeamEmail(
+          async () => {
+            await turnOff.gate;
+            return refused(ownerMessage);
+          },
+          () => list.gate,
+        );
+        renderApp(stopLink(identity, "attention"));
+        await userEvent.selectOptions(
+          await screen.findByRole("combobox", { name: /^How often/ }),
+          "daily",
+        );
+        await userEvent.click(
+          within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
+            name: "Overview",
+          }),
+        );
+        const leave = await screen.findByRole("dialog", { name: "Leave without saving?" });
+        const keep = within(leave).getByRole("button", { name: "Keep editing" });
+        expect(keep).toHaveFocus();
+        // The Teams load, and the stop link's dialog opens over the question.
+        list.release();
+        const stop = await screen.findByRole("dialog", {
+          name: "Turn off Needs attention emails from the Identity Team?",
+        });
+        await userEvent.click(within(stop).getByRole("button", { name: close }));
+        await waitFor(() => {
+          expect(
+            screen.queryByRole("dialog", {
+              name: "Turn off Needs attention emails from the Identity Team?",
+            }),
+          ).toBeNull();
+        });
+        // Back to the question, not to the switch behind it.
+        await waitFor(() => {
+          expect(keep).toHaveFocus();
+        });
+        if (close === "Turn off") {
+          expect(within(leave).getByRole("status")).toHaveTextContent("Saving your change…");
+          // The switch, behind the question, is never given focus, not even
+          // for the moment the question's trap would take it back.
+          const focusCalls = vi.spyOn(HTMLElement.prototype, "focus");
+          turnOff.release();
+          await waitFor(() => {
+            expect(within(leave).getByRole("status")).toHaveTextContent(
+              `Your email from the Identity Team didn’t save: ${ownerMessage}`,
+            );
+          });
+          expect(sent).toHaveLength(1);
+          expect(leave).toContainElement(document.activeElement as HTMLElement);
+          const switchFocused = focusCalls.mock.contexts.filter(
+            (el) => el instanceof HTMLElement && el.getAttribute("role") === "switch",
+          );
+          focusCalls.mockRestore();
+          expect(switchFocused).toEqual([]);
+        }
+      });
+    }
 
     it("waits for a save already under way, then saves its own change alone", async () => {
       const digestSave = held();

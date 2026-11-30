@@ -453,9 +453,24 @@ function TeamEmailRow({
       });
     }
   };
-  /** Focus goes to the switch the dialog was about, as it closes. */
+  /** What had focus as the stop dialog opened, such as a dialog under it. */
+  const openedFrom = useRef<Element | null>(null);
+  /**
+   * Focus goes to the switch the dialog was about, as it closes, unless
+   * another dialog is open under it, such as "Leave without saving?": the
+   * switch is then behind that one, so focus goes back where it was in it.
+   */
   const focusSwitch = (event: Event) => {
     const target = switchOf(confirmStop);
+    const from = openedFrom.current;
+    openedFrom.current = null;
+    if (target?.closest("[aria-hidden=true], [inert]")) {
+      if (from instanceof HTMLElement && from.isConnected) {
+        event.preventDefault();
+        from.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (target) {
       event.preventDefault();
       target.focus({ preventScroll: true });
@@ -476,6 +491,9 @@ function TeamEmailRow({
           open
           onOpenChange={(open) => {
             if (!open) onStopClosed?.();
+          }}
+          onOpenAutoFocus={() => {
+            openedFrom.current = document.activeElement;
           }}
           onCloseAutoFocus={focusSwitch}
           title={`Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`}
