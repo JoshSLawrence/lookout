@@ -67,7 +67,7 @@ verdict() {
   esac
 }
 
-for files in "compose.yaml" "compose.yaml compose.test.yaml"; do
+for files in "compose.yaml" "compose.yaml compose.test.yaml" "compose.yaml compose.scale.yaml"; do
   args=()
   for f in $files; do args+=(-f "$f"); done
   log_step "docker compose ${args[*]} config"

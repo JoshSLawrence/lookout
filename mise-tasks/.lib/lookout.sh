@@ -92,6 +92,8 @@ PORTS
     log_info "Using this worktree's ports: web $LOOKOUT_WEB_PORT, Postgres $LOOKOUT_POSTGRES_PORT, API $LOOKOUT_API_PORT, worker $LOOKOUT_WORKER_PORT, Mailpit $LOOKOUT_MAILPIT_UI_PORT and $LOOKOUT_MAILPIT_SMTP_PORT (SMTP)"
   fi
   if [[ -z "${LOOKOUT_COMPOSE_SUBNET:-}" ]]; then
+    # 1 to 254, so 172.16.0.0/24 and 172.16.255.0/24, the scale demo's
+    # (scale.sh), are never a worktree's.
     export LOOKOUT_COMPOSE_SUBNET="172.16.${number}.0/24"
     log_info "Using the Compose subnet ${LOOKOUT_COMPOSE_SUBNET}"
   fi
@@ -145,9 +147,10 @@ use_worktree_image_tag() {
 # would run against one database. Containers from a directory that no
 # longer exists, such as a worktree that was moved, count as this
 # checkout's. It checks only containers: a volume left by
-# `docker compose down` without -v is still reused.
+# `docker compose down` without -v is still reused. HINT, if given, replaces
+# the advice on what to do about it.
 require_own_compose_project() {
-  local root containers project dir
+  local root containers project dir hint="${1:-}"
   root="$(cd "$(project_root)" && pwd -P)"
   if ! containers="$(docker compose ps --all --format '{{.Project}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}')"; then
     die "Couldn't list the Compose project's containers to check which checkout started them (see the error above). Check that Docker is running and that 'docker compose version' is v2 or later."
@@ -159,14 +162,16 @@ require_own_compose_project() {
       continue
     fi
     [[ "$(cd "$dir" && pwd -P)" == "$root" ]] && continue
-    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down --remove-orphans', which stops the Go tests' Postgres too."
+    [[ -n "$hint" ]] || hint="Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down --remove-orphans', which stops the Go tests' Postgres too."
+    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). $hint"
   done < <(printf '%s\n' "$containers" | sort -u)
 }
 
-# require_free_port NAME -> die if something on this machine listens on the
-# port that the variable NAME says.
+# require_free_port NAME [WHERE] -> die if something on this machine listens
+# on the port that the variable NAME says. WHERE says where to set NAME: "in
+# .env or the environment", unless given.
 require_free_port() {
-  local port="${!1}" holder
+  local port="${!1}" where="${2:-in .env or the environment}" holder
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || return 0
   holder="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null | paste -sd ' ' -)" || holder=""
   if [[ -n "$holder" ]]; then
@@ -174,7 +179,7 @@ require_free_port() {
   else
     holder="another program ('lsof -nP -iTCP:$port -sTCP:LISTEN' shows which)"
   fi
-  die "Port $port, which is $1, is taken. Set $1 to a free port, in .env or the environment. What has it is $holder: stop that only if it's yours."
+  die "Port $port, which is $1, is taken. Set $1 to a free port, $where. What has it is $holder: stop that only if it's yours."
 }
 
 # require_free_ports SERVICES... -> die if a port that compose.yaml's SERVICES,

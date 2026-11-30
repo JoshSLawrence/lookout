@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+#MISE description="Start the scale demo: a fake-mode stack with a large fake Organization, on http://localhost:18600, to see how the web UI copes"
+#USAGE flag "--build" help="Rebuild the images from this checkout and restart the stack, so migrations run, keeping its seeded data"
+#USAGE flag "--reseed" help="Remove the stack and its data, then build, start and seed it again"
+set -euo pipefail
+
+# The stack is compose.yaml's with compose.scale.yaml, under its own Compose
+# project, ports and subnet (LOOKOUT_SCALE_* change them), filled by
+# server/internal/scaledemo's SQL. Run again, it re-dates a seeded stack's
+# syncs and rotations in progress to now; --build rebuilds it first. See "See
+# the UI at scale" in CONTRIBUTING.md.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+# shellcheck source=mise-tasks/.lib/scale.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/scale.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+require_cmd curl "Install curl."
+require_cmd jq "Run 'mise install jq'."
+use_scale_env
+require_own_scale_project
+
+build="${usage_build:-false}"
+reseed_run="run 'mise run demo:scale --reseed' to seed it again from scratch."
+reseed_hint="Run 'mise run demo:scale --reseed' to seed it again from scratch."
+
+# refresh_seeded -> re-date the seeded stack's recent activity, and, after a
+# rebuild, check that the seed still works with the new images.
+refresh_seeded() {
+  local rc=0
+  try rc scale_run_sql refresh.sql
+  [[ "$rc" -eq 0 ]] || die "refresh.sql failed on the seeded data (see the error above): the schema has likely changed under it. $reseed_hint"
+  [[ "$build" != true ]] || scale_check_personas
+  scale_summary
+}
+
+cant_tell="Its data is kept. If a migration changed what the seed made, $reseed_run"
+
+if [[ "${usage_reseed:-false}" == true ]]; then
+  scale_down ", to seed it again"
+elif [[ -s "$SCALE_STATE" ]] && scale_has_volume; then
+  rc=0
+  if [[ "$build" == true ]]; then
+    log_step "Rebuilding the scale demo $SCALE_PROJECT from this checkout, keeping its data"
+    try rc scale_compose_up --build
+    [[ "$rc" -eq 0 ]] || die "The rebuilt stack didn't start (see the error above). If migrate failed, the new migrations can't apply to the seeded data: 'docker compose -p $SCALE_PROJECT logs migrate' says why. $reseed_hint"
+  elif scale_running; then
+    log_ok "The scale demo $SCALE_PROJECT is already running. Run with --build to rebuild it from this checkout, or --reseed to start it over."
+  else
+    log_step "Starting the scale demo $SCALE_PROJECT, with the images it had"
+    try rc scale_compose_up --no-build
+    [[ "$rc" -eq 0 ]] || die "The scale demo $SCALE_PROJECT didn't start with the images it had (see the error above). If they're gone, as after 'docker image prune -a', run with --build to rebuild them, keeping its data."
+  fi
+  wait_for_url "$SCALE_URL/api/v1/meta"
+  case "$(scale_seed_state)" in
+  seeded)
+    refresh_seeded
+    exit 0
+    ;;
+  unfinished)
+    # After a rebuild, more likely the new schema than an unfinished seed:
+    # keep the data, as --build promises.
+    [[ "$build" != true ]] || die "The rebuilt scale demo $SCALE_PROJECT holds no Teams: its migrations may have changed what the seed made, or it never finished seeding. $reseed_hint"
+    log_warn "The scale demo $SCALE_PROJECT never finished seeding, so it starts over."
+    scale_down ""
+    ;;
+  *) die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed (see any error above). $cant_tell" ;;
+  esac
+elif scale_has_containers; then
+  # Its passwords file is gone, but its containers still have the passwords
+  # they were made with: `docker compose start` runs them as they were, where
+  # `up` would remake them without. A rebuild would remake them.
+  [[ "$build" != true ]] || die "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so --build can't keep its data. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
+  if ! scale_running; then
+    log_step "Starting the scale demo $SCALE_PROJECT's containers as they were: its passwords file, $SCALE_STATE, is gone"
+    run docker compose start
+  fi
+  wait_for_url "$SCALE_URL/api/v1/meta"
+  case "$(scale_seed_state)" in
+  seeded)
+    log_ok "The scale demo $SCALE_PROJECT is running, without its passwords file. Run with --reseed to start it over."
+    refresh_seeded
+    exit 0
+    ;;
+  *)
+    # Unfinished too: the record of a finished seed was in the passwords
+    # file, so no Teams alone doesn't prove it never finished.
+    die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed: its passwords file, which records one, is gone (see any error above). Its data is kept. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
+    ;;
+  esac
+elif scale_has_volume; then
+  # No containers to start with the passwords they had, so no way to look.
+  die "The scale demo $SCALE_PROJECT has a database volume, but no containers, and no passwords in $SCALE_STATE, so it can't be started to check what it holds. Its data is kept. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
+fi
+
+# No volume, so no seed: a record of one left from before is stale.
+scale_unmark_seeded
+use_scale_secrets
+log_step "Building and starting the scale demo $SCALE_PROJECT"
+scale_compose_up --build
+wait_for_url "$SCALE_URL/api/v1/meta"
+
+started="$(date +%s)"
+scale_run_sql prepare.sql
+scale_bootstrap
+scale_run_sql seed.sql
+scale_check_personas
+scale_mark_seeded
+log_ok "Seeded in $(($(date +%s) - started))s"
+scale_summary
