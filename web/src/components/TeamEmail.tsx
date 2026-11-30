@@ -1,4 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type MutationKey,
+  type QueryClient,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock, Plus } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -310,6 +317,45 @@ interface Change {
   receives: TeamEmailReceives;
 }
 
+/**
+ * The groups of the newest save under exactly this key that's still out,
+ * in the order they were pressed: what the user chose last. A load while
+ * it's out still has what was there before, so the page shows this, and
+ * builds the next save on it, rather than what's cached.
+ */
+function usePendingReceives(mutationKey: MutationKey): TeamEmailReceives | undefined {
+  return useMutationState({
+    filters: { mutationKey, exact: true, status: "pending" },
+    select: (m) => (m.state.variables as Change | undefined)?.receives,
+  }).at(-1);
+}
+
+/** The same as usePendingReceives, read when a switch is pressed. */
+function pendingReceives(
+  queryClient: QueryClient,
+  mutationKey: MutationKey,
+): TeamEmailReceives | undefined {
+  const newest = queryClient
+    .getMutationCache()
+    .findAll({ mutationKey, exact: true, status: "pending" })
+    .at(-1);
+  return (newest?.state.variables as Change | undefined)?.receives;
+}
+
+/**
+ * Runs reload once no mutation under key is out, for a mutation's
+ * onSettled: a load while another is out would bring back what that one
+ * replaced. It checks a turn later, once this one has finished, since two
+ * that finish in the same turn each still count the other in onSettled.
+ * If both see none out, it loads twice, which is harmless. Not awaited: a
+ * slow load mustn't hold back the toast or the error.
+ */
+function whenNoneOut(queryClient: QueryClient, mutationKey: MutationKey, reload: () => unknown) {
+  setTimeout(() => {
+    if (queryClient.isMutating({ mutationKey }) === 0) void reload();
+  });
+}
+
 function TeamEmailRow({
   orgSlug,
   team,
@@ -338,13 +384,17 @@ function TeamEmailRow({
   // Every Team's saves start with the list's key, since one load of the list
   // has them all: so each can tell whether another Team's is still out.
   const mutationKey = [...listKey, teamId];
+  /** What the page shows this Team gets. */
+  const receives = usePendingReceives(mutationKey) ?? team.receives;
   /**
    * What the page shows this Team gets now, which a change is made from:
    * the row's props can be a render behind.
    */
   const current = () =>
+    pendingReceives(queryClient, mutationKey) ??
     queryClient.getQueryData<MyTeamEmailList>(listKey)?.teams.find((t) => t.team.id === teamId)
-      ?.receives ?? team.receives;
+      ?.receives ??
+    team.receives;
   /** Puts receives in the cached list for this Team, as the page shows it. */
   const show = (receives: TeamEmailReceives) => {
     queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
@@ -379,21 +429,16 @@ function TeamEmailRow({
     },
     onSettled: () => {
       // Load what was saved once the last change that load could undo is
-      // in: a load while another is out would bring back what that change
-      // replaced, and a press then would save it. The list has every Team,
-      // so it waits for all of them; the Team's counts and Team digest
-      // recipients, which a change also changes, wait only for this Team's.
-      // Not awaited: a slow load mustn't hold back the toast or the error.
-      // Each still counts itself here, so "the last" is 1.
-      if (queryClient.isMutating({ mutationKey: listKey }) === 1) {
-        void queryClient.invalidateQueries({ queryKey: listKey });
-      }
-      if (queryClient.isMutating({ mutationKey }) === 1) {
-        void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
-      }
+      // in. The list has every Team, so it waits for all of them; the
+      // Team's counts and Team digest recipients, which a change also
+      // changes, wait only for this Team's.
+      whenNoneOut(queryClient, listKey, () => queryClient.invalidateQueries({ queryKey: listKey }));
+      whenNoneOut(queryClient, mutationKey, () =>
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
+      );
     },
   });
-  const off = groups.filter((g) => !team.receives[g]).length;
+  const off = groups.filter((g) => !receives[g]).length;
   const name = team.team.name;
   /** Focus goes to the switch the dialog was about, as it closes. */
   const focusSwitch = (event: Event) => {
@@ -423,7 +468,7 @@ function TeamEmailRow({
           }}
           onCloseAutoFocus={focusSwitch}
           title={`Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`}
-          description={stopDescription(team, confirmStop)}
+          description={stopDescription({ ...team, receives }, confirmStop)}
           footer={
             <>
               <DialogClose>
@@ -484,7 +529,7 @@ function TeamEmailRow({
               <Switch
                 label={`${teamEmailGroupLabel[g]} from ${name}`}
                 labelHidden
-                checked={locked || team.receives[g]}
+                checked={locked || receives[g]}
                 locked={locked ? "Always on for Team owners" : undefined}
                 onCheckedChange={(on) => {
                   save.mutate({ group: g, receives: { ...current(), [g]: on } });
@@ -859,19 +904,23 @@ const extraAddressesKey = (orgSlug: string, teamId: string) => [
 /**
  * Reloads the Team once the last change to its extra addresses is in, for
  * what a change also changes, such as the Team digest's count of
- * recipients. A reload while another change is out would bring back what
- * that change replaced, and a press then would save it. Called from a
- * change's onSettled, where it still counts itself. Not awaited: a slow
- * load mustn't hold back the toast or the error.
+ * recipients. For a change's onSettled.
  */
-function refreshAfterExtraAddress(
-  queryClient: ReturnType<typeof useQueryClient>,
-  orgSlug: string,
-  teamId: string,
-) {
-  if (queryClient.isMutating({ mutationKey: extraAddressesKey(orgSlug, teamId) }) === 1) {
-    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
-  }
+function refreshAfterExtraAddress(queryClient: QueryClient, orgSlug: string, teamId: string) {
+  whenNoneOut(queryClient, extraAddressesKey(orgSlug, teamId), () =>
+    queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
+  );
+}
+
+/**
+ * The list with added in it, where the server puts it: by address, ignoring
+ * case. The reload after puts it exactly where the server does.
+ */
+function withAdded(list: TeamExtraAddress[], added: TeamExtraAddress): TeamExtraAddress[] {
+  const key = (x: TeamExtraAddress) => x.address.toLowerCase();
+  const rest = list.filter((x) => x.id !== added.id);
+  const at = rest.findIndex((x) => key(x).localeCompare(key(added)) > 0);
+  return at === -1 ? [...rest, added] : [...rest.slice(0, at), added, ...rest.slice(at)];
 }
 
 /** One change to one group of an extra address, and all three as they are with it. */
@@ -895,13 +944,17 @@ function ExtraAddressRow({
   const toast = useToast();
   const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
   const mutationKey = [...extraAddressesKey(orgSlug, teamId), address.id];
+  /** What the page shows this address gets. */
+  const receives = usePendingReceives(mutationKey) ?? address.receives;
   /**
    * What the page shows this address gets now, which a change is made
    * from: the row's props can be a render behind.
    */
   const current = () =>
+    pendingReceives(queryClient, mutationKey) ??
     queryClient.getQueryData<TeamEmail>(emailKey)?.extraAddresses?.find((x) => x.id === address.id)
-      ?.receives ?? address.receives;
+      ?.receives ??
+    address.receives;
   /** Puts receives in the cached list for this address, as the page shows it. */
   const show = (receives: TeamEmailReceives) => {
     queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
@@ -970,7 +1023,7 @@ function ExtraAddressRow({
           <span className="text-[13.5px] font-semibold [overflow-wrap:break-word]">
             <AddressText address={label} />
           </span>
-          <ExtraAddressStatus address={address} />
+          <ExtraAddressStatus address={{ ...address, receives }} />
         </div>
         {groups.map((g) => (
           <div
@@ -984,7 +1037,7 @@ function ExtraAddressRow({
             <Switch
               label={`${teamEmailGroupLabel[g]} to ${label}`}
               labelHidden
-              checked={address.receives[g]}
+              checked={receives[g]}
               disabled={blocked || remove.isPending}
               onCheckedChange={(on) => {
                 save.mutate({ group: g, receives: { ...current(), [g]: on } });
@@ -1056,8 +1109,13 @@ function AddExtraAddress({
         tone: "success",
       });
       setOpen(false);
+      // Shown at once, though the reload may wait for another change.
+      queryClient.setQueryData<TeamEmail>(teamEmailQuery(orgSlug, teamId).queryKey, (old) =>
+        old?.extraAddresses
+          ? { ...old, extraAddresses: withAdded(old.extraAddresses, added.extraAddress) }
+          : old,
+      );
     },
-    // It shows once the Team reloads, after any other change still out.
     onSettled: () => {
       refreshAfterExtraAddress(queryClient, orgSlug, teamId);
     },
