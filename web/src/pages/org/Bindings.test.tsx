@@ -1238,14 +1238,26 @@ describe("the Client secrets table", () => {
         detail({
           appRegistration: tableApp,
           bindings: [
-            { ...binding, supersededClientSecrets: [{ ...superseded, interruptedRotation: true }] },
+            {
+              ...binding,
+              supersededClientSecrets: [
+                {
+                  ...superseded,
+                  interruptedRotation: true,
+                  cleanupError: "Microsoft Graph didn't delete the client secret.",
+                },
+              ],
+            },
           ],
         }),
       ),
     );
     renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
-    expect(r.superseded).toHaveTextContent(sentence);
+    // The line goes under the key ID, above why the last cleanup failed.
+    expect(r.superseded).toHaveTextContent(
+      `${sentence}Last cleanup failed: Microsoft Graph didn't delete the client secret.`,
+    );
     expect(r.superseded).toHaveTextContent(
       /SupersededInterrupted rotation of contoso-payroll-api-client-secret/,
     );

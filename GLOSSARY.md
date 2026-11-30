@@ -168,7 +168,7 @@ _Avoid_: Stale secret, dead secret
 Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
 
 **Interrupted rotation**:
-A rotation that ended without recording what became of the client secret it created: the worker stopped or crashed, or the rotation failed and Lookout couldn't remove that client secret. The client secret stays in Entra. The next rotation records it as current if the Key Vault secret has it and it still works, and otherwise tracks it as superseded: marked as left by an interrupted rotation, unless that rotation found it in the Key Vault secret.
+A rotation that ended without recording what became of the client secret it created: the worker stopped or crashed, or the rotation failed and Lookout couldn't remove that client secret. The client secret stays in Entra. The next rotation records it as current if the Key Vault secret has it and it still works, and otherwise tracks it as superseded: marked as left by an interrupted rotation, unless a rotation found it in the Key Vault secret or the binding moved since it was created.
 
 **Propagation wait**:
 How long a rotation holds a new client secret's value in memory before writing it to the binding's Key Vault secret, so that Entra accepts it everywhere by the time an application reads it. A Team owner or Organization admin can skip it for one rotation: **Write now**.
