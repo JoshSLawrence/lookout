@@ -769,6 +769,25 @@ Slice 2 built §5.8's migration and extensions, `internal/search`, `web/src/sear
 - **`SearchBox`'s spinner takes the ✕'s place** while a search is out, as in the mockup.
 - **Known, for the first slice that puts a `SearchBox` in a `Dialog`:** `Dialog` leaves Escape to a combobox that has text, but doesn't know `SearchBox`, so Escape in one with text would close the dialog rather than empty the box. That slice extends `escapeIsForCombobox` to a `searchbox` with text. No slice so far does.
 
+### As built: slice 3
+
+Slice 3 built §6.3 on the Teams list, the first list on all of it, and did #432, the review's follow-ups to slice 2. Where it departs from the text above, or settles what it left open:
+
+- **The query is hand-built** (`tenancy/teamlist.go`), as the master list's is, since the search's fragments are SQL; the sqlc query is gone. A Team's `search_text` is its name folded, so it's `Tier`'s folded name too, and nothing is folded per row. By name, the keyset is (lower(name), ID), which the unique index on (Organization, lower(name)) serves; with a search, (tier, lower(name), ID). The total, the page, its owners and your requests are read in one read-only `REPEATABLE READ` transaction, so they agree. Each page counts its members for its own rows only.
+- **The cursor names its list**: a hash of the search, `match` and `mine`, with the last row's tier, folded name and ID, so a cursor from another search or toggle is a 400 `invalid_cursor`. It's base64 JSON, as the master list's is, not signed: one edited so it still parses is only another place in the same list.
+- **`q` takes 200 characters**, the one search's limit, where it took 100.
+- **`match=fuzzy` isn't ignored yet** (§9): Team search keeps its letters in order, now after the shared tiers as a sixth, and never gets close matches, until slice 8 moves it onto them. Its words match by the shared rules, accents folded; the letters in order are lower-cased only, as before.
+- **The pickers read pages.** `limit` is at most 100, so the two that read a Team owner's own Teams at once, Claim and Request's first Team and Team search for a Team owner, read pages of 100, up to the 500 they read before.
+- **Close matches at the pinned 0.6:** "paymens" (a letter missing) is close to "Payments Platform", "paymnts" (two) isn't, at 0.55. They keep the toggle: Your Teams' close matches are of your Teams.
+- **Narrowing while the server answers** uses the rows last drawn, while what's typed differs from the URL's search or its answer is out. Switching the toggle, or clearing the search, doesn't narrow: they're not a search, and the list they load is usually cached. The foot waits for the answer. `ListStatus` gained `searching`, which says "Searching 300 Teams…" and leaves out the qualifiers and the age; it's in the gallery under the search box.
+- **The whole list's count**, for "of 300" and "Searching 300 Teams…", is one more request with `limit=1`, made only while there's a search. The toggles' counts are as before: each side's, with the search.
+- **Under 640px**, measured by `useWidth`, the table is the Team and its actions; Request to join keeps its column. The owners aren't links, as before. "+N" is `PopoverButton`, as Write access's is; its name and its popover's are both "12 more Team owners of Payments Platform".
+- **A change made from the list:** Request to join and Cancel request put the row in place from the API's answer (`patchListedTeam`) before the list's invalidation, which is §4.5's, and which the end-to-end test found: a paged list's invalidation doesn't wait for a refetch, so the dialog closed before the row had Cancel request, and focus was lost. A Team's own page puts the Team in place as it loads it afresh, as an app registration's does, so Back shows its member count as it is.
+- **The two empty states' words:** "No Team matches “qzx”", then "The search looks at Team names.", or on Your Teams, "The search looks at the names of your Teams.", and **Clear search**. The ✕ in the box is named "Clear search" too.
+- **`history.spec.ts`'s three tests of a page that follows its height** on Back moved from the Teams list to Members, which loads whole until slice 5, when they move again.
+- **The plans, at 10,000 Teams** in an Organization and as many in another: the first and a later page by name use `teams_organization_lower_name_key`; the count by name uses an index of the Organization's; a search of 3 letters or more, its count, a later page of it and close matches use `teams_search_trgm_idx`. None reads every Team.
+- **#432:** the folded term is a scalar subquery, computed once a query; a query that folds to nothing is tier 4 on the server too, with shared cases; `CloseMatch` takes the transaction and pins the threshold itself; the pin test reads the threshold back on the same connection; the self-hosting guide says Compose sets `POSTGRES_USER` and `POSTGRES_DB` in `compose.yaml`, and what `00069` locks.
+
 ## 11. Tests for the builder
 
 **Go**
