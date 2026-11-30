@@ -102,13 +102,13 @@ func (q *Queries) ExpiredCleanupRunning(ctx context.Context, arg ExpiredCleanupR
 	return items, nil
 }
 
-const expiredCleanupRunningInTenant = `-- name: ExpiredCleanupRunningInTenant :many
-SELECT a.display_name
+const expiredCleanupRunningInTenant = `-- name: ExpiredCleanupRunningInTenant :one
+SELECT count(DISTINCT c.app_registration_id)::integer AS app_registrations,
+    coalesce(min(a.display_name), '')::text AS first_name
 FROM expired_client_secret_cleanups c
 JOIN app_registrations a ON a.id = c.app_registration_id
 WHERE c.organization_id = $1 AND a.entra_tenant_id = $2
   AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
-LIMIT 1
 `
 
 type ExpiredCleanupRunningInTenantParams struct {
@@ -116,32 +116,24 @@ type ExpiredCleanupRunningInTenantParams struct {
 	EntraTenantID  uuid.UUID
 }
 
-// The name of an app registration of the Entra tenant whose cleanup a job
-// holds, or has decided and not yet recorded, if there is one: removing
-// the tenant waits for it (package expiredcleanup).
-func (q *Queries) ExpiredCleanupRunningInTenant(ctx context.Context, arg ExpiredCleanupRunningInTenantParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, expiredCleanupRunningInTenant, arg.OrganizationID, arg.EntraTenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var display_name string
-		if err := rows.Scan(&display_name); err != nil {
-			return nil, err
-		}
-		items = append(items, display_name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type ExpiredCleanupRunningInTenantRow struct {
+	AppRegistrations int32
+	FirstName        string
+}
+
+// How many of the Entra tenant's app registrations have a cleanup a job
+// holds, or has decided and not yet recorded, and the first of their names:
+// removing the tenant waits for them (package expiredcleanup).
+func (q *Queries) ExpiredCleanupRunningInTenant(ctx context.Context, arg ExpiredCleanupRunningInTenantParams) (ExpiredCleanupRunningInTenantRow, error) {
+	row := q.db.QueryRow(ctx, expiredCleanupRunningInTenant, arg.OrganizationID, arg.EntraTenantID)
+	var i ExpiredCleanupRunningInTenantRow
+	err := row.Scan(&i.AppRegistrations, &i.FirstName)
+	return i, err
 }
 
 const failExpiredCleanup = `-- name: FailExpiredCleanup :execrows
 UPDATE expired_client_secret_cleanups
-SET cleanup_error = $1, failed_at = now(), tries = tries + 1,
+SET cleanup_error = $1, failed_at = now(), tries = tries + 1, recoveries = 0,
     requested_at = CASE WHEN $2::boolean THEN requested_at END,
     lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL
 WHERE app_registration_id = $3 AND key_id = $4 AND lease = $5
@@ -171,7 +163,7 @@ func (q *Queries) FailExpiredCleanup(ctx context.Context, arg FailExpiredCleanup
 	return result.RowsAffected(), nil
 }
 
-const forgetExpiredCleanup = `-- name: ForgetExpiredCleanup :exec
+const forgetExpiredCleanup = `-- name: ForgetExpiredCleanup :execrows
 DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = $1 AND key_id = $2 AND lease = $3
 `
@@ -183,9 +175,12 @@ type ForgetExpiredCleanupParams struct {
 }
 
 // Drops a cleanup this job has done, with the audit entry that records it.
-func (q *Queries) ForgetExpiredCleanup(ctx context.Context, arg ForgetExpiredCleanupParams) error {
-	_, err := q.db.Exec(ctx, forgetExpiredCleanup, arg.AppRegistrationID, arg.KeyID, arg.Lease)
-	return err
+func (q *Queries) ForgetExpiredCleanup(ctx context.Context, arg ForgetExpiredCleanupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetExpiredCleanup, arg.AppRegistrationID, arg.KeyID, arg.Lease)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getExpiredCleanupApp = `-- name: GetExpiredCleanupApp :one
@@ -256,12 +251,15 @@ func (q *Queries) HasWaitingExpiredCleanups(ctx context.Context, appRegistration
 
 const keepExpiredDecision = `-- name: KeepExpiredDecision :execrows
 UPDATE expired_client_secret_cleanups
-SET lease = NULL, lease_until = NULL, recoveries = recoveries + 1,
-    cleanup_error = $1, failed_at = now()
-WHERE app_registration_id = $2 AND key_id = $3 AND lease = $4
+SET lease = NULL, lease_until = NULL,
+    recoveries = recoveries + CASE WHEN $1::boolean THEN 1 ELSE 0 END,
+    tries = tries + CASE WHEN $1::boolean THEN 0 ELSE 1 END,
+    cleanup_error = $2, failed_at = now()
+WHERE app_registration_id = $3 AND key_id = $4 AND lease = $5
 `
 
 type KeepExpiredDecisionParams struct {
+	Recovery          bool
 	CleanupError      *string
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
@@ -270,9 +268,11 @@ type KeepExpiredDecisionParams struct {
 
 // Lets go of a cleanup this job holds whose client secret Lookout can't
 // tell was deleted or not, keeping the decision for the next job, which
-// reads Entra again: one more recovery, and why, not a try.
+// reads Entra again, and why: one more recovery, if Entra couldn't be read,
+// or one more try, if removePassword's answer left it unclear.
 func (q *Queries) KeepExpiredDecision(ctx context.Context, arg KeepExpiredDecisionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, keepExpiredDecision,
+		arg.Recovery,
 		arg.CleanupError,
 		arg.AppRegistrationID,
 		arg.KeyID,
@@ -469,7 +469,7 @@ INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organiz
 VALUES ($1, $2, $3, $4, now(), $5)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
-    tries = 0, cleanup_error = NULL, failed_at = NULL
+    tries = 0, recoveries = 0, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL
 `

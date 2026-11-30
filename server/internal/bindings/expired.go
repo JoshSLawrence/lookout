@@ -290,9 +290,12 @@ type ExpiredCleanupResult struct {
 	Deleted int
 	// Failed counts those Lookout surely didn't delete, each with why.
 	Failed int
-	// Unconfirmed counts those Lookout can't tell were deleted or not: each
-	// keeps its decision, for the next job to read Entra again, unless it
-	// was the last recovery, which audits that it may have been deleted.
+	// Kept counts those Lookout can't tell were deleted or not, each
+	// keeping its decision, for a later job to read Entra again.
+	Kept int
+	// Unconfirmed counts those Lookout couldn't tell about after its last
+	// recovery or try: each is audited as one that may have been deleted,
+	// and let go.
 	Unconfirmed int
 	// Again means some failed in a way that may pass, and are queued for
 	// another try.
@@ -314,11 +317,15 @@ type expiredTarget struct {
 	recheck     error
 	liveEnd     *time.Time
 	alreadyGone bool
-	// err is why it wasn't deleted; again whether that may pass; unsure
-	// whether Lookout can't tell that it wasn't.
-	err    error
-	again  bool
-	unsure bool
+	// err is why it wasn't deleted; again whether that may pass. unsure
+	// means Lookout can't tell that it wasn't, as Entra couldn't be read,
+	// which counts a recovery; unclear means removePassword failed in a way
+	// that may have deleted it all the same, though a read, perhaps stale,
+	// still lists it, which counts a try.
+	err     error
+	again   bool
+	unsure  bool
+	unclear bool
 }
 
 // errLeftAlone wraps why the job left a client secret it was asked to
@@ -471,7 +478,7 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 			// job deleted one it had decided to, though this job didn't.
 			t.err, t.unsure = cause, t.decided
 		}
-		if t.err != nil && !t.unsure && !errors.As(t.err, new(*errLeftAlone)) {
+		if t.err != nil && !t.unsure && !t.unclear && !errors.As(t.err, new(*errLeftAlone)) {
 			t.again = mayPass(t.err) && int(t.Tries)+1 < ExpiredCleanupTries
 		}
 	}
@@ -534,7 +541,19 @@ func (r *Rotator) deleteExpired(ctx context.Context, app dbq.GetExpiredCleanupAp
 	tg := r.graph.Tenant(creds)
 	live, err := tg.Application(ctx, app.ObjectID)
 	if errors.Is(err, azure.ErrNotFound) {
-		return leftAlone("Microsoft Graph says the app registration is gone from Entra, so Lookout couldn't delete its client secrets. If it's restored in Entra, clean them up then.")
+		// Graph says the app registration itself is gone, with its client
+		// secrets: one an earlier job decided to delete is gone, as far as
+		// anyone can tell, and one this job just decided is left.
+		for _, t := range targets {
+			switch {
+			case t.err != nil:
+			case t.decided:
+				t.alreadyGone = true
+			default:
+				t.err = leftAlone("Microsoft Graph says the app registration is gone from Entra, so Lookout couldn't delete its client secrets. If it's restored in Entra, clean them up then.")
+			}
+		}
+		return nil
 	}
 	if err != nil {
 		return err
@@ -575,28 +594,55 @@ func (r *Rotator) deleteExpired(ctx context.Context, app dbq.GetExpiredCleanupAp
 			t.err = leftAlone("Entra says it hadn't expired yet when you asked, so Lookout left it. Ask again if it should go.")
 			continue
 		}
-		t.alreadyGone, t.unsure, t.err = removeExpired(ctx, tg, app.ObjectID, t.KeyID)
+		t.alreadyGone, t.unsure, t.unclear, t.err = removeExpired(ctx, tg, app.ObjectID, t.KeyID)
 	}
 	return nil
 }
 
 // removeExpired deletes one client secret from the app registration. If
-// Graph refuses, it reads the app registration to see: gone, it was
-// deleted, by this call or another; still listed, it surely wasn't; and if
-// the read fails too, Lookout can't tell (unsure).
-func removeExpired(ctx context.Context, tg azure.TenantGraph, objectID, keyID uuid.UUID) (alreadyGone, unsure bool, err error) {
+// Graph answers with an error, it reads the app registration to see: gone,
+// it was deleted, by this call or another; still listed, it wasn't, if the
+// error was Graph refusing the request; otherwise it's unclear, as Graph may
+// have deleted it and the read may be stale, Entra being eventually
+// consistent. If the read fails too, Lookout can't tell (unsure).
+func removeExpired(ctx context.Context, tg azure.TenantGraph, objectID, keyID uuid.UUID) (alreadyGone, unsure, unclear bool, err error) {
 	err = tg.RemovePassword(ctx, objectID, keyID)
 	if err == nil {
-		return false, false, nil
+		return false, false, false, nil
 	}
 	app, readErr := tg.Application(ctx, objectID)
-	if readErr != nil {
-		return false, true, err
+	switch {
+	case errors.Is(readErr, azure.ErrNotFound):
+		// The app registration itself, with its client secrets.
+		return true, false, false, nil
+	case readErr != nil:
+		return false, true, false, err
+	case !slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == keyID }):
+		return true, false, false, nil
 	}
-	if !slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == keyID }) {
-		return true, false, nil
+	return false, false, !refused(err), err
+}
+
+// refused reports whether Graph refused a removePassword outright, so it
+// surely didn't delete the client secret: the connection may not, or the
+// request itself was refused. Not a 400, which is Graph's answer for a key
+// ID it doesn't know, as when an earlier try's answer was lost; not a 404 or
+// a 409 that its client's retries didn't clear; nor throttling, a timeout, a
+// server's error, or no answer at all.
+func refused(err error) bool {
+	var ce *azure.ConnectionError
+	if errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing {
+		return true
 	}
-	return false, false, err
+	g := azure.GraphErrorOf(err)
+	if g == nil || g.Status < 400 || g.Status >= 500 {
+		return false
+	}
+	switch g.Status {
+	case 400, 404, 408, 409, 429:
+		return false
+	}
+	return true
 }
 
 // mayPass reports whether a failure to delete a client secret may pass on
@@ -636,28 +682,34 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 		return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 			res, failure, gaveUp = ExpiredCleanupResult{}, nil, nil
 			for _, t := range targets {
+				// The decision stays, for a later job, while Lookout can't
+				// tell what came of it, until its last recovery or try.
+				last := (t.unsure && int(t.Recoveries)+1 >= ExpiredMaxRecoveries) ||
+					(t.unclear && int(t.Tries)+1 >= ExpiredCleanupTries)
 				switch {
-				case t.unsure && int(t.Recoveries)+1 < ExpiredMaxRecoveries:
-					res.Unconfirmed++
+				case (t.unsure || t.unclear) && !last:
+					res.Kept++
 					failure = errors.Join(failure, t.err)
-					message := "Lookout couldn't tell whether it was deleted: " + lowerFirst(describeExpired(t.err, r.keys.Source())) +
-						" Lookout looks again in a few minutes."
-					if _, err := q.KeepExpiredDecision(ctx, dbq.KeepExpiredDecisionParams{
-						AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message,
-					}); err != nil {
-						return fmt.Errorf("keep the decision to delete: %w", err)
+					message := cantTell(t, r.keys.Source()) + " Lookout will look again in a few minutes and finish the cleanup if it can."
+					n, err := q.KeepExpiredDecision(ctx, dbq.KeepExpiredDecisionParams{
+						AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message, Recovery: t.unsure,
+					})
+					if err := held(n, err, "keep the decision to delete"); err != nil {
+						return err
 					}
 					continue
-				case t.unsure:
-					// The last recovery: say what Lookout knows, and let go.
+				case t.unsure || t.unclear:
+					// The last: say what Lookout knows, and let go.
 					res.Unconfirmed++
+					failure = errors.Join(failure, t.err)
 					gaveUp = append(gaveUp, t.KeyID)
-					if err := q.ForgetExpiredCleanup(ctx, dbq.ForgetExpiredCleanupParams{AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease}); err != nil {
-						return fmt.Errorf("forget the cleanup: %w", err)
+					n, err := q.ForgetExpiredCleanup(ctx, dbq.ForgetExpiredCleanupParams{AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease})
+					if err := held(n, err, "forget the cleanup"); err != nil {
+						return err
 					}
 					d := expiredDetails(app, t)
 					d["unconfirmed"] = true
-					d["error"] = describeExpired(t.err, r.keys.Source())
+					d["error"] = cantTell(t, r.keys.Source())
 					if err := r.auditExpired(ctx, q, app, t, d); err != nil {
 						return err
 					}
@@ -666,10 +718,11 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					res.Failed++
 					failure = errors.Join(failure, t.err)
 					message := describeExpired(t.err, r.keys.Source())
-					if _, err := q.FailExpiredCleanup(ctx, dbq.FailExpiredCleanupParams{
+					n, err := q.FailExpiredCleanup(ctx, dbq.FailExpiredCleanupParams{
 						AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease, CleanupError: &message, Again: t.again,
-					}); err != nil {
-						return fmt.Errorf("record the failed cleanup: %w", err)
+					})
+					if err := held(n, err, "record the failed cleanup"); err != nil {
+						return err
 					}
 					res.Again = res.Again || t.again
 					continue
@@ -679,12 +732,17 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 				if err := q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: app.ID, KeyID: t.KeyID}); err != nil {
 					return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
 				}
-				if err := q.ForgetExpiredCleanup(ctx, dbq.ForgetExpiredCleanupParams{AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease}); err != nil {
-					return fmt.Errorf("forget the done cleanup: %w", err)
+				n, err := q.ForgetExpiredCleanup(ctx, dbq.ForgetExpiredCleanupParams{AppRegistrationID: app.ID, KeyID: t.KeyID, Lease: &lease})
+				if err := held(n, err, "forget the done cleanup"); err != nil {
+					return err
 				}
 				res.Deleted++
 				d := expiredDetails(app, t)
 				d["alreadyGone"] = t.alreadyGone
+				if t.decided {
+					// A decision an earlier job left, settled now.
+					d["recovered"] = true
+				}
 				if err := r.auditExpired(ctx, q, app, t, d); err != nil {
 					return err
 				}
@@ -703,7 +761,7 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					return err
 				}
 			}
-			if !res.Again && res.Unconfirmed == 0 {
+			if !res.Again && res.Kept == 0 {
 				waiting, err := q.HasWaitingExpiredCleanups(ctx, app.ID)
 				if err != nil {
 					return fmt.Errorf("look for more queued cleanups: %w", err)
@@ -723,9 +781,9 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 	if res.Failed > 0 {
 		log.WarnContext(ctx, "couldn't clean up expired client secrets", "failed", res.Failed, "again", res.Again, "error", failure)
 	}
-	if res.Unconfirmed > len(gaveUp) {
-		log.WarnContext(ctx, "couldn't tell whether expired client secrets were deleted: the next job looks again",
-			"unconfirmed", res.Unconfirmed-len(gaveUp), "error", failure)
+	if res.Kept > 0 {
+		log.WarnContext(ctx, "couldn't tell whether expired client secrets were deleted: a later job looks again",
+			"kept", res.Kept, "error", failure)
 	}
 	if len(gaveUp) > 0 {
 		log.ErrorContext(ctx, "gave up telling whether expired client secrets were deleted, and audited that they may have been",
@@ -735,6 +793,42 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 		return res, &CleanupError{Failed: res.Failed, Err: failure}
 	}
 	return res, nil
+}
+
+// held fails unless a query on a cleanup this job holds touched its row,
+// as one whose lease ran out, and that another job took, isn't this job's
+// to record: the transaction rolls back, and the decisions stay.
+func held(rows int64, err error, what string) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("%s: the job no longer holds it: its lease ran out", what)
+	}
+	return nil
+}
+
+// cantTell says why Lookout can't tell whether t was deleted, for its row
+// and audit entry: what failed, never that it wasn't deleted.
+func cantTell(t *expiredTarget, keySource string) string {
+	var ce *azure.ConnectionError
+	var cause string
+	switch {
+	case t.unclear:
+		cause = "Microsoft Graph didn't confirm that it deleted it, and Entra may not show it yet"
+	case errors.Is(t.err, errMasterKey):
+		cause = "Lookout couldn't open the Entra connection's client secret with its master key, to read the app registration. Check that " +
+			keySource + " lists every key version in use"
+	case errors.As(t.err, &ce) && ce.Problem == azure.ProblemConsentMissing:
+		cause = "Microsoft Graph refused to let the Entra connection read the app registration"
+	default:
+		cause = "Microsoft Graph didn't answer when Lookout read the app registration"
+	}
+	message := "Lookout couldn't tell whether this was deleted: " + cause + "."
+	if utf8.RuneCountInString(message) > maxErrorLength-100 {
+		message = string([]rune(message)[:maxErrorLength-100])
+	}
+	return message
 }
 
 // recordError means recording what a cleanup did failed, every try: the
@@ -909,18 +1003,20 @@ const expiredUnsureWait = time.Minute
 // may pass return the error, so River tries again with backoff. Once
 // recording what it did has failed, it comes back once its lease has run
 // out, to record it; once it couldn't tell whether some were deleted, a
-// minute later, to read Entra again; and for any queued while it ran,
-// which its own insert couldn't add, at once.
+// minute later, to read Entra again, rather than at River's first, shorter,
+// retries, which would spend them; and for any queued while it ran, which
+// its own insert couldn't add, at once. Those it gave up on wait for
+// nothing.
 func (w *CleanUpExpiredWorker) Work(ctx context.Context, job *river.Job[ExpiredCleanupArgs]) error {
 	res, err := w.Rotator.CleanUpExpired(ctx, job.Args.AppRegistrationID)
 	var wait time.Duration
 	switch {
 	case errors.As(err, new(*recordError)):
 		wait = expiredCleanupLease + 5*time.Second
+	case res.Kept > 0:
+		wait = expiredUnsureWait
 	case err != nil:
 		return err
-	case res.Unconfirmed > 0:
-		wait = expiredUnsureWait
 	case res.Waiting:
 		wait = time.Second
 	default:

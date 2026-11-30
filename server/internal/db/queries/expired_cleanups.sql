@@ -42,7 +42,7 @@ INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organiz
 VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now(), @team_id)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
-    tries = 0, cleanup_error = NULL, failed_at = NULL
+    tries = 0, recoveries = 0, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL;
 
@@ -97,13 +97,16 @@ WHERE x.app_registration_id = c.app_registration_id AND x.key_id = c.key_id
 -- name: KeepExpiredDecision :execrows
 -- Lets go of a cleanup this job holds whose client secret Lookout can't
 -- tell was deleted or not, keeping the decision for the next job, which
--- reads Entra again: one more recovery, and why, not a try.
+-- reads Entra again, and why: one more recovery, if Entra couldn't be read,
+-- or one more try, if removePassword's answer left it unclear.
 UPDATE expired_client_secret_cleanups
-SET lease = NULL, lease_until = NULL, recoveries = recoveries + 1,
+SET lease = NULL, lease_until = NULL,
+    recoveries = recoveries + CASE WHEN sqlc.arg(recovery)::boolean THEN 1 ELSE 0 END,
+    tries = tries + CASE WHEN sqlc.arg(recovery)::boolean THEN 0 ELSE 1 END,
     cleanup_error = @cleanup_error, failed_at = now()
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
 
--- name: ForgetExpiredCleanup :exec
+-- name: ForgetExpiredCleanup :execrows
 -- Drops a cleanup this job has done, with the audit entry that records it.
 DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
@@ -112,7 +115,7 @@ WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease 
 -- Records why a try at a cleanup this job holds failed, and lets go of it.
 -- With again, it stays queued, for the next try.
 UPDATE expired_client_secret_cleanups
-SET cleanup_error = @cleanup_error, failed_at = now(), tries = tries + 1,
+SET cleanup_error = @cleanup_error, failed_at = now(), tries = tries + 1, recoveries = 0,
     requested_at = CASE WHEN sqlc.arg(again)::boolean THEN requested_at END,
     lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease = @lease;
@@ -174,13 +177,13 @@ WHERE app_registration_id = @app_registration_id
   AND (sqlc.narg(key_id)::uuid IS NULL OR key_id = sqlc.narg(key_id)::uuid)
   AND (lease_until IS NULL OR lease_until <= now()) AND deleting_at IS NULL;
 
--- name: ExpiredCleanupRunningInTenant :many
--- The name of an app registration of the Entra tenant whose cleanup a job
--- holds, or has decided and not yet recorded, if there is one: removing
--- the tenant waits for it (package expiredcleanup).
-SELECT a.display_name
+-- name: ExpiredCleanupRunningInTenant :one
+-- How many of the Entra tenant's app registrations have a cleanup a job
+-- holds, or has decided and not yet recorded, and the first of their names:
+-- removing the tenant waits for them (package expiredcleanup).
+SELECT count(DISTINCT c.app_registration_id)::integer AS app_registrations,
+    coalesce(min(a.display_name), '')::text AS first_name
 FROM expired_client_secret_cleanups c
 JOIN app_registrations a ON a.id = c.app_registration_id
 WHERE c.organization_id = @organization_id AND a.entra_tenant_id = @entra_tenant_id
-  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL)
-LIMIT 1;
+  AND (c.lease_until > now() OR c.deleting_at IS NOT NULL);

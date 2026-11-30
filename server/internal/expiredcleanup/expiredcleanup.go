@@ -30,12 +30,25 @@ var ErrRunning = errors.New("a cleanup of an expired client secret is running")
 // change waits until it's done, usually in a minute or two, at most a few
 // minutes if the job died.
 type RunningError struct {
-	// AppRegistration is the app registration's display name.
+	// AppRegistration is the app registration's display name, or the first
+	// of them by name.
 	AppRegistration string
+	// InTenant, if more than 0, is how many app registrations of the
+	// Entra tenant being removed have one.
+	InTenant int
 }
 
 func (e *RunningError) Error() string {
 	return "a cleanup of an expired client secret of " + e.AppRegistration + " is running"
+}
+
+// Message says so, for the person whose change waits.
+func (e *RunningError) Message() string {
+	if e.InTenant > 1 {
+		return fmt.Sprintf("Lookout is cleaning up expired client secrets of %d app registrations in this Entra tenant, including %s. "+
+			"Try again in a few minutes, once it's done.", e.InTenant, e.AppRegistration)
+	}
+	return "Lookout is cleaning up an expired client secret of " + e.AppRegistration + ". Try again in a few minutes, once it's done."
 }
 
 // Is makes errors.Is(err, ErrRunning) true of a RunningError.
@@ -71,8 +84,8 @@ func YieldTenant(ctx context.Context, q *dbq.Queries, orgID, entraTenantID uuid.
 	if err != nil {
 		return fmt.Errorf("look for a cleanup of an expired client secret: %w", err)
 	}
-	if len(running) > 0 {
-		return &RunningError{AppRegistration: running[0]}
+	if running.AppRegistrations > 0 {
+		return &RunningError{AppRegistration: running.FirstName, InTenant: int(running.AppRegistrations)}
 	}
 	return nil
 }

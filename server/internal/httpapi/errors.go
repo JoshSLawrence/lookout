@@ -50,7 +50,7 @@ func unauthorized() apiError {
 func failure(err error, notFound string) (apiError, error) {
 	if running, ok := errors.AsType[*expiredcleanup.RunningError](err); ok {
 		return apiError{status: http.StatusConflict, code: "cleanup_in_progress",
-			message: "Lookout is cleaning up an expired client secret of " + running.AppRegistration + ". Try again in a few minutes, once it's done."}, nil
+			message: running.Message()}, nil
 	}
 	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
 		return apiError{status: http.StatusConflict, code: "last_team_owner", message: fmt.Sprintf(
