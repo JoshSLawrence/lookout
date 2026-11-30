@@ -919,10 +919,20 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         .map(record);
       const left = tracked.filter((cs) => cs.inEntra !== false);
       // Its Registered vault, if it was on one and the reader may know it,
-      // as Lookout wrote to it or had yet to.
+      // as Lookout wrote to it, may have, or had yet to. A write is recorded
+      // only with its rotation, so one that left a client secret pending may
+      // have written though none is recorded, whether or not that client
+      // secret is still in Entra.
       const vault = text(d, "registeredVault");
+      const pending = Array.isArray(kept.pending) ? kept.pending.length : 0;
+      const verb =
+        d.keyVaultSecretWritten !== false
+          ? "which wrote to"
+          : pending > 0
+            ? "which may have written to"
+            : "which was to write to";
       const wrote = vault
-        ? s`, ${d.keyVaultSecretWritten === false ? "which was to write to" : "which wrote to"} ${named("key_vault", text(d, "registeredVaultId"), vault)}`
+        ? s`, ${verb} ${named("key_vault", text(d, "registeredVaultId"), vault)}`
         : [];
       if (tracked.length === 0) {
         return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}${vault ? "," : ""} before it had a client secret`;

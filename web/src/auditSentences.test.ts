@@ -865,6 +865,7 @@ describe("the vaults and connections an audit sentence names", () => {
           ...binding,
           registeredVaultId: "v1",
           registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
           kept: {
             current: [
               { keyId: "k1", clientSecret: "Lookout: payroll 2026-10-02", expiresAt: null },
@@ -945,6 +946,44 @@ describe("the vaults and connections an audit sentence names", () => {
       }),
       `Deleted the Rotation binding payroll of ${A} before it had a client secret`,
       1,
+    ],
+    [
+      "a Rotation binding deleted whose first rotation was interrupted, perhaps after it wrote",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: true }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which may have written to ${V}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted whose interrupted rotation may have written, though a sync proved its client secret gone",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: false }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which may have written to ${V}, leaving nothing in Entra`,
+      2,
     ],
     [
       "a Rotation binding deleted that adopted its client secret, and never wrote to the vault",
