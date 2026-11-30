@@ -1543,7 +1543,7 @@ stops before changing anything, and prints what to run; the old `api` and
 | Your setup | What to do |
 | --- | --- |
 | Docker Compose, with the `postgres-data` volume you already have | Run [the Compose command](#search-extensions-with-docker-compose) once |
-| Helm, with `database.roleSetup.enabled: true` | Nothing: the role setup Job creates them before `migrate`, on the upgrade |
+| Helm, with `database.roleSetup.enabled: true` | Nothing: the role setup Job creates them before `migrate`, on the upgrade. On a managed PostgreSQL, allow both extensions first |
 | Helm, with role setup off, its default | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once, or turn role setup on for this one upgrade |
 | Your own PostgreSQL, set up from [Database roles](#database-roles) | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
 | A managed PostgreSQL, such as Azure Database for PostgreSQL | Allow both extensions, then run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
@@ -1565,7 +1565,8 @@ docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION 
 This runs `psql` inside the `postgres` container, as `lookout`, the
 superuser that Compose's `POSTGRES_USER` names, connected to Lookout's
 database, `lookout` (`POSTGRES_DB`). If you changed either in `.env`, use
-yours. It prints `CREATE EXTENSION` once for each. Then upgrade as usual.
+yours. It prints `CREATE EXTENSION` twice, and if they were there already,
+a notice that each is. Then upgrade as usual.
 
 #### Search extensions on your own or a managed PostgreSQL
 
