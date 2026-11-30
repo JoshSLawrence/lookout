@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { ApiError, type MailConnection, type NotificationDelivery } from "../../api/client";
 import {
@@ -50,7 +50,8 @@ export function MailConnectionPage() {
         />
       )}
       <div className="flex max-w-3xl flex-col gap-4">
-        {connection.isSuccess && (
+        {/* A reload that fails keeps what had loaded, and the form with it. */}
+        {connection.data !== undefined && (
           <ConnectionCard current={connection.data}>
             {(unsaved) =>
               connection.data && (
@@ -316,6 +317,7 @@ function TestEmailCard({ unsaved }: { unsaved: boolean }) {
   const orgSlug = useOrgSlug();
   const me = useQuery(meQuery);
   const queryClient = useQueryClient();
+  const throughSavedId = useId();
   const [to, setTo] = useState<string | undefined>(undefined);
   const address = to ?? me.data?.account.upn ?? me.data?.account.email ?? "";
   const send = useMutation({
@@ -347,12 +349,18 @@ function TestEmailCard({ unsaved }: { unsaved: boolean }) {
             }}
           />
         </Field>
-        <Button type="submit" icon={Send} loading={send.isPending} loadingLabel="Sending…">
+        <Button
+          type="submit"
+          icon={Send}
+          loading={send.isPending}
+          loadingLabel="Sending…"
+          aria-describedby={unsaved ? throughSavedId : undefined}
+        >
           Send test email
         </Button>
       </form>
       {unsaved && (
-        <p className="mt-2 text-xs text-fg-3">
+        <p id={throughSavedId} className="mt-2 text-xs text-fg-3">
           Sends through the saved Mail connection, not your unsaved changes.
         </p>
       )}

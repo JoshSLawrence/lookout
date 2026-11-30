@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import { mailConnectionQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -74,9 +75,9 @@ async function openSaved() {
     handlers.mailConnection(saved),
   );
   const writes = recordWrites();
-  renderApp("/o/contoso/email");
+  const { queryClient } = renderApp("/o/contoso/email");
   const sender = await screen.findByLabelText(/^Sender mailbox/);
-  return { writes, sender };
+  return { writes, sender, queryClient };
 }
 
 describe("Mail connection", () => {
@@ -286,12 +287,16 @@ describe("Mail connection", () => {
     const testCard = () => screen.getByRole("form", { name: "Send a test email" }).parentElement;
     const line = "Sends through the saved Mail connection, not your unsaved changes.";
     expect(testCard()).not.toHaveTextContent(line);
+    const send = screen.getByRole("button", { name: "Send test email" });
+    expect(send).not.toHaveAccessibleDescription(line);
 
     await userEvent.clear(sender);
     await userEvent.type(sender, "alerts@contoso.example");
     expect(testCard()).toHaveTextContent(line);
+    expect(send).toHaveAccessibleDescription(line);
     await userEvent.click(within(bar() ?? theForm()).getByRole("button", { name: "Discard" }));
     expect(testCard()).not.toHaveTextContent(line);
+    expect(send).not.toHaveAccessibleDescription(line);
 
     await userEvent.clear(sender);
     await userEvent.type(sender, "alerts@contoso.example");
@@ -301,6 +306,39 @@ describe("Mail connection", () => {
       expect(bar()).toHaveTextContent("Saved 1 change.");
     });
     expect(testCard()).not.toHaveTextContent(line);
+  });
+
+  it("keeps the form, its changes and the cards after it when a reload fails", async () => {
+    const { sender, queryClient } = await openSaved();
+    await userEvent.clear(sender);
+    await userEvent.type(sender, "alerts@contoso.example");
+    const sendTo = screen.getByLabelText("Send to");
+    await userEvent.clear(sendTo);
+    await userEvent.type(sendTo, "dana@contoso.example");
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/mail-connection", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    await queryClient
+      .refetchQueries({ queryKey: mailConnectionQuery("contoso").queryKey })
+      .catch(() => undefined);
+    expect(await screen.findByText(/couldn’t reach its database/)).toBeInTheDocument();
+    expect(sender).toBeInTheDocument();
+    expect(sender).toHaveValue("alerts@contoso.example");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    expect(screen.getByLabelText("Send to")).toBe(sendTo);
+    expect(sendTo).toHaveValue("dana@contoso.example");
+    expect(screen.getByText("Client secret rotation")).toBeInTheDocument();
+    await userEvent.click(
+      within(screen.getByRole("navigation", { name: "Email" })).getByRole("link", {
+        name: "Deliveries",
+      }),
+    );
+    expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
   });
 
   it("says nothing was saved when the save fails, and keeps every change", async () => {
