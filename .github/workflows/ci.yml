@@ -1,12 +1,19 @@
 name: CI
 
-# Only pull requests run CI. The ruleset merges a pull request only by
-# squashing it once it's up to date with main and every check has passed, so
-# main always gets the exact tree its pull request tested, and running CI
-# again after the merge would catch nothing new. Run it by hand on main
-# ("Run workflow") to refresh the caches that pull requests restore from main.
+# Pull requests run CI. The ruleset merges a pull request only by squashing
+# it once it's up to date with main and every check has passed, so main
+# always gets the exact tree its pull request tested, and running CI again
+# after each merge would catch nothing new. Each night it runs on main all
+# the same, every job whatever changed, as the e2e-names job runs for a pull
+# request only when what it checks changed. A failed run emails as usual.
+# Run it by hand on main ("Run workflow") to refresh the caches that pull
+# requests restore from main.
 on:
   pull_request:
+  # 07:17 UTC: a quiet hour, off the top of the hour, when scheduled runs
+  # bunch up. GitHub runs it on the default branch, main.
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -329,14 +336,15 @@ jobs:
   # web/e2e/name-ellipsis.spec.ts: a Name's title against the ellipsis the
   # browser draws, at three densities and in WebKit and Firefox. It's slow,
   # and only the paths in mise-tasks/.lib/names.sh can change what it checks,
-  # so the e2e shards leave it out, and this runs it only for a pull request
-  # that changes one of them. It always runs and reports, so it can be a
+  # so the e2e shards leave it out, and this runs it for a pull request only
+  # when one of them changed. It always runs and reports, so it can be a
   # required check: with nothing to check, it passes in seconds, before
-  # anything is installed. A run started by hand runs it. It needs no images
-  # or stack: the tests run against the gallery's own Vite dev server, and
-  # WebKit and Firefox in the pinned Playwright container. Its timeout is the
-  # tests' 14 minutes or so in CI (web/e2e/shard-seconds.json counts them at
-  # 850 seconds, on two workers) and the set-up, with room for a slow run.
+  # anything is installed. The nightly run and a run started by hand run it
+  # whatever changed. It needs no images or stack: the tests run against the
+  # gallery's own Vite dev server, and WebKit and Firefox in the pinned
+  # Playwright container. Its timeout is the tests' 14 minutes or so in CI
+  # (web/e2e/shard-seconds.json counts them at 850 seconds, on two workers)
+  # and the set-up, with room for a slow run.
   e2e-names:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -347,19 +355,14 @@ jobs:
           # The base branch's history too, to tell what the pull request
           # changed.
           fetch-depth: 0
+      # By GITHUB_EVENT_NAME: a pull request by what it changed, the nightly
+      # run and a run started by hand whatever changed.
       - name: Decide whether a name's ellipsis could have changed
         id: names
         env:
-          EVENT: ${{ github.event_name }}
           NAMES_BASE: origin/${{ github.base_ref }}
           MISE_PROJECT_ROOT: ${{ github.workspace }}
-        run: |
-          if [ "$EVENT" = pull_request ]; then
-            bash mise-tasks/ci/names-changed
-          else
-            echo "A run started by hand runs them."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash mise-tasks/ci/names-changed
       - if: steps.names.outputs.run == 'true'
         uses: ./.github/actions/setup
         with:

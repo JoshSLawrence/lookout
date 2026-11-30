@@ -2,8 +2,9 @@
 # What web/e2e/name-ellipsis.spec.ts depends on: the only changes that can
 # move where the browser cuts a Name and draws its ellipsis, or change how
 # the tests measure it. CI's e2e-names job runs those tests only for a pull
-# request that changes one of these (mise run ci:names-changed). If you
-# change something else that could move a name's width, run them with
+# request that changes one of these (mise run ci:names-changed); its
+# nightly run on main, and a run started by hand, run them whatever changed.
+# If you change something else that could move a name's width, run them with
 # `mise run test:e2e name-ellipsis.spec.ts`, and add it here.
 
 # Extended regexes, each matched against a changed file's path from the
@@ -40,6 +41,21 @@ NAMES_PATHS=(
   '^mise-tasks/ci/names-changed$'
   '^\.github/workflows/ci\.yml$'
 )
+
+# names_decide EVENT ROOT BASE -> decide whether CI's e2e-names job runs the
+# tests, for a run started by EVENT, GitHub's event name: a pull_request by
+# what it changed (names_changed); anything else, as the nightly schedule and
+# workflow_dispatch, whatever changed. An EVENT that's empty, as outside CI,
+# counts as a pull request. Sets NAMES_RUN and NAMES_WHY, as names_changed.
+names_decide() {
+  local event="$1" root="$2" base="$3"
+  if [[ -n "$event" && "$event" != pull_request ]]; then
+    NAMES_RUN=true
+    NAMES_WHY="a $event run runs them whatever changed"
+    return 0
+  fi
+  names_changed "$root" "$base"
+}
 
 # names_changed ROOT BASE -> decide whether the change from BASE to HEAD in
 # the repository at ROOT, and anything uncommitted, touches NAMES_PATHS.

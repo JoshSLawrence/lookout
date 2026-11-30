@@ -59,6 +59,23 @@ throwaway_git -C "$repo" checkout --quiet --force base
 names_changed "$repo" no-such-base
 expect "a base that isn't there runs ($NAMES_WHY)" true "$NAMES_RUN"
 
+log_step "names_decide"
+# On a branch that changes only Go, which a pull request skips.
+throwaway_git -C "$repo" checkout --quiet --force -B change base
+printf '// changed\n' >>"$repo/server/internal/thing.go"
+throwaway_git -C "$repo" commit --quiet --all --message change
+names_decide pull_request "$repo" base
+expect "a pull request goes by what it changed ($NAMES_WHY)" false "$NAMES_RUN"
+names_decide "" "$repo" base
+expect "outside CI, it goes by what changed too" false "$NAMES_RUN"
+names_decide schedule "$repo" base
+expect "the nightly run runs them whatever changed ($NAMES_WHY)" true "$NAMES_RUN"
+names_decide workflow_dispatch "$repo" base
+expect "a run started by hand runs them whatever changed" true "$NAMES_RUN"
+names_decide schedule "$repo" no-such-base
+expect "the nightly run needs no base" true "$NAMES_RUN"
+throwaway_git -C "$repo" checkout --quiet --force base
+
 # Every path in the list is one this repository has: a file that moved
 # would otherwise leave the tests unrun for changes to it.
 log_step "NAMES_PATHS against this repository"

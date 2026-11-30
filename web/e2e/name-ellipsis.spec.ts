@@ -12,9 +12,9 @@ import { requireScreenshotBrowser } from "./helpers";
 //
 // They're tagged @names. CI's e2e shards leave them out, and its e2e-names
 // job runs them only for a pull request that changes what they depend on:
-// the paths in mise-tasks/.lib/names.sh. If you change something else that
-// could move a name's width, run them with
-// `mise run test:e2e name-ellipsis.spec.ts`.
+// the paths in mise-tasks/.lib/names.sh; its nightly run on main runs them
+// whatever changed. If you change something else that could move a name's
+// width, run them with `mise run test:e2e name-ellipsis.spec.ts`.
 
 test.describe("Name's ellipsis", { tag: "@names" }, () => {
   /** Names of many widths, as a box's computed width is a rounded string. */
