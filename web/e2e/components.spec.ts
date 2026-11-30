@@ -842,18 +842,26 @@ async function drawnWithEllipsis(page: Page, name: Locator) {
 async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean) {
   const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
   const name = page.getByTestId(sample).locator("[data-name]");
-  const padded = await name
-    .getByRole("link")
-    .evaluate((a) => parseFloat(getComputedStyle(a).paddingLeft) > 0);
+  // Whether the link's padding isn't a whole number of layout units at
+  // this density, as 4px at 1.1 is 281.6, so Name allows it a unit a side.
+  const offGrid = await name.getByRole("link").evaluate((a, units) => {
+    const padding = parseFloat(getComputedStyle(a).paddingLeft) * units;
+    return Math.abs(padding - Math.round(padding)) > 1e-3;
+  }, perPx);
   for (const team of oneLineTeams) {
     await change(name, { text: team });
     // As wide as the link with its text whole, in whole layout units, up.
-    // With a thousandth of a unit of slack: devicePixelRatio at 1.1 is the
-    // float 1.100000023841858, so a whole number of units can come out a
-    // hair over, and rounding up would make the box a unit too wide.
+    // With a hundredth of a unit of slack: the float error in a width times
+    // the units a pixel grows with the width and the density, and with the
+    // float devicePixelRatio (1.100000023841858 at 1.1), so a whole number
+    // of units can come out a little over, 14632.00122 at 1.75x, and
+    // rounding up would make the box a unit too wide. A width that isn't a
+    // whole number of units is further from one than that: Chromium's and
+    // WebKit's are whole to a float's error, and Firefox's 1/60px are
+    // fifteenths of a unit.
     await change(name, { width: 1000 });
     const natural = await name.getByRole("link").evaluate((a) => a.getBoundingClientRect().width);
-    const whole = Math.ceil(natural * perPx - 1e-3);
+    const whole = Math.ceil(natural * perPx - 0.01);
     for (const short of [0, 1, 2, 3, 4]) {
       // From a wider box each time: a ResizeObserver doesn't report a
       // change of under 1/64px, and one device unit at 2x is 1/128px.
@@ -866,11 +874,11 @@ async function titlesMatchEllipses(page: Page, sample: string, chromium: boolean
       if (short === 4) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
       if (chromium) {
         if (short === 0) expect({ ellipsis, title }, at).toEqual({ ellipsis: false, title: null });
-        // From 1 unit short a title, but for the padded sample at a density
-        // that isn't a whole number: there each side's padding is allowed a
-        // unit, and its padding as laid out leaves the text only about 0.2
-        // of a unit past that at 1 unit short, too thin to count on.
-        if (short >= 1 && !(padded && !Number.isInteger(perPx))) expect(title, at).toBe(team);
+        // From 1 unit short a title, but where the padding isn't a whole
+        // number of layout units: there each side is allowed a unit, and the
+        // padding as laid out leaves the text only about 0.2 of a unit past
+        // that at 1 unit short, too thin to count on.
+        if (short >= 1 && !offGrid) expect(title, at).toBe(team);
         if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
       } else {
         expect(title, `${at}, ${ellipsis ? "with" : "without"} an ellipsis`).toBe(
@@ -909,9 +917,10 @@ test.describe("in WebKit and Firefox", { tag: "@engines" }, () => {
   });
 
   test("a one-line name has a title exactly when it's drawn with an ellipsis", async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     await openGallery(page);
     await titlesMatchEllipses(page, "names-one-line", false);
+    await titlesMatchEllipses(page, "names-one-line-padded", false);
   });
 });
 
