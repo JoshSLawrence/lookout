@@ -52,17 +52,27 @@ export interface PagedList<TItem, TPage = unknown> {
   foot: PagedListFoot;
 }
 
-/**
- * How many pages each list showed, by its history entry, then by the list:
- * kept as useEntryOpen keeps open rows, so Back shows as many as were
- * shown, while the cache still holds them, and not the page fetched ahead.
- */
-const shownPages = new EntryMemory<ReadonlyMap<string, number>>();
+/** The last list a table showed in a history entry: its query's key, and how many pages. */
+interface Shown {
+  key: string;
+  pages: number;
+}
 
-function rememberShown(entry: string, list: string, pages: number) {
-  const lists = shownPages.get(entry);
-  if (lists?.get(list) === pages) return;
-  shownPages.set(entry, new Map(lists).set(list, pages));
+/**
+ * How many pages each table showed, by its history entry, then by its
+ * page and table: kept as useEntryOpen keeps open rows, so Back shows as
+ * many as were shown, while the cache still holds them, and not the page
+ * fetched ahead. Only the last list each showed is kept, so a filter
+ * turned off again, which changes the entry it's on, starts at the first
+ * page.
+ */
+const shownPages = new EntryMemory<ReadonlyMap<string, Shown>>();
+
+function rememberShown(entry: string, table: string, shown: Shown) {
+  const tables = shownPages.get(entry);
+  const kept = tables?.get(table);
+  if (kept?.key === shown.key && kept.pages === shown.pages) return;
+  shownPages.set(entry, new Map(tables).set(table, shown));
 }
 
 /** Whether the browser asks to save data, when the next page isn't fetched until asked for. */
@@ -139,25 +149,40 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const pages = placeholder ? query.data.pages.slice(0, 1) : query.data?.pages;
   const loaded = pages?.length ?? 0;
 
-  // How many pages are shown. Back to an entry shows as many as it did, as
-  // far as the cache still holds them; a new entry, or a new key in the
-  // same entry, such as a filter, the first.
+  // How many pages are shown. Back or Forward to an entry shows as many as
+  // it last did, while that was this list and the cache still holds them;
+  // a new entry, or a new key in the same entry, such as a filter, the
+  // first. While the router navigates, the location and the search the key
+  // is made from change a render apart, in either order, so the entry and
+  // the count are only settled, and remembered, once it's idle; meanwhile
+  // the list shows what's remembered for the new location and key.
   const entry = useRouterState({ select: (s) => entryKey(s.location) });
+  const idle = useRouterState({ select: (s) => s.status === "idle" });
   const pathname = useMatch({ strict: false, select: (m) => m.pathname });
-  const list = `${pathname} ${table} ${key}`;
+  const place = `${pathname} ${table}`;
   const restore = () => {
-    const kept = shownPages.get(entry)?.get(list);
-    return kept === undefined ? 1 : Math.max(1, Math.min(kept, loaded));
+    const kept = shownPages.get(entry)?.get(place);
+    return kept?.key !== key ? 1 : Math.max(1, Math.min(kept.pages, loaded));
   };
-  const [state, setState] = useState(() => ({ key, entry, shown: restore() }));
+  // Mounted mid-navigation, the entry isn't settled: the first idle render restores.
+  const [state, setState] = useState(() => ({
+    key,
+    entry: idle ? entry : undefined,
+    shown: restore(),
+  }));
   let shown = state.shown;
   if (state.key !== key || state.entry !== entry) {
-    shown = state.entry !== entry ? restore() : 1;
-    setState({ key, entry, shown });
+    if (!idle) {
+      shown = restore();
+    } else {
+      shown = state.entry !== entry ? restore() : 1;
+      setState({ key, entry, shown });
+    }
   }
+  const settled = idle && state.key === key && state.entry === entry;
   useEffect(() => {
-    if (!placeholder && loaded > 0) rememberShown(entry, list, shown);
-  }, [entry, list, shown, loaded, placeholder]);
+    if (settled && !placeholder && loaded > 0) rememberShown(entry, place, { key, pages: shown });
+  }, [settled, entry, place, key, shown, loaded, placeholder]);
 
   const items = pages?.slice(0, shown).flatMap(itemsOf);
   const shownCount = items?.length ?? 0;
@@ -190,13 +215,13 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     current.current = key;
   }, [key]);
 
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-  const fetchAhead = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
+  // The key whose page after the one Show more showed is wanted, as the
+  // foot has moved down by a page and may no longer be near the window.
+  const [aheadFor, setAheadFor] = useState<string>();
 
-  /** Shows page from of all; then fetches the one after, if there's one and it's not loaded. */
-  const reveal = (from: number, all: readonly TPage[], more: boolean) => {
+  /** Shows page from of all, and asks for the one after it to be fetched ahead. */
+  const reveal = (from: number, all: readonly TPage[]) => {
     const added = all[from];
     if (added === undefined) return;
     const count = itemsOf(added).length;
@@ -204,8 +229,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     before.current = new Set(rowsAbove(footEl.current));
     setState((s) => ({ ...s, shown: from + 1 }));
     setResizedTo(undefined);
+    setAheadFor(key);
     setAnnouncement(describe(count, after, totalIn(all)));
-    if (all.length === from + 1 && more) void fetchNextPage({ cancelRefetch: false });
   };
 
   // Focus goes to the first new row once it's drawn.
@@ -218,7 +243,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const showMore = () => {
     if (waiting || placeholder || pages === undefined) return;
     if (ready) {
-      reveal(shown, pages, hasNextPage);
+      reveal(shown, pages);
       return;
     }
     if (!hasNextPage) return;
@@ -226,11 +251,22 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     const at = key;
     const from = shown;
     setWaitingFor(at);
-    void fetchNextPage({ cancelRefetch: false }).then((result) => {
+    void (async () => {
+      let result = await fetchNextPage({ cancelRefetch: false });
+      // A refetch that was running answers that, and fetches no next page:
+      // once it's done, ask again, as the person did.
+      if (
+        current.current === at &&
+        !result.isError &&
+        (result.data?.pages.length ?? 0) <= from &&
+        result.hasNextPage
+      ) {
+        result = await fetchNextPage({ cancelRefetch: false });
+      }
       setWaitingFor((w) => (w === at ? undefined : w));
       if (current.current !== at || result.isError) return;
-      reveal(from, result.data?.pages ?? [], result.hasNextPage);
-    });
+      reveal(from, result.data?.pages ?? []);
+    })();
   };
 
   // The fetch ahead: once the foot is within a screen of the window, or
@@ -260,18 +296,20 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
       observer?.disconnect();
     };
   }, []);
+  // Not during a refetch, which would answer the call and fetch nothing:
+  // once it's done, this runs again.
   const wantsAhead =
-    near &&
+    (near || aheadFor === key) &&
     loaded > 0 &&
     loaded === shown &&
     !placeholder &&
     hasNextPage &&
-    !isFetchingNextPage &&
+    !isFetching &&
     !isFetchNextPageError &&
     !savesData();
   useEffect(() => {
-    if (wantsAhead) fetchAhead();
-  }, [wantsAhead, fetchAhead]);
+    if (wantsAhead) void fetchNextPage({ cancelRefetch: false });
+  }, [wantsAhead, fetchNextPage]);
 
   const setRows = (next: RowsAtATime) => {
     if (next === rows) return;

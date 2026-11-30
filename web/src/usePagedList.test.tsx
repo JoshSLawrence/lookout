@@ -6,20 +6,23 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  useSearch,
 } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { Cell, ListFoot, Table } from "./components/ui";
+import { EntryMemory, entryKey } from "./entryMemory";
 import { trackQueryClient } from "./test/queryClients";
 import { usePagedList } from "./usePagedList";
-import { resetRowsAtATime, rowsStorageKey } from "./useRowsAtATime";
+import { useReplaceSearch } from "./useUrlSearch";
+import { resetRowsAtATime, rowsStorageKey, setRowsAtATime } from "./useRowsAtATime";
 
-// A list of 60 items, Item 01 to Item 60, in Contoso's or, filtered,
-// Fabrikam's, served by a fake API that records what it's asked and can
-// hold its answers.
+// A list of 60 items, Item 01 to Item 60, or, filtered by ?f=Fabrikam in
+// the URL, Fabrikam 01 to 60, served by a fake API that records what it's
+// asked and can hold its answers. Its queries go stale at once, as the
+// app's do.
 
 interface Page {
   items: string[];
@@ -106,7 +109,13 @@ function footNear(near = true) {
 }
 
 function List() {
-  const [filter, setFilter] = useState("Item");
+  const search: { f?: unknown } = useSearch({ strict: false });
+  const filter = typeof search.f === "string" ? search.f : "Item";
+  // A filter changes the entry it's on.
+  const replaceSearch = useReplaceSearch();
+  const setFilter = (next: string) => {
+    void replaceSearch(next === "Item" ? {} : { f: next });
+  };
   const list = usePagedList(
     "app-registrations",
     (rows) =>
@@ -128,7 +137,7 @@ function List() {
       <button
         type="button"
         onClick={() => {
-          setFilter("Fabrikam");
+          setFilter(filter === "Item" ? "Fabrikam" : "Item");
         }}
       >
         Filter
@@ -151,7 +160,13 @@ function List() {
 
 function renderList() {
   const root = createRootRoute({ component: Outlet });
-  const list = createRoute({ getParentRoute: () => root, path: "/", component: List });
+  const list = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: List,
+    validateSearch: (search: Record<string, unknown>) =>
+      typeof search.f === "string" ? { f: search.f } : {},
+  });
   const other = createRoute({
     getParentRoute: () => root,
     path: "/other",
@@ -159,16 +174,28 @@ function renderList() {
   });
   const history = createMemoryHistory({ initialEntries: ["/"] });
   const router = createRouter({ routeTree: root.addChildren([list, other]), history });
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  // A replaced entry is the same entry under a new key, as RouterRoot says.
+  let current = entryKey(history.location);
+  const unsubscribe = history.subscribe(({ location, action }) => {
+    const key = entryKey(location);
+    if (action.type === "REPLACE") EntryMemory.replaced(current, key);
+    current = key;
   });
+  onTestFinished(unsubscribe);
+  // The app's client keeps the default staleTime, 0.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   trackQueryClient(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { history };
+  return { history, queryClient };
+}
+
+/** Waits a little, for what would happen next if anything were going to. */
+async function settle() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
 }
 
 const rows = () => within(screen.getByRole("table", { name: "Items" })).getAllByRole("link");
@@ -278,8 +305,19 @@ describe("usePagedList", () => {
     renderList();
     await screen.findByRole("link", { name: "Item 01" });
     footNear();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
     expect(asked).toHaveLength(1);
+
+    // Nor after Show more: only the page asked for (R1).
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+    await settle();
+    expect(asked).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "25", limit: 25 },
+    ]);
   });
 
   it("starts a new key at its first page, and drops the page fetched ahead", async () => {
@@ -323,6 +361,167 @@ describe("usePagedList", () => {
     });
     await screen.findByRole("link", { name: "Item 01" });
     expect(rows()).toHaveLength(50);
+  });
+
+  it("comes back at its first page when its rows at a time changed elsewhere meanwhile", async () => {
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    // Two pages of 50 are cached, then two of 25 are shown.
+    const control = screen.getByRole("combobox", { name: "Rows at a time" });
+    await userEvent.selectOptions(control, "50");
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 50 });
+    });
+    await userEvent.selectOptions(control, "25");
+    await waitFor(() => {
+      expect(rows()).toHaveLength(25);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    // As if chosen on another list of the same kind.
+    act(() => {
+      setRowsAtATime("app-registrations", 50);
+    });
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    // One page of 50, not the two pages it showed at 25.
+    expect(rows()).toHaveLength(50);
+    expect(screen.getByRole("button", { name: "Show 10 more" })).toBeInTheDocument();
+  });
+
+  it("starts at the first page after a filter is turned on and off again (R2)", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByRole("link", { name: "Fabrikam 01" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByRole("link", { name: "Item 01" })).toBeInTheDocument();
+    await settle();
+    expect(rows()).toHaveLength(25);
+  });
+
+  it("shows as many pages on Back to another entry of the same page, with another filter (R5)", async () => {
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    act(() => {
+      history.push("/?f=Fabrikam");
+    });
+    expect(await screen.findByRole("link", { name: "Fabrikam 01" })).toBeInTheDocument();
+    footNear();
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Fabrikam", cursor: "25", limit: 25 });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+
+    act(() => {
+      history.push("/");
+    });
+    expect(await screen.findByRole("link", { name: "Item 01" })).toBeInTheDocument();
+    await settle();
+    expect(rows()).toHaveLength(25);
+
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Fabrikam 01" })).toBeInTheDocument();
+    await settle();
+    expect(rows()).toHaveLength(50);
+
+    // And again, after Forward.
+    act(() => {
+      history.forward();
+    });
+    expect(await screen.findByRole("link", { name: "Item 01" })).toBeInTheDocument();
+    await settle();
+    expect(rows()).toHaveLength(25);
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Fabrikam 01" })).toBeInTheDocument();
+    await settle();
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("shows the next page on a press made while the list refetches (R3)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    // A refetch, as on coming back to the window, held until released.
+    holding = true;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(screen.getByRole("button", { name: "Loading…" })).toBeInTheDocument();
+    release();
+    await waitFor(() => {
+      expect(rows()).toHaveLength(50);
+    });
+    // The first page, its refetch, then the page the press asked for.
+    expect(asked[2]).toEqual({ filter: "Item", cursor: "25", limit: 25 });
+  });
+
+  it("fetches ahead once a refetch it waited on is done (R4)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    holding = true;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    footNear();
+    release();
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "25", limit: 25 });
+    });
+    // So the press is instant.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("fetches the page after Show more's ahead, even once the foot has moved away", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    // The rows push the foot more than a screen down. A press that doesn't
+    // focus the button, as a tap in some browsers doesn't, so the foot
+    // isn't near by focus either.
+    footNear(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(rows()).toHaveLength(50);
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
   });
 });
 
