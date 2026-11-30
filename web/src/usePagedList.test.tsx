@@ -1694,6 +1694,23 @@ describe("Coming back to a list", () => {
     await settle();
     expect(notice()).toBeNull();
     expect(screen.queryByText(/^It has/)).toBeNull();
+    // Nor on coming back to the same rows, which a check finds changed again.
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    later(2 * 60_000);
+    const away = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(away);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
   });
 });
 
