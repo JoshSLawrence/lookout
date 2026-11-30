@@ -302,6 +302,11 @@ test("removing a member and deleting a Team are each the last action in the page
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team owner");
   await page.getByRole("button", { name: "Make Team member: Avery Operator" }).click();
+  // It asks first.
+  await page
+    .getByRole("dialog", { name: "Make Avery Operator a Team member?" })
+    .getByRole("button", { name: "Make Avery Operator a Team member" })
+    .click();
   await expect(teamRole(page, /Avery Operator/)).toHaveText("Team member");
 
   await test.step("remove Dana, naming who takes over", async () => {

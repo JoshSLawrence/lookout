@@ -91,7 +91,7 @@ import { useOrgSlug } from "./useOrgSlug";
 type TabValue = TeamTab;
 
 /** A change to a Team member that may need a replacement Team owner. */
-type MemberChange = "demote" | "remove";
+type MemberChange = "promote" | "demote" | "remove";
 
 /** The Team members table's columns. Only Organization admins see last sign-ins (ADR-0012). */
 function memberColumns(showSignIns: boolean): Column[] {
@@ -151,19 +151,16 @@ export function TeamPage() {
   const notificationsPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-  const setRole = useMutation({
-    mutationFn: ({ accountId, role }: { accountId: string; role: TeamRole }) =>
-      setTeamMemberRole(orgSlug, teamId, accountId, role),
-    onSuccess: refresh,
-  });
-  // Demoting or removing a member, naming a replacement if they're the last
-  // Team owner.
+  // Changing a member's Team role, or removing them, naming a replacement
+  // if they're the last Team owner.
   const change = async (
     member: TeamMember,
     action: MemberChange,
     replacement: string | undefined,
   ) => {
-    if (action === "demote") {
+    if (action === "promote") {
+      await setTeamMemberRole(orgSlug, teamId, member.account.id, "owner");
+    } else if (action === "demote") {
       await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
     } else {
       await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
@@ -237,7 +234,6 @@ export function TeamPage() {
           </>
         }
       />
-      <ErrorAlert error={setRole.error} />
 
       <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         <Tabs
@@ -273,13 +269,6 @@ export function TeamPage() {
                             self={m.account.id === me.data?.account.id}
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
-                            busy={setRole.isPending}
-                            onPromote={() => {
-                              setRole.mutate({ accountId: m.account.id, role: "owner" });
-                            }}
-                            onDemote={() => {
-                              setRole.mutate({ accountId: m.account.id, role: "member" });
-                            }}
                             onChange={(action, replacement) => change(m, action, replacement)}
                           />
                         ))
@@ -502,8 +491,9 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
 }
 
 /**
- * One Team member. Its one text action changes their Team role; the menu
- * beside it removes them, or, on your own row, leaves the Team.
+ * One Team member. Its one text action changes their Team role, once a
+ * dialog has asked; the menu beside it removes them, or, on your own row,
+ * leaves the Team.
  */
 function MemberRow({
   member,
@@ -512,9 +502,6 @@ function MemberRow({
   self,
   lastOwner,
   orgSlug,
-  busy,
-  onPromote,
-  onDemote,
   onChange,
 }: {
   member: TeamMember;
@@ -526,9 +513,6 @@ function MemberRow({
   lastOwner: boolean;
   /** The Organization to search for a replacement Team owner in. */
   orgSlug: string;
-  busy: boolean;
-  onPromote: () => void;
-  onDemote: () => void;
   onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
 }) {
   const { account, role } = member;
@@ -548,18 +532,11 @@ function MemberRow({
       ref={roleButton}
       size="sm"
       variant="ghost"
-      disabled={busy}
       // Its name, "Make Team owner: <name>", starts with what it shows.
       aria-label={`${roleLabel}: ${name}`}
       onClick={() => {
-        if (role === "member") {
-          onPromote();
-        } else if (lastOwner) {
-          returnFocus.current = roleButton;
-          setChanging("demote");
-        } else {
-          onDemote();
-        }
+        returnFocus.current = roleButton;
+        setChanging(role === "member" ? "promote" : "demote");
       }}
     >
       {roleLabel}
@@ -659,8 +636,9 @@ function MemberRow({
 }
 
 /**
- * Confirms demoting or removing a Team member. When they're the last Team
- * owner, it also asks who takes over, as every Team keeps one.
+ * Confirms changing a Team member's Team role, or removing them. When
+ * they're the last Team owner, it also asks who takes over, as every Team
+ * keeps one. A role change shows a toast once it's done.
  */
 function MemberChangeDialog({
   member,
@@ -684,28 +662,44 @@ function MemberChangeDialog({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
+  const toast = useToast();
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
+  // Only removing someone other than the last Team owner names nobody else.
+  const replacing = lastOwner && action !== "promote";
   const confirm = useMutation({
-    mutationFn: () => onConfirm(lastOwner ? replacement?.id : undefined),
+    mutationFn: () => onConfirm(replacing ? replacement?.id : undefined),
     onSuccess: () => {
       setOpen(false);
+      if (action === "promote") {
+        toast.show({ title: `Made ${name} a Team owner of the ${team.name} Team.` });
+      } else if (action === "demote") {
+        toast.show({
+          title: `Made ${name} a Team member of the ${team.name} Team.`,
+          ...(replacement && { description: `${replacement.displayName} is a Team owner now.` }),
+        });
+      }
     },
   });
 
   const verb =
-    action === "demote"
-      ? `Make ${name} a Team member`
-      : self
-        ? "Leave this Team"
-        : `Remove ${name}`;
+    action === "promote"
+      ? `Make ${name} a Team owner`
+      : action === "demote"
+        ? `Make ${name} a Team member`
+        : self
+          ? "Leave this Team"
+          : `Remove ${name}`;
+  const title = action === "promote" ? `Make ${name} a Team owner of ${team.name}?` : `${verb}?`;
   const consequence =
-    action === "demote"
-      ? `${name} stays on the ${team.name} Team as a Team member.`
-      : self
-        ? `You leave the ${team.name} Team. A Team owner can add you back.`
-        : `${name} leaves the ${team.name} Team. You can add them back.`;
+    action === "promote"
+      ? `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
+      : action === "demote"
+        ? `${name} stays on the ${team.name} Team as a Team member.`
+        : self
+          ? `You leave the ${team.name} Team. A Team owner can add you back.`
+          : `${name} leaves the ${team.name} Team. You can add them back.`;
 
   return (
     <Dialog
@@ -715,7 +709,7 @@ function MemberChangeDialog({
         onCloseAutoFocus(event);
         onClose();
       }}
-      title={`${verb}?`}
+      title={title}
       description={consequence}
       footer={
         <>
@@ -725,8 +719,9 @@ function MemberChangeDialog({
           <Button
             type="submit"
             form={formId}
-            variant="danger-solid"
-            disabled={lastOwner && replacement === undefined}
+            // Making someone a Team owner takes nothing away: it's not a red verb.
+            variant={action === "promote" ? "primary" : "danger-solid"}
+            disabled={replacing && replacement === undefined}
             loading={confirm.isPending}
           >
             {verb}
@@ -736,14 +731,14 @@ function MemberChangeDialog({
     >
       <form
         id={formId}
-        aria-label={lastOwner ? "Replacement Team owner" : verb}
+        aria-label={replacing ? "Replacement Team owner" : verb}
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           confirm.mutate();
         }}
       >
-        {lastOwner && (
+        {replacing && (
           <>
             <Callout tone="warning">
               <p>

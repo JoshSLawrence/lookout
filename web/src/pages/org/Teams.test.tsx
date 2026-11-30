@@ -71,6 +71,18 @@ function teamPageExtras() {
   ];
 }
 
+/** The toasts, once one says something. */
+async function toasts() {
+  const region = await screen.findByRole("region", { name: "Notifications" });
+  await waitFor(() => {
+    expect(region).not.toBeEmptyDOMElement();
+  });
+  return region;
+}
+
+/** Long enough for a request that was sent to have arrived. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
 /** Answers one operation with a 409, once refuse is called, and records each request to it. */
 function refusedLater(method: "post" | "delete", path: string) {
   const attempts: string[] = [];
@@ -345,6 +357,10 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
     });
+    // A role change says it's done.
+    const toast = await toasts();
+    expect(toast).toHaveTextContent("Made Avery Operator a Team member of the Payments Team.");
+    expect(toast).toHaveTextContent("Dana Invitee is a Team owner now.");
   });
 
   // Each dialog has someone picked, and another name half typed over them.
@@ -1287,5 +1303,137 @@ describe("Teams for members who aren't Organization admins", () => {
     expect(box).toHaveAttribute("aria-expanded", "false");
     expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Add to Team" })).toBeDisabled();
+  });
+});
+
+// Changing someone's Team role is an action, not a setting: it asks first in
+// a dialog, sends nothing until its verb is pressed, and says it's done in a
+// toast (#388, D11).
+describe("A Team role change", () => {
+  /**
+   * Opens Payments with members, recording each Team role PUT's body. The
+   * PUT answers with what fail says, or else 200, after a short wait, so a
+   * second press of the verb would land while the first is out.
+   */
+  function openTeam(members: TeamMember[], fail?: string) {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({
+        ...payments,
+        owners: members.filter((m) => m.role === "owner").map((m) => m.account),
+      }),
+      handlers.teamMembers({ members }),
+      http.put(
+        "*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId/role",
+        async ({ request }) => {
+          const body = (await request.json()) as { role: TeamMember["role"] };
+          sent.push(body);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          if (fail !== undefined) {
+            return HttpResponse.json({ code: "conflict", message: fail }, { status: 409 });
+          }
+          return HttpResponse.json(teamMember(dana, body.role));
+        },
+      ),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    return sent;
+  }
+
+  it("asks before making someone a Team owner, and Cancel or Escape sends nothing", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "member")]);
+    const button = await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" });
+
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", {
+      name: "Make Dana Invitee a Team owner of Payments?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "As a Team owner, Dana Invitee can manage the Payments Team’s members, claim and release app registrations for it, and configure their rotation.",
+    );
+    // Nobody needs replacing.
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await userEvent.click(button);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+
+    await settle();
+    expect(sent).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    {
+      change: "makes someone a Team owner",
+      from: "member",
+      to: "owner",
+      trigger: "Make Team owner: Dana Invitee",
+      title: "Make Dana Invitee a Team owner of Payments?",
+      verb: "Make Dana Invitee a Team owner",
+      then: "Make Team member: Dana Invitee",
+      toast: "Made Dana Invitee a Team owner of the Payments Team.",
+    },
+    {
+      change: "makes a Team owner a Team member",
+      from: "owner",
+      to: "member",
+      trigger: "Make Team member: Dana Invitee",
+      title: "Make Dana Invitee a Team member?",
+      verb: "Make Dana Invitee a Team member",
+      then: "Make Team owner: Dana Invitee",
+      toast: "Made Dana Invitee a Team member of the Payments Team.",
+    },
+  ] as const)(
+    "$change with one request once it's confirmed, and says so",
+    async ({ from, to, trigger, title, verb, then, toast }) => {
+      const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, from)]);
+      await userEvent.click(await screen.findByRole("button", { name: trigger }));
+      const dialog = screen.getByRole("dialog", { name: title });
+      expect(sent).toEqual([]);
+      // What the page reloads once it's done.
+      server.use(
+        handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, to)] }),
+      );
+      // A second press, while the first is out, sends nothing more.
+      await userEvent.dblClick(within(dialog).getByRole("button", { name: verb }));
+      await waitFor(() => {
+        expect(dialog).not.toBeInTheDocument();
+      });
+      expect(await toasts()).toHaveTextContent(toast);
+      // Focus goes back to the row's button, which now does the opposite.
+      expect(await screen.findByRole("button", { name: then })).toHaveFocus();
+      await settle();
+      expect(sent).toEqual([{ role: to }]);
+    },
+  );
+
+  it("shows a failure in the dialog, which stays open, with no toast", async () => {
+    const sent = openTeam(
+      [teamMember(avery, "owner"), teamMember(dana, "member")],
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    expect(dialog).toBeInTheDocument();
+    await settle();
+    expect(sent).toEqual([{ role: "owner" }]);
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
   });
 });

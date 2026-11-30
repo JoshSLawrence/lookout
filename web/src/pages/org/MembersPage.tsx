@@ -44,6 +44,7 @@ import {
   stickyActionsHead,
   type Column,
   type PillTone,
+  useToast,
 } from "../../components/ui";
 import { invitationStatusLabel, roleLabel } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
@@ -221,16 +222,11 @@ function MembersPanel({
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug] }),
       queryClient.invalidateQueries({ queryKey: ["me"] }),
     ]);
-  const roleMutation = useMutation({
-    mutationFn: ({ accountId, role }: { accountId: string; role: Role }) =>
-      setMemberRole(orgSlug, accountId, role),
-    onSuccess: refresh,
-  });
   const removeMutation = useMutation({
     mutationFn: (accountId: string) => removeMember(orgSlug, accountId),
     onSuccess: refresh,
   });
-  const busy = roleMutation.isPending || removeMutation.isPending;
+  const busy = removeMutation.isPending;
   const head: Column[] = [
     "Name",
     "Role",
@@ -242,7 +238,7 @@ function MembersPanel({
 
   return (
     <>
-      <ErrorAlert error={roleMutation.error ?? removeMutation.error} />
+      <ErrorAlert error={removeMutation.error} />
       <ErrorAlert error={members.error} />
       {!members.isError && (
         <>
@@ -306,8 +302,9 @@ function MembersPanel({
                     key={m.account.id}
                     member={m}
                     busy={busy}
-                    onRole={(role) => {
-                      roleMutation.mutate({ accountId: m.account.id, role });
+                    onRole={async (role) => {
+                      await setMemberRole(orgSlug, m.account.id, role);
+                      await refresh();
                     }}
                     onRemove={() => {
                       removeMutation.mutate(m.account.id);
@@ -331,7 +328,7 @@ function MemberRow({
 }: {
   member: Member;
   busy: boolean;
-  onRole: (role: Role) => void;
+  onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
   const orgSlug = useOrgSlug();
@@ -367,7 +364,10 @@ function MemberRow({
   );
 }
 
-/** A member's one text action, which changes their role, and a menu with Remove. */
+/**
+ * A member's one text action, which changes their role once a dialog has
+ * asked, and a menu with Remove.
+ */
 function MemberActions({
   member,
   busy,
@@ -376,7 +376,7 @@ function MemberActions({
 }: {
   member: Member;
   busy: boolean;
-  onRole: (role: Role) => void;
+  onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
   const { account, role } = member;
@@ -386,18 +386,23 @@ function MemberActions({
   const actionLabel = role === "admin" ? "Make member" : "Make Organization admin";
   return (
     <div className="inline-flex items-center gap-1">
-      <Button
-        size="sm"
-        variant="ghost"
+      <RoleChangeDialog
+        name={name}
+        to={role === "admin" ? "member" : "admin"}
         disabled={busy}
-        // Its name, "Make member: <name>", starts with what it shows.
-        aria-label={`${actionLabel}: ${name}`}
-        onClick={() => {
-          onRole(role === "admin" ? "member" : "admin");
-        }}
-      >
-        {actionLabel}
-      </Button>
+        trigger={
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            // Its name, "Make member: <name>", starts with what it shows.
+            aria-label={`${actionLabel}: ${name}`}
+          >
+            {actionLabel}
+          </Button>
+        }
+        onConfirm={onRole}
+      />
       <DropdownMenu
         align="end"
         label={`More actions for ${name}`}
@@ -459,6 +464,91 @@ function MemberActions({
         }
       />
     </div>
+  );
+}
+
+/**
+ * Asks before changing a member's Organization role, saying what it gives
+ * or takes away. A failure shows in the dialog; a success closes it, with a
+ * toast. Cancel, Escape and the backdrop send nothing.
+ */
+function RoleChangeDialog({
+  name,
+  to,
+  disabled,
+  trigger,
+  onConfirm,
+}: {
+  name: string;
+  /** The role it gives them. */
+  to: Role;
+  disabled: boolean;
+  /** The row's button, which opens it, and gets focus back when it closes. */
+  trigger: ReactNode;
+  onConfirm: (role: Role) => Promise<void>;
+}) {
+  const toast = useToast();
+  // The role the open dialog gives, fixed as it opens, so a reload under it
+  // can't change what's sent; null while it's closed.
+  const [giving, setGiving] = useState<Role | null>(null);
+  const change = useMutation({
+    mutationFn: onConfirm,
+    onSuccess: (_, role) => {
+      setGiving(null);
+      toast.show(
+        role === "admin"
+          ? { title: `Made ${name} an Organization admin.` }
+          : {
+              title: `Made ${name} a member.`,
+              description: "They’re no longer an Organization admin.",
+            },
+      );
+    },
+  });
+  const shown = giving ?? to;
+  const verb = shown === "admin" ? `Make ${name} an Organization admin` : `Make ${name} a member`;
+  return (
+    <Dialog
+      open={giving !== null}
+      onOpenChange={(open) => {
+        // Not while it's being sent: the dialog shows how that ends.
+        if (change.isPending) return;
+        if (open) {
+          change.reset();
+          setGiving(to);
+        } else {
+          setGiving(null);
+        }
+      }}
+      trigger={trigger}
+      title={`${verb}?`}
+      description={
+        shown === "admin"
+          ? `As an Organization admin, ${name} can act as a Team owner of any Team in this Organization, and manage its members, Entra tenants, Key Vaults, defaults and mail configuration.`
+          : `${name} stays a member of this Organization and keeps their Team roles. They can no longer manage its members, Entra tenants, Key Vaults, defaults or mail configuration.`
+      }
+      footer={
+        <>
+          <DialogClose>
+            <Button disabled={change.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            // Making someone an Organization admin takes nothing away: it's not a red verb.
+            variant={shown === "admin" ? "primary" : "danger-solid"}
+            disabled={disabled}
+            loading={change.isPending}
+            onClick={() => {
+              change.mutate(shown);
+            }}
+          >
+            {verb}
+          </Button>
+        </>
+      }
+    >
+      {/* Nothing until a try fails, so the dialog has no empty body. */}
+      {change.error ? <ErrorAlert error={change.error} /> : undefined}
+    </Dialog>
   );
 }
 
