@@ -1417,6 +1417,69 @@ describe("SettingsForm's question, over a saveOnly that fails after a Save that 
   });
 });
 
+describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () => {
+  /**
+   * A changed, then a link asking; Save and leave, its save of A held; then
+   * C saved alone after it, from behind the question, held too, then
+   * failing or not. Waits until A has saved and C's save is out.
+   */
+  async function saveAndLeaveThenC(cFails: boolean) {
+    let releaseA = () => {};
+    const a = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let releaseC = () => {};
+    const c = new Promise<void>((resolve, reject) => {
+      releaseC = () => {
+        if (cFails) reject(new Error("c is no longer allowed."));
+        else resolve();
+      };
+    });
+    const { parts, sent } = partsFor((key) =>
+      key === "a" ? a : key === "c" ? c : Promise.resolve(),
+    );
+    const { router } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    router.history.push("/elsewhere");
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Then save C", hidden: true }));
+    releaseA();
+    await waitFor(() => {
+      expect(sent.map((x) => x.part)).toEqual(["a", "c"]);
+    });
+    // A has saved, but C's save is still out: the question waits for it,
+    // busy, saying so, with Keep editing to press.
+    const status = within(dialog).getByRole("status");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("Saving your change…");
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(within(dialog).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    releaseC();
+    return { router, dialog, status };
+  }
+
+  it("waits for it, and stays, saying why, when it fails", async () => {
+    const { router, dialog, status } = await saveAndLeaveThenC(true);
+    await waitFor(() => {
+      expect(status).toHaveTextContent("The c part didn’t save: c is no longer allowed.");
+    });
+    expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBe(dialog);
+    expect(router.state.location.pathname).toBe("/");
+    expect(within(dialog).getByRole("button", { name: "Discard changes" })).toBeEnabled();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("waits for it, then goes without asking again, when it saves", async () => {
+    const { router } = await saveAndLeaveThenC(false);
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/elsewhere");
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+  });
+});
+
 describe("SettingsForm's saveOnly, refused again", () => {
   it("still lists, and focuses, the setting its own part's refusal marks", async () => {
     const results: boolean[] = [];

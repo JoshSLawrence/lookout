@@ -470,6 +470,7 @@ function TeamEmailRow({
         from.focus({ preventScroll: true });
         // It can't take focus, such as a button the question has disabled
         // while Turn off saves: the question's first that can has it.
+        // LeaveDialog's busy-focus effect masks this; only that is tested.
         const dialog = from.closest("[role=dialog]");
         if (document.activeElement !== from && !dialog?.contains(document.activeElement)) {
           dialog?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();

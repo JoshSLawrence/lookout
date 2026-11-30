@@ -562,8 +562,23 @@ export function SettingsForm({
           setLeaveSaving(true);
           // What it says now is of this save, in the bar.
           setBusyFailed(null);
+          /**
+           * Whether a save chained onto it is under way, such as a stop
+           * link's Turn off pressed over the question: if so, it decides,
+           * as a save the question didn't start. The question turns busy,
+           * then goes if nothing is left unsaved (the layout effect below),
+           * or stays, saying why, even if it ends before it has rendered.
+           */
+          const chained = () => {
+            if (!afterSave()) return false;
+            setLeaveSaving(false);
+            setWasBusy(true);
+            return true;
+          };
           void form.save().then((saved) => {
+            if (chained()) return;
             afterReload(() => {
+              if (chained()) return;
               setLeaveSaving(false);
               // Saved, or with nothing left unsaved, as after a conflict
               // whose reload of theirs matched every change, it goes, as a
