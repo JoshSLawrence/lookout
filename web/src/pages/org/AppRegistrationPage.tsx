@@ -28,7 +28,11 @@ import {
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
-import { CleanupDialog } from "../../components/Bindings";
+import {
+  CleanupDialog,
+  InterruptedRotationLine,
+  InterruptedRotationPill,
+} from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import {
   AppExemptionCallout,
@@ -783,6 +787,7 @@ function SecretPills({
         <Pill tone={superseded ? "warning" : "success"} className="shrink-0">
           {superseded ? "Superseded" : "Current"}
         </Pill>
+        {managed.interruptedRotation && <InterruptedRotationPill />}
         {managed.cleanupQueued && (
           <Pill tone="info" dot className="shrink-0">
             Cleanup queued
@@ -951,6 +956,7 @@ function ClientSecrets({
                           <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
                             Key ID <code>{s.keyId}</code>
                           </div>
+                          {role?.secret.interruptedRotation && <InterruptedRotationLine />}
                           <CleanupError role={role} />
                           {compact && (
                             <div className="mt-2 flex flex-col items-start gap-1.5">

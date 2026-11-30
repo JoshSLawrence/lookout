@@ -39,6 +39,8 @@ import {
   EditBindingDialog,
   ExtraAddressList,
   ForceRotationDialog,
+  InterruptedRotationLine,
+  InterruptedRotationPill,
   RepairDialog,
   RotationProgress,
   WriteNowDialog,
@@ -576,7 +578,10 @@ function SecretName({
       <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
         Key ID <code>{s.keyId}</code>
       </div>
-      {superseded && s.endAt && stillWorks(b, s) && (
+      {s.interruptedRotation && <InterruptedRotationLine />}
+      {/* No app should have one an interrupted rotation left, so it gets no
+          restart hint, and without that "Works until" only repeats Expires. */}
+      {superseded && !s.interruptedRotation && s.endAt && stillWorks(b, s) && (
         <div className="mt-0.5 text-xs text-fg-2">
           Works until <Time at={s.endAt} />
           {b.state === "active" &&
@@ -604,6 +609,7 @@ function SecretRole({ secret: s, superseded, gone }: SecretProps) {
           {superseded ? "Superseded" : "Current"}
         </Pill>
       )}
+      {s.interruptedRotation && <InterruptedRotationPill />}
       {s.cleanupQueued && (
         <Pill tone="info" dot className="shrink-0">
           Cleanup queued

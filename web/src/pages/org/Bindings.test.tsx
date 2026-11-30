@@ -115,6 +115,7 @@ const superseded: ManagedClientSecret = {
   supersededAt: "2026-11-16T10:00:00Z",
   cleanupQueued: false,
   cleanupError: null,
+  interruptedRotation: false,
 };
 
 const binding: RotationBinding = {
@@ -154,6 +155,7 @@ const binding: RotationBinding = {
     supersededAt: null,
     cleanupQueued: false,
     cleanupError: null,
+    interruptedRotation: false,
   },
   awaitingFirstClientSecret: false,
   interruptedClientSecrets: 0,
@@ -1226,6 +1228,36 @@ describe("the Client secrets table", () => {
         },
       ]);
     });
+  });
+
+  it("marks the superseded one an interrupted rotation left, and still offers Clean up", async () => {
+    const sentence = "Left by an interrupted rotation: Lookout found no sign it reached Key Vault.";
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: tableApp,
+          bindings: [
+            { ...binding, supersededClientSecrets: [{ ...superseded, interruptedRotation: true }] },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
+    const r = await rows();
+    expect(r.superseded).toHaveTextContent(sentence);
+    expect(r.superseded).toHaveTextContent(
+      /SupersededInterrupted rotation of contoso-payroll-api-client-secret/,
+    );
+    expect(
+      within(r.superseded).getByRole("button", {
+        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+      }),
+    ).toBeEnabled();
+    for (const row of [r.current, r.unmanaged]) {
+      expect(row).not.toHaveTextContent(sentence);
+      expect(row).not.toHaveTextContent("Interrupted rotation");
+    }
   });
 
   it("shows a queued cleanup, and why the last one failed, as the binding's page does", async () => {
