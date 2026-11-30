@@ -26,7 +26,14 @@
     { "text": "Ёлка", "folded": "елка" },
     { "text": "Йога", "folded": "йога" },
     { "text": "50% a_b \\", "folded": "50% a_b \\" },
-    { "text": "contoso.example", "folded": "contoso.example" }
+    { "text": "contoso.example", "folded": "contoso.example" },
+    { "text": "a％z ﹪", "folded": "a%z %" },
+    { "text": "a＿z", "folded": "a_z" },
+    { "text": "a＼z ﹨ ∖", "folded": "a\\z \\ \\" },
+    { "text": "a\u00a0b\u202fc\ufeffd\u3000e\u2007f", "folded": "a b c d e f" },
+    { "text": " \u00a0Ana\u202f ", "folded": "ana" },
+    { "text": "Ǆ ǅ ǆ Ǳ ǲ ǳ", "folded": "dz dz dz dz dz dz" },
+    { "text": "Ǉ ǈ ǉ Ǌ ǋ ǌ", "folded": "lj lj lj nj nj nj" }
   ],
   "cases": [
     { "note": "§5.3's tiers", "query": "pay", "name": "Pay", "fields": [], "matches": true, "tier": 0 },
@@ -97,6 +104,21 @@
     { "query": "a\\b", "name": "ab", "fields": [], "matches": false, "tier": null },
     { "query": "\\", "name": "Payments", "fields": [], "matches": false, "tier": null },
     { "query": "_pay", "name": "mobile_pay", "fields": [], "matches": true, "tier": 3 },
+
+    { "note": "Letters that fold to %, _ and \\ match them, and only them", "query": "a％z", "name": "abcz", "fields": [], "matches": false, "tier": null },
+    { "query": "a％z", "name": "a%z", "fields": [], "matches": true, "tier": 0 },
+    { "query": "﹪", "name": "Payments", "fields": [], "matches": false, "tier": null },
+    { "query": "a＿b", "name": "axb", "fields": [], "matches": false, "tier": null },
+    { "query": "a＿b", "name": "a_b", "fields": [], "matches": true, "tier": 0 },
+    { "query": "ana＼", "name": "Ana Bell", "fields": [], "matches": false, "tier": null },
+    { "query": "ana＼", "name": "Ana\\", "fields": [], "matches": true, "tier": 0 },
+    { "query": "﹨", "name": "a\\b", "fields": [], "matches": true, "tier": 3 },
+    { "query": "∖", "name": "Payments", "fields": [], "matches": false, "tier": null },
+
+    { "note": "No-break spaces are spaces", "query": "ana\u00a0bell", "name": "Ana Bell", "fields": [], "matches": true, "tier": 0 },
+    { "query": "ana bell", "name": "Ana\u202fBell", "fields": [], "matches": true, "tier": 0 },
+    { "query": "bell\ufeffana", "name": "Ana Bell", "fields": [], "matches": true, "tier": 4 },
+    { "note": "A digraph folds to its two letters", "query": "dzeko", "name": "ǅeko", "fields": [], "matches": true, "tier": 0 },
 
     { "note": "An application (client) ID is a field", "query": "3f2c", "name": "Payroll API", "fields": ["3f2c9a10-0000-4000-8000-000000000001"], "matches": true, "tier": 4 },
     { "query": "3F2C9A10-0000-4000-8000-000000000001", "name": "Payroll API", "fields": ["3f2c9a10-0000-4000-8000-000000000001"], "matches": true, "tier": 4 }

@@ -138,6 +138,10 @@ func TestParse(t *testing.T) {
 		{"Ana", []string{"Ana"}, "Ana"},
 		{"  ana   Schmidt ", []string{"ana", "Schmidt"}, "ana Schmidt"},
 		{"50% a_b", []string{"50%", "a_b"}, "50% a_b"},
+		// JavaScript's white space: the no-break spaces and U+FEFF, but
+		// not U+0085, which Go's has.
+		{"a\u00a0b\u202fc\ufeffd\u3000e", []string{"a", "b", "c", "d", "e"}, "a b c d e"},
+		{"a\u0085b", []string{"a\u0085b"}, "a\u0085b"},
 	} {
 		q, err := search.Parse(tc.typed)
 		if err != nil {
@@ -190,21 +194,6 @@ func TestCloseMatchesNeedFourCharacters(t *testing.T) {
 		}
 		if got := q.CloseMatches(); got != want {
 			t.Errorf("Parse(%q).CloseMatches() = %v, want %v", typed, got, want)
-		}
-	}
-}
-
-func TestEscape(t *testing.T) {
-	for in, want := range map[string]string{
-		"pay":    "pay",
-		"50%":    `50\%`,
-		"a_b":    `a\_b`,
-		`a\b`:    `a\\b`,
-		`\%_`:    `\\\%\_`,
-		"Müller": "Müller",
-	} {
-		if got := search.Escape(in); got != want {
-			t.Errorf("Escape(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

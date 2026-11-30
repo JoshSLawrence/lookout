@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -46,12 +47,21 @@ type Query struct {
 }
 
 // Parse splits what was typed into words, at any run of white space. A
-// search of only spaces is no search: its Query is empty.
+// search of only spaces is no search: its Query is empty. Its white space is
+// JavaScript's, as web/src/search.ts splits on it and search_fold collapses
+// it: Go's, but for U+0085, and with U+FEFF.
+//
+// MaxLength counts characters (runes), as the browser counts code points.
 func Parse(q string) (Query, error) {
 	if utf8.RuneCountInString(q) > MaxLength {
 		return Query{}, ErrTooLong
 	}
-	return Query{words: strings.Fields(q)}, nil
+	return Query{words: strings.FieldsFunc(q, IsSpace)}, nil
+}
+
+// IsSpace reports whether r is white space, as JavaScript's \s has it.
+func IsSpace(r rune) bool {
+	return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r))
 }
 
 // Terms returns the words of what was typed, as Parse splits them.
@@ -76,38 +86,31 @@ func (q Query) CloseMatches() bool {
 	return utf8.RuneCountInString(q.Text()) >= CloseMatchMinLength
 }
 
-// Escape returns s with LIKE's wildcards, % and _, and its escape, \,
-// escaped, so that each matches itself.
-func Escape(s string) string {
-	return likeEscaper.Replace(s)
+// contains is a LIKE pattern, in SQL, that matches a text containing arg,
+// folded then escaped: folded first, as unaccent turns some letters into
+// LIKE's wildcards and its escape, such as the fullwidth ％ into %.
+func contains(arg string) string {
+	return "'%' || " + folded(arg) + " || '%'"
 }
 
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
-// Patterns returns a LIKE pattern for each word, matching a folded text that
-// contains it. Each is to be folded in SQL with search_fold, which leaves the
-// wildcards and their escapes as they are.
-func (q Query) Patterns() []string {
-	patterns := make([]string, len(q.words))
-	for i, w := range q.words {
-		patterns[i] = "%" + Escape(w) + "%"
-	}
-	return patterns
+// folded is arg, in SQL, folded by search_fold, then escaped for LIKE.
+func folded(arg string) string {
+	return "search_like_escape(search_fold(@" + arg + "::text))"
 }
 
 // Match returns a condition that searchText, a search_text column, contains
 // every word: a LIKE for each, which its trigram index serves. It adds the
-// patterns to args as name_0, name_1, and so on. An empty query matches
-// every row.
+// words to args as name_0, name_1, and so on. An empty query matches every
+// row.
 func (q Query) Match(searchText, name string, args pgx.NamedArgs) string {
 	if q.Empty() {
 		return "true"
 	}
 	conds := make([]string, len(q.words))
-	for i, p := range q.Patterns() {
+	for i, w := range q.words {
 		arg := name + "_" + strconv.Itoa(i)
-		args[arg] = p
-		conds[i] = searchText + " LIKE search_fold(@" + arg + "::text)"
+		args[arg] = w
+		conds[i] = searchText + " LIKE " + contains(arg)
 	}
 	return "(" + strings.Join(conds, " AND ") + ")"
 }
@@ -139,11 +142,13 @@ func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
 	if q.Empty() {
 		return strconv.Itoa(TierOther)
 	}
-	args[name] = Escape(q.Text())
-	e := "search_fold(@" + name + "::text)"
+	args[name] = q.Text()
+	e := folded(name)
 	var wordStarts []string
 	for _, sep := range WordSeparators {
-		wordStarts = append(wordStarts, foldedName+" LIKE '%"+Escape(string(sep))+"' || "+e+" || '%'")
+		// _ is LIKE's; the others are themselves.
+		p := strings.ReplaceAll(string(sep), "_", `\_`)
+		wordStarts = append(wordStarts, foldedName+" LIKE '%"+p+"' || "+e+" || '%'")
 	}
 	// Without a wildcard, LIKE is equality, and the escapes are undone.
 	return fmt.Sprintf("CASE WHEN %[1]s LIKE %[2]s THEN %[3]d"+
