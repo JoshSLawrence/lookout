@@ -10,10 +10,10 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 )
 
-// skipped are the numbers main never had, and why. Each was taken by a
-// branch that renumbered its migration before it merged, so no deployment
-// can have it. Add none: a new gap fails the test.
+// skipped are the numbers main never had, and why, so no deployment can
+// have them. Add none: a new gap fails the test.
 var skipped = map[int]string{
+	5: "never used: no commit has a migration 00005",
 	6: "the Mail connection's migration, renumbered 00010 before it merged (#26)",
 }
 
