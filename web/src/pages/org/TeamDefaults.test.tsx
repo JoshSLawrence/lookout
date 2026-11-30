@@ -934,6 +934,56 @@ describe("A Team's Defaults tab", () => {
       expect(sent).toMatchObject([{ own: { rotationThresholdDays: 25 }, version: 0 }]);
     });
 
+    it("gives focus back to the setting the API refused, as a link waiting on the save asks, on Keep editing", async () => {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", async () => {
+          await held;
+          return HttpResponse.json(
+            {
+              code: "invalid_team_defaults",
+              message: "Too long.",
+              violations: [
+                {
+                  field: "lifetimeDays",
+                  rule: "lifetime_policy_cap",
+                  message:
+                    'The app management policy of Entra tenant "Contoso" limits client secrets to 180 days (passwordLifetime), so a Lifetime of 365 days would be refused.',
+                },
+              ],
+            },
+            { status: 422 },
+          );
+        }),
+        handlers.teams({ teams: [] }),
+        handlers.emptySummary(),
+      );
+      const panel = await openDefaults(payments, nothingSet());
+      const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+      const lifetime = within(form).getByLabelText("Lifetime");
+      await userEvent.selectOptions(lifetime, "365");
+      await userEvent.click(saveButton());
+      // A link while it saves waits for it; the API refuses the Lifetime,
+      // which takes focus, and then the question asks.
+      await userEvent.click(
+        within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
+          name: "Overview",
+        }),
+      );
+      release();
+      await waitFor(() => {
+        expect(dialog()).toBeInTheDocument();
+      });
+      await userEvent.click(button("Keep editing"));
+      await waitFor(() => {
+        expect(lifetime).toHaveFocus();
+      });
+      expect(lifetime).toHaveAttribute("aria-invalid", "true");
+    });
+
     it("stays, with focus back on the setting, when Save and leave can't save", async () => {
       server.use(
         http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", () =>

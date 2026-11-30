@@ -24,6 +24,7 @@ export function LeaveDialog({
   saving = false,
   busy = false,
   status,
+  onOpen,
   onDiscard,
   onKeep,
   onSave,
@@ -39,6 +40,8 @@ export function LeaveDialog({
   busy?: boolean;
   /** What that save is doing, or why it failed, for its status line. */
   status?: { text: string; failed: boolean };
+  /** As it opens, before Keep editing takes focus: what has focus then is what had it. */
+  onOpen?: () => void;
   onDiscard: () => void;
   onKeep: () => void;
   onSave: () => void;
@@ -65,6 +68,7 @@ export function LeaveDialog({
       onCloseAutoFocus={onCloseAutoFocus}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
+        onOpen?.();
         keep.current?.focus();
       }}
       title="Leave without saving?"

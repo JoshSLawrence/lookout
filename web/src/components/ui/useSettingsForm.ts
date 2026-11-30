@@ -337,7 +337,8 @@ export function useSettingsForm<V extends SettingValues>({
   const focusLastSetting = () => {
     const form = formRef.current;
     const last = lastFocused.current;
-    if (last?.isConnected && !(last as HTMLInputElement).disabled) {
+    // Not one disabled, by itself or by the form's fieldset while it saves.
+    if (last?.isConnected && !last.matches(":disabled")) {
       last.focus({ preventScroll: true });
       return;
     }

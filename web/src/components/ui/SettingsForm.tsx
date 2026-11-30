@@ -121,7 +121,11 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
               <FixLinks fix={fix} />
             </>
           )}
-          {count > named && <p>Your other changes aren’t saved yet.</p>}
+          {count > named ? (
+            <p>Your other changes aren’t saved yet.</p>
+          ) : (
+            <p>Your changes are still here.</p>
+          )}
         </>
       ),
     };
@@ -241,6 +245,9 @@ export function SettingsForm({
   const stayedAfterSave = useRef(false);
   // What had focus as the question opened, such as a link in the drawer.
   const opener = useRef<Element | null>(null);
+  // Whether the form is still on the page: once it's gone, nothing it left
+  // waiting may decide, schedule, or move the browser (#388).
+  const mounted = useRef(false);
   const dirtyRef = useRef(dirty);
   useLayoutEffect(() => {
     dirtyRef.current = dirty;
@@ -261,7 +268,6 @@ export function SettingsForm({
       new Promise<boolean>((resolve) => {
         if (waiting.current.length === 0) {
           formEntry.current = indexOf(router.history.location.state);
-          opener.current = document.activeElement;
           setGrouped(true);
           if (open) setAsking(true);
         }
@@ -282,6 +288,7 @@ export function SettingsForm({
    * unsaved() is current.
    */
   const afterReload = useCallback((decide: () => void) => {
+    if (!mounted.current) return;
     const timers = reloadTimers.current;
     const timer = setTimeout(() => {
       timers.delete(timer);
@@ -365,6 +372,8 @@ export function SettingsForm({
    * history took it away. False if it couldn't be sure it got there.
    */
   const returnToForm = async (): Promise<boolean> => {
+    // Gone, the browser is wherever the page went: not the form's to move.
+    if (!mounted.current) return true;
     const target = formEntry.current;
     const now = indexOf(window.history.state);
     if (target === undefined || now === undefined || now === target) return true;
@@ -397,6 +406,7 @@ export function SettingsForm({
   /** Settles every way out waiting, with leave or stay. */
   const answer = async (leave: boolean) => {
     leaveToken.current++;
+    if (!mounted.current) return;
     const waiters = waiting.current;
     waiting.current = [];
     setAsking(false);
@@ -435,14 +445,18 @@ export function SettingsForm({
   // A group of ways out still waiting as the form goes, on the question or
   // on a save, such as on the session ending, is let through: nothing
   // blocks.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const tokens = leaveToken;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // What a Save and leave still had to decide is the gone form's.
+      tokens.current++;
       const waiters = waiting.current;
       waiting.current = [];
       for (const { resolve } of waiters) resolve(false);
-    },
-    [],
-  );
+    };
+  }, []);
 
   useBlocker({
     shouldBlockFn: useCallback(
@@ -572,6 +586,11 @@ export function SettingsForm({
         // over it: its answer is decided on what that save leaves.
         busy={busy}
         status={questionStatus}
+        onOpen={() => {
+          // What has focus as it opens, such as a setting the API refused
+          // that a save gave focus to, gets it back, as it closes.
+          opener.current = document.activeElement;
+        }}
         onDiscard={() => {
           form.discard();
           forgetLeave();
@@ -648,17 +667,25 @@ export function SettingsForm({
           if (target?.isConnected) {
             event.preventDefault();
             target.focus();
-          } else if (stayed || !(from instanceof HTMLElement) || !from.isConnected) {
+          } else if (
+            stayed ||
+            !(from instanceof HTMLElement) ||
+            from === document.body ||
+            !from.isConnected
+          ) {
             // Save and leave didn't save, or what opened it has gone, such
             // as a link in the drawer, which closed: focus goes back to the
             // setting that last had it, by the bar that says why.
             event.preventDefault();
             form.focusLastSetting();
           } else {
-            // Back to what opened it, as the question has no trigger for
-            // Radix to give focus back to.
+            // Back to what had focus as it opened, as the question has no
+            // trigger for Radix to give focus back to; if that can't take
+            // it, such as a setting disabled while a save runs, to the
+            // setting that last had it, or the page's heading.
             event.preventDefault();
             from.focus({ preventScroll: true });
+            if (document.activeElement !== from) form.focusLastSetting();
           }
         }}
       />

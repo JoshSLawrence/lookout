@@ -1172,7 +1172,7 @@ describe("From your Teams", () => {
       await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
       // Only its own change was tried, so not "Nothing was saved".
       expect((await within(theBar()).findByRole("alert")).textContent).toBe(
-        `Your email from the Identity Team didn’t save: ${ownerMessage}`,
+        `Your email from the Identity Team didn’t save: ${ownerMessage}Your changes are still here.`,
       );
       const identityRow = await row("Identity");
       const attention = switchFrom(identityRow, "Needs attention", "Identity");
@@ -1422,8 +1422,10 @@ describe("From your Teams", () => {
           );
           renderApp("/o/contoso");
           await screen.findByRole("heading", { level: 1, name: "Contoso" });
-          // To the stop link, as a link in the page would, so Back has the
-          // Overview to go to.
+          // To the stop link, so Back has the Overview to go to. Its entry
+          // has no router index, so the form can't take the browser back to
+          // it: that Back isn't undone is guarded in SettingsForm.test.tsx,
+          // in the browser's history.
           act(() => {
             window.history.pushState(null, "", stopLink(identity, "attention"));
           });

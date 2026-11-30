@@ -467,9 +467,10 @@ function TeamEmailRow({
     if (target?.closest("[aria-hidden=true], [inert]")) {
       if (from instanceof HTMLElement && from.isConnected) {
         event.preventDefault();
-        // If it's a button the question has disabled while Turn off saves,
-        // the question has already given focus to Keep editing as it
-        // turned busy (LeaveDialog), so it stays there.
+        // The stop dialog goes in sendOnly's flushSync, before the form is
+        // saving, so what had focus can take it back; then, as the question
+        // turns busy and disables it, LeaveDialog moves focus to Keep
+        // editing.
         from.focus({ preventScroll: true });
       }
       return;

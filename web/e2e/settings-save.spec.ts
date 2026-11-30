@@ -2008,7 +2008,7 @@ test.describe("Notifications", () => {
       await n.leave.getByRole("button", { name: "Keep editing" }).click();
       await expect(page).toHaveURL(new RegExp(`${n.path}$`));
       await expect(n.bar.getByRole("alert")).toHaveText(
-        `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
+        `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.`,
       );
       await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
         `Routine updates from ${a.name} not saved`,
