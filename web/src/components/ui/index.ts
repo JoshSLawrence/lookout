@@ -21,6 +21,7 @@ export {
 } from "./DropdownMenu";
 export { EmptyState } from "./EmptyState";
 export { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field";
+export { Highlight } from "./Highlight";
 export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from "./Layout";
 export { PageErrorContext } from "./pageError";
 export { LeaveDialog } from "./LeaveDialog";
@@ -29,6 +30,7 @@ export { ListStatus } from "./ListStatus";
 export { Badge, Pill, type PillTone } from "./Pill";
 export { PopoverContainer } from "./popoverContainer";
 export { SaveBar, type SaveBarProblem } from "./SaveBar";
+export { SearchBox } from "./SearchBox";
 export { SettingsForm } from "./SettingsForm";
 export {
   LeaveGuards,

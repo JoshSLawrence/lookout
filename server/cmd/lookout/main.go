@@ -157,6 +157,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	logStartup(ctx, log, cfg)
 	if err := cmd(ctx, cfg, log); err != nil {
 		log.ErrorContext(ctx, "exiting with error", "error", err)
+		// What to do, as lines a person can read and copy: the JSON log
+		// writes its line breaks as \n.
+		if ext, ok := errors.AsType[*db.SearchExtensionsError](err); ok {
+			_, _ = fmt.Fprintf(stderr, "\nlookout %s: %s\n", args[0], ext)
+		}
 		return 1
 	}
 	log.InfoContext(ctx, "stopped")

@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Creates Lookout's two database roles in the Compose Postgres. The postgres
-# image runs it once, when it initializes an empty data volume, as the
-# superuser POSTGRES_USER; an existing volume never runs it again (see
-# "Upgrading to separate database roles" in docs/self-hosting.md).
+# Creates Lookout's two database roles in the Compose Postgres, and the
+# extensions it needs. The postgres image runs it once, when it initializes an
+# empty data volume, as the superuser POSTGRES_USER; an existing volume never
+# runs it again (see "Upgrading to separate database roles" in
+# docs/self-hosting.md).
 #
 # - lookout_owner owns the schema. Only `lookout migrate` connects as it.
 # - lookout_app is what api and worker connect as. It may use the schema but
 #   not create anything in it; migrate grants it the DML it needs.
+#
+# It also creates the extensions that search needs, pg_trgm and unaccent, as
+# neither role may. A volume created before they were added needs them made
+# once by hand (see "Upgrading to the search extensions" in
+# docs/self-hosting.md); migrate says so if they're missing.
 #
 # This is the same SQL as "Database roles" in docs/self-hosting.md: keep the
 # two in step.
@@ -26,4 +32,6 @@ CREATE ROLE lookout_app LOGIN PASSWORD :'app_password';
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
 GRANT USAGE ON SCHEMA public TO lookout_app;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
 SQL

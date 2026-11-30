@@ -84,12 +84,17 @@ database:
   # worker's privileges to.
   appRole: lookout_app
 
-  # An optional Job that creates the owner role and the app role, before the
-  # migrate Job, with a Postgres administrator's URL. Leave it off when the
-  # roles exist already, as when you ran the SQL in docs/self-hosting.md
-  # ("Database roles"). It never changes an existing role except to set its
-  # password, so it's safe to leave on, but turn it off once the roles exist
-  # and delete the administrator's Secret.
+  # An optional Job that creates the owner role and the app role, and the
+  # extensions pg_trgm and unaccent, before the migrate Job, with a Postgres
+  # administrator's URL. Leave it off when the roles exist already, as when
+  # you ran the SQL in docs/self-hosting.md ("Database roles"). It never
+  # changes an existing role except to set its password, so it's safe to
+  # leave on, but turn it off once the roles exist and delete the
+  # administrator's Secret. Turning it on for one upgrade is one way to
+  # create the extensions on a release that predates them (docs/self-hosting.md,
+  # "Upgrading to the search extensions"). It sets both roles' passwords on
+  # every run, so ownerPassword and appPassword must hold their current
+  # passwords, the ones in the two database URLs.
   roleSetup:
     enabled: false
     # The owner role's name: the user in secrets.migrateDatabaseUrl.

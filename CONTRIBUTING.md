@@ -34,6 +34,11 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
 - Check a query's time with `perftest.CheckBudget`, in a test whose name ends in
   `Performance`. `mise run test:go` runs those again without the race detector,
   where their budgets count.
+- `mise run test:go` starts a Postgres of its own for the integration tests.
+  To use another, set `LOOKOUT_TEST_DATABASE_URL` to a server whose user can
+  create databases and roles, with the `pg_trgm` and `unaccent` extensions
+  installed, as the official `postgres` image has them: every test database
+  gets both, as a deployment's does.
 - Fix what a linter reports rather than suppressing it. If a suppression is
   really the right answer, explain why in the pull request.
 - `openapi.yaml` is the source of truth for the API. After changing it or a

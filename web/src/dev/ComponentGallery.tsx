@@ -90,6 +90,7 @@ import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { ListFoots } from "./ListFootDemos";
+import { Highlights, SearchBoxes } from "./SearchDemos";
 import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
@@ -130,6 +131,8 @@ export function ComponentGallery() {
       <Pills />
       <Tables />
       <ListFoots />
+      <SearchBoxes />
+      <Highlights />
       <Fields />
       <Comboboxes />
       <Switches />

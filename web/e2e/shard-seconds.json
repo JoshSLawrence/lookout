@@ -8,7 +8,7 @@
   "azure-portal.spec.ts": 12,
   "bindings.spec.ts": 529,
   "claims.spec.ts": 21,
-  "components.spec.ts": 1225,
+  "components.spec.ts": 1266,
   "cross-site.spec.ts": 1,
   "digests.spec.ts": 27,
   "entra-tenant.spec.ts": 53,

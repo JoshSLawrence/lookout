@@ -1,10 +1,14 @@
 {{- if .Values.database.roleSetup.enabled -}}
 {{- $ctx := dict "ctx" $ "component" "role-setup" -}}
 {{- $rs := .Values.database.roleSetup -}}
-# Creates the owner role and the app role, as a Postgres administrator,
-# before the migrate Job: the same SQL as "Database roles" in
-# docs/self-hosting.md. It creates only the roles that don't exist, and sets
-# both roles' passwords from their Secrets.
+# Creates the owner role and the app role, and the extensions search needs,
+# pg_trgm and unaccent, as a Postgres administrator, before the migrate Job:
+# the same SQL as "Database roles" in docs/self-hosting.md. It creates only
+# the roles and extensions that don't exist, and sets both roles' passwords
+# from their Secrets. It runs on every install and upgrade while it's on, so
+# turning it on for one upgrade also creates the extensions on a release
+# that predates them; its password Secrets must then hold the roles' current
+# passwords, as it sets them again.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -60,6 +64,8 @@ spec:
               REVOKE CREATE ON SCHEMA public FROM PUBLIC;
               GRANT USAGE, CREATE ON SCHEMA public TO :"owner_role";
               GRANT USAGE ON SCHEMA public TO :"app_role";
+              CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+              CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
               SQL
               set_password() {
                 local pw
@@ -68,7 +74,7 @@ spec:
               }
               set_password "$OWNER_ROLE" /etc/lookout-role-setup/owner-password
               set_password "$APP_ROLE" /etc/lookout-role-setup/app-password
-              echo "The database roles $OWNER_ROLE and $APP_ROLE are ready."
+              echo "The database roles $OWNER_ROLE and $APP_ROLE, and the extensions pg_trgm and unaccent, are ready."
           resources:
             {{- toYaml $rs.resources | nindent 12 }}
           {{- include "lookout.containerSecurityContext" . | nindent 10 }}

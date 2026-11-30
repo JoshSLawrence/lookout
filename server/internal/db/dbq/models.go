@@ -22,6 +22,7 @@ type Account struct {
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
 	Upn                      *string
+	SearchText               *string
 }
 
 type AppRegistration struct {
@@ -39,6 +40,7 @@ type AppRegistration struct {
 	RefreshedAt           *time.Time
 	ConnectionReleasedAt  *time.Time
 	ClientSecretsRereadAt *time.Time
+	SearchText            *string
 }
 
 type AppRegistrationView struct {
@@ -727,6 +729,7 @@ type Team struct {
 	Name           string
 	CreatedBy      uuid.UUID
 	CreatedAt      time.Time
+	SearchText     *string
 }
 
 type TeamDigestSetting struct {
