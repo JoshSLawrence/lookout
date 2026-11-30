@@ -3,7 +3,8 @@
 # move where the browser cuts a Name and draws its ellipsis, or change how
 # the tests measure it. CI's e2e-names job runs those tests only for a pull
 # request that changes one of these (mise run ci:names-changed); its
-# nightly run on main, and a run started by hand, run them whatever changed.
+# nightly run on main, on a night anything landed there, and a run started by
+# hand, run them whatever changed.
 # If you change something else that could move a name's width, run them with
 # `mise run test:e2e name-ellipsis.spec.ts`, and add it here.
 
@@ -47,13 +48,21 @@ NAMES_PATHS=(
   '^\.github/workflows/ci\.yml$'
 )
 
-# names_decide EVENT ROOT BASE -> decide whether CI's e2e-names job runs the
-# tests, for a run started by EVENT, GitHub's event name: a pull_request by
-# what it changed (names_changed); anything else, as the nightly schedule and
-# workflow_dispatch, whatever changed. An EVENT that's empty, as outside CI,
-# counts as a pull request. Sets NAMES_RUN and NAMES_WHY, as names_changed.
+# names_decide EVENT CODE ROOT BASE -> decide whether CI's e2e-names job runs
+# the tests. CODE is the changes job's answer: false when there's no code to
+# check at all, for a docs-only pull request or a night when main didn't
+# change, and then it doesn't. Otherwise, for a run started by EVENT,
+# GitHub's event name: a pull_request by what it changed (names_changed);
+# anything else, as the nightly schedule and workflow_dispatch, whatever
+# changed. An empty EVENT or CODE, as outside CI, counts as a pull request
+# with code. Sets NAMES_RUN and NAMES_WHY, as names_changed.
 names_decide() {
-  local event="$1" root="$2" base="$3"
+  local event="$1" code="$2" root="$3" base="$4"
+  if [[ "$code" == false ]]; then
+    NAMES_RUN=false
+    NAMES_WHY="no code changed, so there's nothing for them to check"
+    return 0
+  fi
   if [[ -n "$event" && "$event" != pull_request ]]; then
     NAMES_RUN=true
     NAMES_WHY="a $event run runs them whatever changed"
@@ -65,20 +74,35 @@ names_decide() {
 # names_changed ROOT BASE -> decide whether the change from BASE to HEAD in
 # the repository at ROOT, and anything uncommitted, touches NAMES_PATHS.
 # Sets NAMES_RUN to true or false, and NAMES_WHY to a line saying why. When
-# it can't tell, it says run.
+# it can't tell, it says run, and says why with log_info.
 names_changed() {
-  local root="$1" base="$2" from file pattern changed
+  local root="$1" base="$2" from="" file pattern changed
   NAMES_RUN=true
-  if ! from="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" || [[ -z "$from" ]]; then
-    NAMES_WHY="there's no telling what changed, as '$base' isn't here or has no commit in common with HEAD"
+  # A failure here is an answer, run, not an error: so the ERR trap, which
+  # a command substitution inherits, is dropped in each, and || takes its
+  # status.
+  if ! git -C "$root" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+    NAMES_WHY="'$base' isn't here, so there's no telling what changed"
+    log_info "$NAMES_WHY: fetch it, with 'git fetch origin', to compare with it."
+    return 0
+  fi
+  from="$(
+    trap - ERR
+    git -C "$root" merge-base "$base" HEAD 2>/dev/null
+  )" || from=""
+  if [[ -z "$from" ]]; then
+    NAMES_WHY="'$base' has no commit in common with HEAD, so there's no telling what changed"
+    log_info "$NAMES_WHY."
     return 0
   fi
   # Without renames, a file that moved counts in both places.
   if ! changed="$(
+    trap - ERR
     git -C "$root" diff --name-only --no-renames --no-ext-diff "$from" -- &&
       git -C "$root" ls-files --others --exclude-standard
   )"; then
     NAMES_WHY="git couldn't list what changed"
+    log_info "$NAMES_WHY."
     return 0
   fi
   while IFS= read -r file; do

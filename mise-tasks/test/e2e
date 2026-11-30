@@ -36,6 +36,18 @@ selected=false
 screenshots=true
 gallery_only=false
 cd web
+# The component gallery's projects, which need no stack: they run against a
+# Vite dev server of their own (web/playwright.config.ts).
+gallery='\[(components[a-z0-9.-]*|engines-[a-z]+)\]'
+# CI's e2e-names job runs the tests tagged @names, without the Compose
+# stack, and the shards leave them out. So a test tagged @names in a project
+# that needs the stack would run in neither as it should: refuse it, in
+# every run, so a pull request that does it fails. Playwright's list
+# doesn't print tags, so this lists the tagged ones.
+names_listed="$(pnpm exec playwright test --list --grep @names 2>&1 || true)"
+stacked="$(grep ' › ' <<<"$names_listed" | grep -vE "$gallery" || true)"
+[[ -z "$stacked" ]] ||
+  die "These tests are tagged @names, which CI's e2e-names job runs without the Compose stack, but they're in a project that needs it: $(head -3 <<<"$stacked") Tag only the component gallery's tests @names (the components and engines projects), or take the tag off."
 # A change to every colour can stay inside the screenshots' tolerance, so
 # =changed keeps those baselines; --all rewrites them too.
 rewrite=changed
@@ -69,7 +81,7 @@ elif [[ "$selected" == true ]]; then
   grep -qE '\[([a-z-]*visual|scale|engines-[a-z]+)\]' <<<"$tests" || screenshots=false
   # The gallery's tests need no stack: the components projects run against
   # a Vite dev server of their own (web/playwright.config.ts).
-  grep ' › ' <<<"$tests" | grep -qvE '\[(components[a-z0-9.-]*|engines-[a-z]+)\]' || gallery_only=true
+  grep ' › ' <<<"$tests" | grep -qvE "$gallery" || gallery_only=true
 fi
 if [[ -n "${usage_results:-}" ]]; then
   playwright_results "$usage_results" "${list_args[@]+"${list_args[@]}"}"

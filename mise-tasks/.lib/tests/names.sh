@@ -56,25 +56,85 @@ names_changed "$repo" base
 expect "a change not committed yet runs" true "$NAMES_RUN"
 throwaway_git -C "$repo" checkout --quiet --force base
 
-names_changed "$repo" no-such-base
-expect "a base that isn't there runs ($NAMES_WHY)" true "$NAMES_RUN"
+# A file that moved counts where it was: Name.tsx renamed is a change to it.
+throwaway_git -C "$repo" checkout --quiet --force -B change base
+throwaway_git -C "$repo" mv web/src/components/ui/Name.tsx web/src/components/ui/Label.tsx
+throwaway_git -C "$repo" commit --quiet --message rename
+names_changed "$repo" base
+expect "a pull request that renames Name.tsx runs ($NAMES_WHY)" true "$NAMES_RUN"
+throwaway_git -C "$repo" checkout --quiet --force base
+
+# A file not added to git yet counts too.
+mkdir -p "$repo/web/e2e"
+printf 'export {};\n' >"$repo/web/e2e/gallery.ts"
+names_changed "$repo" base
+expect "an untracked file the tests depend on runs ($NAMES_WHY)" true "$NAMES_RUN"
+rm -r "$repo/web/e2e"
+
+# Without the base, it runs, says why, and reports no error.
+output="$(
+  names_changed "$repo" no-such-base 2>&1
+  echo "run=$NAMES_RUN"
+)"
+expect_match "a base that isn't there runs" "run=true" "$output"
+expect_match "and says why" "\\[INFO\\].*no-such-base' isn't here" "$output"
+if grep -q 'ERR' <<<"$output"; then
+  log_error "a base that isn't there reported an error: $output"
+  failures=$((failures + 1))
+else
+  log_ok "and reports no error"
+fi
 
 log_step "names_decide"
 # On a branch that changes only Go, which a pull request skips.
 throwaway_git -C "$repo" checkout --quiet --force -B change base
 printf '// changed\n' >>"$repo/server/internal/thing.go"
 throwaway_git -C "$repo" commit --quiet --all --message change
-names_decide pull_request "$repo" base
+names_decide pull_request true "$repo" base
 expect "a pull request goes by what it changed ($NAMES_WHY)" false "$NAMES_RUN"
-names_decide "" "$repo" base
+names_decide "" "" "$repo" base
 expect "outside CI, it goes by what changed too" false "$NAMES_RUN"
-names_decide schedule "$repo" base
+names_decide schedule true "$repo" base
 expect "the nightly run runs them whatever changed ($NAMES_WHY)" true "$NAMES_RUN"
-names_decide workflow_dispatch "$repo" base
+names_decide workflow_dispatch true "$repo" base
 expect "a run started by hand runs them whatever changed" true "$NAMES_RUN"
-names_decide schedule "$repo" no-such-base
+names_decide schedule true "$repo" no-such-base
 expect "the nightly run needs no base" true "$NAMES_RUN"
+names_decide schedule false "$repo" base
+expect "a night main didn't change skips them ($NAMES_WHY)" false "$NAMES_RUN"
+names_decide pull_request false "$repo" base
+expect "a docs-only pull request skips them" false "$NAMES_RUN"
+throwaway_git -C "$repo" checkout --quiet --force -B change base
+printf '// changed\n' >>"$repo/web/src/index.css"
+throwaway_git -C "$repo" commit --quiet --all --message change
+names_decide pull_request true "$repo" base
+expect "a pull request that changes index.css runs them" true "$NAMES_RUN"
 throwaway_git -C "$repo" checkout --quiet --force base
+
+# The task always writes run= to the step's outputs, so the job never has
+# to tell a missing answer from an answer.
+log_step "ci:names-changed"
+outputs="$work/github-output"
+for want in true false; do
+  : >"$outputs"
+  if [[ "$want" == true ]]; then code=true; else code=false; fi
+  MISE_PROJECT_ROOT="$root" GITHUB_OUTPUT="$outputs" GITHUB_EVENT_NAME=schedule CODE="$code" \
+    bash "$root/mise-tasks/ci/names-changed" >/dev/null 2>&1
+  expect "it writes run=$want" "run=$want" "$(cat "$outputs")"
+done
+
+# In the workflow, every step after the decision skips only on an explicit
+# run=false, so a missing or failed answer runs the tests rather than
+# passing without them.
+log_step "e2e-names in .github/workflows/ci.yml"
+conditions="$(awk '/^  e2e-names:/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { on = 0 } on && /if:/' "$root/.github/workflows/ci.yml")"
+expect_match "its steps run unless the answer is run=false" "steps.names.outputs.run != 'false'" "$conditions"
+if grep -q "steps.names.outputs.run == 'true'" <<<"$conditions"; then
+  log_error "a step of e2e-names runs only on run=true, so a missing answer would skip the tests: $conditions"
+  failures=$((failures + 1))
+else
+  log_ok "and none runs only on run=true"
+fi
 
 # Every path in the list is one this repository has: a file that moved
 # would otherwise leave the tests unrun for changes to it.
