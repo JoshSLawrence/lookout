@@ -1025,7 +1025,7 @@ export function DeleteBindingDialog({
         b.interruptedClientSecrets > 0 ? (
           "None. Its first rotation was interrupted before Lookout recorded one."
         ) : (
-          "None. Lookout hasn’t created one for this binding."
+          "None. Lookout hasn’t recorded one for this binding."
         )
       ) : gone || !current ? (
         "Already gone from Entra."
@@ -1074,20 +1074,18 @@ export function DeleteBindingDialog({
             term: `${plural(b.interruptedClientSecrets, "client secret")} from an interrupted rotation`,
             detail:
               b.interruptedClientSecrets === 1
-                ? `It ${stays}. Its value may be the one in the Key Vault secret.`
-                : `They ${stay}. One of their values may be the one in the Key Vault secret.`,
+                ? `It ${stays}. The rotation may have written its value to a Key Vault secret.`
+                : `They ${stay}. A rotation may have written one of their values to a Key Vault secret.`,
           },
         ]
       : []),
     {
       term: "Key Vault secret",
-      // Never written, unless an interrupted first rotation got that far.
+      // No rotation of it has been recorded, which is all Lookout knows: one
+      // that was interrupted may have written, here or, before a move,
+      // elsewhere.
       detail: first ? (
-        b.interruptedClientSecrets > 0 ? (
-          "Keeps whatever it holds: an interrupted rotation may have written to it."
-        ) : (
-          "Lookout never wrote it. If it was there before, it’s as it was."
-        )
+        "Keeps whatever it holds. Lookout has no record of writing to it."
       ) : gone ? (
         "Keeps its value, which no longer works."
       ) : current?.endAt ? (

@@ -931,7 +931,7 @@ describe("the vaults and connections an audit sentence names", () => {
           kept: { current: [], superseded: [], pending: [] },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, which was to write to ${V}, before it had a client secret`,
+      `Deleted the Rotation binding payroll of ${A} in ${V}: the binding had no client secret yet`,
       2,
     ],
     [
@@ -944,11 +944,11 @@ describe("the vaults and connections an audit sentence names", () => {
           kept: { current: [], superseded: [], pending: [] },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A} before it had a client secret`,
+      `Deleted the Rotation binding payroll of ${A}: the binding had no client secret yet`,
       1,
     ],
     [
-      "a Rotation binding deleted whose first rotation was interrupted, perhaps after it wrote",
+      "a Rotation binding deleted whose first rotation was interrupted: no write is recorded, so its vault is only named",
       entry({
         action: "rotation_binding.deleted",
         details: {
@@ -963,11 +963,11 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, which may have written to ${V}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
       3,
     ],
     [
-      "a Rotation binding deleted whose interrupted rotation may have written, though a sync proved its client secret gone",
+      "a Rotation binding deleted whose interrupted rotation's client secret a sync proved gone: its vault is only named",
       entry({
         action: "rotation_binding.deleted",
         details: {
@@ -982,8 +982,45 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, which may have written to ${V}, leaving nothing in Entra`,
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving nothing in Entra`,
       2,
+    ],
+    [
+      "a Rotation binding deleted that wrote to its vault, leaving an interrupted rotation's client secret too",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "a", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: true }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving [2 client secrets](client_secret ${appId}/k1) in Entra`,
+      3,
+    ],
+    [
+      "a Rotation binding deleted on a Registered vault, from before entries said whether it wrote: its vault is only named",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "a", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
+      3,
     ],
     [
       "a Rotation binding deleted that adopted its client secret, and never wrote to the vault",
@@ -1001,7 +1038,7 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, which was to write to ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
       3,
     ],
     [

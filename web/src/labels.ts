@@ -918,28 +918,23 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         .flatMap((role) => (Array.isArray(kept[role]) ? (kept[role] as unknown[]) : []))
         .map(record);
       const left = tracked.filter((cs) => cs.inEntra !== false);
-      // Its Registered vault, if it was on one and the reader may know it,
-      // as Lookout wrote to it, may have, or had yet to. A write is recorded
-      // only with its rotation, so one that left a client secret pending may
-      // have written though none is recorded, whether or not that client
-      // secret is still in Entra.
+      // Its Registered vault, if it was on one and the reader may know it.
+      // That Lookout wrote to it is said only where a recorded rotation
+      // shows it; otherwise the vault is only named, as an interrupted one
+      // may have written there, or, before a move, to another.
       const vault = text(d, "registeredVault");
-      const pending = Array.isArray(kept.pending) ? kept.pending.length : 0;
-      const verb =
-        d.keyVaultSecretWritten !== false
-          ? "which wrote to"
-          : pending > 0
-            ? "which may have written to"
-            : "which was to write to";
-      const wrote = vault
-        ? s`, ${verb} ${named("key_vault", text(d, "registeredVaultId"), vault)}`
-        : [];
+      const vaultName = named("key_vault", text(d, "registeredVaultId"), vault);
+      const where = !vault
+        ? []
+        : d.keyVaultSecretWritten === true
+          ? s`, which wrote to ${vaultName}`
+          : s` in ${vaultName}`;
       if (tracked.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}${vault ? "," : ""} before it had a client secret`;
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}: the binding had no client secret yet`;
       }
       // It had some, all gone from Entra already, such as a Broken one's.
       if (left.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}, leaving nothing in Entra`;
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving nothing in Entra`;
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
@@ -953,7 +948,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
               about: names(app(e)),
               ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
             };
-      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}, leaving ${secrets} in Entra`;
+      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;

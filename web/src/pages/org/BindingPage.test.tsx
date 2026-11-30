@@ -952,10 +952,10 @@ describe("deleting a binding", () => {
       "Lookout stops trying to create Contoso Payroll API’s client secret for this Key Vault secret.",
     );
     expect(term("Current client secret")).toHaveTextContent(
-      "None. Lookout hasn’t created one for this binding.",
+      "None. Lookout hasn’t recorded one for this binding.",
     );
     expect(term("Key Vault secret")).toHaveTextContent(
-      "Lookout never wrote it. If it was there before, it’s as it was.",
+      "Keeps whatever it holds. Lookout has no record of writing to it.",
     );
     expect(term("In Lookout")).toHaveTextContent("The binding’s settings are deleted.");
     expect(within(d).queryByText(/superseded/)).toBeNull();
@@ -978,10 +978,10 @@ describe("deleting a binding", () => {
       "None. Its first rotation was interrupted before Lookout recorded one.",
     );
     expect(term("Key Vault secret")).toHaveTextContent(
-      "Keeps whatever it holds: an interrupted rotation may have written to it.",
+      "Keeps whatever it holds. Lookout has no record of writing to it.",
     );
     expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
-      "Its value may be the one in the Key Vault secret.",
+      "The rotation may have written its value to a Key Vault secret.",
     );
   });
 
@@ -1074,7 +1074,7 @@ describe("deleting a binding", () => {
   it("names what an interrupted rotation left", async () => {
     await open({ ...healthy, interruptedClientSecrets: 1 });
     expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
-      "It stays in Entra and becomes unmanaged. Its value may be the one in the Key Vault secret.",
+      "It stays in Entra and becomes unmanaged. The rotation may have written its value to a Key Vault secret.",
     );
   });
 
