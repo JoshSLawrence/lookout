@@ -347,9 +347,9 @@ func TestMigrateSaysHowToAddTheSearchExtensions(t *testing.T) {
 	code := run([]string{"migrate"}, func(name string) string { return env[name] }, &stdout, &stderr)
 	want := "\nlookout migrate: The database needs the pg_trgm and unaccent extensions, and " + d.Owner.Config().ConnConfig.User + " may not create them.\n" +
 		"Run this once, as a database superuser, then run migrate again:\n\n" +
-		"  CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;\n\n" +
+		"  CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;\n\n" +
 		"With Docker Compose:\n" +
-		"  docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'\n"
+		"  docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;'\n"
 	if code != 1 || !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("migrate: exit %d, stderr:\n%s\nwant exit 1, and stderr starting:\n%s", code, stderr.String(), want)
 	}

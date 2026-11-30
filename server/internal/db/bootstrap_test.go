@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -277,10 +278,10 @@ func TestMigrateStopsWithoutTheSearchExtensions(t *testing.T) {
 			want := fmt.Sprintf(`The database needs the pg_trgm and unaccent extensions, and %s may not create them.
 Run this once, as a database superuser, then run migrate again:
 
-  CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;
+  CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
 
 With Docker Compose:
-  docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+  docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;'
 
 On a managed PostgreSQL, allow both extensions first. See docs/self-hosting.md, "Upgrading to the search extensions".
 
@@ -335,5 +336,82 @@ func TestMigrateCreatesTheSearchExtensionsWhenItMay(t *testing.T) {
 	}
 	if got := extensions(t, d.Admin); !slices.Equal(got, db.SearchExtensions) {
 		t.Errorf("after Migrate, the database has the extensions %q, want %q", got, db.SearchExtensions)
+	}
+}
+
+// An extension in another schema than public, where migration 00069 uses
+// it, as a DBA may have put it, stops migrate before it applies anything,
+// with the command that moves it, rather than PostgreSQL's "function
+// public.unaccent does not exist" after the migrations before.
+func TestMigrateStopsOnASearchExtensionInAnotherSchema(t *testing.T) {
+	d := dbtest.New(t)
+	ctx := t.Context()
+	if _, err := d.Admin.Exec(ctx, "CREATE SCHEMA extensions; ALTER EXTENSION unaccent SET SCHEMA extensions"); err != nil {
+		t.Fatal(err)
+	}
+	was := snapshot(t, d.Admin)
+
+	err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+	ext, ok := errors.AsType[*db.SearchExtensionsError](err)
+	if !ok || len(ext.Missing) != 0 || !slices.Equal(ext.Elsewhere, []db.MisplacedExtension{{Name: "unaccent", Schema: "extensions"}}) {
+		t.Fatalf("Migrate = %v, want a SearchExtensionsError with unaccent in schema extensions", err)
+	}
+	want := `The database has the unaccent extension in schema "extensions", and Lookout needs it in schema public.
+Run this once, as a database superuser, then run migrate again:
+
+  ALTER EXTENSION unaccent SET SCHEMA public;
+
+With Docker Compose:
+  docker compose exec -T postgres psql -U lookout -d lookout -c 'ALTER EXTENSION unaccent SET SCHEMA public;'
+
+See docs/self-hosting.md, "Upgrading to the search extensions".`
+	if ext.Error() != want {
+		t.Errorf("Migrate's error:\n%s\nwant:\n%s", ext.Error(), want)
+	}
+	if now := snapshot(t, d.Admin); now != was {
+		t.Errorf("Migrate changed the database. Before:\n%s\nAfter:\n%s", was, now)
+	}
+
+	if _, err := d.Admin.Exec(ctx, ext.Commands()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate, once the extension is in public: %v", err)
+	}
+}
+
+// With one missing and one elsewhere, the error gives both commands, moving
+// first.
+func TestMigrateNamesEveryMisplacedOrMissingExtension(t *testing.T) {
+	d := dbtest.New(t)
+	ctx := t.Context()
+	if _, err := d.Admin.Exec(ctx, "DROP EXTENSION unaccent; CREATE SCHEMA extensions; ALTER EXTENSION pg_trgm SET SCHEMA extensions"); err != nil {
+		t.Fatal(err)
+	}
+	err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+	ext, ok := errors.AsType[*db.SearchExtensionsError](err)
+	if !ok {
+		t.Fatalf("Migrate = %v, want a SearchExtensionsError", err)
+	}
+	if want := "ALTER EXTENSION pg_trgm SET SCHEMA public; " + db.CreateSearchExtensionsSQL; ext.Commands() != want {
+		t.Errorf("Commands() = %q, want %q", ext.Commands(), want)
+	}
+	if _, err := d.Admin.Exec(ctx, ext.Commands()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate, after the commands: %v", err)
+	}
+}
+
+// Once search_fold uses unaccent, unaccent can't be dropped from under it,
+// which would break every write to accounts, Teams and app registrations.
+func TestTheSearchExtensionsCantBeDroppedFromUnderSearch(t *testing.T) {
+	d := dbtest.Migrated(t)
+	for _, name := range db.SearchExtensions {
+		_, err := d.Admin.Exec(t.Context(), "DROP EXTENSION "+name)
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "2BP01" {
+			t.Errorf("DROP EXTENSION %s = %v, want it refused as other objects depend on it (2BP01)", name, err)
+		}
 	}
 }

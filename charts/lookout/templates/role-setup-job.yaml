@@ -7,7 +7,8 @@
 # the roles and extensions that don't exist, and sets both roles' passwords
 # from their Secrets. It runs on every install and upgrade while it's on, so
 # turning it on for one upgrade also creates the extensions on a release
-# that predates them.
+# that predates them; its password Secrets must then hold the roles' current
+# passwords, as it sets them again.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -63,8 +64,8 @@ spec:
               REVOKE CREATE ON SCHEMA public FROM PUBLIC;
               GRANT USAGE, CREATE ON SCHEMA public TO :"owner_role";
               GRANT USAGE ON SCHEMA public TO :"app_role";
-              CREATE EXTENSION IF NOT EXISTS pg_trgm;
-              CREATE EXTENSION IF NOT EXISTS unaccent;
+              CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+              CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
               SQL
               set_password() {
                 local pw

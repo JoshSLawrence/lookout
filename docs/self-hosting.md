@@ -339,8 +339,8 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
 GRANT USAGE ON SCHEMA public TO lookout_app;
 -- Search's extensions, which neither role may create.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
 ```
 
 Run it as the database's owner, such as the administrator that created it;
@@ -1537,20 +1537,32 @@ which may not create an extension, so each setup's bootstrap creates them as
 the database superuser, beside the roles. A new install needs no extra step.
 **An install whose bootstrap has already run needs them created once, by
 hand, before upgrading.** If they're missing, the new release's `migrate`
-stops before changing anything, and prints what to run; the old `api` and
-`worker` keep running, as they don't use them.
+stops before changing anything, and prints what to run. What happens then
+depends on the setup:
+
+- **With Docker Compose, Lookout is down until you fix it.** `docker compose
+  up -d` recreates `api` and `worker` for the new release, and they wait for
+  `migrate` to succeed, so they never start. So run the command first.
+- **With the Helm chart, the old release keeps running.** `migrate` is a
+  hook that runs before anything rolls out, so `helm upgrade` fails and
+  changes nothing else.
 
 | Your setup | What to do |
 | --- | --- |
 | Docker Compose, with the `postgres-data` volume you already have | Run [the Compose command](#search-extensions-with-docker-compose) once |
-| Helm, with `database.roleSetup.enabled: true` | Nothing: the role setup Job creates them before `migrate`, on the upgrade. On a managed PostgreSQL, allow both extensions first |
-| Helm, with role setup off, its default | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once, or turn role setup on for this one upgrade |
+| Helm, with `database.roleSetup.enabled: true` | Nothing: the role setup Job creates them before `migrate`, on the upgrade. Its password Secrets must still hold the roles' current passwords, as it sets them again. On a managed PostgreSQL, allow both extensions first |
+| Helm, with role setup off, its default | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once, or turn role setup on for this one upgrade, with the roles' current passwords |
 | Your own PostgreSQL, set up from [Database roles](#database-roles) | Run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
 | A managed PostgreSQL, such as Azure Database for PostgreSQL | Allow both extensions, then run [the SQL](#search-extensions-on-your-own-or-a-managed-postgresql) once |
 | A new install of any of these | Nothing |
 
 Both are safe to run twice, and the release you're running now ignores the
 extensions, so run them before you upgrade, while it's still running.
+
+The extensions must be in schema `public`. If either is in another, as a
+database administrator may have put it, `migrate` stops and says so; move it,
+as a superuser, with `ALTER EXTENSION unaccent SET SCHEMA public;` (or
+`pg_trgm`), and run `migrate` again.
 
 #### Search extensions with Docker Compose
 
@@ -1559,7 +1571,7 @@ Postgres running (`docker compose up -d --wait --no-deps postgres` starts it
 on its own, if it isn't):
 
 ```sh
-docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;'
+docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;'
 ```
 
 This runs `psql` inside the `postgres` container, as `lookout`, the
@@ -1576,8 +1588,8 @@ the one that ran the [Database roles](#database-roles) SQL. Not as
 `lookout_owner` or `lookout_app`, which may not create extensions. Run:
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
 ```
 
 On a managed PostgreSQL, allow both extensions first, as the service asks.
@@ -1587,16 +1599,22 @@ its administrator login then runs the SQL. Other services have their own
 way: see their documentation.
 
 **With the Helm chart and role setup off**, you can instead set
-`database.roleSetup.enabled: true`, with its two Secrets, for this one
-`helm upgrade`, as [Running on Kubernetes](#running-on-kubernetes)
-describes: the Job creates the extensions as the administrator before
-`migrate` runs. Turn it off again afterwards, and delete the Secrets.
+`database.roleSetup.enabled: true` for this one `helm upgrade`, as
+[Running on Kubernetes](#running-on-kubernetes) describes: the Job creates
+the extensions as the administrator before `migrate` runs. **It also sets
+both roles' passwords again**, from its two Secrets, so they must hold the
+roles' current passwords, the ones in `secrets.migrateDatabaseUrl` and
+`secrets.databaseUrl`; any other password locks `api`, `worker` and
+`migrate` out. If you deleted those Secrets after the install, create them
+again with those passwords. Turn role setup off again afterwards, and
+delete the Secrets.
 
 #### If `migrate` stopped for the search extensions
 
-It changed nothing. Run the command for your setup, then run `migrate`
-again: with Compose, the same `docker compose up -d` as before; with the
-Helm chart, the same `helm upgrade`.
+It changed nothing. Run the command it printed, then run `migrate` again:
+with Compose, the same `docker compose up -d` as before, which also starts
+`api` and `worker`, down until then; with the Helm chart, the same `helm
+upgrade`.
 
 ## Backups
 

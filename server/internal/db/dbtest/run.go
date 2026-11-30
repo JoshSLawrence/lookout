@@ -391,7 +391,7 @@ func setUpSchema(ctx context.Context, admin *pgxpool.Pool, b *database) error {
 		"GRANT USAGE ON SCHEMA public TO " + quote(b.appRole()),
 	}
 	for _, name := range db.SearchExtensions {
-		stmts = append(stmts, "CREATE EXTENSION IF NOT EXISTS "+quote(name))
+		stmts = append(stmts, "CREATE EXTENSION IF NOT EXISTS "+quote(name)+" SCHEMA public")
 	}
 	if err := execAll(ctx, admin, stmts...); err != nil {
 		return fmt.Errorf("%w; the test server must have the %v extensions, as the official postgres image does", err, db.SearchExtensions)

@@ -92,7 +92,9 @@ database:
   # leave on, but turn it off once the roles exist and delete the
   # administrator's Secret. Turning it on for one upgrade is one way to
   # create the extensions on a release that predates them (docs/self-hosting.md,
-  # "Upgrading to the search extensions").
+  # "Upgrading to the search extensions"). It sets both roles' passwords on
+  # every run, so ownerPassword and appPassword must hold their current
+  # passwords, the ones in the two database URLs.
   roleSetup:
     enabled: false
     # The owner role's name: the user in secrets.migrateDatabaseUrl.
