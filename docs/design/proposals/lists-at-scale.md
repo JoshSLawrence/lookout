@@ -723,6 +723,20 @@ Slice 1 built §4.2 and §4.4 on the master list (and its Team and Entra tenant 
 - **`direction.md`** has the paging half of §7's "Lists and search", but not its paragraph on coming back to a list (slice 1b), nor the one on tables under 640px (each list's own slice). The paragraph on endpoints says the lists that still load whole move on in turn, rather than that none does.
 - **The `limit` of the claim and Membership request lists** (100, at most 500) is unchanged: they're Requests' (slice 7).
 
+### As built: slice 1b
+
+Slice 1b built the rest of §4.5 into `usePagedList`, on the same two lists. Where it departs from the text above, or settles what it left open:
+
+- **The 40 requests were real.** A test first showed 40 cached pages, stale, refetched one by one on mounting: 40 requests. They're now two.
+- **How a paged list stops refetching itself.** Its query has `staleTime: "static"` and a `gcTime` of 30 minutes. TanStack Query then never refetches it on mounting, focus, reconnecting or being invalidated, and still loads one that isn't cached. The hook handles an invalidation itself: showing one page, it refetches, as before; showing more, it checks. So the dozen places that invalidate the app registrations after a change needed no change.
+- **The check** asks for the first page and the page fetched ahead each in a query of its own, beside the list's, through the list's `queryFn`. The page ahead is put back in the list's cache; the first page only says whether anything changed. The rows' age is when they were loaded, so a check that finds nothing doesn't make them younger.
+- **When it checks:** whenever the list settles in an entry with cached rows a minute old or more, on Back or Forward and also on a new visit to a list still cached; when the window comes back after a minute or more away; after an invalidation, with more than a page shown. Rows marked out of date by a change made elsewhere are checked even under a minute old.
+- **The notice** says what the totals show, as a net change: "It has 5 more app registrations now." ("5 were added" could be wrong, as 7 added and 2 removed also makes 5.) A list with no total, such as the audit log, says only that it has changed. Leaving the list takes the notice away, as it's about that list.
+- **A change made from a list** is the master list's Claim and Release, whose answers carry the app registration: `patchPagedLists` puts it in place in every cached page of the lists, keeping when they loaded, before the invalidation. The row isn't taken out where it no longer matches the filters, as the browser doesn't know the filters' rules; the check's count shows the list has changed. A claim request answers with no row, so it only checks.
+- **The age** is outside the status line's live region, so a screen reader hears the count change, not a new age each minute. Between one and two minutes it says seconds ("loaded 75 s ago"), as the app's other ages do.
+- **At the top once the cache has gone:** `RouterRoot`'s scroll memory moved to `scrollMemory.ts`, which has `openAtTop`. A list that comes back on Back or Forward and can't draw every row it showed asks for the top, and closes its page's open rows in that entry. A filter, which changes the entry it's on, never does. Pages that aren't paged lists still follow the page as it grows: `history.spec.ts` checks that on the Teams list now, until slice 3 pages it.
+- **The axe check** of toasts now presses only their Dismiss, not an action such as Refresh list.
+
 ## 11. Tests for the builder
 
 **Go**
