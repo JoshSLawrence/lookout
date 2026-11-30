@@ -1151,8 +1151,13 @@ test.describe("the Mail connection", () => {
     await sender.fill(`alerts-${org.suffix}@contoso.example`);
     await secret.fill("another-value");
     await expect(bar).toContainText("2 unsaved changes");
+    const throughSaved = page.getByText(
+      "Sends through the saved Mail connection, not your unsaved changes.",
+    );
+    await expect(throughSaved).toBeVisible();
     await bar.getByRole("button", { name: "Discard" }).click();
     await expect(status).toHaveText("Discarded 2 changes.");
+    await expect(throughSaved).toHaveCount(0);
     await expect(sender).toHaveValue(`lookout-${org.suffix}@contoso.example`);
     await expect(secret).toHaveValue("");
     expect(writes).toHaveLength(1);

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ApiError, type MailConnection, type NotificationDelivery } from "../../api/client";
 import {
@@ -50,26 +50,33 @@ export function MailConnectionPage() {
         />
       )}
       <div className="flex max-w-3xl flex-col gap-4">
-        {connection.isSuccess && <ConnectionCard current={connection.data} />}
-        {connection.data && (
-          <Card
-            title="Client secret rotation"
-            description="Lookout rotates the Mail connection’s client secret through the Entra connection of the same Entra tenant, when that connection may write to the mail app registration. Otherwise it emails Organization admins Expiry warnings before it expires."
-            bodyClassName="pt-1"
-          >
-            <SelfRotationStatus
-              selfRotation={connection.data.selfRotation}
-              label="the Mail connection"
-              onToggle={async (enabled) => {
-                await setMailSelfRotation(orgSlug, enabled);
-                await queryClient.invalidateQueries({
-                  queryKey: mailConnectionQuery(orgSlug).queryKey,
-                });
-              }}
-            />
-          </Card>
+        {connection.isSuccess && (
+          <ConnectionCard current={connection.data}>
+            {(unsaved) =>
+              connection.data && (
+                <>
+                  <Card
+                    title="Client secret rotation"
+                    description="Lookout rotates the Mail connection’s client secret through the Entra connection of the same Entra tenant, when that connection may write to the mail app registration. Otherwise it emails Organization admins Expiry warnings before it expires."
+                    bodyClassName="pt-1"
+                  >
+                    <SelfRotationStatus
+                      selfRotation={connection.data.selfRotation}
+                      label="the Mail connection"
+                      onToggle={async (enabled) => {
+                        await setMailSelfRotation(orgSlug, enabled);
+                        await queryClient.invalidateQueries({
+                          queryKey: mailConnectionQuery(orgSlug).queryKey,
+                        });
+                      }}
+                    />
+                  </Card>
+                  <TestEmailCard unsaved={unsaved} />
+                </>
+              )
+            }
+          </ConnectionCard>
         )}
-        {connection.data && <TestEmailCard />}
       </div>
     </>
   );
@@ -147,7 +154,14 @@ const PART = "Mail connection";
  * The connection's settings: one form, with one save bar. The first setup
  * is the same form, empty, and its bar comes with the first change.
  */
-function ConnectionCard({ current }: { current: MailConnection | null }) {
+function ConnectionCard({
+  current,
+  children,
+}: {
+  current: MailConnection | null;
+  /** What follows the form, told whether it has unsaved changes. */
+  children: (unsaved: boolean) => ReactNode;
+}) {
   const orgSlug = useOrgSlug();
   const queryClient = useQueryClient();
   const isNew = current === null;
@@ -164,14 +178,20 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
             tenantId: tenantId.trim(),
             clientId: clientId.trim(),
             senderMailbox: senderMailbox.trim(),
-            ...(clientSecret ? { clientSecret } : {}),
+            // One of only spaces is none, as the API trims it.
+            ...(clientSecret.trim() ? { clientSecret } : {}),
           }),
       },
     ],
     invalid: (values) => Object.keys(check(values, isNew)).length > 0,
     refusal: (error) =>
       error instanceof ApiError && error.code in refusedSetting ? [error.message] : null,
-    sameValue: { tenantId: sameTrimmed, clientId: sameTrimmed, senderMailbox: sameTrimmed },
+    sameValue: {
+      tenantId: sameTrimmed,
+      clientId: sameTrimmed,
+      senderMailbox: sameTrimmed,
+      clientSecret: sameTrimmed,
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] }),
   });
   const values = form.values;
@@ -187,105 +207,112 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
   const field = (key: keyof Values) => ({ changed: form.isChanged(key), error: errors[key] });
 
   return (
-    <SettingsForm form={form} label="Mail connection" place="the Mail connection">
-      <Card
-        title="Connection"
-        pills={
-          current ? (
-            <Pill tone="success" dot>
-              Set up
-            </Pill>
-          ) : (
-            <Pill dot>Not set up</Pill>
-          )
-        }
-        description="The mail app registration, and the shared mailbox it sends as."
-        footer={
-          current ? (
-            <p className="text-xs text-fg-3">
-              Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
-            </p>
-          ) : undefined
-        }
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Tenant ID"
-            help="The Entra tenant of the mail app registration."
-            {...field("tenantId")}
-          >
-            <Input
-              required
-              value={values.tenantId}
-              onChange={(e) => {
-                form.set("tenantId", e.target.value);
-              }}
-              placeholder="00000000-0000-0000-0000-000000000000"
-              className="font-mono"
-            />
-          </Field>
-          <Field
-            label="Client ID"
-            help="The application (client) ID of the mail app registration: one that has Mail.Send for the shared mailbox only, and isn’t an Entra connection’s."
-            {...field("clientId")}
-          >
-            <Input
-              required
-              value={values.clientId}
-              onChange={(e) => {
-                form.set("clientId", e.target.value);
-              }}
-              placeholder="00000000-0000-0000-0000-000000000000"
-              className="font-mono"
-            />
-          </Field>
-          <Field
-            label="Sender mailbox"
-            help="The shared mailbox Lookout sends as."
-            {...field("senderMailbox")}
-          >
-            <Input
-              type="email"
-              required
-              value={values.senderMailbox}
-              onChange={(e) => {
-                form.set("senderMailbox", e.target.value);
-              }}
-              placeholder="lookout@contoso.example"
-            />
-          </Field>
-          <Field
-            label="Client secret"
-            help={
-              current ? (
-                <>
-                  Set <Time at={current.clientSecretSetAt} />. Lookout never shows it again; leave
-                  this empty to keep it, or enter a new one to replace it.
-                </>
-              ) : (
-                "Lookout encrypts it and never shows it again."
-              )
-            }
-            {...field("clientSecret")}
-          >
-            <Input
-              type="password"
-              autoComplete="new-password"
-              required={isNew}
-              value={values.clientSecret}
-              onChange={(e) => {
-                form.set("clientSecret", e.target.value);
-              }}
-              className="font-mono"
-            />
-          </Field>
-        </div>
-      </Card>
-    </SettingsForm>
+    <>
+      <SettingsForm form={form} label="Mail connection" place="the Mail connection">
+        <Card
+          title="Connection"
+          pills={
+            current ? (
+              <Pill tone="success" dot>
+                Set up
+              </Pill>
+            ) : (
+              <Pill dot>Not set up</Pill>
+            )
+          }
+          description="The mail app registration, and the shared mailbox it sends as."
+          footer={
+            current ? (
+              <p className="text-xs text-fg-3">
+                Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
+              </p>
+            ) : undefined
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="Tenant ID"
+              help="The Entra tenant of the mail app registration."
+              {...field("tenantId")}
+            >
+              <Input
+                required
+                value={values.tenantId}
+                onChange={(e) => {
+                  form.set("tenantId", e.target.value);
+                }}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                className="font-mono"
+              />
+            </Field>
+            <Field
+              label="Client ID"
+              help="The application (client) ID of the mail app registration: one that has Mail.Send for the shared mailbox only, and isn’t an Entra connection’s."
+              {...field("clientId")}
+            >
+              <Input
+                required
+                value={values.clientId}
+                onChange={(e) => {
+                  form.set("clientId", e.target.value);
+                }}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                className="font-mono"
+              />
+            </Field>
+            <Field
+              label="Sender mailbox"
+              help="The shared mailbox Lookout sends as."
+              {...field("senderMailbox")}
+            >
+              <Input
+                type="email"
+                required
+                value={values.senderMailbox}
+                onChange={(e) => {
+                  form.set("senderMailbox", e.target.value);
+                }}
+                placeholder="lookout@contoso.example"
+              />
+            </Field>
+            <Field
+              label="Client secret"
+              help={
+                current ? (
+                  <>
+                    Set <Time at={current.clientSecretSetAt} />. Lookout never shows it again; leave
+                    this empty to keep it, or enter a new one to replace it.
+                  </>
+                ) : (
+                  "Lookout encrypts it and never shows it again."
+                )
+              }
+              {...field("clientSecret")}
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                required={isNew}
+                value={values.clientSecret}
+                onChange={(e) => {
+                  form.set("clientSecret", e.target.value);
+                }}
+                className="font-mono"
+              />
+            </Field>
+          </div>
+        </Card>
+      </SettingsForm>
+      {children(form.count > 0)}
+    </>
   );
 }
 
-function TestEmailCard() {
+/**
+ * Sends a test email through the saved Mail connection. While the form
+ * above has unsaved changes, it says they aren't what it sends through.
+ */
+function TestEmailCard({ unsaved }: { unsaved: boolean }) {
   const orgSlug = useOrgSlug();
   const me = useQuery(meQuery);
   const queryClient = useQueryClient();
@@ -324,6 +351,11 @@ function TestEmailCard() {
           Send test email
         </Button>
       </form>
+      {unsaved && (
+        <p className="mt-2 text-xs text-fg-3">
+          Sends through the saved Mail connection, not your unsaved changes.
+        </p>
+      )}
       <ErrorAlert error={send.error} />
       {send.data && <TestResult delivery={send.data} />}
     </Card>

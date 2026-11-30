@@ -190,10 +190,16 @@ describe("Mail connection", () => {
     renderApp("/o/contoso/email");
     const sender = await screen.findByLabelText(/^Sender mailbox/);
     expect(sender).toHaveValue("lookout@contoso.example");
-    expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
+    const secret = screen.getByLabelText(/^Client secret/);
+    expect(secret).toHaveValue("");
+    // A client secret of only spaces is none: no change, and not sent.
+    await userEvent.type(secret, "   ");
+    expect(secret).toHaveValue("   ");
+    expect(bar()).toBeNull();
     await userEvent.clear(sender);
     await userEvent.type(sender, "alerts@contoso.example");
     expect(sender).toHaveAccessibleName("Sender mailbox not saved");
+    expect(bar()).toHaveTextContent("1 unsaved change");
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(bodies).toEqual([
@@ -272,6 +278,29 @@ describe("Mail connection", () => {
       },
     ]);
     expect(secret).toHaveValue("");
+  });
+
+  it("says a test email goes through what's saved, while the connection has unsaved changes", async () => {
+    const { sender } = await openSaved();
+    server.use(handlers.setMailConnection({ ...saved, senderMailbox: "alerts@contoso.example" }));
+    const testCard = () => screen.getByRole("form", { name: "Send a test email" }).parentElement;
+    const line = "Sends through the saved Mail connection, not your unsaved changes.";
+    expect(testCard()).not.toHaveTextContent(line);
+
+    await userEvent.clear(sender);
+    await userEvent.type(sender, "alerts@contoso.example");
+    expect(testCard()).toHaveTextContent(line);
+    await userEvent.click(within(bar() ?? theForm()).getByRole("button", { name: "Discard" }));
+    expect(testCard()).not.toHaveTextContent(line);
+
+    await userEvent.clear(sender);
+    await userEvent.type(sender, "alerts@contoso.example");
+    expect(testCard()).toHaveTextContent(line);
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(testCard()).not.toHaveTextContent(line);
   });
 
   it("says nothing was saved when the save fails, and keeps every change", async () => {
