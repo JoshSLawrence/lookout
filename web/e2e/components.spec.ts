@@ -768,33 +768,30 @@ const oneLineTeams = [
   "Mobile Apps EMEA",
 ];
 
-/** How many times name has measured; it says so in development only. */
-async function timesMeasured(name: Locator) {
-  return Number((await name.getAttribute("data-measured")) ?? "0");
-}
-
 /**
- * Makes change, then waits until name has measured again, so a check that
- * it has no title can't pass before it has.
+ * Changes name, in one step with reading how many times it has measured
+ * (it says so in development only), and waits until it has measured again,
+ * so a check that it has no title can't pass before it has. The change is
+ * its box's width in CSS pixels, or its link's text. A width it already
+ * has isn't a change, and isn't waited for.
  */
-async function measureAfter(name: Locator, change: () => Promise<unknown>) {
-  const before = await timesMeasured(name);
-  await change();
-  await expect.poll(() => timesMeasured(name)).toBeGreaterThan(before);
-}
-
-/**
- * Makes name's box w CSS pixels wide, and waits until it has measured, if
- * that changed its width.
- */
-async function setWidth(name: Locator, w: number) {
-  const now = await name.evaluate((n) => n.getBoundingClientRect().width);
-  const set = () =>
-    name.evaluate((n, width) => {
-      n.style.width = `${String(width)}px`;
-      n.style.maxWidth = "none";
-    }, w);
-  await (now === w ? set() : measureAfter(name, set));
+async function change(name: Locator, to: { width: number } | { text: string }) {
+  const before = await name.evaluate((n, c) => {
+    const measured = Number(n.dataset.measured ?? "0");
+    if ("text" in c) {
+      const link = n.querySelector("a");
+      if (link) link.textContent = c.text;
+      return measured;
+    }
+    if (n.getBoundingClientRect().width === c.width) return undefined;
+    n.style.width = `${String(c.width)}px`;
+    n.style.maxWidth = "none";
+    return measured;
+  }, to);
+  if (before === undefined) return;
+  await expect
+    .poll(async () => Number((await name.getAttribute("data-measured")) ?? "0"))
+    .toBeGreaterThan(before);
 }
 
 /** The width of the text of the link in name, in CSS pixels. */
@@ -807,60 +804,100 @@ function textWidth(name: Locator) {
 }
 
 /**
- * Checks a one-line name's title against what the browser draws, for each
- * of the names: in a box as wide as its text, then 1 to 4 of the browser's
- * layout units, 1/64 of a device pixel, short, it has a title exactly when
- * an ellipsis is drawn, which is when its pixels differ from the whole
- * name's. Not against Name's own threshold.
+ * Whether the browser draws name's link with an ellipsis: whether it looks
+ * different with its text cut plain (text-overflow: clip) at the same
+ * width, so a glyph's edge cut off at the side isn't taken for one.
  */
-async function titlesMatchEllipses(page: Page) {
+async function drawnWithEllipsis(page: Page, name: Locator) {
+  await name.scrollIntoViewIfNeeded();
+  const clip = await name.evaluate((n) => {
+    const r = n.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  const link = name.getByRole("link");
+  const asItIs = await page.screenshot({ clip });
+  await link.evaluate((a) => {
+    a.style.textOverflow = "clip";
+  });
+  const plain = await page.screenshot({ clip });
+  await link.evaluate((a) => {
+    a.style.textOverflow = "";
+  });
+  return !asItIs.equals(plain);
+}
+
+/**
+ * For each of the names in the one-line sample, in a box as wide as its
+ * text and then 1 to 4 layout units, 1/64 of a device pixel, short, checks
+ * its title against the ellipsis the browser draws. Never an ellipsis with
+ * no title; no title and no ellipsis when it fits; an ellipsis at 4 units
+ * short, so the checks can't pass with no ellipsis ever drawn.
+ *
+ * In Chromium, also no title and no ellipsis when it fits, a title from 1
+ * unit short, and an ellipsis from 2: Chromium draws none at 1 unit over,
+ * where Name, for WebKit and Firefox, which draw one for any overflow,
+ * already gives a title. That's the only way the two may differ. WebKit
+ * and Firefox lay out in their own units, 1/64 and 1/60 of a CSS pixel, so
+ * a width in Chromium's may round either way there: past the checks for
+ * all, the title is checked only against the ellipsis.
+ */
+async function titlesMatchEllipses(page: Page, chromium: boolean) {
   const perPx = 64 * (await page.evaluate(() => window.devicePixelRatio));
   const name = page.getByTestId("names-one-line").locator("[data-name]");
   for (const team of oneLineTeams) {
-    await measureAfter(name, () =>
-      name.getByRole("link").evaluate((a, t) => {
-        a.textContent = t;
-      }, team),
-    );
-    const whole = Math.round((await textWidth(name)) * perPx);
-    // With a pixel to spare, the name as it's drawn whole, in view.
-    await setWidth(name, (whole + perPx) / perPx);
-    await name.scrollIntoViewIfNeeded();
-    const clip = await name.evaluate((n) => {
-      const r = n.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
-    });
-    const uncut = await page.screenshot({ clip });
+    await change(name, { text: team });
+    // In whole layout units, up: as wide as the text, or a little wider,
+    // where the text's width isn't a whole number of units, as in WebKit.
+    const whole = Math.ceil((await textWidth(name)) * perPx - 1e-6);
     for (const short of [0, 1, 2, 3, 4]) {
-      // From the wider box each time: a ResizeObserver doesn't report a
+      // From a wider box each time: a ResizeObserver doesn't report a
       // change of under 1/64px, and one device unit at 2x is 1/128px.
-      await setWidth(name, (whole + perPx) / perPx);
-      await setWidth(name, (whole - short) / perPx);
-      const ellipsis = !(await page.screenshot({ clip })).equals(uncut);
-      expect(
-        await name.getAttribute("title"),
-        `${team}, ${String(short)} layout units short, ${ellipsis ? "with" : "without"} an ellipsis`,
-      ).toBe(ellipsis ? team : null);
+      await change(name, { width: (whole + perPx) / perPx });
+      await change(name, { width: (whole - short) / perPx });
+      const ellipsis = await drawnWithEllipsis(page, name);
+      const title = await name.getAttribute("title");
+      const at = `${team}, ${String(short)} layout units short`;
+      if (ellipsis) expect(title, `${at}: an ellipsis with no title`).toBe(team);
+      if (short === 4) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
+      if (chromium) {
+        if (short === 0) expect({ ellipsis, title }, at).toEqual({ ellipsis: false, title: null });
+        if (short >= 1) expect(title, at).toBe(team);
+        if (short >= 2) expect(ellipsis, `${at}: no ellipsis`).toBe(true);
+      }
     }
   }
 }
 
-test("a one-line name has a title exactly when it's drawn with an ellipsis", async ({ page }) => {
+test("a one-line name has a title whenever it's drawn with an ellipsis", async ({ page }) => {
+  test.setTimeout(120_000);
   await openGallery(page);
-  await titlesMatchEllipses(page);
+  await titlesMatchEllipses(page, true);
 });
 
 test(
-  "on a display of twice the density, a one-line name has a title exactly when it's drawn with an ellipsis",
+  "on a display of twice the density, a one-line name has a title whenever it's drawn with an ellipsis",
   { tag: "@2x" },
   async ({ page }) => {
+    test.setTimeout(120_000);
     await openGallery(page);
     expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
-    await titlesMatchEllipses(page);
+    await titlesMatchEllipses(page, true);
   },
 );
 
-test("a two-line name as wide as its text, or a layout unit or two short, is whole and has no title", async ({
+test(
+  "in WebKit and Firefox, a one-line name has a title whenever it's drawn with an ellipsis",
+  { tag: "@engines" },
+  async ({ page }, testInfo) => {
+    // In the pinned container's browsers, which mise run test:e2e starts.
+    requireScreenshotBrowser(testInfo);
+    test.setTimeout(180_000);
+    await openGallery(page);
+    await titlesMatchEllipses(page, false);
+  },
+);
+
+test("a two-line name as wide as its text, or two layout units short, is whole and has no title", async ({
   page,
 }) => {
   await openGallery(page);
@@ -872,9 +909,12 @@ test("a two-line name as wide as its text, or a layout unit or two short, is who
     .locator("[data-name]")
     .filter({ has: page.getByRole("link", { name: "Payments", exact: true }) });
   const whole = Math.round((await textWidth(twoLines)) * perPx);
-  for (const short of [0, 1, 2]) {
-    await setWidth(twoLines, (whole + perPx) / perPx);
-    await setWidth(twoLines, (whole - short) / perPx);
+  // At 1 unit short, Chromium doesn't wrap it yet, and draws it a unit over
+  // its box, which can't be seen, and Name gives it a title, as WebKit and
+  // Firefox would cut it: harmless, so it isn't checked.
+  for (const short of [0, 2]) {
+    await change(twoLines, { width: (whole + perPx) / perPx });
+    await change(twoLines, { width: (whole - short) / perPx });
     await expect(twoLines, `${String(short)} layout units short`).not.toHaveAttribute("title");
   }
 });

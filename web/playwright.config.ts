@@ -55,6 +55,8 @@ function runsComponents(argv: string[]) {
     projects.length === 0 ||
     projects.includes("components") ||
     projects.includes("components-2x") ||
+    projects.includes("engines-webkit") ||
+    projects.includes("engines-firefox") ||
     projects.includes("components-visual")
   );
 }
@@ -113,7 +115,7 @@ export default defineConfig({
     {
       name: "components",
       testMatch: "components.spec.ts",
-      grepInvert: /@visual|@2x/,
+      grepInvert: /@visual|@2x|@engines/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
     // The gallery's tests tagged @2x, on a display of twice the density. The
@@ -150,6 +152,21 @@ export default defineConfig({
           },
         ]
       : []),
+    // The gallery's tests tagged @engines, in WebKit and Firefox, from the
+    // pinned container too, which has their browsers: a name's ellipsis in
+    // the browsers that aren't Chromium.
+    ...(["webkit", "firefox"] as const).map((browserName) => ({
+      name: `engines-${browserName}`,
+      testMatch: "components.spec.ts",
+      grep: /@engines/,
+      use: {
+        ...devices[browserName === "webkit" ? "Desktop Safari" : "Desktop Firefox"],
+        connectOptions: visual.connectOptions,
+        locale: "en-US",
+        timezoneId: "UTC",
+        baseURL: `http://localhost:${String(galleryPort)}`,
+      },
+    })),
     {
       name: "components-visual",
       testMatch: "components.spec.ts",

@@ -50,16 +50,16 @@ elif [[ -n "$shard" ]]; then
   node scripts/e2e-shards.ts plan "$shard" "$plan/list.json" >"$plan/args" ||
     die "Couldn't work out which tests shard $shard has (see the error above)."
   while IFS= read -r arg; do playwright_args+=("$arg"); done <"$plan/args"
-  # Only the visual projects' tests, and the scale project's, need the
-  # pinned browser.
-  grep -qE -- '^--project=(.*visual|scale)$' "$plan/args" || screenshots=false
+  # Only the visual projects' tests, the scale project's and the engines
+  # projects' need the pinned browsers.
+  grep -qE -- '^--project=(.*visual|scale|engines-[a-z]+)$' "$plan/args" || screenshots=false
 elif [[ "$selected" == true ]]; then
   playwright_args+=("${specs[@]+"${specs[@]}"}")
   [[ -z "${usage_grep:-}" ]] || playwright_args+=(--grep "$usage_grep")
   # Playwright says so, and fails, if there are none.
   tests="$(pnpm exec playwright test --list "${playwright_args[@]}" 2>&1)" ||
     die "Couldn't list the tests. $tests"
-  grep -qE '\[([a-z-]*visual|scale)\]' <<<"$tests" || screenshots=false
+  grep -qE '\[([a-z-]*visual|scale|engines-[a-z]+)\]' <<<"$tests" || screenshots=false
 fi
 if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results"; fi
 cd ..
@@ -75,7 +75,8 @@ require_free_port LOOKOUT_E2E_GALLERY_PORT
 
 # The screenshot tests (tagged @visual) render in a pinned container, so
 # their baselines match on every machine, and the scale test measures there
-# for the same reason; the rest use the local browser.
+# for the same reason, as the engines tests use its WebKit and Firefox; the
+# rest use the local browser.
 if [[ "$screenshots" == "true" ]]; then pull_screenshot_browser; fi
 
 if [[ "${usage_no_build:-false}" == "true" ]]; then
