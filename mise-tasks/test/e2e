@@ -6,7 +6,7 @@
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 #USAGE flag "--all" help="With --update-snapshots: rewrite every baseline, also those that changed only within the tolerance, as after a deliberate change to the colours"
-#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples, as each of CI's e2e-shard jobs does"
+#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples nor the tests tagged @names, as each of CI's e2e-shard jobs does"
 #USAGE flag "--workers <workers>" help="How many tests run at once. Default: half of the cores, or 2 in CI"
 #USAGE flag "--results <dir>" help="Write which tests there are, and which ran, to this directory for web/scripts/e2e-shards.ts to check"
 set -euo pipefail
@@ -23,6 +23,10 @@ use_worktree_image_tag
 
 shard="${usage_shard:-}"
 playwright_args=()
+# What lists the tests a run is checked against: a shard's, everything but
+# name-ellipsis.spec.ts's, tagged @names, which CI's e2e-names job runs, and
+# only when a pull request changes what they depend on (mise-tasks/.lib/names.sh).
+list_args=()
 specs=() # pre-declare: shellcheck can't see what eval assigns
 eval "specs=(${usage_specs-})"
 selected=false
@@ -30,6 +34,7 @@ selected=false
 
 # Which tests: first, as it's quick and refuses a bad --shard at once.
 screenshots=true
+gallery_only=false
 cd web
 # A change to every colour can stay inside the screenshots' tolerance, so
 # =changed keeps those baselines; --all rewrites them too.
@@ -46,7 +51,9 @@ elif [[ -n "$shard" ]]; then
   [[ "$selected" == false ]] || die "--shard runs part of all the tests. Leave it out, or the specs and --grep."
   plan="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir plan
-  list_tests "$plan/list.json"
+  list_args=(--grep-invert @names)
+  playwright_args+=("${list_args[@]}")
+  list_tests "$plan/list.json" "${list_args[@]}"
   node scripts/e2e-shards.ts plan "$shard" "$plan/list.json" >"$plan/args" ||
     die "Couldn't work out which tests shard $shard has (see the error above)."
   while IFS= read -r arg; do playwright_args+=("$arg"); done <"$plan/args"
@@ -60,8 +67,13 @@ elif [[ "$selected" == true ]]; then
   tests="$(pnpm exec playwright test --list "${playwright_args[@]}" 2>&1)" ||
     die "Couldn't list the tests. $tests"
   grep -qE '\[([a-z-]*visual|scale|engines-[a-z]+)\]' <<<"$tests" || screenshots=false
+  # The gallery's tests need no stack: the components projects run against
+  # a Vite dev server of their own (web/playwright.config.ts).
+  grep ' › ' <<<"$tests" | grep -qvE '\[(components[a-z0-9.-]*|engines-[a-z]+)\]' || gallery_only=true
 fi
-if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results"; fi
+if [[ -n "${usage_results:-}" ]]; then
+  playwright_results "$usage_results" "${list_args[@]+"${list_args[@]}"}"
+fi
 cd ..
 
 limit_tests "test:e2e"
@@ -79,7 +91,9 @@ require_free_port LOOKOUT_E2E_GALLERY_PORT
 # rest use the local browser.
 if [[ "$screenshots" == "true" ]]; then pull_screenshot_browser; fi
 
-if [[ "${usage_no_build:-false}" == "true" ]]; then
+if [[ "$gallery_only" == "true" ]]; then
+  log_info "Only the component gallery's tests: no stack needed."
+elif [[ "${usage_no_build:-false}" == "true" ]]; then
   stack_up --no-build
 else
   stack_up
@@ -101,7 +115,7 @@ elif [[ "$selected" == true ]]; then
 else
   log_ok "End-to-end tests passed."
 fi
-log_info "The stack is still running; stop it with 'docker compose down'."
+[[ "$gallery_only" == "true" ]] || log_info "The stack is still running; stop it with 'docker compose down'."
 
 # A shard is part of a run whose other parts include the email samples.
 if [[ -z "$shard" && "$selected" == false ]]; then
