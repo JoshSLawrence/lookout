@@ -36,9 +36,9 @@ selected=false
 screenshots=true
 gallery_only=false
 cd web
-# The component gallery's projects, which need no stack: they run against a
-# Vite dev server of their own (web/playwright.config.ts).
-gallery='\[(components[a-z0-9.-]*|engines-[a-z]+)\]'
+# The component gallery's projects, which need no stack, as Playwright's
+# list names them.
+gallery="\\[($GALLERY_PROJECTS)\\]"
 # CI's e2e-names job runs the tests tagged @names, without the Compose
 # stack, and the shards leave them out. It runs them for a pull request only
 # when it changes what name-ellipsis.spec.ts depends on (names.sh). So a test
@@ -77,6 +77,9 @@ elif [[ -n "$shard" ]]; then
   # Only the visual projects' tests, the scale project's and the engines
   # projects' need the pinned browsers.
   grep -qE -- '^--project=(.*visual|scale|engines-[a-z]+)$' "$plan/args" || screenshots=false
+  # A shard of only the gallery's tests, as components.spec.ts's, needs no
+  # stack.
+  if gallery_shard "$plan/args"; then gallery_only=true; fi
 elif [[ "$selected" == true ]]; then
   playwright_args+=("${specs[@]+"${specs[@]}"}")
   [[ -z "${usage_grep:-}" ]] || playwright_args+=(--grep "$usage_grep")

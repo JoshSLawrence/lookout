@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Tests the e2e job's check that CI's e2e shards ran every test between
 # them, as .github/workflows/ci.yml runs it, for as many shards as its
-# matrix has. `mise run test:shell` runs it.
+# matrix has, and gallery_shard (lookout.sh), which spares a shard of only
+# the gallery's tests the stack. `mise run test:shell` runs it.
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run test:shell'}/mise-tasks/.lib/common.sh"
 # shellcheck source=mise-tasks/.lib/tests/helpers.sh
 source "$MISE_PROJECT_ROOT/mise-tasks/.lib/tests/helpers.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
 install_traps
 
 root="$(project_root)"
@@ -107,6 +110,29 @@ if output="$(run_check)"; then
 else
   expect_match "with a test run in two shards, it fails" "ran in e2e-results-1 and e2e-results-2: \\[chromium\\] › a.spec.ts › test 1" "$output"
 fi
+
+# A shard whose arguments name only the gallery's projects needs no stack;
+# one with any other project does.
+log_step "gallery_shard"
+# shard_args NAME WANT ARGS... -> write ARGS, one a line, as `e2e-shards.ts
+# plan` prints a shard's, and check gallery_shard says WANT (yes or no).
+shard_args() {
+  local name="$1" want="$2" got=no
+  shift 2
+  printf '%s\n' "$@" >"$work/args"
+  if gallery_shard "$work/args"; then got=yes; fi
+  expect "$name" "$want" "$got"
+}
+shard_args "components.spec.ts's shard, components and components-visual, needs no stack" yes \
+  --project=components --project=components-visual '/components\.spec\.ts$'
+shard_args "the densities and engines need none either" yes \
+  --project=components-2x --project=components-1.1x --project=engines-webkit --project=engines-firefox '/a\.spec\.ts$'
+shard_args "a shard with chromium too needs the stack" no \
+  --project=components --project=chromium '/a\.spec\.ts$'
+shard_args "so does one with visual, or scale" no --project=visual --project=scale '/a\.spec\.ts$'
+shard_args "a project whose name only ends like the gallery's needs it" no --project=xcomponents
+shard_args "and so does one with more after a gallery project's name" no --project=engines-webkit2
+shard_args "arguments with no project need the stack" no '/a\.spec\.ts$'
 
 [[ "$failures" -eq 0 ]] || die "$failures e2e check test(s) failed. See the errors above."
 log_ok "e2e check tests passed"

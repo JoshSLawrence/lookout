@@ -320,6 +320,21 @@ playwright_results() {
   playwright_args+=(--add-reporter json)
 }
 
+# The Playwright projects of the component gallery, an extended regex: they
+# need no stack, as they run against a Vite dev server of their own
+# (web/playwright.config.ts).
+GALLERY_PROJECTS='components[a-z0-9.-]*|engines-[a-z]+'
+
+# gallery_shard ARGS -> whether a shard's Playwright arguments, in the file
+# ARGS one a line, as `e2e-shards.ts plan` prints them, name only the
+# component gallery's projects, so the shard needs no stack.
+gallery_shard() {
+  local projects
+  projects="$(grep -E -- '^--project=' "$1" || true)"
+  [[ -n "$projects" ]] || return 1
+  ! grep -qvE -- "^--project=($GALLERY_PROJECTS)\$" <<<"$projects"
+}
+
 # list_tests FILE ARGS... -> write the tests `playwright test ARGS...` would
 # run to FILE, as a JSON report. Run it from web/.
 list_tests() {
