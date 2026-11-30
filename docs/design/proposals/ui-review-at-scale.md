@@ -1,6 +1,6 @@
 # UI review at scale
 
-**Status: proposed. Nothing is built. The owner decides §9 first.** For #395, #396, #397 and #398.
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 are new and wait on the owner (§9). Nothing is built.** For #395, #396, #397 and #398.
 
 **Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
 
@@ -21,8 +21,9 @@ I went through the web app on a demo Organization with about 10,000 members, 300
 4. **A sentence names at most three; more is a count that opens the list** (§5.3). "64 Teams set their own, 6 of them Locked", and the count opens a dialog with a table and a search (#397).
 5. **The breadcrumb keeps the crumbs you can click** and cuts the open page's crumb first, since the title under it has the whole name (#398).
 6. **No table makes the page scroll sideways**, and a test checks it on every page with long names (§8).
+7. **A Rotation binding is named vault first** (§5.8, the owner's change to D7). A Key Vault secret's name is unique only within its vault, so four bindings can all be `test-secret`. The binding's page reads Key Vault, then the secret's name, then the rest; wherever else a binding is named without its vault in view, it's "contoso-prod / test-secret".
 
-Eight small slices, one pull request each (§7). Eleven decisions for the owner (§9).
+Nine small slices, one pull request each (§7). Eleven decisions made, four new ones for the owner (§9).
 
 ## 2. How I reviewed
 
@@ -156,7 +157,7 @@ The Teams come with the page's data already (the defaults' overrides), so the se
 
 **Recommendation: A**, with these parts:
 
-- **The title is whole.** A page title wraps and is never cut, so there's always one place with the whole name. On a phone a mono title, a Key Vault secret's name, is 18px rather than 22px (F26).
+- **The title is whole.** A page title wraps and is never cut, so there's always one place with the whole name. On a phone a Rotation binding's title, a Key Vault secret's name, is 18px rather than 22px (F26).
 - **A `Name` component** (`web/src/components/ui/Name.tsx`) does the two lines, breaks an unbroken string anywhere, and sets the tooltip only when it's cut. Pages stop setting widths on names.
 - **A cut name is always one click from whole.** A name is cut only where it links to its page, or where the page it's on shows it whole. So the tooltip is a convenience, and a phone or a keyboard doesn't need it.
 - **The name's column takes the spare width.** Other columns are as wide as what's in them.
@@ -170,7 +171,7 @@ The Teams come with the page's data already (the defaults' overrides), so the se
 
 **Binding page (F16 to F19).**
 
-- **Details rail.** The Key Vault secret row goes: it's the page's title, and "what the page says there, a tab doesn't say again" (§3). Vault is its name and health on one line over its host. The app registration is at most two lines, and its Team gets a row of its own, as a data link.
+- **Header and Details rail.** Revised by the owner; see §5.8. The Key Vault secret row still goes from the rail, and the vault's name moves from the rail to the line above the title. The app registration is at most two lines, and its Team gets a row of its own, as a data link.
 - **Client secrets tables**, here and on the app registration page. "Current of" then the binding's name: the name is a link on one line, cut. A cleanup error is two lines at most with the whole text in its tooltip, as a failed rotation's error already is.
 
 **Overview, Notifications, audit log (F3, F24, F25).** Team and member names use `Name`: two lines, then cut.
@@ -187,7 +188,7 @@ The Teams come with the page's data already (the defaults' overrides), so the se
 
 **Recommendation: A.** Also fix the container, so no table can widen the page whatever is in it.
 
-**Your role.** In the mock the role moves under the Team's name as words, which gives the name about 380px. Keeping it as a Pill in its own column also fits once the headings wrap, with about 300px for the name, and matches the Teams list. Either works; decision 8.
+**Your role.** In the mock the role moves under the Team's name as words, which gives the name about 380px. Keeping it as a Pill in its own column also fits once the headings wrap, with about 300px for the name, and matches the Teams list. Either works; decision 8. (Decided: under the name.)
 
 ### 5.6 Requests, To decide (F23)
 
@@ -200,6 +201,53 @@ This is column sizing only. Pagination and search for Requests are #390 to #394;
 ### 5.7 Small ones
 
 - **Page descriptions (F28).** App registrations and Key Vaults each have two or three lines of what Lookout does. §3 says one line about the object, or nothing. Cut each to one line; the rest is already in the empty states. The owner settles the wording in the pull request.
+
+### 5.8 Naming a Rotation binding: vault first (D7, revised)
+
+**The owner's change.** "A team may manage 4 applications representing 4 different environments and write those values to 4 different key vaults, and the secret name may be the exact same in each of those 4 key vaults… The way people usually think about these objects is: what key vault is it in, and then what's the secret name? I prefer that order."
+
+**The facts.** A Registered vault's name is unique in its Organization, and so is its URI, so "contoso-prod / test-secret" names one binding. A Key Vault secret's name is unique only within one vault: the index is on the Organization, the vault URI and the name, and a test says "The same name in another vault is fine." So four bindings named `test-secret` are allowed today. What's wrong is how they read: a title, a toast or an audit sentence that says only `test-secret` doesn't say which one.
+
+**The binding's page.**
+
+- **A. The vault on a line above the title (recommended).** Above the title, one line: "Key Vault" in `--fg-3`, then the vault's name, 500, a data link to its page for Organization admins and plain text for everyone else. A vault that isn't registered shows its host in mono and the outline Pill "Unregistered vault". Then the title, the Key Vault secret's name, with its state Pills. Then the line under it, "Rotation binding on Payroll API (prod)", which no longer ends "writing to …". So the page reads Key Vault, secret, then the rest.
+- **B. A "vault / secret" title.** One heading, "contoso-prod / test-secret". It reads vault first too. But the two names can be 100 and 120 characters, so the title is often four lines; the vault can't be a link inside a heading without the heading becoming one; and the slash is what the breadcrumb, right above it, uses between crumbs.
+
+**Recommendation: A.** The title stays the object's own name, and the vault sits where the eye starts. Both are in the page's one heading for a screen reader: the vault's line is inside the `h1`, as a dialog's `subject` is inside its heading, so it's heard as "Key Vault contoso-prod, test-secret".
+
+**The rail.** D7's removal of the Key Vault secret row holds: the title has it. The Vault row changes rather than goes. Its name moves to the header, so the row becomes **Vault URI**, the URI in mono with the health Pill beside it for those who see health. The rail then repeats nothing the header says.
+
+**Both names are whole on this page.** The vault's line and the title wrap and are never cut, at any width. That's the Names rule's "whole in the title", for both parts. On a phone the vault's line is 13px and the title 18px.
+
+**Everywhere else a binding is named.** One form in a line of text, "contoso-prod / test-secret": the vault's name (or an unregistered vault's host), a slash with a space each side, the secret's name. One form in a table cell or a card: the vault on a 12px line above the secret's name.
+
+| Where | Today | Can two `test-secret`s be told apart? | Recommended |
+|---|---|---|---|
+| Binding page, header | The secret's name; the vault in the sentence under it and in the rail | Only by reading down | Vault above the title (A) |
+| Breadcrumb, binding page | "… / Payroll API / test-secret" | Yes: the header under it says the vault | No change. The crumb stays the secret's name: a slash inside a crumb would read as two crumbs, the crumb is cut first (D9), and the header is right under it |
+| App registration, Rotation bindings tab | The secret's name over its vault's name | Yes, but secret first | Flip the cell: the vault on the 12px line above, the secret's name as the link under it. Two bindings of one app registration may share a name |
+| App registration, Client secrets tab | "Current of test-secret" | No | "Current of contoso-prod / test-secret", a link, one line, cut |
+| Registered vault page, bindings | The secret's name, beside its app registration | Yes: the page is the vault, and a name is unique in it | No change. The vault is the page |
+| Key Vault connection page; Key Vaults' unregistered vaults | Vaults and counts, no binding named | Not needed | No change |
+| Overview | Counts only ("114", "27 Broken"); no binding is named | Not needed | No change |
+| Requests | Names app registrations and Teams, never a binding | Not needed | No change |
+| App registration lists | "6 Rotation bindings · 1 rotating"; no binding is named | Not needed | No change |
+| Audit log, a Team's and an app registration's Activity | "the Rotation binding test-secret of Payroll API (prod)"; the vault only where the binding is created or moved | By the app registration, when the four are on four app registrations. **Not** when one app registration has two | "the Rotation binding contoso-prod / test-secret of Payroll API (prod)", the pair the link's text. Creating and moving keep their own wording, which already names the vault |
+| A binding's own Activity | The same sentences | Yes: it's the binding's page | No vault: the page says it |
+| Toasts and the line above the table | "Repaired test-secret." | No | "Repaired contoso-prod / test-secret." |
+| Dialogs | "Force a rotation of test-secret?", "Edit test-secret", "Repair test-secret" | No | The kind in the title and the pair as its `subject`, as §Dialogs already says: "Force a rotation" over "contoso-prod / test-secret". The paragraph under it uses the pair too: "writes its value to contoso-prod / test-secret" |
+| Buttons' accessible names in a table | "Edit test-secret", "Write now to test-secret" | No: two rows of one table can have the same name | "Edit contoso-prod / test-secret" |
+| Rotation news for screen readers | "test-secret: rotated" | No | "contoso-prod / test-secret: rotated" |
+| Emails | Not looked at | Unknown | Decision 15 |
+
+**Phone, and the Names rule.**
+
+- On the binding's page both names wrap and neither is cut.
+- In a table cell or a block, the vault is one line, cut, and the secret's name keeps its own rule: one line where the table is wide, three lines at most where it's narrow. A cell is at most four lines.
+- In a line of text the pair wraps as text. Where it's one cut line, as in "Current of …", the vault is cut first and keeps at least 12 characters, as the secret's name is what the cell is about.
+- A cut pair is always a link to the binding's page, which shows both whole.
+
+**A component.** `BindingName` (`web/src/components/BindingName.tsx`) takes a binding and a form, `inline` or `stacked`, and is the only thing that writes the pair, so the order and the slash can't drift. `bindingLabel(b)` gives the same text for an `aria-label` or a toast.
 
 ## 6. Rule wording for `direction.md`
 
@@ -242,9 +290,17 @@ Replace "hints at its Rotation bindings on a 12px line under the name", "beside 
 
 > has its name on a line of its own (§Names), and under it one line: its management Pill, the danger dot Pill "3 need attention" when some do, then in 12px its Entra tenant and its Rotation bindings ("Contoso · 6 Rotation bindings · 1 rotating"). There's no column for the Entra tenant or the bindings. On a phone the Pills go on a line of their own, under "Entra tenant · Team", the Team a data link, or "Unclaimed".
 
+### 6.6 Naming a Rotation binding (a new paragraph in §Detail page layout, before "A **Rotation binding's page**")
+
+> A Key Vault secret's name is unique only within its vault, so a **Rotation binding is named by both, vault first**, wherever its vault isn't already in view. In a line of text, a toast, a dialog's `subject`, an audit sentence or an accessible name it's "contoso-prod / test-secret": the Registered vault's name, or an unregistered vault's host, then the Key Vault secret's name (`BindingName`, and `bindingLabel` for plain text). In a table cell or a block, the vault is a 12px `--fg-2` line, one line, above the secret's name, which is the link. On a Registered vault's own page, and in a binding's own Activity, the name alone is enough. The breadcrumb's crumb is the secret's name alone, as the header under it names the vault.
+
+And in "A **Rotation binding's page** is a detail page", replace "the Key Vault secret's name with its state `Pill`s (and, for Organization admins, a warning dot "Vault failing"), a line linking to its app registration" with:
+
+> above its title, inside the same heading, "Key Vault" (`--fg-3`) and the vault's name (500; a data link for Organization admins; an unregistered vault's host in mono with the outline `Pill` "Unregistered vault"); then the title, the Key Vault secret's name, with its state `Pill`s (and, for Organization admins, a warning dot "Vault failing"); then a line linking to its app registration. Neither name is cut on this page. The rail's Details have no row for either name: they start with Vault URI, in mono, with the vault's health
+
 ## 7. Build order
 
-One pull request each, in this order. Slice 1 is needed by the rest; after it, 2 to 8 don't depend on each other.
+One pull request each, in this order. Slice 1 is needed by the rest; after it, 2 to 8 don't depend on each other, and 9 follows 7.
 
 | # | Slice | Issue | What changes |
 |---|---|---|---|
@@ -254,10 +310,11 @@ One pull request each, in this order. Slice 1 is needed by the rest; after it, 2
 | 4 | Key Vaults tables | #396 | The number last (§6.2); the Vaults and Entra connections tables as blocks on a phone; Shared with |
 | 5 | Defaults | #397 | The count and its dialog (§6.3); one policy warning; the Lock's list of five |
 | 6 | Overview, Your Teams | #398 | Wrapping headings, the Team's `Name`, blocks on a phone, the container fix |
-| 7 | Binding and vault pages | #398 | The Details rail; both Client secrets tables; the Registered vault's bindings table and the line under it |
+| 7 | Binding and vault pages | #398 | The binding page's header, Key Vault above the title, and its rail (§5.8, §6.6); both Client secrets tables; the Registered vault's bindings table and the line under it |
 | 8 | Requests, audit log, Notifications | #398 | Requests' column widths; `Name` in Who and in From your Teams; the two page descriptions |
+| 9 | Bindings named vault first, everywhere else | #398 | `BindingName` and `bindingLabel`; the Rotation bindings table's cell; "Current of"; toasts, dialogs and accessible names; the audit sentences (§5.8). After slice 7 |
 
-Each slice removes its pages from the scale test's list of known failures, so the list is empty after slice 8.
+Each slice removes its pages from the scale test's list of known failures, so the list is empty after slice 8. Slice 9 may need the API to give each audit entry its vault (§11); if so, that's a server change in the same pull request.
 
 ## 8. Tests
 
@@ -268,21 +325,31 @@ Each slice removes its pages from the scale test's list of known failures, so th
 - **Key Vaults (e2e).** The counts of a row with failing bindings and a row without end at the same x position. At 390px the table doesn't scroll.
 - **Defaults (unit and e2e).** Three Teams are named; four are a count. The dialog opens from the count, filters as you type, its `ListStatus` follows the filter, each name links to the Team's Defaults tab, and Escape returns focus to the count. axe on the open dialog.
 - **App registration lists (e2e).** The phone card has the Team, or "Unclaimed". At 1280px a 60-character name shows whole. The existing `aria-label`s don't change (`direction.md` §10).
+- **Same name, four vaults (slices 7 and 9).** Fixtures with four bindings named `test-secret`, on `contoso-dev`, `contoso-test`, `contoso-staging` and `contoso-prod`, two of them on one app registration. Unit: `bindingLabel` gives "contoso-prod / test-secret", and an unregistered vault's host. e2e: each binding's page has its vault inside its `h1`, before the name; in the Rotation bindings table no two rows' buttons share an accessible name; the toast after Repair names the vault; a Team's Activity shows four different link texts. On a Registered vault's page the name is alone.
 - **Screenshots.** One of each changed page at 1280px and 390px, in light and dark, with the long-name fixtures.
 
 ## 9. Decisions for the owner
 
-1. **App registrations: where the management Pill goes.** Under the name (§5.1 A), or a Management column (B)? **Recommended: under the name.** It gives the name the most room.
-2. **App registrations: drop the Entra tenant column at desktop**, and show the tenant on the line under the name? **Recommended: yes.** The filter still narrows by tenant. If you want the column kept, Write access is the one I'd drop instead, into the expanded row.
-3. **Long names: two lines then cut, everywhere** (§5.4 A), rather than one line, or wrapping without limit? **Recommended: two lines.**
-4. **The whole name on a cut name: the browser's own tooltip** (`title`), rather than a styled tooltip? **Recommended: the browser's.** It costs nothing, and the rule that a cut name is one click from whole means nobody depends on it.
-5. **Numbers last in their cell, a Pill before them**, as a rule for every table, not only Key Vaults? **Recommended: yes.** It's your suggestion for #396, made general.
-6. **Defaults: a dialog** (§5.3 A), rather than a filtered Teams list, or a list that opens in place? And **name up to three Teams in the sentence** before it becomes a count? **Recommended: the dialog, and three.**
-7. **Binding page: remove the Key Vault secret row from the Details rail**, since the title is the same name? **Recommended: yes.** If you copy the name from the rail today, say so, and it stays, at two lines.
-8. **Overview: Your role as words under the Team's name**, rather than a Pill in its own column? **Recommended: under the name, lightly.** It gives the name 380px rather than 300px. The Pill column matches the Teams list, and also fits once the headings wrap.
-9. **Breadcrumb: cut the open page's crumb first**, and show the parent on a phone? **Recommended: yes.** It reverses today's behaviour, where the open page's name gives way last.
-10. **Requests' column widths: fix them here** (slice 8), or hand them to whoever redesigns Requests for #390 to #394? **Recommended: here.** It's a few widths and doesn't touch pagination or search. If that redesign lands first, slice 8 drops it.
-11. **The scale test** (§8): add it, with a list of known failures that only shrinks? **Recommended: yes.** Without it these come back with the next wide column.
+### Decided, 29 Nov 2026
+
+1. **App registrations: the management Pill goes under the name** (§5.1 A). **Decided: as recommended, to try.** The owner worries about "jamming a ton into that name column" and "really chunky rows", and wondered about a separate column for the Pills and the 12px line, but said "Let's try it." **Look at it again once it's built**, on the scale demo; §5.1 B, a column, is the fallback.
+2. **App registrations: the Entra tenant column goes at desktop**, and the tenant is on the line under the name. **Decided: as recommended.**
+3. **Long names: two lines then cut, everywhere** (§5.4 A). **Decided: as recommended.**
+4. **A cut name's whole text is the browser's own tooltip** (`title`). **Decided: as recommended.**
+5. **Numbers last in their cell, a Pill before them**, in every table. **Decided: as recommended.**
+6. **Defaults: a dialog** (§5.3 A), and **up to three Teams named in the sentence**. **Decided: as recommended.** The owner liked this one.
+7. **Binding page.** I recommended removing the Key Vault secret row from the Details rail. **Decided, changed by the owner: the page reads vault first, then the secret's name, then the rest**, and a binding is named vault first wherever it needs to be. §5.8 is the design; the row's removal holds, and D12 to D15 follow from it.
+8. **Overview: Your role as words under the Team's name.** **Decided: as recommended.** The owner liked this one.
+9. **Breadcrumb: the open page's crumb is cut first**, and a phone shows the parent. **Decided: as recommended.**
+10. **Requests' column widths are fixed here** (slice 8). **Decided: as recommended.** The owner liked this one.
+11. **The scale test** (§8), with a list of known failures that only shrinks. **Decided: as recommended.**
+
+### New, from D7
+
+12. **The binding's page: the vault on a line above the title** (§5.8 A), rather than one "vault / secret" title (B)? With it: the rail drops both names and starts with Vault URI, and the breadcrumb's crumb stays the secret's name alone. **Recommended: the line above the title.** The title stays the binding's own name, the vault can be a link, and neither name is cut.
+13. **In a table: the vault on a small line above the secret's name, in one cell**, rather than a Vault column before it? **Recommended: one cell.** It's the same shape as the page's header and the phone's block, and it costs no width. A column would let the vaults line up and could be sorted later; it costs about 150px, which the Rotation bindings table has at 1280px and not at 1024px.
+14. **In a sentence: "contoso-prod / test-secret"**, rather than "test-secret in contoso-prod"? **Recommended: the slash form.** It's vault first, as you asked, it's one unit a link can cover, and it's the order of the secret's own address in Azure. "In" reads more like a sentence but puts the secret first.
+15. **Emails name a binding the same way**, as a separate issue? Heads-up, Rotated, Rotation failed and the digests name bindings, and I didn't look at them here. **Recommended: yes, a new issue**, designed against `email.md`, after slice 9.
 
 ## 10. Out of scope, for the other designers
 
@@ -299,4 +366,5 @@ Each slice removes its pages from the scale test's list of known failures, so th
 - **How many Teams the defaults' overrides answer can hold.** §5.3 filters in the browser. If that answer is capped, the dialog needs paging.
 - **The pages I didn't measure at 1280px** (§2). The Entra tenant's and Key Vault connection's pages have tables and headers of the same shapes, so I expect F10's kind of wrapping and nothing new, but I haven't seen them.
 - **The Lock's list at 64** (§5.3) is read from `direction.md`, not seen.
+- **Whether each audit entry knows its vault.** §5.8 puts the vault in every audit sentence that names a binding. Today the sentence gets the vault only where the binding is created or moved. If the other entries' details don't carry it, the API has to add it, or give it with each page of entries as it gives the objects that still exist. The builder of slice 9 should check first.
 - **Row height.** §5.1 A makes the plainest app registration row 56px where it's 43px today: 50 rows are about 650px taller. I think readable names are worth it. If it feels too loose, option C keeps the rows short at the cost of narrower names.

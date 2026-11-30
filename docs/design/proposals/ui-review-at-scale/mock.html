@@ -138,7 +138,7 @@ td.num { white-space:nowrap; }
 .scrimbox { background:var(--scrim); border-radius:14px; padding:24px 16px; display:flex; justify-content:center; }
 .dialog { width:520px; max-width:100%; background:var(--surface); border-radius:14px; box-shadow:var(--shadow-lg); padding:18px; }
 .dialog h4 { margin:0; font-size:15px; line-height:22px; font-weight:600; }
-.dialog h4 span { display:block; font-weight:400; font-size:13px; color:var(--fg-2); }
+.dialog h4 > span { display:block; font-weight:400; font-size:13px; color:var(--fg-2); }
 .input { display:flex; align-items:center; height:34px; padding:0 10px; border:1px solid var(--border-strong); border-radius:6px; color:var(--fg-3); background:var(--surface); margin:12px 0 10px; }
 .status { font-size:13px; color:var(--fg-2); margin:0 0 8px; }
 .status b { color:var(--fg); }
@@ -163,6 +163,17 @@ td.num { white-space:nowrap; }
 .kv { display:grid; grid-template-columns:1fr auto; gap:4px 12px; font-size:13px; margin-top:8px; }
 .kv span:nth-child(odd) { color:var(--fg-2); }
 .kv span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
+
+/* Section 5: a binding's header */
+.hdr { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap:wrap; padding:18px; border:1px solid var(--border); border-radius:14px; background:var(--bg); }
+.eyebrow { display:block; font-size:13px; line-height:19px; font-weight:400; color:var(--fg-3); margin-bottom:2px; overflow-wrap:anywhere; }
+.eyebrow b, .eyebrow a { font-weight:500; color:var(--fg); }
+.ttl { margin:0; font-size:22px; line-height:28px; font-weight:600; letter-spacing:-.01em; overflow-wrap:anywhere; }
+.phone .ttl { font-size:18px; line-height:24px; }
+.hdr p { margin:6px 0 0; color:var(--fg-2); font-size:14px; }
+.vline { display:block; font-size:12px; line-height:17px; color:var(--fg-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toast { display:flex; gap:10px; width:360px; max-width:100%; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface); box-shadow:var(--shadow-lg); font-size:13.5px; }
+.sep { color:var(--fg-3); padding:0 1px; }
 </style>
 </head>
 <body>
@@ -170,7 +181,7 @@ td.num { white-space:nowrap; }
 <div class="top">
   <div>
     <h1>UI review at scale: mock</h1>
-    <p class="lead">Before and after for #395, #396, #397 and #398, and the findings chosen with them. Static: nothing here is wired up. Names are the scale demo's, cut down. See <span class="mono">../ui-review-at-scale.md</span>.</p>
+    <p class="lead">Before and after for #395, #396, #397 and #398, and the findings chosen with them. Section 5 is the owner's change to decision 7: a Rotation binding is named vault first. Static: nothing here is wired up. Names are the scale demo's, cut down. See <span class="mono">../ui-review-at-scale.md</span>.</p>
   </div>
   <div class="seg" role="group" aria-label="Theme">
     <button type="button" data-t="" aria-pressed="true">System</button>
@@ -340,13 +351,13 @@ td.num { white-space:nowrap; }
 <dt>Lifetime</dt><dd>365 days <span class="muted">· Team default</span></dd>
 </dl></div></div>
 <div class="card rail"><header>Details</header><div class="body"><dl style="margin:0">
-<dt>Vault</dt><dd><a href="#s4" class="dl">B2C identity</a> <span class="pill dot success">Healthy</span><span class="sub mono" style="font-size:11.5px">kv-b2c-identity.vault.azure.net</span></dd>
+<dt>Vault URI</dt><dd><span class="mono">https://kv-b2c-identity.vault.azure.net/</span> <span class="pill dot success">Healthy</span></dd>
 <dt>App registration</dt><dd><a href="#s4" class="dl clamp2">Litware SharePoint Migration Function App (legacy)</a></dd>
 <dt>Team</dt><dd><a href="#s4" class="dl clamp2">Identity and Access Management</a></dd>
 <dt>Lifetime</dt><dd>365 days <span class="muted">· Team default</span></dd>
 </dl></div></div>
 </div>
-<p class="note">The Key Vault secret's name is the page's title, so the rail doesn't say it again (decision 7). The Team gets its own row, as a link.</p>
+<p class="note">Revised for D7: the header now says the Key Vault and then the secret's name (section 5), so the rail has neither. It starts with the vault's URI and health. The Team gets its own row, as a link.</p>
 
 <h3>Overview, Your Teams, 1280px <span class="tag before">Before</span></h3>
 <div class="desk"><div class="tbl" style="max-width:951px"><table style="min-width:1053px">
@@ -399,6 +410,78 @@ td.num { white-space:nowrap; }
 <tr><td><a href="#s4" class="dl name">Finance</a></td><td><a href="#s4" class="dl cut">Backup and Recovery Ops</a><button class="more sub">and 10 more Teams</button></td></tr></tbody></table></div></div>
 </div>
 <p class="note">One name on one line, then the count, which opens the list as it does today.</p>
+
+<!-- ───────────── 5 ───────────── -->
+<h2 id="s5">5. A Rotation binding is named vault first (D7, revised)</h2>
+<p class="lead">A Key Vault secret's name is unique only within its vault. Here the Payments Platform Team has four app registrations, one for each environment, and each writes <span class="mono">test-secret</span> to its own vault: contoso-dev, contoso-test, contoso-staging and contoso-prod. Before, nothing but the small print says which is which.</p>
+
+<h3>Binding page, 1280px <span class="tag before">Before</span></h3>
+<div class="bar" style="margin-bottom:8px"><span class="c keep">Contoso</span>/<span class="c keep">App registrations</span>/<span class="c keep">Payroll API (prod)</span>/<span class="cur">test-secret</span><span class="sync">Synced 40 s ago</span></div>
+<div class="hdr"><div><h4 class="ttl">test-secret <span class="pill dot success">Active</span></h4><p>Rotation binding on <a href="#s5" class="dl">Payroll API (prod)</a>, writing to contoso-prod.</p></div><div><button class="btn md">Force rotation</button> <button class="btn md" style="border-color:transparent;background:none">Edit</button></div></div>
+<p class="note">All four pages have this title. The vault is the last words of the sentence, and a row in the rail.</p>
+
+<h3>Binding page, 1280px <span class="tag after">After</span></h3>
+<div class="bar" style="margin-bottom:8px"><span class="c keep">Contoso</span>/<span class="c keep">App registrations</span>/<span class="c keep">Payroll API (prod)</span>/<span class="cur">test-secret</span><span class="sync">Synced 40 s ago</span></div>
+<div class="hdr"><div><h4 class="ttl"><span class="eyebrow">Key Vault <a href="#s5" class="dl">contoso-prod</a></span>test-secret <span class="pill dot success">Active</span></h4><p>Rotation binding on <a href="#s5" class="dl">Payroll API (prod)</a></p></div><div><button class="btn md">Force rotation</button> <button class="btn md" style="border-color:transparent;background:none">Edit</button></div></div>
+<p class="note">Key Vault, then the secret's name, then the rest. The vault's line is inside the heading, so a screen reader hears "Key Vault contoso-prod, test-secret". It's a link for Organization admins and plain text for everyone else. The breadcrumb's crumb stays the secret's name: the header under it names the vault, and a slash inside a crumb would read as two crumbs.</p>
+
+<h3>Binding page, 390px, long names <span class="tag after">After</span></h3>
+<div class="pair">
+<div class="phone"><div class="hdr" style="padding:14px"><div><h4 class="ttl"><span class="eyebrow">Key Vault <b>contoso-prod</b></span>test-secret</h4><div class="pills"><span class="pill dot success">Active</span></div><p>Rotation binding on <a href="#s5" class="dl">Payroll API (prod)</a></p></div></div><p class="note">A Team member: the vault isn't a link.</p></div>
+<div class="phone"><div class="hdr" style="padding:14px"><div><h4 class="ttl"><span class="eyebrow">Key Vault <a href="#s5" class="dl">Northwind subsidiary Key Vault for the EMEA data platform migration</a></span>litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901</h4><div class="pills"><span class="pill dot danger">Failing</span></div><p>Rotation binding on <a href="#s5" class="dl">Litware SharePoint Migration Function App (legacy)</a></p></div></div><p class="note">Both names wrap and neither is cut: this page is where they're whole. The title is 18px on a phone.</p></div>
+<div class="phone"><div class="hdr" style="padding:14px"><div><h4 class="ttl"><span class="eyebrow">Key Vault <span class="mono" style="color:var(--fg)">kv-payroll-scratch.vault.azure.net</span> <span class="pill outline">Unregistered vault</span></span>test-secret</h4><div class="pills"><span class="pill dot success">Active</span></div><p>Rotation binding on <a href="#s5" class="dl">Payroll API (dev)</a></p></div></div><p class="note">A vault that isn't registered: its host, in mono.</p></div>
+</div>
+
+<h3>App registration, Rotation bindings tab <span class="tag before">Before</span> <span class="tag after">After</span></h3>
+<div class="pair">
+<div style="flex:1;min-width:300px"><div class="tbl"><table><thead><tr><th>Key Vault secret</th><th>State</th><th>Expires</th></tr></thead><tbody>
+<tr><td><a href="#s5" class="dl name mono">test-secret</a><span class="sub">contoso-prod</span></td><td><span class="pill dot success">Active</span><span class="sub">Rotates 14 Feb 2027</span></td><td><span class="pill dot neutral">Expires in 174 days</span></td></tr>
+<tr><td><a href="#s5" class="dl name mono">test-secret</a><span class="sub">contoso-staging</span></td><td><span class="pill dot danger">Failing</span><span class="sub" style="color:var(--danger)">5 in a row since 28 Nov 2026</span></td><td><span class="pill dot warning">Expires in 12 days</span></td></tr>
+</tbody></table></div><p class="note">One app registration, written to two vaults. Secret first; both buttons are named "Edit test-secret".</p></div>
+<div style="flex:1;min-width:300px"><div class="tbl"><table><thead><tr><th>Key Vault secret</th><th>State</th><th>Expires</th></tr></thead><tbody>
+<tr><td><span class="vline">contoso-prod</span><a href="#s5" class="dl name mono">test-secret</a></td><td><span class="pill dot success">Active</span><span class="sub">Rotates 14 Feb 2027</span></td><td><span class="pill dot neutral">Expires in 174 days</span></td></tr>
+<tr><td><span class="vline">contoso-staging</span><a href="#s5" class="dl name mono">test-secret</a></td><td><span class="pill dot danger">Failing</span><span class="sub" style="color:var(--danger)">5 in a row since 28 Nov 2026</span></td><td><span class="pill dot warning">Expires in 12 days</span></td></tr>
+</tbody></table></div><p class="note">The vault above, the name under it, in one cell (decision 13). Buttons are named "Edit contoso-staging / test-secret".</p></div>
+</div>
+
+<h3>A Team's Activity: four bindings, one name <span class="tag before">Before</span></h3>
+<div class="tbl"><table><thead><tr><th style="width:150px">When</th><th style="width:150px">Who</th><th>What</th></tr></thead><tbody>
+<tr><td>29 Nov 2026, 09:46</td><td>Lookout</td><td>Rotated the Rotation binding <a href="#s5" class="dl mono">test-secret</a> of <a href="#s5" class="dl">Payroll API (prod)</a></td></tr>
+<tr><td>29 Nov 2026, 09:44</td><td>Lookout</td><td>Rotation of the Rotation binding <a href="#s5" class="dl mono">test-secret</a> of <a href="#s5" class="dl">Payroll API (staging)</a> failed</td></tr>
+<tr><td>29 Nov 2026, 09:12</td><td>Blake Member</td><td>Forced a rotation of the Rotation binding <a href="#s5" class="dl mono">test-secret</a> of <a href="#s5" class="dl">Payroll API (test)</a></td></tr>
+<tr><td>28 Nov 2026, 17:30</td><td>Blake Member</td><td>Repaired the Rotation binding <a href="#s5" class="dl mono">test-secret</a> of <a href="#s5" class="dl">Payroll API (dev)</a></td></tr>
+</tbody></table></div>
+<p class="note">The app registration tells them apart here, as long as the four are on four app registrations. With two on one, nothing does.</p>
+<h3>A Team's Activity <span class="tag after">After</span></h3>
+<div class="tbl"><table><thead><tr><th style="width:150px">When</th><th style="width:150px">Who</th><th>What</th></tr></thead><tbody>
+<tr><td>29 Nov 2026, 09:46</td><td>Lookout</td><td>Rotated the Rotation binding <a href="#s5" class="dl">contoso-prod<span class="sep"> / </span><span class="mono">test-secret</span></a> of <a href="#s5" class="dl">Payroll API (prod)</a></td></tr>
+<tr><td>29 Nov 2026, 09:44</td><td>Lookout</td><td>Rotation of the Rotation binding <a href="#s5" class="dl">contoso-staging<span class="sep"> / </span><span class="mono">test-secret</span></a> of <a href="#s5" class="dl">Payroll API (staging)</a> failed</td></tr>
+<tr><td>29 Nov 2026, 09:12</td><td>Blake Member</td><td>Forced a rotation of the Rotation binding <a href="#s5" class="dl">contoso-test<span class="sep"> / </span><span class="mono">test-secret</span></a> of <a href="#s5" class="dl">Payroll API (test)</a></td></tr>
+<tr><td>28 Nov 2026, 17:30</td><td>Blake Member</td><td>Repaired the Rotation binding <a href="#s5" class="dl">contoso-dev<span class="sep"> / </span><span class="mono">test-secret</span></a> of <a href="#s5" class="dl">Payroll API (dev)</a></td></tr>
+</tbody></table></div>
+<p class="note">"contoso-prod / test-secret" is one link (decision 14). On the binding's own Activity, and on a Registered vault's own page, the name alone is enough.</p>
+
+<h3>Toast and dialog <span class="tag before">Before</span> <span class="tag after">After</span></h3>
+<div class="pair">
+<div><div class="toast">✓ <span>Repaired test-secret.</span></div><p class="note">Which one?</p>
+<div class="toast" style="margin-top:10px">✓ <span>Repaired contoso-staging / test-secret.</span></div></div>
+<div style="flex:1;min-width:300px"><div class="scrimbox" style="padding:16px"><div class="dialog">
+<h4>Force a rotation<span>contoso-staging / <span class="mono">test-secret</span></span></h4>
+<p class="status" style="margin:10px 0 0">Lookout creates a new client secret on Payroll API (staging) now, writes its value to contoso-staging / test-secret, and supersedes the current one.</p>
+<div class="foot" style="gap:8px"><button class="btn md">Cancel</button><button class="btn md primary">Force rotation</button></div>
+</div></div><p class="note">The kind in the title, the pair on the line under it. Today the title is "Force a rotation of test-secret?".</p></div>
+</div>
+
+<h3>Client secrets tab, and a phone block <span class="tag after">After</span></h3>
+<div class="pair">
+<div style="flex:1;min-width:300px"><div class="tbl"><table><thead><tr><th>Client secret</th><th>Expires</th><th style="width:220px">Managed</th></tr></thead><tbody>
+<tr><td><span class="name">lookout-test-secret</span><span class="sub mono">60C…</span></td><td><span class="pill dot neutral">Expires in 174 days</span></td><td style="max-width:220px"><span class="pill success">Current</span><a href="#s5" class="dl sub cut" style="color:var(--fg-2)">of contoso-prod / test-secret</a></td></tr>
+</tbody></table></div><p class="note">"Current of" is one line, cut, and a link to the binding.</p></div>
+<div class="phone"><div class="tbl fix">
+<div class="blk"><span class="vline">contoso-prod</span><a href="#s5" class="dl name mono">test-secret</a><div class="pills"><span class="pill dot success">Active</span><span class="pill dot neutral">Expires in 174 days</span></div><span class="sub" style="margin-top:6px">Rotates 14 Feb 2027</span></div>
+<div class="blk"><span class="vline">Northwind subsidiary Key Vault for the EMEA data platform migration</span><a href="#s5" class="dl name mono" style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere">litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901</a><div class="pills"><span class="pill dot danger">Failing</span></div></div>
+</div><p class="note">In a list the vault is one line, cut; the secret's name keeps its three lines at most.</p></div>
+</div>
 </main>
 <script>
 document.querySelectorAll(".seg button").forEach(function (b) {
