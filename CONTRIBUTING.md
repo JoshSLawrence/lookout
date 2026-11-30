@@ -80,7 +80,8 @@ mise run test:e2e --no-build --grep 'rotation' # tests whose titles match, with 
   request changes a path in `mise-tasks/.lib/names.sh`. If you change
   something else that could move a name's width, run it with
   `mise run test:e2e name-ellipsis.spec.ts`, and add the path there. CI's
-  nightly run on `main` runs it whatever changed.
+  nightly run on `main` runs it whatever changed, on a night anything
+  landed on `main`.
 
 ### Several checkouts at once
 
