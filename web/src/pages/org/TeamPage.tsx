@@ -666,7 +666,7 @@ function MemberChangeDialog({
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
-  // Only removing someone other than the last Team owner names nobody else.
+  // Who takes over is asked only when the last Team owner is demoted or removed.
   const replacing = lastOwner && action !== "promote";
   const confirm = useMutation({
     mutationFn: () => onConfirm(replacing ? replacement?.id : undefined),
