@@ -1223,7 +1223,7 @@ func TestCleanUpExpiredKeepsWhatItCantTell(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := "Lookout couldn't tell whether this was deleted: Microsoft Graph didn't confirm that it deleted it, " +
-		"and then Microsoft Graph failed when Lookout read the app registration. " +
+		"and then the read of the app registration failed. " +
 		"Lookout will look again in a few minutes and finish the cleanup if it can. " +
 		"When Lookout tried to delete it, Graph said: 400 Request_BadRequest: fake: No password credential found with keyId. " +
 		"When Lookout then read the app registration, Graph said: 503 serviceUnavailable: fake: reading the app registration failed"; row != want {
@@ -1426,7 +1426,7 @@ func TestCleanUpExpiredWhenGraphsAnswerIsUnclear(t *testing.T) {
 	if entries := h.auditEntriesAfter(last); len(entries) != 0 {
 		t.Errorf("audited %v; want nothing: Lookout didn't delete it", entries)
 	}
-	if marked, _, why := row(stuck); marked || why != "Lookout tried 3 times to delete the client secret, and Entra still lists it. "+
+	if marked, _, why := row(stuck); marked || why != "Lookout tried 3 times to delete the client secret, and Entra still lists it. Ask again, or delete it in Entra. "+
 		"Graph said: 409 Request_MultipleObjectsWithSameKeyValue: fake: conflict" {
 		t.Errorf("after the last try: decision kept %v, saying %q", marked, why)
 	}
@@ -2009,7 +2009,8 @@ func TestCleanUpExpiredCountsRecoveriesApart(t *testing.T) {
 		key).Scan(&decided, &why); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Lookout tried 3 times to delete the client secret, and Entra still lists it. Graph said: 503 serviceUnavailable: fake: unavailable"; decided || why != want {
+	if want := "Lookout tried 3 times to delete the client secret, and Entra still lists it. Ask again, or delete it in Entra. " +
+		"Graph said: 503 serviceUnavailable: fake: unavailable"; decided || why != want {
 		t.Errorf("decision kept %v, saying %q; want it ended, saying %q", decided, why, want)
 	}
 }

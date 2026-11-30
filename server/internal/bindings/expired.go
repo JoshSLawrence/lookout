@@ -199,7 +199,8 @@ func (e *NothingToCleanUpError) Error() string {
 }
 
 // Message says why, for the person who asked: one client secret's reason
-// whole, or how many were left for each reason, the most first.
+// whole, or how many were left for each reason, the most first, each with
+// what to do about it, if anything.
 func (e *NothingToCleanUpError) Message() string {
 	switch len(e.Skipped) {
 	case 0:
@@ -225,12 +226,7 @@ func (e *NothingToCleanUpError) Message() string {
 	for i, r := range reasons {
 		parts[i] = fmt.Sprintf("%d %s", counts[r], r.are(counts[r]))
 	}
-	last := len(parts) - 1
-	list := parts[last]
-	if last > 0 {
-		list = strings.Join(parts[:last], ", ") + " and " + parts[last]
-	}
-	return "None of these can be cleaned up now: " + list + "."
+	return "None of these can be cleaned up now. " + strings.Join(parts, " ")
 }
 
 // skipOrder is the order reasons left as many client secrets are listed in.
@@ -239,7 +235,9 @@ var skipOrder = []ExpiredSkip{
 	SkipNotExpired, SkipNoExpiry, SkipExpiredRecently, SkipGone,
 }
 
-// are says what n client secrets left for s are, after their count.
+// are says, after their count, what n client secrets left for s are, and
+// what to do about it, if anything, as a sentence: Message's next step,
+// cut to fit.
 func (s ExpiredSkip) are(n int) string {
 	pick := func(one, many string) string {
 		if n == 1 {
@@ -249,25 +247,25 @@ func (s ExpiredSkip) are(n int) string {
 	}
 	switch s {
 	case SkipGone:
-		return pick("is", "are") + " no longer in Entra"
+		return pick("is", "are") + " no longer in Entra, as of Lookout's last read."
 	case SkipNoExpiry:
-		return pick("never expires", "never expire")
+		return pick("never expires, so it", "never expire, so they") + " may still be in use."
 	case SkipNotExpired:
-		return pick("hasn't", "haven't") + " expired"
+		return pick("hasn't expired, so it", "haven't expired, so they") + " may still be in use."
 	case SkipExpiredRecently:
-		return "expired less than 5 minutes ago"
+		return "expired less than 5 minutes ago: try again in a few minutes."
 	case SkipManaged:
-		return pick("is managed by a Rotation binding", "are managed by Rotation bindings")
+		return pick("is managed by a Rotation binding, which looks after it.", "are managed by Rotation bindings, which look after them.")
 	case SkipOrphaned:
-		return pick("is an orphaned client secret", "are orphaned client secrets")
+		return pick("is an orphaned client secret", "are orphaned client secrets") + ", which Orphan handling looks after."
 	case SkipExempt:
-		return pick("is", "are") + " exempt"
+		return pick("is", "are") + " exempt: remove the exemption, then ask again."
 	case SkipAttempted:
-		return pick("may be an unfinished rotation's", "may be unfinished rotations'")
+		return pick("may belong to an unfinished rotation: try again once it's done.", "may belong to unfinished rotations: try again once they're done.")
 	case SkipRunning:
-		return pick("is", "are") + " already being cleaned up"
+		return pick("is", "are") + " already being cleaned up: reload in a minute."
 	}
-	return "can't be cleaned up"
+	return "can't be cleaned up."
 }
 
 // CleanUpExpired asks for some of an app registration's Expired client
@@ -983,15 +981,14 @@ func cantTell(t *expiredTarget, keySource, then string) string {
 	var cause string
 	switch {
 	case t.readErr != nil:
-		what, _ := readFailure(t.readErr)
-		cause = "Microsoft Graph didn't confirm that it deleted it, and then " + what
+		cause = "Microsoft Graph didn't confirm that it deleted it, and then " + readFailure(t.readErr).after
 	case t.unclear || t.wasUnclear:
 		cause = "Microsoft Graph didn't confirm that it deleted it, and Entra may not show it yet"
 	case errors.Is(t.err, errMasterKey):
 		cause = "Lookout couldn't open the Entra connection's client secret with its master key, to read the app registration. Check that " +
 			keySource + " lists every key version in use"
 	default:
-		cause, _ = readFailure(t.err)
+		cause = readFailure(t.err).what
 	}
 	message := "Lookout couldn't tell whether this was deleted: " + cause + "."
 	if then != "" {
@@ -1176,13 +1173,12 @@ func describeExpired(t *expiredTarget, keySource string) string {
 	case errors.Is(err, errMasterKey):
 		message = "Lookout can't open the Entra connection's client secret with its master key, so it left it. Check that " + keySource + " lists every key version in use."
 	case errors.As(err, &read) && t.again:
-		what, _ := readFailure(err)
-		message = what + "."
+		message = readFailure(err).what + "."
 	case errors.As(err, &read):
-		what, next := readFailure(err)
-		message = what + ", so Lookout left it. " + next
+		f := readFailure(err)
+		message = f.what + ", so Lookout left it. " + f.next
 	case t.exhausted:
-		message = fmt.Sprintf("Lookout tried %d times to delete the client secret, and Entra still lists it.", ExpiredCleanupTries)
+		message = fmt.Sprintf("Lookout tried %d times to delete the client secret, and Entra still lists it. Ask again, or delete it in Entra.", ExpiredCleanupTries)
 	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
 		message = "Microsoft Graph refused to delete the client secret: the Entra connection may not write to this app registration. Check the connection's write mode, and in Owned-only mode that it's one of the app registration's Entra owners."
 	case graph != nil && refused(err):
@@ -1199,30 +1195,47 @@ func describeExpired(t *expiredTarget, keySource string) string {
 	return azure.EndWithSaid(strings.TrimSpace(message), graph, maxErrorLength)
 }
 
-// readFailure says what went wrong reading the app registration, as the
-// start of a sentence, and what to do about it, should Lookout not try
-// again: Lookout couldn't get a token for the Entra connection, or Graph
-// failed, was too busy, refused, or didn't answer. What Graph said, if it
-// answered, follows the sentence it ends.
-func readFailure(err error) (what, next string) {
+// readFailureText says what went wrong reading the app registration:
+// what, as the start of a sentence; after, as the end of one about a
+// removePassword whose answer Microsoft Graph didn't confirm, so the read
+// follows it without naming Microsoft Graph again; and next, what to do,
+// should Lookout not try again.
+type readFailureText struct{ what, after, next string }
+
+// readFailure says what went wrong reading the app registration: Lookout
+// couldn't get a token for the Entra connection, or Graph failed, was too
+// busy, refused, or didn't answer. What Graph said, if it answered,
+// follows the sentence it ends.
+func readFailure(err error) readFailureText {
 	var ce *azure.ConnectionError
 	connection := errors.As(err, &ce)
 	g := azure.GraphErrorOf(err)
+	token := readFailureText{
+		"Lookout couldn't get a token for the Entra connection, to read the app registration",
+		"Lookout couldn't get a token for the Entra connection, to read the app registration", "",
+	}
 	switch {
 	case connection && ce.TokenRequest:
-		return "Lookout couldn't get a token for the Entra connection, to read the app registration", ce.Problem.Advice()
+		token.next = ce.Problem.Advice()
+		return token
 	case g != nil && g.Status >= 500:
-		return "Microsoft Graph failed when Lookout read the app registration", "Ask again in a few minutes."
+		return readFailureText{"Microsoft Graph failed when Lookout read the app registration",
+			"the read of the app registration failed", "Ask again in a few minutes."}
 	case g != nil && (g.Status == 408 || g.Status == 429):
-		return "Microsoft Graph was too busy to answer Lookout's read of the app registration", "Ask again in a few minutes."
+		return readFailureText{"Microsoft Graph was too busy to answer Lookout's read of the app registration",
+			"was too busy to answer the read of the app registration", "Ask again in a few minutes."}
 	case connection && ce.Problem == azure.ProblemConsentMissing:
-		return "Microsoft Graph refused to let the Entra connection read the app registration", ce.Problem.Advice()
+		return readFailureText{"Microsoft Graph refused to let the Entra connection read the app registration",
+			"refused to let the Entra connection read the app registration", ce.Problem.Advice()}
 	case g != nil && g.Status >= 400:
-		return "Microsoft Graph refused Lookout's read of the app registration", "Ask an Organization admin to test the Entra connection, then ask again."
+		return readFailureText{"Microsoft Graph refused Lookout's read of the app registration",
+			"refused the read of the app registration", "Ask an Organization admin to test the Entra connection, then ask again."}
 	case connection && ce.Problem != azure.ProblemUnreachable && ce.Problem != azure.ProblemFailed:
-		return "Lookout couldn't get a token for the Entra connection, to read the app registration", ce.Problem.Advice()
+		token.next = ce.Problem.Advice()
+		return token
 	}
-	return "Microsoft Graph didn't answer when Lookout read the app registration", "Check that Lookout can reach Microsoft Graph, then ask again."
+	return readFailureText{"Microsoft Graph didn't answer when Lookout read the app registration",
+		"the read of the app registration went unanswered", "Check that Lookout can reach Microsoft Graph, then ask again."}
 }
 
 // badRequest reports whether err is Graph answering removePassword 400,
