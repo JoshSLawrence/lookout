@@ -1,5 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -29,6 +31,29 @@ const kindStyles = {
   num: "text-right tabular-nums",
   actions: "text-right whitespace-nowrap",
 } as const;
+
+/**
+ * Whether the Table is stacked, so that its rows and cells state their
+ * roles: once they're blocks, a browser may no longer treat them as a
+ * table's.
+ */
+const Stacked = createContext(false);
+
+/** A Table's body rows: a line between rows, and a tint on the one under the pointer. */
+const bodyStyles =
+  "[&>tr:hover>td]:bg-surface-2/60 [&>tr+tr>td]:border-t [&>tr+tr>td]:border-border";
+
+/**
+ * A stacked Table's body: under 640px of the Table's own width, each row a
+ * block of its cells, one under another, in column order; from 640px, as
+ * any Table's.
+ */
+const stackedBodyStyles = cx(
+  "@min-[40rem]:[&>tr:hover>td]:bg-surface-2/60 @min-[40rem]:[&>tr+tr>td]:border-t @min-[40rem]:[&>tr+tr>td]:border-border",
+  "@max-[40rem]:block @max-[40rem]:[&>tr]:block @max-[40rem]:[&>tr]:px-3 @max-[40rem]:[&>tr]:py-2.5",
+  "@max-[40rem]:[&>tr+tr]:border-t @max-[40rem]:[&>tr+tr]:border-border @max-[40rem]:[&>tr:hover]:bg-surface-2/60",
+  "@max-[40rem]:[&>tr>td]:block @max-[40rem]:[&>tr>td]:min-w-0 @max-[40rem]:[&>tr>td]:p-0",
+);
 
 /** Whether the element's content is larger than it, so that it scrolls. */
 function useScrolls(ref: RefObject<HTMLElement | null>): boolean {
@@ -70,13 +95,15 @@ function surroundingName(el: HTMLElement | null): string {
 /**
  * A table in a bordered container. Wide tables scroll inside it, never the
  * page; with maxHeight, it scrolls down inside it too, under a sticky
- * header.
+ * header. A stacked one doesn't scroll sideways: under 640px of its own
+ * width, each row's cells stack, and its headings are visually hidden.
  */
 export function Table({
   head,
   label,
   maxHeight,
   foot,
+  stack = false,
   className,
   children,
 }: {
@@ -89,6 +116,13 @@ export function Table({
   maxHeight?: string;
   /** Rows under the body, such as totals: a tfoot on --surface-2. */
   foot?: ReactNode;
+  /**
+   * Stacks each row's cells where the table is narrower than 640px, as on a
+   * phone: for a table whose rows are a sentence, the audit log and each
+   * Activity (direction.md §3, Tables). Its rows are Rows and its cells
+   * Cells, so that they state their roles.
+   */
+  stack?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -111,19 +145,35 @@ export function Table({
       aria-label={scrolls ? (label ?? fallback) : undefined}
       className={cx(
         "overflow-x-auto rounded-lg border border-border bg-surface shadow-sm",
+        // A stacked table measures the container, not the window.
+        stack && "@container relative",
         className,
       )}
       style={maxHeight === undefined ? undefined : { maxHeight }}
     >
-      <table aria-label={label} className="w-full border-collapse text-left text-[13.5px]">
-        <thead>
-          <tr>
+      <table
+        // A stacked table's parts are blocks on a phone, so they state the
+        // roles they'd have anyway, at every width.
+        role={stack ? "table" : undefined}
+        aria-label={label}
+        className={cx(
+          "w-full border-collapse text-left text-[13.5px]",
+          stack && "@max-[40rem]:block",
+        )}
+      >
+        {/* Stacked, the headings are clipped, not removed, so a screen reader still hears each with its cell. */}
+        <thead
+          role={stack ? "rowgroup" : undefined}
+          className={stack ? "@max-[40rem]:sr-only" : undefined}
+        >
+          <tr role={stack ? "row" : undefined}>
             {head.map((column, i) => {
               const c = typeof column === "string" ? { label: column } : column;
               return (
                 <th
                   // Headings can repeat, such as two empty ones.
                   key={i}
+                  role={stack ? "columnheader" : undefined}
                   scope="col"
                   className={cx(
                     "sticky top-0 z-[1] border-b border-border bg-surface-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap text-fg-3",
@@ -141,26 +191,47 @@ export function Table({
             })}
           </tr>
         </thead>
-        <tbody className="text-fg [&>tr:hover>td]:bg-surface-2/60 [&>tr+tr>td]:border-t [&>tr+tr>td]:border-border">
-          {children}
-        </tbody>
-        {foot !== undefined && (
-          <tfoot className="border-t border-border bg-surface-2 text-xs text-fg-2">{foot}</tfoot>
-        )}
+        <Stacked value={stack}>
+          <tbody
+            role={stack ? "rowgroup" : undefined}
+            className={cx("text-fg", stack ? stackedBodyStyles : bodyStyles)}
+          >
+            {children}
+          </tbody>
+          {foot !== undefined && (
+            <tfoot
+              role={stack ? "rowgroup" : undefined}
+              className="border-t border-border bg-surface-2 text-xs text-fg-2"
+            >
+              {foot}
+            </tfoot>
+          )}
+        </Stacked>
       </table>
     </div>
   );
 }
 
-/** A table cell. num and actions align it as their column. */
+/** A table row. In a stacked Table, it states its role. */
+export function Row(props: ComponentProps<"tr">) {
+  const stacked = useContext(Stacked);
+  return <tr role={stacked ? "row" : undefined} {...props} />;
+}
+
+/**
+ * A table cell. num and actions align it as their column. In a stacked
+ * Table, it states its role.
+ */
 export function Cell({
   num,
   actions,
   className,
   ...props
 }: ComponentProps<"td"> & { num?: boolean; actions?: boolean }) {
+  const stacked = useContext(Stacked);
   return (
     <td
+      role={stacked ? "cell" : undefined}
       className={cx(
         "px-2.5 py-[9px] align-middle",
         num && kindStyles.num,

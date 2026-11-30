@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Cell, Expander, Table } from "./Table";
+import { Cell, Expander, Row, Table } from "./Table";
 
 function Rows() {
   const [open, setOpen] = useState(false);
@@ -54,6 +54,67 @@ describe("Table", () => {
     expect(heading).toHaveClass("text-right");
     expect(within(heading).getByText("Actions")).toHaveClass("sr-only");
     expect(screen.getByText("Name")).not.toHaveClass("sr-only");
+  });
+});
+
+describe("a stacked Table", () => {
+  function Stacked({ stack }: { stack?: boolean }) {
+    return (
+      <Table label="Audit log" head={["When", "Who", "What"]} stack={stack}>
+        <Row>
+          <Cell>16 Nov 2026</Cell>
+          <Cell>Avery Operator</Cell>
+          <Cell>Claimed Payroll API for Payments</Cell>
+        </Row>
+      </Table>
+    );
+  }
+
+  // Under 640px of its width its parts are blocks, by a container query
+  // that jsdom doesn't apply, and a browser may then stop treating them as
+  // a table's. So it states their roles, at every width.
+  it("states each part's role", () => {
+    render(<Stacked stack />);
+    const table = screen.getByRole("table", { name: "Audit log" });
+    expect(table).toHaveAttribute("role", "table");
+    for (const group of table.querySelectorAll("thead, tbody")) {
+      expect(group).toHaveAttribute("role", "rowgroup");
+    }
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).toHaveAttribute("role", "row");
+    for (const name of ["When", "Who", "What"]) {
+      expect(within(table).getByRole("columnheader", { name })).toHaveAttribute(
+        "role",
+        "columnheader",
+      );
+    }
+    const cells = within(table).getAllByRole("cell");
+    expect(cells.map((c) => c.textContent)).toEqual([
+      "16 Nov 2026",
+      "Avery Operator",
+      "Claimed Payroll API for Payments",
+    ]);
+    for (const cell of cells) expect(cell).toHaveAttribute("role", "cell");
+  });
+
+  it("hides its headings from sight only, once it stacks", () => {
+    render(<Stacked stack />);
+    const thead = screen.getByRole("table").querySelector("thead");
+    expect(thead).toHaveClass("@max-[40rem]:sr-only");
+    expect(thead).not.toHaveClass("hidden");
+  });
+
+  it("measures its own container, not the window", () => {
+    render(<Stacked stack />);
+    expect(screen.getByRole("table").parentElement).toHaveClass("@container");
+  });
+
+  it("without stack, is as any Table: no roles stated", () => {
+    const { container } = render(<Stacked />);
+    expect(container.querySelectorAll("[role]")).toHaveLength(0);
+    expect(screen.getByRole("columnheader", { name: "Who" })).toBeInTheDocument();
+    expect(screen.getByRole("table").parentElement).not.toHaveClass("@container");
   });
 });
 

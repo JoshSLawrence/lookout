@@ -44,7 +44,7 @@ export {
   type Tone,
 } from "./styles";
 export { Switch } from "./Switch";
-export { Cell, Expander, Table, type Column } from "./Table";
+export { Cell, Expander, Row, Table, type Column } from "./Table";
 export { TabCount, TabNav, Tabs, type Tab } from "./Tabs";
 export { ToastProvider } from "./Toast";
 export { Tooltip } from "./Tooltip";
