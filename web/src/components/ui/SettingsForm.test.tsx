@@ -35,12 +35,19 @@ interface Setup {
   /** How long the server takes to answer that query, after the first time. */
   serverMs?: number;
   /**
-   * A "Save A only" button after the form, which calls saveOnly(["a"]) and
+   * A "Save A only" button after the form, which calls saveOnly with A as it is, and
    * gives onlyDone what it resolves with.
    */
   onlyDone?: (done: boolean) => void;
+  /** What Save A only sets A to, as a stop link's Turn off sets its switch; else A as it is. */
+  onlyA?: string;
   /** A form of its own inside it, portalled out, as a Dialog's is. */
   innerForm?: boolean;
+  /**
+   * A "Then save C" button after the form, which waits for the save under
+   * way, then saves C as 9 alone, as a stop link's Turn off does.
+   */
+  thenSaveC?: boolean;
 }
 
 const sampleKey = ["sample"];
@@ -116,10 +123,23 @@ function SampleForm({ setup, saved: savedNow }: { setup: Setup; saved: Values })
         <button
           type="button"
           onClick={() => {
-            void form.saveOnly(["a"]).then(setup.onlyDone);
+            void form.saveOnly({ a: setup.onlyA ?? form.values.a }).then(setup.onlyDone);
           }}
         >
           Save A only
+        </button>
+      )}
+      {setup.thenSaveC && (
+        <button
+          type="button"
+          onClick={() => {
+            void (async () => {
+              await form.afterSave();
+              await form.saveOnly({ c: "9" });
+            })();
+          }}
+        >
+          Then save C
         </button>
       )}
     </main>
@@ -796,7 +816,7 @@ describe("SettingsForm's saveOnly", () => {
     expect(sent.at(-1)).toEqual({ part: "b", values: { a: "1", b: "2", c: "1" } });
   });
 
-  it("resolves false when its change doesn't save, and keeps it", async () => {
+  it("resolves false when its change doesn't save, keeps it, and says only that it didn't", async () => {
     const results: boolean[] = [];
     const { parts } = partsFor(() => Promise.reject(new Error("a is no longer allowed.")));
     renderSample({ saved, parts, onlyDone: (done) => results.push(done) });
@@ -806,10 +826,77 @@ describe("SettingsForm's saveOnly", () => {
     await waitFor(() => {
       expect(results).toEqual([false]);
     });
-    expect(within(theBar()).getByRole("alert")).toHaveTextContent(
-      "Nothing was saved.The a part didn’t save: a is no longer allowed.",
+    // Only A was tried, so not "Nothing was saved. … Your changes are still here."
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The a part didn’t save: a is no longer allowed.",
     );
     expect(input("A")).toHaveAccessibleName("A not saved");
+
+    // With another change left, it says that's still to save.
+    await change("B", "2");
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([false, false]);
+    });
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The a part didn’t save: a is no longer allowed.Your other changes aren’t saved yet.",
+    );
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
+  });
+
+  it("keeps what the last Save said of the parts it doesn't touch", async () => {
+    const results: boolean[] = [];
+    const { parts, sent } = partsFor((key) =>
+      key === "b" ? Promise.reject(new Error("b is no longer allowed.")) : Promise.resolve(),
+    );
+    renderSample({ saved, parts, onlyA: "5", onlyDone: (done) => results.push(done) });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
+      "The b part didn’t save: b is no longer allowed.",
+    );
+    // A, set to 5 and saved alone, as Turn off does, and b's reason stays said.
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([true]);
+    });
+    expect(sent.map((x) => x.part)).toEqual(["b", "a"]);
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+      "The b part didn’t save: b is no longer allowed.",
+    );
+    expect(input("B")).toHaveAccessibleName("B not saved");
+  });
+
+  it("holds a way out that came during a save until a saveOnly that started as it ended has ended too", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { parts, sent } = partsFor((key) =>
+      key === "a"
+        ? held
+        : key === "c"
+          ? Promise.reject(new Error("c is no longer allowed."))
+          : Promise.resolve(),
+    );
+    const { router } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    // C waits for the save, then saves alone; then a link, while A saves.
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    router.history.push("/elsewhere");
+    release();
+    // A saved, then C didn't: the link doesn't go, and the question asks.
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You have 1 unsaved change on Sample settings. If you leave, they’re discarded.",
+    );
+    expect(sent.map((x) => x.part)).toEqual(["a", "c"]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(router.state.location.pathname).toBe("/");
+    expect(input("C")).toHaveAccessibleName("C not saved");
   });
 });
 

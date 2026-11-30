@@ -90,6 +90,11 @@ export type SaveOutcome =
       unshown: { name: string; subject: string; message: string }[];
       /** What a conflict's part says, if one was refused as someone else changed it first. */
       conflict?: { part: string; message: ReactNode };
+      /**
+       * The parts a saveOnly tried, when it was one: only they were sent,
+       * so the bar says what they didn't save, not "Nothing was saved".
+       */
+      only?: string[];
     };
 
 /** What a save says of a part it couldn't make sense of, after "The X didn’t save: ". */
@@ -272,11 +277,11 @@ export function useSettingsForm<V extends SettingValues>({
   if (orphaned.length > 0) setEdits((e) => without(e, orphaned));
 
   // Kept for the save, which reads them after awaiting.
-  const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
+  const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count, outcome });
   // In layout, so it's current as soon as a flushSync has rendered, such
   // as at the end of a save (unsaved below).
   useLayoutEffect(() => {
-    latest.current = { saved, edits, parts, invalid, refusal, onSettled, count };
+    latest.current = { saved, edits, parts, invalid, refusal, onSettled, count, outcome };
   });
 
   const set = useCallback(<K extends keyof V & string>(key: K, value: V[K]) => {
@@ -354,7 +359,10 @@ export function useSettingsForm<V extends SettingValues>({
    * clean: whether nothing is left unsaved; done: whether every change it
    * set out to send saved.
    */
-  const send = async (only?: readonly string[]): Promise<{ clean: boolean; done: boolean }> => {
+  const send = async (
+    only?: readonly string[],
+    before: SaveOutcome | null = null,
+  ): Promise<{ clean: boolean; done: boolean }> => {
     if (savingNow.current) return { clean: false, done: false };
     const now = latest.current;
     const changed = (Object.keys(now.edits) as (keyof V & string)[]).filter(
@@ -379,7 +387,13 @@ export function useSettingsForm<V extends SettingValues>({
     savingNow.current = true;
     setSaving(true);
     setSavingCount(keys.length);
-    setOutcome(null);
+    const tried = todo.map(({ part }) => part.name);
+    // What the last Save said of parts a saveOnly doesn't touch stays said.
+    const kept =
+      only && before?.kind === "failed"
+        ? before.failures.filter((f) => !tried.includes(f.name))
+        : [];
+    setOutcome(kept.length > 0 ? before : null);
     const total = keys.length;
     // The settings that saved, kept here so that even a save that throws
     // says how many.
@@ -487,15 +501,26 @@ export function useSettingsForm<V extends SettingValues>({
       if (failures.length === 0) {
         // At once, so the settings are enabled again to take focus back.
         // Every edit, even one that's the same as what's saved, such as
-        // "030" for 30; but only what it sent, when saveOnly leaves others.
+        // "030" for 30; but only what it sent, when saveOnly leaves others,
+        // and what the last Save said of them.
         flushSync(() => {
           setEdits((e) => (only ? without(e, keys) : {}));
           setSaving(false);
-          setOutcome({ kind: "saved", count: total });
+          setOutcome(
+            before?.kind === "failed" && kept.length > 0
+              ? {
+                  ...before,
+                  failures: kept,
+                  unshown: before.unshown.filter((u) => !tried.includes(u.name)),
+                }
+              : { kind: "saved", count: total },
+          );
         });
-        savedTimer.current = setTimeout(() => {
-          setOutcome((o) => (o?.kind === "saved" ? null : o));
-        }, SAVED_MS);
+        if (kept.length === 0) {
+          savedTimer.current = setTimeout(() => {
+            setOutcome((o) => (o?.kind === "saved" ? null : o));
+          }, SAVED_MS);
+        }
         restoreFocus();
         return true;
       }
@@ -508,10 +533,11 @@ export function useSettingsForm<V extends SettingValues>({
           kind: "failed",
           saved: savedKeys.size,
           total,
-          failures,
+          failures: [...failures, ...kept],
           fix: [],
           unshown: [],
           conflict,
+          ...(only ? { only: tried } : {}),
         });
       });
       const refusals = failures.filter((f) => f.refused !== null);
@@ -541,10 +567,10 @@ export function useSettingsForm<V extends SettingValues>({
   };
 
   /** Runs send, one save at a time, as the save under way that ways out wait for. */
-  const start = (only?: readonly string[]) => {
+  const start = (only?: readonly string[], before: SaveOutcome | null = null) => {
     if (inFlight.current) return null;
     // Cleared before whoever started it hears how it ended.
-    const running = send(only).finally(() => {
+    const running = send(only, before).finally(() => {
       inFlight.current = null;
     });
     inFlight.current = running.then((r) => r.clean);
@@ -555,13 +581,32 @@ export function useSettingsForm<V extends SettingValues>({
   const save = (): Promise<boolean> => start()?.then((r) => r.clean) ?? Promise.resolve(false);
 
   /**
-   * Sends only these settings' changes, and leaves every other change
-   * unsaved, as for a dialog that confirms one change at once, such as an
-   * email's stop link. True when each of them saved, or none had changed;
-   * false if one didn't, or another save is under way.
+   * Makes these changes and saves only them, leaving every other change
+   * unsaved, and what the last Save said of other parts, as for a dialog
+   * that confirms one change at once, such as an email's stop link. True
+   * when each of them saved, or none was a change; false if one didn't, or
+   * another save is under way, when it changes nothing.
    */
-  const saveOnly = (keys: readonly (keyof V & string)[]): Promise<boolean> =>
-    start(keys)?.then((r) => r.done) ?? Promise.resolve(false);
+  const saveOnly = (changes: Partial<V>): Promise<boolean> => {
+    if (inFlight.current || savingNow.current) return Promise.resolve(false);
+    const before = latest.current.outcome;
+    const keys = Object.keys(changes) as (keyof V & string)[];
+    clearTimeout(savedTimer.current);
+    // Rendered first, so the save has them.
+    flushSync(() => {
+      setEdits((e) => {
+        let next = e;
+        for (const key of keys) {
+          const value = changes[key] as V[typeof key];
+          next = same(value, latest.current.saved[key])
+            ? without(next, [key])
+            : { ...next, [key]: value };
+        }
+        return next;
+      });
+    });
+    return start(keys, before)?.then((r) => r.done) ?? Promise.resolve(false);
+  };
 
   /**
    * The save under way, if one is, which resolves true when nothing is

@@ -90,6 +90,29 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
   }
   const reasons = outcome.failures.filter((f) => f.refused === null);
   const { fix, unshown } = outcome;
+  // A saveOnly sent only its own changes: the bar says what of them didn't
+  // save, and that the rest are still to save, not "Nothing was saved".
+  if (outcome.only) {
+    const only = outcome.only;
+    const tried = outcome.failures.filter((f) => only.includes(f.name));
+    const triedCount = tried.reduce((n, f) => n + f.count, 0);
+    return {
+      tone: "danger",
+      title: tried.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" "),
+      children: (
+        <>
+          {reasons
+            .filter((f) => !only.includes(f.name))
+            .map((f) => (
+              <p key={f.name}>
+                {f.subject} didn’t save: {f.error.message}
+              </p>
+            ))}
+          {count > triedCount && <p>Your other changes aren’t saved yet.</p>}
+        </>
+      ),
+    };
+  }
   // Only settings to fix, each marked with why: the bar names them.
   if (outcome.saved === 0 && reasons.length === 0 && unshown.length === 0) {
     return {
@@ -251,13 +274,35 @@ export function SettingsForm({
             else setAsking(true);
           });
         };
-        void saving.then((clean) => {
-          // Everything saved: nothing is unsaved, whatever has rendered, so
-          // the group goes at once, and no way out can come between the
-          // save and its answer.
-          if (clean) void answerRef.current(true);
-          else settle();
-        }, settle);
+        /**
+         * Follows a save to its end, and then any save that started as it
+         * ended, such as a stop link's Turn off that waited for it: the
+         * group is decided by the last, on what's left unsaved (#388).
+         */
+        const follow = (current: Promise<boolean>) => {
+          const next = () => {
+            const another = afterSave();
+            if (another && another !== current) {
+              follow(another);
+              return true;
+            }
+            return false;
+          };
+          void current.then(
+            (clean) => {
+              if (next()) return;
+              // Everything saved: nothing is unsaved, whatever has
+              // rendered, so the group goes at once, and no way out can
+              // come between the save and its answer.
+              if (clean) void answerRef.current(true);
+              else settle();
+            },
+            () => {
+              if (!next()) settle();
+            },
+          );
+        };
+        follow(saving);
         return decided;
       }
       if (!dirtyRef.current) return Promise.resolve(false);
