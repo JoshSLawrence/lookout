@@ -62,18 +62,18 @@ export function ListFoots() {
   return (
     <Section
       title="List foot"
-      description="Under a list's table: how many rows are shown, Show more, which names how many it adds, and Rows at a time. A list of 25 or fewer has none."
+      description="Under a list’s table: how many rows are shown, Show more, which names how many it adds, and Rows at a time. A list of 25 or fewer has none."
     >
       <Demo label="More to show">
         <ListFoot foot={paging} />
       </Demo>
-      <Demo label="Loading, when the next page wasn't fetched ahead">
+      <Demo label="Loading, when the next page wasn’t fetched ahead">
         <ListFoot foot={still({ loading: true })} />
       </Demo>
       <Demo label="All shown, at 50 rows at a time">
         <ListFoot foot={still({ shown: 40, total: 40, hasMore: false, rows: 50 })} />
       </Demo>
-      <Demo label="The audit log's, which has no total">
+      <Demo label="The audit log’s, which has no total">
         <ListFoot foot={still({ total: undefined })} older />
       </Demo>
       <Demo label="Under 640px of its own width">
