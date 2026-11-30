@@ -338,6 +338,7 @@ const auditActionLabels: Record<string, string> = {
   "client_secret.orphan_reported": "Orphaned client secret reported",
   "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
   "client_secret.cleaned_up": "Expired client secret cleaned up",
+  "client_secret.cleanup_unconfirmed": "Expired client secret cleanup unconfirmed",
 };
 
 export function auditActionLabel(action: string): string {
@@ -972,11 +973,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Couldn’t delete ${clientSecretName(e)} of ${app(e)} from Entra`;
     case "client_secret.orphan_deleted":
       return s`Deleted the orphaned client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "keyId"), text(d, "keyId"))} of ${app(e)} from Entra`;
+    case "client_secret.cleanup_unconfirmed":
+      return s`Tried to clean up the expired client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "keyId"), text(d, "keyId"))} of ${app(e)}: it may have been deleted from Entra, but Lookout couldn’t confirm it`;
     case "client_secret.cleaned_up": {
       const secret = clientSecret(e, text(d, "clientSecret") || text(d, "keyId"), text(d, "keyId"));
-      if (d.unconfirmed === true) {
-        return s`Tried to clean up the expired client secret ${secret} of ${app(e)}: it may have been deleted from Entra, but Lookout couldn’t confirm it`;
-      }
       return d.alreadyGone === true
         ? s`Cleaned up the expired client secret ${secret} of ${app(e)}, already gone from Entra`
         : s`Cleaned up the expired client secret ${secret} of ${app(e)}, deleting it from Entra`;

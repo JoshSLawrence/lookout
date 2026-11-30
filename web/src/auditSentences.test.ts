@@ -332,8 +332,8 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
     [
       "an expired client secret Lookout couldn't confirm it deleted",
       entry({
-        action: "client_secret.cleaned_up",
-        details: { appRegistration: app, clientSecret: "legacy-deploy-2024", unconfirmed: true },
+        action: "client_secret.cleanup_unconfirmed",
+        details: { appRegistration: app, clientSecret: "legacy-deploy-2024" },
       }),
       `Tried to clean up the expired client secret legacy-deploy-2024 of ${A}: it may have been deleted from Entra, but Lookout couldn’t confirm it`,
     ],
@@ -1301,6 +1301,12 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
       "an expired client secret cleaned up",
       onApp("client_secret.cleaned_up", { clientSecret: "ci", keyId: "k1" }),
       `Cleaned up the expired client secret ${secret} of ${A}, deleting it from Entra`,
+      2,
+    ],
+    [
+      "an expired client secret Lookout couldn't confirm it deleted",
+      onApp("client_secret.cleanup_unconfirmed", { clientSecret: "ci", keyId: "k1" }),
+      `Tried to clean up the expired client secret ${secret} of ${A}: it may have been deleted from Entra, but Lookout couldn’t confirm it`,
       2,
     ],
     [

@@ -9,7 +9,7 @@ import { Button, Cell, Dialog, DialogClose, ErrorAlert, Pill, Table, Time } from
 
 /**
  * What the tab says once a cleanup is queued: what Lookout is deleting,
- * then why any others were left, in the server's words.
+ * then why the other one, or the others, were left, in the server's words.
  */
 function queuedMessage(res: ExpiredCleanupQueued, one?: ClientSecret): string {
   const what =
@@ -17,7 +17,7 @@ function queuedMessage(res: ExpiredCleanupQueued, one?: ClientSecret): string {
       ? expiredName(one)
       : plural(res.queued.length, "expired client secret");
   const message = `Lookout is deleting ${what} from Entra. Reload the app registration in a minute to see how it went.`;
-  return res.skippedSummary ? `${message} Of the others, ${res.skippedSummary}` : message;
+  return res.skippedSummary ? `${message} ${res.skippedSummary}` : message;
 }
 
 /**

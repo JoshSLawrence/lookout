@@ -164,6 +164,13 @@ describe("exemption labels", () => {
     expect(auditActionLabel("exemption.removed")).toBe("Exemption removed");
   });
 
+  it("names a cleanup Lookout couldn't confirm apart from a deletion", () => {
+    expect(auditActionLabel("client_secret.cleaned_up")).toBe("Expired client secret cleaned up");
+    expect(auditActionLabel("client_secret.cleanup_unconfirmed")).toBe(
+      "Expired client secret cleanup unconfirmed",
+    );
+  });
+
   it("says who exempted what, and why", () => {
     expect(
       describeAuditEntry(entry("exemption.set", { ...secret, reason: "Pasted by hand" })),

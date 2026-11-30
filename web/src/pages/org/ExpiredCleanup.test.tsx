@@ -301,7 +301,7 @@ describe("cleaning up expired client secrets", () => {
           { keyId: legacy.keyId, reason: "exempt", message: "It's exempt, so it stays." },
           { keyId: unnamed.keyId, reason: "exempt", message: "It's exempt, so it stays." },
         ],
-        skippedSummary: "2 are exempt: remove their exemptions, then ask again.",
+        skippedSummary: "Of the others, 2 are exempt: remove their exemptions, then ask again.",
       }),
     );
     const table = await show();
