@@ -384,6 +384,25 @@ function Names() {
             </a>
           </Name>
         </div>
+        <div className="mt-1.5 flex gap-6">
+          {/* Whole, so no title: one that fits exactly, and one with words
+              only a screen reader hears, placed outside the line. */}
+          <span data-testid="names-one-line-fits">
+            <Name lines={1} className="w-max max-w-24">
+              <a href="#names" className={dataLinkStyles}>
+                Payments
+              </a>
+            </Name>
+          </span>
+          <span data-testid="names-one-line-sr-only">
+            <Name lines={1} className="w-max max-w-24">
+              <a href="#names" className={dataLinkStyles}>
+                Billing
+                <span className="sr-only">, opens the Team’s page</span>
+              </a>
+            </Name>
+          </span>
+        </div>
       </div>
       <div className="mt-4 w-96 max-w-full">
         <span className="text-xs text-fg-3">

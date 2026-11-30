@@ -712,6 +712,27 @@ test("a name cut at the side by less than a pixel still has its title", async ({
   }
 });
 
+test("a one-line name that fits has no title, even with words only a screen reader hears", async ({
+  page,
+}) => {
+  await openGallery(page);
+  for (const id of ["names-one-line-fits", "names-one-line-sr-only"]) {
+    const name = page.getByTestId(id).locator("[data-name]");
+    await expect(name).toBeVisible();
+    // Measured once the fonts are in, and again after a resize.
+    await page.evaluate(() => document.fonts.ready);
+    await name.evaluate((n) => {
+      n.style.paddingRight = "0.5px";
+    });
+    await expect(name, id).not.toHaveAttribute("title");
+  }
+  // The words only a screen reader hears are still in its name.
+  // (Chromium puts a space before them, as they're placed outside the line.)
+  await expect(page.getByTestId("names-one-line-sr-only").getByRole("link")).toHaveAccessibleName(
+    /^Billing ?, opens the Team’s page$/,
+  );
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });
