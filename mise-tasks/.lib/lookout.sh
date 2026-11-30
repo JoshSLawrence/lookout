@@ -167,10 +167,11 @@ require_own_compose_project() {
   done < <(printf '%s\n' "$containers" | sort -u)
 }
 
-# require_free_port NAME -> die if something on this machine listens on the
-# port that the variable NAME says.
+# require_free_port NAME [WHERE] -> die if something on this machine listens
+# on the port that the variable NAME says. WHERE says where to set NAME: "in
+# .env or the environment", unless given.
 require_free_port() {
-  local port="${!1}" holder
+  local port="${!1}" where="${2:-in .env or the environment}" holder
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || return 0
   holder="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null | paste -sd ' ' -)" || holder=""
   if [[ -n "$holder" ]]; then
@@ -178,7 +179,7 @@ require_free_port() {
   else
     holder="another program ('lsof -nP -iTCP:$port -sTCP:LISTEN' shows which)"
   fi
-  die "Port $port, which is $1, is taken. Set $1 to a free port, in .env or the environment. What has it is $holder: stop that only if it's yours."
+  die "Port $port, which is $1, is taken. Set $1 to a free port, $where. What has it is $holder: stop that only if it's yours."
 }
 
 # require_free_ports SERVICES... -> die if a port that compose.yaml's SERVICES,

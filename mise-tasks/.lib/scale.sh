@@ -129,6 +129,26 @@ use_scale_secrets() {
   log_info "Made the stack's passwords and master key, in $SCALE_STATE"
 }
 
+# scale_compose_up ARGS... -> compose_up, after checking the scale demo's
+# ports under the names they're set by, LOOKOUT_SCALE_*, rather than the
+# LOOKOUT_* ones compose_up would name, which the scale demo ignores.
+scale_compose_up() {
+  local service target name setting
+  while read -r service target name setting; do
+    # Its own, already published.
+    [[ "$(docker compose port "$service" "$target" 2>/dev/null </dev/null || true)" != *":${!name}" ]] || continue
+    # require_free_port reads the port from the variable it names.
+    printf -v "$setting" '%s' "${!name}"
+    require_free_port "$setting" "in the environment"
+  done <<'PORTS'
+web 8080 LOOKOUT_WEB_PORT LOOKOUT_SCALE_WEB_PORT
+postgres 5432 LOOKOUT_POSTGRES_PORT LOOKOUT_SCALE_POSTGRES_PORT
+mailpit 8025 LOOKOUT_MAILPIT_UI_PORT LOOKOUT_SCALE_MAILPIT_UI_PORT
+mailpit 1025 LOOKOUT_MAILPIT_SMTP_PORT LOOKOUT_SCALE_MAILPIT_SMTP_PORT
+PORTS
+  compose_up "$@"
+}
+
 # scale_has_containers -> whether the scale demo's Compose project has any
 # containers, running or not.
 scale_has_containers() {
@@ -192,7 +212,9 @@ scale_unmark_seeded() {
   [[ -f "$SCALE_STATE" ]] || return 0
   (
     umask 077
-    { grep -v '^# seeded' "$SCALE_STATE" || true; } >"$SCALE_STATE.tmp"
+    rm -f "$SCALE_STATE.tmp"
+    # grep finds no other line: 1. It can't read the file: 2, which stops here.
+    { grep -v '^# seeded' "$SCALE_STATE" || [[ $? -eq 1 ]]; } >"$SCALE_STATE.tmp"
     mv "$SCALE_STATE.tmp" "$SCALE_STATE"
   )
 }

@@ -156,9 +156,9 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   `.env` and always runs in fake mode, so it never reaches Entra, Key Vault,
   Microsoft Graph or real email. Its database passwords and master key are
   made when it starts, in `$XDG_STATE_HOME/lookout/scale-demo/`, by default
-  `~/.local/state/lookout/scale-demo/`. Its tasks
-  refuse, and never stop or remove, a project with containers that another
-  checkout started or that `compose.scale.yaml` didn't start.
+  `~/.local/state/lookout/scale-demo/`. Its tasks refuse, and never stop or
+  remove, a project with containers that another checkout started or that
+  `compose.scale.yaml` didn't start.
 - **Seeded, then still.** The worker is off, so nothing syncs, rotates, cleans
   up or sends email. What you do in the UI still writes to the database; email
   it would send waits in the job queue. The bootstrap makes the Organizations
@@ -176,11 +176,12 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   dates and the audit log, ages from when it was seeded, until `--reseed`.
   Only `--reseed` and `demo:scale:down` remove a seed that finished; a plain
   run starts over only when it finds no data, or a seed that its passwords
-  file shows never finished, and otherwise stops and says what to do. A project left with only its
-  database volume, and no containers, is checked by its name alone: `--reseed`
-  and `demo:scale:down` remove a `lookout-scale` or `lookout-scale-<name>`
-  volume whichever checkout made it. A second `mise run demo:scale` that
-  starts while another is still seeding the same stack starts it over.
+  file shows never finished, and otherwise stops and says what to do. A
+  project left with only its database volume, and no containers, is checked
+  by its name alone: `--reseed` and `demo:scale:down` remove a
+  `lookout-scale` or `lookout-scale-<name>` volume whichever checkout made it.
+  A second `mise run demo:scale` that starts while another is still seeding
+  the same stack starts it over.
 
 ## Commits and pull requests
 
