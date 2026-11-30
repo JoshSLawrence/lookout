@@ -14,6 +14,7 @@ import {
   summary,
   testMeWithOrgs,
 } from "../../test/handlers";
+import { teamRotationDefaultsQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -47,6 +48,9 @@ function nothingSet(over: Partial<TeamRotationDefaults> = {}): TeamRotationDefau
     ...over,
   };
 }
+
+/** The query client of the app openDefaults last rendered. */
+let lastQueryClient: ReturnType<typeof renderApp>["queryClient"] | undefined;
 
 /** Renders the Team page's Defaults tab, for a Team with these defaults. */
 async function openDefaults(
@@ -82,7 +86,8 @@ async function openDefaults(
     handlers.teamRotationOverrides(),
     handlers.teamKeyVaults([]),
   );
-  renderApp(`/o/${organization.slug}/teams/${team.id}?tab=defaults`);
+  const { queryClient } = renderApp(`/o/${organization.slug}/teams/${team.id}?tab=defaults`);
+  lastQueryClient = queryClient;
   return screen.findByRole("tabpanel", { name: "Defaults" });
 }
 
@@ -363,6 +368,9 @@ describe("A Team's Defaults tab", () => {
 
   it("takes back the value a Lock filled in when it's unticked, but not one typed over it", async () => {
     const panel = await openDefaults(payments, nothingSet());
+    server.use(
+      handlers.setTeamRotationDefaults((body) => nothingSet({ own: body.own, version: 1 })),
+    );
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
     const threshold = within(form).getByLabelText("Rotation threshold (days)");
     const lockOf = () =>
@@ -382,6 +390,45 @@ describe("A Team's Defaults tab", () => {
     await userEvent.click(lockOf());
     expect(threshold).toHaveValue("30");
     expect(bar()).toHaveTextContent("1 unsaved change");
+    // A value the person had cleared, filled by the Lock, is cleared again
+    // on unticking it, not put back to what's saved.
+    await userEvent.click(within(bar() ?? form).getByRole("button", { name: "Discard" }));
+    await userEvent.type(threshold, "21");
+    await saveAll("1 change");
+    await userEvent.clear(threshold);
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+  });
+
+  it("forgets what a Lock filled in once nothing is unsaved, so a value saved since isn't taken back", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    const lockOf = () =>
+      within(form).getByRole("checkbox", { name: /^Lock the rotation threshold/ });
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    await userEvent.click(within(bar() ?? form).getByRole("button", { name: "Discard" }));
+    // Someone saves the Organization's 30 as the Team's own, unlocked.
+    server.use(
+      handlers.teamRotationDefaults(nothingSet({ own: { rotationThresholdDays: 30 }, version: 1 })),
+    );
+    await lastQueryClient?.refetchQueries({
+      queryKey: teamRotationDefaultsQuery("contoso", payments.id).queryKey,
+    });
+    await waitFor(() => {
+      expect(threshold).toHaveValue("30");
+    });
+    await userEvent.click(lockOf());
+    await userEvent.click(lockOf());
+    // Found again, so a form that has gone can't pass.
+    expect(within(theForm()).getByLabelText("Rotation threshold (days)")).toHaveValue("30");
+    expect(lockOf()).not.toBeChecked();
+    expect(bar()).toBeNull();
   });
 
   it("chooses and Locks the Team's default Key Vault, counting the bindings a Lock leaves elsewhere", async () => {
@@ -648,6 +695,106 @@ describe("A Team's Defaults tab", () => {
     expect(lifetime).toHaveDisplayValue("90 days");
     expect(bar()).toBeNull();
     expect(form).toHaveTextContent("Last changed by Sam Rivera");
+  });
+
+  describe("after someone else saved first", () => {
+    const sam = { id: "c0c0c0c0-0000-4000-8000-000000000001", displayName: "Sam Rivera" };
+
+    /**
+     * Opens the tab at version 3, then answers as the API does once Sam has
+     * saved version 4: a save from any other version is a conflict.
+     */
+    async function overtaken() {
+      const sent: { version: number }[] = [];
+      const panel = await openDefaults(payments, nothingSet({ version: 3 }));
+      const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+      server.use(
+        handlers.teamRotationDefaults(
+          nothingSet({
+            own: { rotationThresholdDays: 20, lifetimeDays: 90 },
+            version: 4,
+            updatedAt: "2026-11-28T10:14:00Z",
+            updatedBy: sam,
+          }),
+        ),
+        http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", async ({ request }) => {
+          const body = (await request.json()) as { version: number };
+          sent.push(body);
+          return body.version === 4
+            ? HttpResponse.json(nothingSet({ version: 5 }))
+            : HttpResponse.json(
+                { code: "version_conflict", message: "Someone saved this Team's defaults." },
+                { status: 409 },
+              );
+        }),
+      );
+      await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
+      await userEvent.click(saveButton());
+      await within(form).findByText(/^Sam Rivera changed the Team defaults/);
+      return { form, sent };
+    }
+
+    it("Save and leave sends from the version the changes started at, so the conflict stays", async () => {
+      const { form, sent } = await overtaken();
+      await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+      const dialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(sent.map((b) => b.version)).toEqual([3, 3]);
+      expect(window.location.search).toBe("?tab=defaults");
+      expect(within(form).getByRole("alert")).toHaveTextContent(
+        /^Sam Rivera changed the Team defaults/,
+      );
+      expect(within(form).getByLabelText(/^Lifetime/)).toHaveDisplayValue("365 days");
+    });
+
+    it("a further change, then Save, is refused again, until Discard mine and show theirs", async () => {
+      const { form, sent } = await overtaken();
+      const deletion = within(form).getByLabelText("Deletion-warning offset (days)");
+      await userEvent.type(deletion, "10");
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(sent.map((b) => b.version)).toEqual([3, 3]);
+      });
+      expect(await within(form).findByRole("alert")).toHaveTextContent(
+        /^Sam Rivera changed the Team defaults/,
+      );
+      await userEvent.click(
+        within(bar() ?? form).getByRole("button", { name: "Discard mine and show theirs" }),
+      );
+      expect(within(form).getByLabelText(/^Lifetime/)).toHaveDisplayValue("90 days");
+
+      // From theirs, a change saves.
+      await userEvent.type(deletion, "10");
+      await saveAll("1 change");
+      expect(sent.map((b) => b.version)).toEqual([3, 3, 4]);
+    });
+  });
+
+  it("keeps the form and its changes when a reload of the defaults fails", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    await userEvent.type(threshold, "25");
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    await lastQueryClient
+      ?.refetchQueries({ queryKey: teamRotationDefaultsQuery("contoso", payments.id).queryKey })
+      .catch(() => undefined);
+    expect(await within(panel).findByText(/couldn’t reach its database/)).toBeInTheDocument();
+    expect(theForm()).toBe(form);
+    expect(threshold).toHaveValue("25");
+    expect(bar()).toHaveTextContent("1 unsaved change");
+    await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+    expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
   });
 
   describe("on leaving with changes unsaved", () => {

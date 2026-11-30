@@ -60,28 +60,38 @@ export function TeamDefaultsPanel({
     ...teamKeyVaultsQuery(orgSlug, teamId),
     enabled: team.data?.canManage === true,
   });
-  if (team.isError || org.isError || vaults.isError) {
+  // A reload that fails keeps what had loaded, so a form with unsaved
+  // changes stays, under why.
+  const errors = (
+    <>
+      <ErrorAlert error={team.error} />
+      <ErrorAlert error={org.error} />
+      <ErrorAlert error={vaults.error} />
+    </>
+  );
+  if (!team.data || !org.data) return team.isError || org.isError ? errors : <PanelSkeleton />;
+  if (!team.data.canManage) {
     return (
       <>
-        <ErrorAlert error={team.error} />
-        <ErrorAlert error={org.error} />
-        <ErrorAlert error={vaults.error} />
+        {errors}
+        <TeamDefaultsSummary defaults={team.data} />
       </>
     );
   }
-  if (!team.data || !org.data) return <PanelSkeleton />;
-  if (!team.data.canManage) return <TeamDefaultsSummary defaults={team.data} />;
-  if (!vaults.data) return <PanelSkeleton />;
+  if (!vaults.data) return vaults.isError ? errors : <PanelSkeleton />;
   return (
-    <TeamDefaultsForm
-      key={teamId}
-      orgSlug={orgSlug}
-      teamId={teamId}
-      teamName={teamName}
-      saved={team.data}
-      org={org.data}
-      vaults={vaults.data}
-    />
+    <>
+      {errors}
+      <TeamDefaultsForm
+        key={teamId}
+        orgSlug={orgSlug}
+        teamId={teamId}
+        teamName={teamName}
+        saved={team.data}
+        org={org.data}
+        vaults={vaults.data}
+      />
+    </>
   );
 }
 
@@ -335,12 +345,28 @@ function TeamDefaultsForm({
   const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
   const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
   const savedValues = valuesOf(saved);
-  // The values a Lock filled in, as it was ticked on a blank one, until
-  // they're typed over: unticking it takes the value back.
-  const [filledByLock, setFilledByLock] = useState<ReadonlySet<string>>(() => new Set());
+  // The version the person's changes started from, from their first change
+  // until nothing is unsaved: a save sends it, so one that someone else's
+  // save has overtaken is refused, even after a reload has brought theirs,
+  // until they're discarded. Lookout doesn't merge two people's settings.
+  const [base, setBase] = useState<number | null>(null);
+  // The values a Lock filled in, as it was ticked on a blank one, each with
+  // what it showed before, until they're typed over: unticking it puts
+  // that back.
+  const [filledByLock, setFilledByLock] = useState<ReadonlyMap<string, string>>(() => new Map());
   const unfill = (key: string) => {
-    setFilledByLock((was) => (was.has(key) ? new Set([...was].filter((k) => k !== key)) : was));
+    setFilledByLock((was) => {
+      if (!was.has(key)) return was;
+      const next = new Map(was);
+      next.delete(key);
+      return next;
+    });
   };
+  const [versionSeen, setVersionSeen] = useState(saved.version);
+  if (versionSeen !== saved.version) {
+    setVersionSeen(saved.version);
+    if (filledByLock.size > 0) setFilledByLock(new Map());
+  }
 
   // One resource, with a version: someone else's save since it loaded is
   // a conflict, which the bar says, offering theirs.
@@ -360,12 +386,12 @@ function TeamDefaultsForm({
             orgSlug,
             teamId,
             { own, locked, vault, vaultLocked },
-            saved.version,
+            base ?? saved.version,
           );
         },
         conflict: (error) =>
           error instanceof ApiError && error.code === "version_conflict" ? (
-            <TheirChange orgSlug={orgSlug} teamId={teamId} opened={saved.version} />
+            <TheirChange orgSlug={orgSlug} teamId={teamId} opened={base ?? saved.version} />
           ) : null,
       },
     ],
@@ -388,6 +414,14 @@ function TeamDefaultsForm({
         queryClient.invalidateQueries({ queryKey: teamKeyVaultsQuery(orgSlug, teamId).queryKey }),
       ]),
   });
+  // Nothing unsaved, after Discard, a save, or Discard mine and show
+  // theirs: the next change starts from what's saved then.
+  if (form.count === 0 && (base !== null || filledByLock.size > 0)) {
+    setBase(null);
+    setFilledByLock(new Map());
+  } else if (form.count > 0 && base === null) {
+    setBase(saved.version);
+  }
   const values = form.values;
   const changed = form.isChanged;
 
@@ -447,12 +481,13 @@ function TeamDefaultsForm({
           onChange: (on: boolean) => {
             form.set(lockKey, on);
             const inForce = String(o[key].days);
+            const before = filledByLock.get(key);
             if (on && values[key].trim() === "") {
               form.set(key, inForce);
-              setFilledByLock((was) => new Set([...was, key]));
-            } else if (!on && filledByLock.has(key) && values[key] === inForce) {
-              // Unticked, it takes back the value it filled in.
-              form.set(key, savedValues[key]);
+              setFilledByLock((was) => new Map(was).set(key, values[key]));
+            } else if (!on && before !== undefined && values[key] === inForce) {
+              // Unticked, it puts back what it filled in over.
+              form.set(key, before);
             }
             if (!on) unfill(key);
           },
