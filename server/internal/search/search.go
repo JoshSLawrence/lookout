@@ -19,6 +19,7 @@
 package search
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -36,6 +37,12 @@ const (
 	CloseMatchMinLength = 4
 	// CloseMatchLimit is the most close matches a list shows.
 	CloseMatchLimit = 20
+	// CloseMatchThreshold is how near a row must be to what was typed to be
+	// a close match: pg_trgm's word similarity, from 0 to 1. 0.6 is
+	// pg_trgm's default. It's to be chosen on the demo, with real names:
+	// at 0.6 a missing letter is found, but not two letters swapped mid-way
+	// through a short name, which 0.5 finds.
+	CloseMatchThreshold = 0.6
 )
 
 // ErrTooLong means a search has more than MaxLength characters.
@@ -161,11 +168,26 @@ func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
 
 // CloseMatch returns a condition that searchText is near what was typed,
 // and an expression of how near, for ordering, nearest first. It adds what
-// was typed to args as name. pg_trgm's word similarity decides it, with its
-// threshold, pg_trgm.word_similarity_threshold (0.6 by default): the
-// condition, <%, is what the trigram index serves.
+// was typed to args as name. The condition is pg_trgm's <%, which the
+// trigram index serves, and which takes its threshold from the setting
+// pg_trgm.word_similarity_threshold, so it's to run in a transaction after
+// PinCloseMatchThreshold, which sets that to CloseMatchThreshold whatever
+// the server's is.
 func (q Query) CloseMatch(searchText, name string, args pgx.NamedArgs) (cond, nearness string) {
 	args[name] = q.Text()
 	t := "search_fold(@" + name + "::text)"
 	return t + " <% " + searchText, "word_similarity(" + t + ", " + searchText + ")"
+}
+
+// PinCloseMatchThreshold sets pg_trgm.word_similarity_threshold, which
+// CloseMatch's <% uses, to CloseMatchThreshold until tx ends, as SET LOCAL
+// does, so a server, database or role that sets another can't change which
+// rows are close matches.
+func PinCloseMatchThreshold(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('pg_trgm.word_similarity_threshold', $1, true)",
+		strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
+	if err != nil {
+		return fmt.Errorf("set the close-match threshold: check that the database has the pg_trgm extension (docs/self-hosting.md, \"Upgrading to the search extensions\"): %w", err)
+	}
+	return nil
 }

@@ -232,11 +232,44 @@ func TestQueryIsNeverInTheSQL(t *testing.T) {
 	}
 }
 
-// Close matches find a typo or swapped letters, nearest first, and leave out
-// what isn't near.
+// closeMatches returns which of names are close matches for typed, nearest
+// first, as a list asks for them: in a transaction, with the threshold
+// pinned, unless pin is false.
+func closeMatches(t *testing.T, pool *pgxpool.Pool, typed string, names []string, pin bool) []string {
+	t.Helper()
+	q, err := search.Parse(typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if pin {
+			if err := search.PinCloseMatchThreshold(t.Context(), tx); err != nil {
+				return err
+			}
+		}
+		args := pgx.NamedArgs{"names": names}
+		cond, near := q.CloseMatch("c.search_text", "close", args)
+		rows, err := tx.Query(t.Context(), `SELECT name FROM (SELECT name, search_fold(name) AS search_text FROM unnest(@names::text[]) name) c
+			WHERE `+cond+` ORDER BY `+near+` DESC, name`, args)
+		if err != nil {
+			return err
+		}
+		got, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+var closeNames = []string{"Anders Andersson", "Jan Andersson", "Ana Schmidt", "Ana Williams", "Bo Li", "Nathan Ng"}
+
+// Close matches find a missing letter, or two swapped near a word's end,
+// nearest first, and leave out what isn't near.
 func TestCloseMatch(t *testing.T) {
 	pool := dbtest.Migrated(t).App
-	names := []string{"Anders Andersson", "Jan Andersson", "Ana Schmidt", "Ana Williams", "Bo Li", "Nathan Ng"}
 	for _, tc := range []struct {
 		typed string
 		want  []string
@@ -247,27 +280,45 @@ func TestCloseMatch(t *testing.T) {
 		// short word, fewer trigrams are left than the threshold asks.
 		{"williasm", []string{"Ana Williams"}},
 		{"andersosn", []string{"Anders Andersson", "Jan Andersson"}},
+		{"schmdit", nil},
 		// Accents folded.
 		{"ändersön", []string{"Anders Andersson", "Jan Andersson"}},
 		{"qzxwv", nil},
 	} {
-		q, err := search.Parse(tc.typed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		args := pgx.NamedArgs{"names": names}
-		cond, near := q.CloseMatch("c.search_text", "close", args)
-		rows, err := pool.Query(t.Context(), `SELECT name FROM (SELECT name, search_fold(name) AS search_text FROM unnest(@names::text[]) name) c
-			WHERE `+cond+` ORDER BY `+near+` DESC, name`, args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(got, tc.want) {
+		if got := closeMatches(t, pool, tc.typed, closeNames, true); !slices.Equal(got, tc.want) {
 			t.Errorf("close matches for %q = %q, want %q", tc.typed, got, tc.want)
+		}
+	}
+}
+
+// The threshold is CloseMatchThreshold whatever the server, the database or
+// the role sets pg_trgm.word_similarity_threshold to.
+func TestCloseMatchThresholdIsPinned(t *testing.T) {
+	if search.CloseMatchThreshold != 0.6 {
+		t.Fatalf("CloseMatchThreshold = %v: change this test's cases with it", search.CloseMatchThreshold)
+	}
+	d := dbtest.Migrated(t)
+	want := map[string][]string{
+		// 0.5 from Ana Schmidt, which 0.3 would let in.
+		"schmdit": nil,
+		// 0.6 and more from the Anderssons, which 0.9 would leave out.
+		"andersn": {"Anders Andersson", "Jan Andersson"},
+	}
+	for _, setting := range []string{"0.3", "0.9"} {
+		if _, err := d.Admin.Exec(t.Context(), "ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" SET pg_trgm.word_similarity_threshold = "+setting); err != nil {
+			t.Fatal(err)
+		}
+		// New connections, which take the database's setting.
+		pool := dbtest.OtherProcess(t, d.App)
+		changed := false
+		for typed, w := range want {
+			if got := closeMatches(t, pool, typed, closeNames, true); !slices.Equal(got, w) {
+				t.Errorf("with the database's threshold at %s, close matches for %q = %q, want %q", setting, typed, got, w)
+			}
+			changed = changed || !slices.Equal(closeMatches(t, pool, typed, closeNames, false), w)
+		}
+		if !changed {
+			t.Errorf("with the database's threshold at %s, unpinned close matches are as pinned ones: the test can't tell", setting)
 		}
 	}
 }
@@ -378,7 +429,24 @@ func TestSearchesUseTheTrigramIndex(t *testing.T) {
 	}
 	args := pgx.NamedArgs{}
 	cond, _ := q.CloseMatch("search_text", "close", args)
-	if p := plan(cond, args); !strings.Contains(p, "accounts_search_trgm_idx") {
-		t.Errorf("close matches for andersn don't use accounts_search_trgm_idx:\n%s", p)
+	// As a list asks for them: with the threshold pinned.
+	err = pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
+		if err := search.PinCloseMatchThreshold(ctx, tx); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `EXPLAIN SELECT id FROM accounts WHERE `+cond, args)
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if p := strings.Join(lines, "\n"); err == nil && !strings.Contains(p, "accounts_search_trgm_idx") {
+			t.Errorf("close matches for andersn don't use accounts_search_trgm_idx:\n%s", p)
+		} else {
+			t.Logf("close matches for andersn, pinned:\n%s", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
