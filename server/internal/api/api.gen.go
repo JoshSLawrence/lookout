@@ -5577,7 +5577,7 @@ type ListAppRegistrationsParams struct {
 	// filters, `sort` and `order`. Leave it out for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit How many app registrations to return.
+	// Limit How many app registrations to return, 1 to 100.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -5613,7 +5613,7 @@ type ListAppRegistrationActivityParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit How many entries to return.
+	// Limit How many entries to return, 1 to 100.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -5649,7 +5649,7 @@ type ListOrganizationAuditParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit How many entries to return.
+	// Limit How many entries to return, 1 to 100.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -5814,7 +5814,7 @@ type ListTeamActivityParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit How many entries to return.
+	// Limit How many entries to return, 1 to 100.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -5832,7 +5832,7 @@ type ListPlatformAuditParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit How many entries to return.
+	// Limit How many entries to return, 1 to 100.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 

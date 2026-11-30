@@ -6520,7 +6520,7 @@ export interface components {
         AuditFilterKeyVaultConnection: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
-        /** @description How many entries to return. */
+        /** @description How many entries to return, 1 to 100. */
         AuditLimit: number;
     };
     requestBodies: never;
@@ -7215,7 +7215,7 @@ export interface operations {
                 entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
-                /** @description How many entries to return. */
+                /** @description How many entries to return, 1 to 100. */
                 limit?: components["parameters"]["AuditLimit"];
             };
             header?: never;
@@ -7953,7 +7953,7 @@ export interface operations {
                 keyVaultConnectionId?: components["parameters"]["AuditFilterKeyVaultConnection"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
-                /** @description How many entries to return. */
+                /** @description How many entries to return, 1 to 100. */
                 limit?: components["parameters"]["AuditLimit"];
             };
             header?: never;
@@ -9382,7 +9382,7 @@ export interface operations {
                  *     filters, `sort` and `order`. Leave it out for the first page.
                  */
                 cursor?: string;
-                /** @description How many app registrations to return. */
+                /** @description How many app registrations to return, 1 to 100. */
                 limit?: number;
             };
             header?: never;
@@ -9489,7 +9489,7 @@ export interface operations {
                 teamId?: components["parameters"]["AuditFilterTeam"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
-                /** @description How many entries to return. */
+                /** @description How many entries to return, 1 to 100. */
                 limit?: components["parameters"]["AuditLimit"];
             };
             header?: never;
@@ -10941,7 +10941,7 @@ export interface operations {
             query?: {
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
-                /** @description How many entries to return. */
+                /** @description How many entries to return, 1 to 100. */
                 limit?: components["parameters"]["AuditLimit"];
             };
             header?: never;

@@ -29,10 +29,12 @@ import (
 // derived for each row, such as its Team and whether it's managed, in one
 // place.
 
-// Page sizes for the master list.
+// Page sizes for the master list: a list's page, the same for every
+// list that pages (lists-at-scale.md §4.2). The web asks for its table's
+// rows at a time, 25, 50 or 100.
 const (
-	DefaultPageSize = 100
-	MaxPageSize     = 500
+	DefaultPageSize = 25
+	MaxPageSize     = 100
 )
 
 // Bounds on the master list's filters.
