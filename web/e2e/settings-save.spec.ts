@@ -1811,7 +1811,18 @@ test.describe("Notifications", () => {
         );
         await expect(leave).toBeVisible();
         await expect(page).toHaveURL(new RegExp(`${path}$`));
+        // Keep editing: the digest saved, and Turn off's change is still there.
+        await leave.getByRole("button", { name: "Keep editing" }).click();
+        await expect(leave).toHaveCount(0);
         await expect(form.getByRole("combobox", { name: "How often" })).toHaveValue("daily");
+        await expect(
+          form
+            .getByRole("listitem", { name, exact: true })
+            .getByRole("switch", { name: `Routine updates from ${name} not saved` }),
+        ).not.toBeChecked();
+        await expect(form.getByRole("region", { name: "Unsaved changes" })).toContainText(
+          "1 unsaved change",
+        );
       } else {
         await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`), { timeout: 10_000 });
         await expect(leave).toHaveCount(0);
