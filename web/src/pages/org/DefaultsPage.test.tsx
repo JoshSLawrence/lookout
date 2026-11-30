@@ -850,7 +850,16 @@ describe("Organization defaults' one save bar", () => {
         .catch(() => undefined);
     };
     await failWith(503, "internal", "Lookout couldn’t reach its database. Try again.");
-    expect(await screen.findByText(/couldn’t reach its database/)).toBeInTheDocument();
+    // Said once, inside the page, under its title.
+    const why = await screen.findByText(/couldn’t reach its database/);
+    expect(screen.getAllByText(/couldn’t reach its database/)).toHaveLength(1);
+    const main = screen.getByRole("main");
+    expect(main).toContainElement(why);
+    expect(
+      within(main)
+        .getByRole("heading", { level: 1, name: "Organization defaults" })
+        .compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(theForm()).toBe(form);
     expect(threshold).toHaveValue("25");
     expect(bar()).toHaveTextContent("1 unsaved change");

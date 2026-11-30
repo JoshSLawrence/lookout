@@ -101,7 +101,7 @@ export function EntraTenantsPage() {
         description="The Entra directories Lookout reads, each through its Entra connection."
         actions={isAdmin ? <RegisterDialog orgSlug={orgSlug} /> : undefined}
       />
-      <ErrorAlert error={org.error ?? tenants.error} />
+      <ErrorAlert error={tenants.error} />
       {tested && (
         <div className="mb-2">
           {"result" in tested ? (

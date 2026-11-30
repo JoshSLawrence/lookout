@@ -102,13 +102,13 @@ export function EntraTenantPage() {
   const notFound = tenant.error instanceof ApiError && tenant.error.status === 404;
   // A reload that fails for a moment leaves the page, and any dialog open on
   // it, as it was.
-  if (org.isError || (tenant.isError && (tenant.data === undefined || notFound))) {
+  if (tenant.isError && (tenant.data === undefined || notFound)) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
           title={notFound ? "Entra tenant not found" : "Couldn’t load the Entra tenant"}
         />
-        <ErrorAlert error={org.error ?? tenant.error} />
+        <ErrorAlert error={tenant.error} />
       </main>
     );
   }

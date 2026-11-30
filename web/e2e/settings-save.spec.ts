@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 
 import { randomUUID } from "node:crypto";
 
-import { axeInEachTheme } from "./axe";
+import { axeInEachTheme, axeViolations } from "./axe";
 import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./helpers";
 
 // One way to save settings (docs/design/direction.md §3, Saving settings): a
@@ -144,6 +144,50 @@ test("a save that partly fails keeps what failed, and the next Save sends only t
   await bar.getByRole("button", { name: "Save" }).click();
   await expect(status).toHaveText("Saved 1 change.");
   expect(writes).toEqual([expect.stringMatching(/^PUT .*\/time-zone$/)]);
+});
+
+test("a reload of the Organization that fails keeps the page and its changes, with why under its title", async ({
+  page,
+}) => {
+  const { org, threshold, bar, form } = await openDefaults(page);
+  await threshold.fill("25");
+  await expect(bar).toContainText("1 unsaved change");
+  await page.route(`**/api/v1/orgs/${org.slug}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 503,
+      json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+    });
+  });
+  // As the window regains focus, which reloads the Organization.
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  const why = page.getByText("Lookout couldn’t reach its database. Try again.");
+  // It's retried first, as a 503 may pass.
+  await expect(why).toBeVisible({ timeout: 20_000 });
+  await expect(why).toHaveCount(1);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("alert").filter({ hasText: "couldn’t reach its database" }),
+  ).toBeVisible();
+  const placed = await why.evaluate((el) => {
+    const h1 = document.querySelector("main h1");
+    return {
+      inMain: el.closest("main") !== null,
+      afterTitle:
+        h1 !== null && (h1.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    };
+  });
+  expect(placed).toEqual({ inMain: true, afterTitle: true });
+  await expect(threshold).toHaveValue("25");
+  await expect(form).toBeVisible();
+  for (const violation of await axeInEachTheme(page, {})) {
+    expect(violation, "axe, with the Organization's error").toBeUndefined();
+  }
+  expect(await axeViolations(page, { rules: ["region"] }), "content outside a landmark").toEqual(
+    [],
+  );
 });
 
 test.describe("leaving with changes unsaved", () => {

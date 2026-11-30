@@ -14,7 +14,7 @@ import {
   summary,
   testMeWithOrgs,
 } from "../../test/handlers";
-import { teamQuery, teamRotationDefaultsQuery } from "../../api/queries";
+import { orgQuery, teamQuery, teamRotationDefaultsQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -801,6 +801,39 @@ describe("A Team's Defaults tab", () => {
     expect(bar()).toHaveTextContent("1 unsaved change");
     await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
     expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
+  });
+
+  it("says the Organization's failed reload, then the Team's, under the header, once each", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug", () =>
+        HttpResponse.json(
+          { code: "internal", message: "The Organization didn’t load." },
+          { status: 503 },
+        ),
+      ),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
+        HttpResponse.json({ code: "internal", message: "The Team didn’t load." }, { status: 503 }),
+      ),
+    );
+    const client = lastQueryClient;
+    if (!client) throw new Error("The app hasn't rendered.");
+    await Promise.all(
+      [orgQuery("contoso").queryKey, teamQuery("contoso", payments.id).queryKey].map((queryKey) =>
+        client.refetchQueries({ queryKey, exact: true }).catch(() => undefined),
+      ),
+    );
+    const org = await screen.findByText("The Organization didn’t load.");
+    const team = await screen.findByText("The Team didn’t load.");
+    expect(screen.getAllByText(/didn’t load\./)).toHaveLength(2);
+    const h1 = screen.getByRole("heading", { level: 1, name: "Payments" });
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(h1, org)).toBe(true);
+    expect(follows(org, team)).toBe(true);
+    expect(follows(team, screen.getByRole("tablist", { name: "Team" }))).toBe(true);
+    expect(theForm()).toBeInTheDocument();
   });
 
   it("keeps the form and its changes when a reload of the defaults fails", async () => {

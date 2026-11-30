@@ -22,6 +22,7 @@ export {
 export { EmptyState } from "./EmptyState";
 export { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field";
 export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from "./Layout";
+export { PageErrorContext } from "./pageError";
 export { LeaveDialog } from "./LeaveDialog";
 export { ListFoot } from "./ListFoot";
 export { ListStatus } from "./ListStatus";
