@@ -1,13 +1,18 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
+import type {
+  AppRegistration,
+  AppRegistrationDetail,
+  EntraTenant,
+  SelfRotation,
+} from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
-import { writer } from "../../test/keyVaultConnections";
+import { id, writer } from "../../test/keyVaultConnections";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -220,6 +225,10 @@ describe("self-rotation", () => {
         name: "Turn off self-rotation of the Entra connection of Contoso",
       }),
     );
+    // It asks first.
+    const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
+    expect(sent).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn off self-rotation" }));
     await waitFor(() => {
       expect(sent).toEqual([
         { csrf: testMeWithOrgs.csrfToken, body: { enabled: false }, tenantId: tenant.tenantId },
@@ -414,5 +423,196 @@ describe("self-rotation", () => {
     expect(screen.queryByRole("button", { name: /app registration default/ })).toBeNull();
     // Only Organization admins on the connection's page turn it off.
     expect(screen.queryByRole("button", { name: /self-rotation/ })).toBeNull();
+  });
+});
+
+// Turning self-rotation on or off is an action, not a setting: on each of the
+// three pages it's on, it asks first in a dialog, and sends nothing until
+// its verb is pressed (#388, D11).
+interface Place {
+  /** The page, for the tests' names. */
+  page: string;
+  path: string;
+  /** How its trigger and group name the connection. */
+  label: string;
+  /** The PUT that turns it on or off. */
+  put: string;
+  /** Answers the page's GETs, with the connection's self-rotation as given. */
+  use: (sr: SelfRotation) => void;
+}
+
+const places: Place[] = [
+  {
+    page: "the Mail connection",
+    path: "/o/contoso/email",
+    label: "the Mail connection",
+    put: "*/api/v1/orgs/:orgSlug/mail-connection/self-rotation",
+    use: (sr) => {
+      server.use(
+        handlers.mailConnection({
+          tenantId: tenant.tenantId,
+          clientId: "22222222-2222-4222-8222-222222222222",
+          senderMailbox: "lookout@contoso.example",
+          clientSecretSetAt: "2026-11-15T12:00:00Z",
+          clientSecretUnreadable: null,
+          updatedAt: "2026-11-15T12:00:00Z",
+          updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+          selfRotation: sr,
+        }),
+        handlers.deliveries({ deliveries: [] }),
+      );
+    },
+  },
+  {
+    page: "an Entra tenant",
+    path: `/o/contoso/entra-tenants/${tenant.tenantId}`,
+    label: "the Entra connection of Contoso",
+    put: "*/api/v1/orgs/:orgSlug/entra-tenants/:tenantId/self-rotation",
+    use: (sr) => {
+      server.use(handlers.entraTenant({ ...tenant, selfRotation: sr }));
+    },
+  },
+  {
+    page: "a Key Vault connection",
+    path: `/o/contoso/key-vaults/connections/${id(1)}`,
+    label: "the Key Vault connection Vault writer",
+    put: "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/self-rotation",
+    use: (sr) => {
+      const c = writer({ selfRotation: sr });
+      server.use(
+        handlers.keyVaultConnection(c),
+        handlers.keyVaultConnections({ connections: [c], entraConnections: [] }),
+        handlers.registeredVaults([]),
+      );
+    },
+  },
+];
+
+const on = selfRotation();
+const off = selfRotation({ enabled: false, status: "disabled" });
+
+/**
+ * Opens place with self-rotation on or off, recording each PUT's body. The
+ * PUT answers with what fail says, or else 200, after a short wait, so a
+ * second press of the verb would land while the first is out.
+ */
+function openPlace(place: Place, enabled: boolean, fail?: string) {
+  const sent: unknown[] = [];
+  place.use(enabled ? on : off);
+  server.use(
+    http.put(place.put, async ({ request }) => {
+      sent.push(await request.json());
+      await delay(50);
+      if (fail !== undefined) {
+        return HttpResponse.json({ code: "conflict", message: fail }, { status: 409 });
+      }
+      return HttpResponse.json(enabled ? off : on);
+    }),
+  );
+  renderApp(place.path);
+  return sent;
+}
+
+const trigger = async (place: Place, verb: "on" | "off") =>
+  await screen.findByRole("button", { name: `Turn ${verb} self-rotation of ${place.label}` });
+
+/** Long enough for a request that was sent to have arrived. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+describe.each(places)("self-rotation on $page", (place) => {
+  beforeEach(() => {
+    useOrg();
+  });
+
+  it("asks before turning it off, and Cancel or Escape sends nothing", async () => {
+    const sent = openPlace(place, true);
+    const button = await trigger(place, "off");
+
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
+    expect(dialog).toHaveAccessibleDescription(
+      `Lookout will stop replacing the client secret of ${place.label}, and email Organization admins Expiry warnings before it expires instead. Turn it back on here at any time.`,
+    );
+    // The way out says what stays.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep self-rotation on" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await userEvent.click(button);
+    expect(screen.getByRole("dialog", { name: "Turn off self-rotation?" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+
+    await settle();
+    expect(sent).toEqual([]);
+    expect(button).toHaveAccessibleName(`Turn off self-rotation of ${place.label}`);
+  });
+
+  it("asks before turning it on, and Cancel sends nothing", async () => {
+    const sent = openPlace(place, false);
+    const button = await trigger(place, "on");
+
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Turn on self-rotation?" });
+    expect(dialog).toHaveAccessibleDescription(
+      `Lookout will replace the client secret of ${place.label} itself, before it expires, and remove the old one once it expires. Turn it off here at any time.`,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    { from: true, verb: "off", then: "on" },
+    { from: false, verb: "on", then: "off" },
+  ] as const)(
+    "turns it $verb with one request once it's confirmed",
+    async ({ from, verb, then }) => {
+      const sent = openPlace(place, from);
+      await userEvent.click(await trigger(place, verb));
+      const dialog = screen.getByRole("dialog", { name: `Turn ${verb} self-rotation?` });
+      expect(sent).toEqual([]);
+      // What the page reloads once it's done.
+      place.use(from ? off : on);
+      // A second press, while the first is out, sends nothing more.
+      await userEvent.dblClick(
+        within(dialog).getByRole("button", { name: `Turn ${verb} self-rotation` }),
+      );
+      await waitFor(() => {
+        expect(dialog).not.toBeInTheDocument();
+      });
+      // Focus goes back to the button, which now does the opposite.
+      const button = await trigger(place, then);
+      expect(button).toHaveFocus();
+      await settle();
+      expect(sent).toEqual([{ enabled: !from }]);
+    },
+  );
+
+  it("shows a failure in the dialog, which stays open", async () => {
+    const sent = openPlace(
+      place,
+      true,
+      "Lookout couldn't turn off self-rotation. Try again in a minute.",
+    );
+    await userEvent.click(await trigger(place, "off"));
+    const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn off self-rotation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't turn off self-rotation. Try again in a minute.",
+    );
+    expect(dialog).toBeInTheDocument();
+    expect(sent).toEqual([{ enabled: false }]);
+    // Closed and opened again, it starts without the old error.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep self-rotation on" }));
+    await userEvent.click(await trigger(place, "off"));
+    expect(
+      within(screen.getByRole("dialog", { name: "Turn off self-rotation?" })).queryByRole("alert"),
+    ).toBeNull();
+    await settle();
+    expect(sent).toEqual([{ enabled: false }]);
   });
 });

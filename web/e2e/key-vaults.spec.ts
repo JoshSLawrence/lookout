@@ -397,6 +397,11 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
         name: "Turn off self-rotation of the Key Vault connection Vault writer",
       })
       .click();
+    // It asks first.
+    await page
+      .getByRole("dialog", { name: "Turn off self-rotation?" })
+      .getByRole("button", { name: "Turn off self-rotation" })
+      .click();
     await expect(page.getByText("Self-rotation: Off")).toBeVisible();
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Key Vault token" })).toContainText(

@@ -788,6 +788,10 @@ describe("an Entra tenant's page", () => {
         name: "Turn off self-rotation of the Entra connection of Contoso production",
       }),
     );
+    // It asks first.
+    const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
+    expect(sent).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn off self-rotation" }));
     await waitFor(() => {
       expect(sent).toEqual([{ enabled: false }]);
     });

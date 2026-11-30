@@ -168,6 +168,11 @@ test("a Key Vault connection's page has its tabs in the URL, and is linked to", 
         name: "Turn off self-rotation of the Key Vault connection Vault writer",
       })
       .click();
+    // It asks first.
+    await page
+      .getByRole("dialog", { name: "Turn off self-rotation?" })
+      .getByRole("button", { name: "Turn off self-rotation" })
+      .click();
     await expect(page.getByText("Self-rotation: Off")).toBeVisible();
   });
 

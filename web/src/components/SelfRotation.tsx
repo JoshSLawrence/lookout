@@ -1,9 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { SelfRotation } from "../api/client";
 import { describeExpiry, selfRotationStatusLabel, selfRotationTone } from "../labels";
-import { Badge, Button, Callout, ErrorAlert, Pill, Time } from "./ui";
+import { Badge, Button, Callout, Dialog, DialogClose, ErrorAlert, Pill, Time } from "./ui";
 
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -129,7 +129,11 @@ export function SelfRotationStatus({
   );
 }
 
-/** Turns a connection's self-rotation on or off, for an Organization admin. */
+/**
+ * Turns a connection's self-rotation on or off, for an Organization admin.
+ * It's an action, not a setting, so it asks first, in a dialog that says
+ * what Lookout will then do; nothing is sent until the verb is pressed.
+ */
 function SelfRotationToggle({
   enabled,
   label,
@@ -139,25 +143,73 @@ function SelfRotationToggle({
   label: string;
   onToggle: (enabled: boolean) => Promise<unknown>;
 }) {
-  const toggle = useMutation({ mutationFn: onToggle });
+  // What the open dialog turns it to, fixed as it opens, so a reload under
+  // it can't change what's sent; null while it's closed.
+  const [turnOn, setTurnOn] = useState<boolean | null>(null);
+  const toggle = useMutation({
+    mutationFn: onToggle,
+    onSuccess: () => {
+      setTurnOn(null);
+    },
+  });
+  const shown = turnOn ?? !enabled;
   return (
     <div className="mt-2">
-      <Button
-        disabled={toggle.isPending}
-        onClick={() => {
-          toggle.mutate(!enabled);
+      <Dialog
+        open={turnOn !== null}
+        onOpenChange={(open) => {
+          // Not while it's being sent: the dialog shows how that ends.
+          if (toggle.isPending) return;
+          if (open) {
+            toggle.reset();
+            setTurnOn(!enabled);
+          } else {
+            setTurnOn(null);
+          }
         }}
-        aria-label={`${enabled ? "Turn off" : "Turn on"} self-rotation of ${label}`}
+        trigger={
+          <Button
+            disabled={toggle.isPending}
+            aria-label={`${enabled ? "Turn off" : "Turn on"} self-rotation of ${label}`}
+          >
+            {enabled ? "Turn off self-rotation" : "Turn on self-rotation"}
+          </Button>
+        }
+        title={shown ? "Turn on self-rotation?" : "Turn off self-rotation?"}
+        description={
+          shown
+            ? `Lookout will replace the client secret of ${label} itself, before it expires, and remove the old one once it expires. Turn it off here at any time.`
+            : `Lookout will stop replacing the client secret of ${label}, and email Organization admins Expiry warnings before it expires instead. Turn it back on here at any time.`
+        }
+        footer={
+          <>
+            <DialogClose>
+              <Button disabled={toggle.isPending}>
+                {shown ? "Cancel" : "Keep self-rotation on"}
+              </Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              loading={toggle.isPending}
+              loadingLabel={shown ? "Turning on…" : "Turning off…"}
+              onClick={() => {
+                toggle.mutate(shown);
+              }}
+            >
+              {shown ? "Turn on self-rotation" : "Turn off self-rotation"}
+            </Button>
+          </>
+        }
       >
-        {enabled ? "Turn off self-rotation" : "Turn on self-rotation"}
-      </Button>
+        {/* Nothing until a try fails, so the dialog has no empty body. */}
+        {toggle.error ? <ErrorAlert error={toggle.error} /> : undefined}
+      </Dialog>
       {!enabled && (
         <p className="mt-1.5 text-xs text-fg-3">
           While it’s off, Lookout emails Organization admins Expiry warnings before the client
           secret expires instead.
         </p>
       )}
-      <ErrorAlert error={toggle.error} />
     </div>
   );
 }
