@@ -182,7 +182,19 @@ scale_seed_state() {
 
 # scale_mark_seeded -> record in SCALE_STATE that the seed finished.
 scale_mark_seeded() {
+  [[ -s "$SCALE_STATE" ]] || die "The passwords file $SCALE_STATE is gone, so the finished seed can't be recorded in it. If XDG_STATE_HOME changed during the run, set it back and run 'mise run demo:scale'; otherwise, run 'mise run demo:scale --reseed'."
   printf '# seeded %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$SCALE_STATE"
+}
+
+# scale_unmark_seeded -> remove any record of a finished seed from
+# SCALE_STATE, keeping its passwords, readable only by this user.
+scale_unmark_seeded() {
+  [[ -f "$SCALE_STATE" ]] || return 0
+  (
+    umask 077
+    { grep -v '^# seeded' "$SCALE_STATE" || true; } >"$SCALE_STATE.tmp"
+    mv "$SCALE_STATE.tmp" "$SCALE_STATE"
+  )
 }
 
 # scale_sign_in JAR IDENTITY -> sign in to the scale demo as IDENTITY, a key

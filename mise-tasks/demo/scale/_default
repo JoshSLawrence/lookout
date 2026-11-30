@@ -53,7 +53,8 @@ elif [[ -s "$SCALE_STATE" ]] && scale_has_volume; then
     log_ok "The scale demo $SCALE_PROJECT is already running. Run with --build to rebuild it from this checkout, or --reseed to start it over."
   else
     log_step "Starting the scale demo $SCALE_PROJECT, with the images it had"
-    compose_up --no-build
+    try rc compose_up --no-build
+    [[ "$rc" -eq 0 ]] || die "The scale demo $SCALE_PROJECT didn't start with the images it had (see the error above). If they're gone, as after 'docker image prune -a', run with --build to rebuild them, keeping its data."
   fi
   wait_for_url "$SCALE_URL/api/v1/meta"
   case "$(scale_seed_state)" in
@@ -86,17 +87,19 @@ elif scale_has_containers; then
     refresh_seeded
     exit 0
     ;;
-  unfinished)
-    log_warn "The scale demo $SCALE_PROJECT never finished seeding, and its passwords are gone, so it starts over."
-    scale_down ""
+  *)
+    # Unfinished too: the record of a finished seed was in the passwords
+    # file, so no Teams alone doesn't prove it never finished.
+    die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed: its passwords file, which records one, is gone (see any error above). $cant_tell"
     ;;
-  *) die "Couldn't tell whether the scale demo $SCALE_PROJECT holds a finished seed (see any error above). $cant_tell" ;;
   esac
 elif scale_has_volume; then
   # No containers to start with the passwords they had, so no way to look.
   die "The scale demo $SCALE_PROJECT has a database volume, but no containers, and no passwords in $SCALE_STATE, so it can't be started to check what it holds. Its data is kept. If XDG_STATE_HOME changed, set it back; otherwise, $reseed_run"
 fi
 
+# No volume, so no seed: a record of one left from before is stale.
+scale_unmark_seeded
 use_scale_secrets
 log_step "Building and starting the scale demo $SCALE_PROJECT"
 compose_up --build

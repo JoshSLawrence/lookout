@@ -155,7 +155,8 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   must be `lookout-scale` or `lookout-scale-<name>`. It reads nothing from
   `.env` and always runs in fake mode, so it never reaches Entra, Key Vault,
   Microsoft Graph or real email. Its database passwords and master key are
-  made when it starts, in `~/.local/state/lookout/scale-demo/`. Its tasks
+  made when it starts, in `$XDG_STATE_HOME/lookout/scale-demo/`, by default
+  `~/.local/state/lookout/scale-demo/`. Its tasks
   refuse, and never stop or remove, a project with containers that another
   checkout started or that `compose.scale.yaml` didn't start.
 - **Seeded, then still.** The worker is off, so nothing syncs, rotates, cleans
@@ -174,8 +175,8 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   which show as in progress for 70 minutes; everything else, such as expiry
   dates and the audit log, ages from when it was seeded, until `--reseed`.
   Only `--reseed` and `demo:scale:down` remove a seed that finished; a plain
-  run starts over only when it finds no data, or a seed that never finished,
-  and otherwise stops and says what to do. A project left with only its
+  run starts over only when it finds no data, or a seed that its passwords
+  file shows never finished, and otherwise stops and says what to do. A project left with only its
   database volume, and no containers, is checked by its name alone: `--reseed`
   and `demo:scale:down` remove a `lookout-scale` or `lookout-scale-<name>`
   volume whichever checkout made it. A second `mise run demo:scale` that
