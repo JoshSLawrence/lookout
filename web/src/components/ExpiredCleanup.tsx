@@ -7,20 +7,17 @@ import { expiredName } from "../expiredCleanup";
 import { plural } from "../labels";
 import { Button, Cell, Dialog, DialogClose, ErrorAlert, Pill, Table, Time } from "./ui";
 
-/** What the tab says once a cleanup is queued: how many, and any left. */
+/**
+ * What the tab says once a cleanup is queued: what Lookout is deleting,
+ * then why any others were left, in the server's words.
+ */
 function queuedMessage(res: ExpiredCleanupQueued, one?: ClientSecret): string {
   const what =
     one && res.queued.length === 1
       ? expiredName(one)
       : plural(res.queued.length, "expired client secret");
-  let message = `Cleanup queued. Lookout deletes ${what} from Entra within a minute; reload to see it.`;
-  const [left] = res.skipped;
-  if (res.skipped.length === 1 && left) {
-    message += ` One was left: ${left.message}`;
-  } else if (res.skipped.length > 1) {
-    message += ` ${String(res.skipped.length)} were left; reload the app registration to see why.`;
-  }
-  return message;
+  const message = `Lookout is deleting ${what} from Entra. Reload the app registration in a minute to see how it went.`;
+  return res.skippedSummary ? `${message} Of the others, ${res.skippedSummary}` : message;
 }
 
 /**

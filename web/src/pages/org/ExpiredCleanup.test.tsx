@@ -222,7 +222,7 @@ describe("cleaning up expired client secrets", () => {
     const sent: unknown[] = [];
     server.use(
       handlers.cleanUpExpiredClientSecrets(
-        { queued: [legacy.keyId, ciRunner.keyId, unnamed.keyId], skipped: [] },
+        { queued: [legacy.keyId, ciRunner.keyId, unnamed.keyId], skipped: [], skippedSummary: "" },
         (req) => {
           void req
             .clone()
@@ -253,7 +253,7 @@ describe("cleaning up expired client secrets", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete 3 client secrets" }));
     await waitFor(() => {
       expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
-        "Cleanup queued. Lookout deletes 3 expired client secrets from Entra within a minute; reload to see it.",
+        "Lookout is deleting 3 expired client secrets from Entra. Reload the app registration in a minute to see how it went.",
       );
     });
     expect(sent).toEqual([{ keyIds: [legacy.keyId, ciRunner.keyId, unnamed.keyId] }]);
@@ -262,12 +262,15 @@ describe("cleaning up expired client secrets", () => {
   it("deletes one from its row", async () => {
     const sent: unknown[] = [];
     server.use(
-      handlers.cleanUpExpiredClientSecrets({ queued: [ciRunner.keyId], skipped: [] }, (req) => {
-        void req
-          .clone()
-          .json()
-          .then((b: unknown) => sent.push(b));
-      }),
+      handlers.cleanUpExpiredClientSecrets(
+        { queued: [ciRunner.keyId], skipped: [], skippedSummary: "" },
+        (req) => {
+          void req
+            .clone()
+            .json()
+            .then((b: unknown) => sent.push(b));
+        },
+      ),
     );
     const table = await show();
     await userEvent.click(
@@ -284,10 +287,36 @@ describe("cleaning up expired client secrets", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete from Entra" }));
     await waitFor(() => {
       expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
-        "Cleanup queued. Lookout deletes ci-runner from Entra within a minute; reload to see it.",
+        "Lookout is deleting ci-runner from Entra. Reload the app registration in a minute to see how it went.",
       );
     });
     expect(sent).toEqual([{ keyIds: [ciRunner.keyId] }]);
+  });
+
+  it("says why the others were left, in the server's words", async () => {
+    server.use(
+      handlers.cleanUpExpiredClientSecrets({
+        queued: [ciRunner.keyId],
+        skipped: [
+          { keyId: legacy.keyId, reason: "exempt", message: "It's exempt, so it stays." },
+          { keyId: unnamed.keyId, reason: "exempt", message: "It's exempt, so it stays." },
+        ],
+        skippedSummary: "2 are exempt: remove their exemptions, then ask again.",
+      }),
+    );
+    const table = await show();
+    await userEvent.click(
+      within(rowOf(table, ciRunner)).getByRole("button", {
+        name: "Clean up the expired client secret ci-runner",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Delete from Entra" }));
+    await waitFor(() => {
+      expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
+        "Lookout is deleting ci-runner from Entra. Reload the app registration in a minute to see how it went. " +
+          "Of the others, 2 are exempt: remove their exemptions, then ask again.",
+      );
+    });
   });
 
   it("says why, in the dialog, when the server refuses", async () => {

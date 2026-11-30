@@ -11577,6 +11577,7 @@ components:
       required:
         - queued
         - skipped
+        - skippedSummary
       properties:
         queued:
           type: array
@@ -11589,6 +11590,13 @@ components:
           description: Those left, and why.
           items:
             $ref: "#/components/schemas/ExpiredCleanupSkipped"
+        skippedSummary:
+          type: string
+          description: >-
+            Why those left were left, for the person who asked: how many for
+            each reason, the most first, each with what to do about it, if
+            anything, as the 409 `nothing_to_clean_up` says it. Empty if none
+            were left.
     ExpiredCleanupSkipped:
       type: object
       additionalProperties: false

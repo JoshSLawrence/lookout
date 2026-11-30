@@ -196,7 +196,7 @@ func (s *Server) CleanUpExpiredClientSecrets(ctx context.Context, req api.CleanU
 	if err != nil {
 		return expiredCleanupFailure(err)
 	}
-	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped)}
+	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped), SkippedSummary: bindings.SkippedSummary(res.Skipped)}
 	return api.CleanUpExpiredClientSecrets202JSONResponse(out), nil
 }
 

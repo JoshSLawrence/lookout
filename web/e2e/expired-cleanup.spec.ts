@@ -88,7 +88,7 @@ test("clean up an expired client secret, once a Team has claimed its app registr
   await dialog.getByRole("button", { name: "Delete from Entra" }).click();
   await expect(dialog).toBeHidden();
   await expect(secrets.getByRole("status").first()).toHaveText(
-    "Cleanup queued. Lookout deletes payroll-old from Entra within a minute; reload to see it.",
+    "Lookout is deleting payroll-old from Entra. Reload the app registration in a minute to see how it went.",
   );
   expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
 

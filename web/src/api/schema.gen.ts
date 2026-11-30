@@ -6132,6 +6132,8 @@ export interface components {
             queued: string[];
             /** @description Those left, and why. */
             skipped: components["schemas"]["ExpiredCleanupSkipped"][];
+            /** @description Why those left were left, for the person who asked: how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left. */
+            skippedSummary: string;
         };
         ExpiredCleanupSkipped: {
             /** Format: uuid */
