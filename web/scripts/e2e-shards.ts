@@ -26,13 +26,16 @@ interface Spec {
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
  * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in. Then the most it took in any run that ran the
- * file with as many tests as the newest of them did: a run with another
- * number, as from before a pull request added tests, times another file.
+ * in every shard it ran in. Then the most it took a test in any run that
+ * ran the file, times the number of tests it had in the newest: a run from
+ * before a pull request added tests still says how slow a runner can be.
  * The most, not the mean, as CI's runners differ: the same tests have
  * taken 1.8 times as long on one as on another, and a shard must finish
- * within its timeout on the slow one. Rounded, and at least 1, so a file
- * that was timed never counts as untimed.
+ * within its timeout on the slow one. A file such as components.spec.ts
+ * gains tests with most changes to the gallery, so the runs with its
+ * newest number of tests are often one, which may have been fast.
+ * Rounded, and at least 1, so a file that was timed never counts as
+ * untimed.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
   const perRun = runs.map((reports) => {
@@ -57,9 +60,8 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
         const file = m.get(name);
         return file ? [file] : [];
       });
-      const [newest] = seen;
-      const same = seen.filter((f) => f.tests === newest?.tests);
-      const seconds = Math.max(0, ...same.map((f) => f.seconds));
+      const tests = seen[0]?.tests ?? 0;
+      const seconds = Math.max(0, ...seen.map((f) => (f.seconds / f.tests) * tests));
       return [name, Math.max(1, Math.round(seconds))];
     }),
   );

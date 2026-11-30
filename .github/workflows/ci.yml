@@ -257,11 +257,11 @@ jobs:
   # job checks that they ran every test between them. Four, as each file is
   # timed at the most it took on CI's runners, which differ by up to 1.8
   # times (components.spec.ts took 789 seconds on one and 1,377 on another):
-  # about 4,560 test-seconds in all, which three shards would take about
-  # 14.4 minutes each to run on a slow runner, under the 15-minute timeout by
-  # half a minute. A job takes about 0.507 times its shard's test-seconds,
+  # about 4,690 test-seconds in all, which three shards would take about
+  # 14.8 minutes each to run on a slow runner, against the 15-minute
+  # timeout. A job takes about 0.507 times its shard's test-seconds,
   # plus 95 seconds to set up, so with four, at the most: components.spec.ts,
-  # in a shard of its own, about 13.3 minutes, and the others about 10.5. A
+  # in a shard of its own, about 13.5 minutes, and the others about 10.8. A
   # file runs whole, so more shards wouldn't make the first shorter: that's
   # splitting components.spec.ts (#433). To change how many, change only the
   # matrix: each job runs its own place of as many as there are.

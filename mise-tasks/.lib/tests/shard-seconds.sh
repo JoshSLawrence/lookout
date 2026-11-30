@@ -65,11 +65,14 @@ expect "a file no run ran keeps its estimate" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$root/web/e2e/shard-seconds.json")" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$work/out.json")"
 expect "a file that isn't in web/e2e is left out" undefined "$(node -e 'console.log(require(process.argv[1])["a.spec.ts"])' "$work/out.json")"
-# Run 9, named first, is the newest, and mail.spec.ts has a test more in it.
+# Run 9 has a test more in mail.spec.ts, and took 4.5s a test, where the
+# others took 1.5s. Named first, it's the newest, so its two tests count:
+# 9s. Named last, run 20's one test counts, at the most a test took: 4.5s,
+# rounded to 5. So the order they're named in decides, not their IDs.
 shard_seconds 9 10 20 >/dev/null
-expect "a file whose number of tests changed takes the newest run's time, named first" 9 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "a file is timed for as many tests as the run named first has" 9 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 shard_seconds 20 10 9 >/dev/null
-expect "whatever the runs' IDs' order" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "at the most any run took a test, whatever the runs' IDs' order" 5 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 expect_match "a run that can't be downloaded fails, and says why" "kept for a day" "$(shard_seconds 10 404 || true)"
 expect_match "something that isn't a run ID fails, and says why" "isn't a run ID" "$(shard_seconds abc || true)"
 

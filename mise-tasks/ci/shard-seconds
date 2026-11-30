@@ -6,8 +6,8 @@
 set -euo pipefail
 
 # Each run's e2e-results artifacts hold a run.json for each shard, with how
-# long each test took. A file's estimate is the most it took in the runs
-# that ran it with as many tests as the newest did, so a shard finishes on a
+# long each test took. A file's estimate is the most any run took a test
+# of it, times the number of tests the newest has, so a shard finishes on a
 # slow runner (scripts/e2e-shards.ts seconds); a file none of them ran keeps
 # the one it had, so estimate a new spec by hand from how long it takes here
 # and how much slower CI is.
