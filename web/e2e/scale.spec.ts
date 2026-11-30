@@ -61,6 +61,10 @@ const knownFailures = new Map<string, string>([
 ]);
 
 const widths = [1280, 390] as const;
+// How long a page may take to show its heading and finish loading. It loads
+// 64 pages in one test, and in CI each is about twice as slow as here, in a
+// browser in the container, over a websocket, on two cores the stack shares.
+const pageReady = { timeout: 20_000 };
 const tallestRow = 120;
 
 /** Words to make a name long with: a name a person might choose. */
@@ -390,9 +394,11 @@ test("no page scrolls sideways, and no table is too wide or too tall, with long 
     for (const [name, path] of scale.paths) {
       await test.step(`${name} at ${String(width)}px`, async () => {
         await page.goto(path);
-        await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible(
+          pageReady,
+        );
         await page.waitForLoadState("networkidle");
-        await expect(page.locator(".animate-pulse")).toHaveCount(0);
+        await expect(page.locator(".animate-pulse")).toHaveCount(0, pageReady);
         await page.evaluate(() => document.fonts.ready);
         for (const [problem, where] of await problems(page, width)) {
           found.set(`${name} at ${String(width)}px: ${problem}`, where);
