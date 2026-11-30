@@ -332,12 +332,12 @@ describe("Teams", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Make Team member: Avery Operator" }));
     const dialog = await screen.findByRole("dialog", {
-      name: "Make Avery Operator a Team member?",
+      name: "Make yourself a Team member of Payments?",
     });
     const form = within(dialog).getByRole("form", { name: "Replacement Team owner" });
     expect(sent).toEqual([]);
     const confirm = within(dialog).getByRole("button", {
-      name: "Make Avery Operator a Team member",
+      name: "Make yourself a Team member",
     });
     expect(confirm).toBeDisabled();
     const replacement = within(form).getByRole("combobox", { name: "Replacement Team owner" });
@@ -359,7 +359,7 @@ describe("Teams", () => {
     });
     // A role change says it's done.
     const toast = await toasts();
-    expect(toast).toHaveTextContent("Made Avery Operator a Team member of the Payments Team.");
+    expect(toast).toHaveTextContent("You’re now a Team member of the Payments Team.");
     expect(toast).toHaveTextContent("Dana Invitee is a Team owner now.");
   });
 
@@ -458,6 +458,39 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(removed).toEqual([dana.id]);
     });
+  });
+
+  it("keeps the remove dialog open while removing, and shows why it failed", async () => {
+    const removed: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      http.delete("*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId", async ({ params }) => {
+        removed.push(String(params.accountId));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json(
+          { code: "conflict", message: "Dana Invitee left the Organization. Reload the page." },
+          { status: 409 },
+        );
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Dana Invitee" }));
+    // Escape while it's being sent leaves the dialog, to say how it ends.
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    expect(removed).toEqual([dana.id]);
   });
 
   it("lets a Team member who can't manage the Team leave it", async () => {
@@ -1387,7 +1420,7 @@ describe("A Team role change", () => {
       from: "owner",
       to: "member",
       trigger: "Make Team member: Dana Invitee",
-      title: "Make Dana Invitee a Team member?",
+      title: "Make Dana Invitee a Team member of Payments?",
       verb: "Make Dana Invitee a Team member",
       then: "Make Team owner: Dana Invitee",
       toast: "Made Dana Invitee a Team member of the Payments Team.",
@@ -1438,5 +1471,37 @@ describe("A Team role change", () => {
     await settle();
     expect(sent).toEqual([{ role: "owner" }]);
     expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it("asks before making yourself a Team member, says you may not undo it, then goes to the page's title", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You’ll stay on the Payments Team as a Team member, and can no longer manage its members or its app registrations. Another Team owner or an Organization admin can make you a Team owner again.",
+    );
+    // Dana is a Team owner too, so nobody needs to take over.
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    expect(sent).toEqual([]);
+    // Once you're a Team member, you can't manage the Team.
+    server.use(
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
+      handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "owner")] }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(screen.queryByRole("button", { name: /^Make Team / })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
+    });
+    await settle();
+    expect(sent).toEqual([{ role: "member" }]);
   });
 });

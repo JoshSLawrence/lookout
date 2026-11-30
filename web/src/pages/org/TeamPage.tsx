@@ -624,6 +624,14 @@ function MemberRow({
               const target = returnFocus.current.current;
               if (target?.isConnected) {
                 target.focus();
+              } else if (self && changing === "demote") {
+                // You can't manage the Team now, so the page has changed
+                // around you: start again at its title.
+                const title = document.querySelector<HTMLElement>("main h1");
+                if (title) {
+                  title.tabIndex = -1;
+                  title.focus();
+                }
               } else {
                 document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
               }
@@ -676,7 +684,9 @@ function MemberChangeDialog({
         toast.show({ title: `Made ${name} a Team owner of the ${team.name} Team.` });
       } else if (action === "demote") {
         toast.show({
-          title: `Made ${name} a Team member of the ${team.name} Team.`,
+          title: self
+            ? `You’re now a Team member of the ${team.name} Team.`
+            : `Made ${name} a Team member of the ${team.name} Team.`,
           ...(replacement && { description: `${replacement.displayName} is a Team owner now.` }),
         });
       }
@@ -687,16 +697,21 @@ function MemberChangeDialog({
     action === "promote"
       ? `Make ${name} a Team owner`
       : action === "demote"
-        ? `Make ${name} a Team member`
+        ? self
+          ? "Make yourself a Team member"
+          : `Make ${name} a Team member`
         : self
           ? "Leave this Team"
           : `Remove ${name}`;
-  const title = action === "promote" ? `Make ${name} a Team owner of ${team.name}?` : `${verb}?`;
+  // A role change names the Team, which the verb leaves out.
+  const title = action === "remove" ? `${verb}?` : `${verb} of ${team.name}?`;
   const consequence =
     action === "promote"
       ? `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
       : action === "demote"
-        ? `${name} stays on the ${team.name} Team as a Team member.`
+        ? self
+          ? `You’ll stay on the ${team.name} Team as a Team member, and can no longer manage its members or its app registrations. Another Team owner or an Organization admin can make you a Team owner again.`
+          : `${name} stays on the ${team.name} Team as a Team member.`
         : self
           ? `You leave the ${team.name} Team. A Team owner can add you back.`
           : `${name} leaves the ${team.name} Team. You can add them back.`;
@@ -722,10 +737,15 @@ function MemberChangeDialog({
           <Button
             type="submit"
             form={formId}
-            // Making someone a Team owner takes nothing away: it's not a red verb.
-            variant={action === "promote" ? "primary" : "danger-solid"}
+            // A role change is undone with one press, so it's not a red verb,
+            // unless it's your own, which you may not be able to undo.
+            variant={
+              action === "remove" || (action === "demote" && self) ? "danger-solid" : "primary"
+            }
             disabled={replacing && replacement === undefined}
             loading={confirm.isPending}
+            // Focus stays on it while it's sent, and after a failure.
+            keepFocus
           >
             {verb}
           </Button>
@@ -738,7 +758,8 @@ function MemberChangeDialog({
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          confirm.mutate();
+          // Enter in the form while it's sent sends nothing more.
+          if (!confirm.isPending) confirm.mutate();
         }}
       >
         {replacing && (
