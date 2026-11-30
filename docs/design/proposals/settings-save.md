@@ -1,6 +1,6 @@
 # One way to save settings
 
-**Status: proposal, awaiting the owner's decisions (§12).** Spike for #388.
+**Status: approved.** The owner chose every decision in §12 (D1–D14) as recommended. Slice 1 is built: see §14, As built. Spike for #388.
 
 **Mockup:** [`settings-save/mock.html`](settings-save/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. Its first frame works: press the switches, then Save, Discard, or a link in its dashed row. The rest shows the save bar's states, a Team's Notifications tab after a save that partly failed, three views at 390px, the question on leaving, and the alternatives.
 
@@ -430,3 +430,26 @@ Two more, only if the owner chooses them: the Subscription form as a `Dialog` (D
 - **The bar over a Lock's warning.** A Team's Defaults tab shows a `Callout` listing the overrides a Lock clears, before saving. On a short window the bar may sit over it. Slice 4 should check it at 390px by 667px.
 - **The Mail connection's first setup.** With no connection yet, the page is an empty form and, under D2, no Save until something is typed. I think that reads fine, as the first keystroke brings the bar. It's the one place a person arrives meaning to press a button that isn't there yet.
 - **Two primaries.** While the bar shows on a tab whose header has a primary, the view has two (§4.2). I've written it into the rule, not solved it.
+
+## 14. As built
+
+### Slice 1: the rule and its parts, on Defaults
+
+Where slice 1 departs from the design, or settles one of §13's questions.
+
+- **`useBlocker` and Back (§13) works as hoped**, in `@tanstack/react-router` 1.170.46. A link, a change of the search (another tab), Back and Forward all wait for the question. "Keep editing" after Back or Forward puts the browser back on the entry it was on, with the same history length, so Forward still goes where it did, and the scroll position isn't moved (`web/e2e/settings-save.spec.ts`). No fallback to the browser's own question was needed.
+- **The bar stays in view for as long as the form is on screen.** It's `position: sticky` inside the form, as §4.2 says. The end-to-end test scrolls a form taller than the window from top to bottom, at 1280px and at 390px, and checks the bar is wholly in the window, under the top bar, at every stop where any of the form shows. On Defaults that can't leave someone mid-form with no bar: the form starts near the top of the page and is its last part. A form with something after it, or that starts low on a long page, would show only part of the bar while just its first few pixels are on screen, which is the one way sticky can fall short. None of the forms in §7 is built like that.
+- **`scroll-padding-bottom` is on the page, not the form.** It only works on the element that scrolls, which is the page, so it's set on `html` while a bar is showing (`html:has([data-save-bar])`, 96px). A setting that takes focus scrolls clear of the bar.
+- **A Lock is a setting of its own**: it has its own dot, before "Locked", its name ends "not saved", and it counts as one change. So the count is always the number of dots.
+- **"not saved" has no comma.** Chromium puts a space before visually hidden text that starts with one ("Lifetime , not saved"), so a changed setting is named "Lifetime not saved".
+- **Validation on Defaults is still as you type.** §4.7 says once a setting has been left, or Save pressed. The rule (§9) doesn't say when, and Defaults' tests are written for as you type, so it stays until a slice that wants otherwise.
+- **The status line is apart from the bar**, visually hidden, so it can say "Discarded 3 changes." after the bar has gone. The bar's own text isn't a live region, so nothing is said twice.
+- **The failure wording is "The time zone didn’t save: …"**, not "… wasn’t saved", as some parts' names are plural ("the defaults").
+- **The bar arrives in 180ms, not 160ms**, the system's duration for a disclosure (direction.md §4), and goes without an exit animation, as a route change does.
+- **Sign out asks first, before it ends the session.** It can't be left to the router, as by the time Sign out navigates the session has gone. The shell keeps the forms' questions (`LeaveGuards`) and asks them.
+- **Going to sign-in never asks**, whether the session ended or Sign out has already asked. Nor does a link within the view, to the same path and search, such as one of its cards.
+- **One question at a time.** Another way out while "Leave without saving?" is open stays where it is.
+- **"Save and leave" that can't save** closes the question and puts focus on the first setting that can't be saved; if it failed for another reason, focus goes back where it was, and the bar says why.
+- **"Discard mine and show theirs"** is built into `SaveBar` and `SettingsForm` (a part's `conflict`), and drawn in the gallery. Defaults can't reach it, as its resources have no `version`; slice 4's Team defaults will.
+- **The one reload after a save** reloads what any of Defaults' parts could change elsewhere (the overrides a Lock clears, and the Teams whose digests the time zone moves), whichever parts saved.
+
