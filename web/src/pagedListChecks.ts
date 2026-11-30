@@ -304,9 +304,14 @@ interface Runner {
   answered: number;
   /** How many of the person's own changes have been put in place (patchPagedLists). */
   ownCount: number;
-  /** How many checks it has started, which numbers each check's own queries. */
-  checks: number;
 }
+
+/**
+ * How many checks have started, of every list: each check's queries are
+ * numbered by it, so no two checks' keys are alike, also of two lists
+ * whose keys overlap, as an audit log's and the same log filtered.
+ */
+let checkSerial = 0;
 
 const runners = new WeakMap<object, Runner>();
 
@@ -314,7 +319,7 @@ const runners = new WeakMap<object, Runner>();
 function runnerOf(client: QueryClient, query: Pick<Query, "queryKey">): Runner {
   let runner = runners.get(query);
   if (runner === undefined) {
-    runner = { client, queryKey: query.queryKey, marks: 0, answered: 0, ownCount: 0, checks: 0 };
+    runner = { client, queryKey: query.queryKey, marks: 0, answered: 0, ownCount: 0 };
     runners.set(query, runner);
   }
   return runner;
@@ -388,15 +393,23 @@ function startCheck(query: Query, runner: Runner, asked: CheckWhy) {
   if (query.state.isInvalidated) query.setState({ isInvalidated: false });
   const updatedWhen = query.state.dataUpdatedAt;
   const controller = new AbortController();
-  // Its own queries, numbered, never another check's: TanStack Query keeps a
-  // finished query a moment, and asked for again with the same key it would
-  // fetch the old page, not this check's.
-  runner.checks += 1;
-  const checkKey = [...runner.queryKey, "check", runner.checks];
+  // Its own queries, numbered across every list, never another check's:
+  // TanStack Query keeps a finished query a moment, and asked for again
+  // with the same key it would fetch the old page, not this check's. Each
+  // is cancelled and removed by its exact key, as a key's object parts
+  // match partly, so a list's key would otherwise reach a filtered one's.
+  checkSerial += 1;
+  const checkKey = [...runner.queryKey, "check", checkSerial];
+  const partKeys = (["first", "ahead"] as const).map((part) => [...checkKey, part]);
+  const eachPart = (act: (queryKey: QueryKey) => void) => {
+    for (const queryKey of partKeys) act(queryKey);
+  };
   // A check that never answers is given up, as if it had failed, so the
   // one queued behind it still runs.
   const deadline = setTimeout(() => {
-    void runner.client.cancelQueries({ queryKey: checkKey });
+    eachPart((queryKey) => {
+      void runner.client.cancelQueries({ queryKey, exact: true });
+    });
   }, pagedListCheckDeadlineMs);
   const running = { controller, deadline };
   runner.running = running;
@@ -478,7 +491,9 @@ function startCheck(query: Query, runner: Runner, asked: CheckWhy) {
   // its requests aren't tried again, and are given up at the deadline.
   void work.finally(() => {
     clearTimeout(deadline);
-    runner.client.removeQueries({ queryKey: checkKey });
+    eachPart((queryKey) => {
+      runner.client.removeQueries({ queryKey, exact: true });
+    });
     if (runner.running !== running) return;
     runner.running = undefined;
     const queued = runner.queued;

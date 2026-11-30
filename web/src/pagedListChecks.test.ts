@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { onCheck, type CheckAnswer, type CheckStart, type RowsState } from "./pagedListChecks";
+import {
+  attachCheckHost,
+  onCheck,
+  pagedListCheckDeadlineMs,
+  pagedListMeta,
+  requestCheck,
+  type CheckAnswer,
+  type CheckStart,
+  type RowsState,
+} from "./pagedListChecks";
+import { trackQueryClient } from "./test/queryClients";
 
 // onCheck, the table of what a check's answer means (lists-at-scale.md
 // §4.5, As built), one row per case. A page is its rows, Item 01 and on,
@@ -204,5 +215,89 @@ describe("onCheck", () => {
       rules,
     );
     expect(after.notice).toEqual({ change: "It has 10 more items now.", dismissed: false });
+  });
+});
+
+// The runner, with two lists whose keys overlap, as an audit log's and the
+// same log filtered: a key's object parts match partly, so {} reaches
+// {entraTenantId}. Each list's check must answer whatever the other's does.
+describe("the check runner, for two lists whose keys overlap", () => {
+  const all = ["orgs", "contoso", "audit", {}, 25];
+  const filtered = ["orgs", "contoso", "audit", { entraTenantId: "t1" }, 25];
+
+  /** A cached paged list, its check's page held until it's let go, and what its checks showed. */
+  function list(client: QueryClient, queryKey: QueryKey) {
+    const query = client
+      .getQueryCache()
+      .build(client, { queryKey, meta: { [pagedListMeta]: true } });
+    query.setData({ pages: [page(5, 60)], pageParams: [""] });
+    const held: (() => void)[] = [];
+    const shown: string[] = [];
+    attachCheckHost(client, query, {
+      start: () => ({ first: page(5, 60), pageParams: [""], pages: 1, shown: 1 }),
+      fetchPage: () =>
+        new Promise<Page>((resolve) => {
+          held.push(() => {
+            resolve(page(5, 61));
+          });
+        }),
+      shown: () => 1,
+      rules: () => rules,
+      show: (outcome) => {
+        shown.push(outcome.kind);
+      },
+      invalidated: () => undefined,
+    });
+    return { query, held, shown };
+  }
+
+  function newClient() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    trackQueryClient(client);
+    return client;
+  }
+
+  it("lets one list's check end without taking the other's with it", async () => {
+    const client = newClient();
+    const a = list(client, all);
+    const b = list(client, filtered);
+    requestCheck(client, a.query, "return");
+    requestCheck(client, b.query, "return");
+    await vi.waitFor(() => {
+      expect(a.held).toHaveLength(1);
+      expect(b.held).toHaveLength(1);
+    });
+    // A answers and ends, which removes its queries, while B's is out.
+    a.held[0]?.();
+    await vi.waitFor(() => {
+      expect(a.shown).toEqual(["checked"]);
+    });
+    b.held[0]?.();
+    await vi.waitFor(() => {
+      expect(b.shown).toEqual(["checked"]);
+    });
+  });
+
+  it("gives up only its own check at its deadline", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const client = newClient();
+    const a = list(client, all);
+    const b = list(client, filtered);
+    requestCheck(client, a.query, "return");
+    await vi.advanceTimersByTimeAsync(10_000);
+    requestCheck(client, b.query, "return");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.held).toHaveLength(1);
+    expect(b.held).toHaveLength(1);
+    // A's deadline passes: A is given up, and B is still out.
+    await vi.advanceTimersByTimeAsync(pagedListCheckDeadlineMs - 10_000);
+    a.held[0]?.();
+    b.held[0]?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.shown).toEqual([]);
+    expect(b.shown).toEqual(["checked"]);
   });
 });
