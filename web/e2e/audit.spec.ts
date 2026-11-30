@@ -207,6 +207,9 @@ test("an Organization admin opens a Key Vault connection, a Registered vault and
       card.style.width = "500px";
     });
     await expectStacked(page, table, moved, "Audit log");
+    await table.locator("xpath=..").evaluate((card) => {
+      card.style.width = "";
+    });
   });
 
   await test.step("the Mail connection opens the Email page", async () => {

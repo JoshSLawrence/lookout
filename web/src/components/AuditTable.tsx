@@ -43,7 +43,7 @@ export function WhenCell({ children }: { children: ReactNode }) {
  * An entry's Who cell: who, then the role they acted in, under the name,
  * or after it and " · " once the table is stacked.
  */
-export function WhoCell({ children, role }: { children: ReactNode; role: string }) {
+export function WhoCell({ children, actingRole }: { children: ReactNode; actingRole: string }) {
   return (
     <Cell className="min-w-36 align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6 @max-[40rem]:[&_a]:py-1">
       {children}
@@ -52,7 +52,7 @@ export function WhoCell({ children, role }: { children: ReactNode; role: string 
         {" "}
         <span aria-hidden>·</span>{" "}
       </span>
-      <span className="block text-xs text-fg-3 @max-[40rem]:inline">{role}</span>
+      <span className="block text-xs text-fg-3 @max-[40rem]:inline">{actingRole}</span>
     </Cell>
   );
 }
@@ -209,7 +209,7 @@ export function AuditTable({
               <WhenCell>
                 <Time at={e.at} />
               </WhenCell>
-              <WhoCell role={actingRoleLabel[e.actingRole]}>
+              <WhoCell actingRole={actingRoleLabel[e.actingRole]}>
                 <Who entry={e} orgSlug={orgSlug} objects={objects} />
               </WhoCell>
               <WhatCell outcome={auditOutcome(e.action)}>

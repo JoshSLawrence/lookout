@@ -500,7 +500,7 @@ function StackedTable({ label, className }: { label: string; className?: string 
           <WhenCell>
             <Time at="2026-11-23T08:00:00Z" timeZone="Europe/London" />
           </WhenCell>
-          <WhoCell role={r.role}>
+          <WhoCell actingRole={r.role}>
             {r.who === "Lookout" ? (
               <span className="font-medium">{r.who}</span>
             ) : (

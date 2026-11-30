@@ -631,9 +631,15 @@ test.describe("the key pages", { tag: "@visual" }, () => {
    * Opens path at each width in each theme, waits until ready says it has
    * loaded, and compares a full-page screenshot with name's baselines.
    */
-  async function compare(page: Page, name: string, path: string, ready: () => Promise<void>) {
+  async function compare(
+    page: Page,
+    name: string,
+    path: string,
+    ready: () => Promise<void>,
+    viewports = widths,
+  ) {
     for (const colorScheme of themes) {
-      for (const viewport of widths) {
+      for (const viewport of viewports) {
         await page.emulateMedia({ colorScheme });
         await page.setViewportSize(viewport);
         await page.goto(path);
@@ -1035,7 +1041,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       await compare(page, "team", sample.team, title(page, "Payments"));
     });
 
-    // Stacked at 390px, as three columns at 1280px (#365).
+    // Stacked at 390px; three columns at 1280px (#365).
     test("the audit log", async ({ page }) => {
       const teamId = sample.team.split("/").at(-1) ?? "";
       await page.route(
@@ -1049,6 +1055,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
     });
 
+    // Stacked at 390px, and at 1280px too, as its card beside the page's
+    // rail is under 640px wide; three columns at 1440px (#365).
     test("a Team's Activity", async ({ page }) => {
       const teamId = sample.team.split("/").at(-1) ?? "";
       await page.route(
@@ -1065,10 +1073,15 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           });
         },
       );
-      await compare(page, "team-activity", `${sample.team}?tab=activity`, () =>
-        expect(page.getByRole("tabpanel", { name: "Activity" }).getByRole("status")).toHaveText(
-          "4 entries",
-        ),
+      await compare(
+        page,
+        "team-activity",
+        `${sample.team}?tab=activity`,
+        () =>
+          expect(page.getByRole("tabpanel", { name: "Activity" }).getByRole("status")).toHaveText(
+            "4 entries",
+          ),
+        [{ width: 1440, height: 900 }, ...widths],
       );
     });
 

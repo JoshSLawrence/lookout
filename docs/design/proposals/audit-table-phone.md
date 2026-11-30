@@ -72,7 +72,7 @@ A phone shows the sentence alone. An expander on each row shows who and when.
 
 **Breakpoint.** The table stacks when its container, the bordered card, is narrower than 640px (`40rem`). It's a CSS container query on the card, `@container (width < 40rem)`, not a media query. At 640px, What still has about 320px beside the other two columns, so the three-column table never scrolls sideways at any width. *(inference, from the minimum widths above)*
 
-In practice: a phone, a tablet's narrow split view, and a desktop at 400% zoom stack. A tablet in portrait and anything wider don't.
+In practice: a phone, a tablet's narrow split view, and a desktop at 400% zoom stack. A tablet in portrait and anything wider don't. *As built: it stacks wherever its card is narrower than 640px, whatever the window's width. That includes a Team's Activity beside the page's 300px rail at common laptop widths: its card is about 606px wide in a 1280px window, and it stacks from a 1024px window, where the rail moves beside the main column, up to about 1314px. Kept, as decision 2 chose: a table in a narrow column stacks rather than scrolls.*
 
 **Below 640px:**
 
@@ -194,5 +194,7 @@ The Page rules don't change. "A collection is a table, even of three" (§2.4) st
 - **A one-line row is 86px**, not 84px: 10 + 16 + 2 + 24 + 24 + 10.
 - **The screenshot tests** serve fixed audit entries, through `page.route`, rather than the stack's: which entries the visual Organization has depends on which tests ran before. They're five, written by `auditSentence`, so §11's last doubt doesn't apply to them: a sentence with three links and Who as a fourth, a long Key Vault secret name with a Failed Pill, Lookout, and a Team owner whose name is plain.
 - **The e2e checks** also read Chromium's own accessibility tree, through the DevTools protocol, to show the table, its headings and each row's three cells survive the stacking, not only the attributes.
+- **A Team's Activity stacks on a laptop**, beside the page's rail, as §4's note says. Its screenshots are at 1440px too, where it's three columns, as well as at 1280px and 390px, where it stacks.
+- **The rule's last sentence** in `direction.md` §3, Tables, names the one other exception: "Every other table scrolls inside its container at any width, except the Team members' choices (§Detail page layout)", which becomes a block for each member under 600px. And the sentence §8 adds to Detail page layout reads "The audit log and each Activity are a stacked table where their card is narrower than 640px (§Tables)", rather than "On a phone it's a stacked table", which read as the audit log alone and as a phone only.
 - **Still unsure: Safari and VoiceOver.** Nothing here tests them. Someone should read three rows with VoiceOver on a real iPhone before this merges, as §11 says.
 
