@@ -1513,6 +1513,137 @@ test.describe("Notifications", () => {
     await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
   });
 
+  test.describe("a page's own clean-up of its URL while Back waits on the question", () => {
+    /**
+     * From App registrations' "Subscribe to this filter" to Notifications,
+     * with the digest changed: Subscribe, held, then Back, which asks; then
+     * the Subscription saves, and its draft's clean-up comes while the
+     * browser is on App registrations' entry (#388).
+     */
+    async function backDuringCleanUp(page: Page) {
+      const org = unique("E2E Save Cleanup");
+      await signIn(page, /Avery Operator/);
+      await createOrganization(page, org);
+      await orgTab(page, "App registrations").click();
+      const registrations = new RegExp(`/o/${org.slug}/app-registrations`);
+      await expect(page).toHaveURL(registrations);
+      await page.getByRole("link", { name: "Subscribe to this filter" }).click();
+      await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/notifications\\?`));
+      const subscription = page.getByRole("form", { name: "New Subscription" });
+      await expect(subscription).toBeVisible();
+      const form = page.getByRole("form", { name: "Notifications" });
+      const bar = form.getByRole("region", { name: "Unsaved changes" });
+      await form.getByRole("combobox", { name: "How often" }).selectOption("daily");
+      await expect(bar).toContainText("1 unsaved change");
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/v1/orgs/*/subscriptions", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        await gate;
+        return route.fallback();
+      });
+      await subscription.getByRole("button", { name: "Subscribe" }).click();
+      await page.goBack();
+      const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+      await expect(leave).toBeVisible();
+      const asking = page.url();
+      release();
+      // The Subscription saves, its form closes, and its clean-up waits.
+      await expect(subscription).toHaveCount(0);
+      await page.waitForTimeout(300);
+      // The entry Back reached isn't rewritten as Notifications.
+      expect(page.url()).toBe(asking);
+      await expect(page).toHaveURL(registrations);
+      return { org, leave, bar, registrations };
+    }
+
+    test("Discard changes goes where Back went", async ({ page }) => {
+      const { leave, registrations } = await backDuringCleanUp(page);
+      await leave.getByRole("button", { name: "Discard changes" }).click();
+      await expect(page).toHaveURL(registrations);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "App registrations" }),
+      ).toBeVisible();
+    });
+
+    test("Keep editing comes back, cleans up there, and the next Back reaches App registrations", async ({
+      page,
+    }) => {
+      const { org, leave, bar, registrations } = await backDuringCleanUp(page);
+      await leave.getByRole("button", { name: "Keep editing" }).click();
+      // Back on Notifications' entry, the draft's clean-up runs there.
+      await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/notifications$`));
+      await expect(bar).toContainText("1 unsaved change");
+      await bar.getByRole("button", { name: "Discard" }).click();
+      await page.goBack();
+      await expect(page).toHaveURL(registrations);
+    });
+  });
+
+  test("Turn off during a save, then a link: it waits for both, and asks when Turn off fails", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page, 1);
+    const [a] = n.teams;
+    if (!a) throw new Error("a Team");
+    let releaseList = () => {};
+    const listGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    await page.route("**/api/v1/orgs/*/team-email", async (route) => {
+      await listGate;
+      return route.fallback();
+    });
+    let releaseDigest = () => {};
+    const digestGate = new Promise<void>((resolve) => {
+      releaseDigest = resolve;
+    });
+    await page.route("**/api/v1/orgs/*/organization-digest", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await digestGate;
+      return route.fallback();
+    });
+    const teamPuts: string[] = [];
+    await page.route(`**/api/v1/orgs/*/teams/${a.id}/email/me`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      teamPuts.push(route.request().postData() ?? "");
+      await new Promise((r) => setTimeout(r, 1000));
+      return route.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await page.goto(`${n.path}?team=${a.id}&stop=routine`);
+    await n.often.selectOption("daily");
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.bar).toContainText("Saving 1 change");
+    releaseList();
+    const dialog = page.getByRole("dialog", {
+      name: `Turn off Routine updates from the ${a.name} Team?`,
+    });
+    await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(dialog).toHaveCount(0);
+    await orgTab(page, "Teams").click();
+    releaseDigest();
+    // The digest saves, then Turn off's own save fails: the link waits for
+    // both, then asks, as Turn off's change isn't saved.
+    await expect(n.leave).toBeVisible({ timeout: 10_000 });
+    expect(teamPuts).toHaveLength(1);
+    await n.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`${n.path}$`));
+    await expect(n.bar.getByRole("alert")).toHaveText(
+      `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
+    );
+    await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
+      `Routine updates from ${a.name} not saved`,
+    );
+    await expect(page.getByText(`Routine updates from the ${a.name} Team turned off.`)).toHaveCount(
+      0,
+    );
+  });
+
   test("leaving asks: a link, Back, and Sign out", async ({ page }) => {
     const n = await openNotifications(page);
     const [a, b] = n.teams.map((t) => t.name);

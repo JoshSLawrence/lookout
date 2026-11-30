@@ -10,12 +10,12 @@ import {
 import { Link } from "@tanstack/react-router";
 import { Lock, Plus } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 
 import {
   ApiError,
   type ExtraAddressAllowedDomains,
   type MyTeamEmail,
+  type MyTeamEmailList,
   type TeamEmail,
   type TeamEmailChoice,
   type TeamEmailGroup,
@@ -417,6 +417,7 @@ function TeamEmailRow({
     if (highlighted) row.current?.scrollIntoView({ block: "center" });
   }, [highlighted]);
   const toast = useToast();
+  const queryClient = useQueryClient();
   const teamId = team.team.id;
   /** What the page shows this Team gets: what's saved, with any change over it. */
   const receives = teamReceivesOf(form.values, teamId);
@@ -435,15 +436,16 @@ function TeamEmailRow({
    */
   const turnOff = async (group: TeamEmailGroup) => {
     await form.afterSave();
-    const key = teamEmailKey(teamId, group);
-    // Rendered first, so the save has it.
-    flushSync(() => {
-      form.set(key, false);
-    });
     // The switch gets focus back after, as it's disabled while the form saves.
     const target = switchOf(group);
     if (target) form.noteFocus(target);
-    if (await form.saveOnly([key])) {
+    await form.saveOnly({ [teamEmailKey(teamId, group)]: false });
+    // Said only once what's saved has it off: not if the save failed, or
+    // the Team has gone from the list.
+    const savedNow = queryClient
+      .getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey)
+      ?.teams.find((t) => t.team.id === teamId)?.receives[group];
+    if (savedNow === false) {
       toast.show({
         title: `${teamEmailGroupLabel[group]} from the ${name} Team turned off.`,
         tone: "success",

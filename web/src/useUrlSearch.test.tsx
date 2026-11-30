@@ -73,4 +73,60 @@ describe("useReplaceSearch", () => {
     expect(history.location.pathname).toBe("/other");
     expect(history.location.search).toBe("");
   });
+
+  describe("with ignoreBlocker, while a Back waits on a settings form's question", () => {
+    /** Puts the browser on another entry than the router shows, as a held Back does. */
+    function browserOn(index: number | undefined) {
+      window.history.replaceState(index === undefined ? null : { __TSR_index: index }, "");
+    }
+
+    it("waits until the browser is back on the page's entry, then cleans up", async () => {
+      const { history } = renderPages();
+      await screen.findByRole("button", { name: "filter" });
+      const index = history.location.state.__TSR_index;
+      browserOn(index - 1);
+      let done = false;
+      void kept.replaceSearch?.({ q: "pay" }, { ignoreBlocker: true }).then(() => {
+        done = true;
+      });
+      // Nothing yet: the entry the browser is on isn't the page's.
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(history.location.search).toBe("");
+      expect(done).toBe(false);
+
+      // Keep editing brings the browser back.
+      browserOn(index);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => {
+        expect(history.location.search).toBe("?q=pay");
+      });
+      expect(done).toBe(true);
+      expect(history.location.state.__TSR_index).toBe(index);
+      browserOn(undefined);
+    });
+
+    it("drops the clean-up if the page is left", async () => {
+      const { history } = renderPages();
+      await screen.findByRole("button", { name: "filter" });
+      const index = history.location.state.__TSR_index;
+      browserOn(index - 1);
+      let done = false;
+      void kept.replaceSearch?.({ q: "pay" }, { ignoreBlocker: true }).then(() => {
+        done = true;
+      });
+      // Discard changes lets the Back through.
+      act(() => {
+        history.push("/other");
+      });
+      expect(await screen.findByText("Other")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(done).toBe(true);
+      });
+      expect(history.location.pathname).toBe("/other");
+      expect(history.location.search).toBe("");
+      browserOn(undefined);
+    });
+  });
 });

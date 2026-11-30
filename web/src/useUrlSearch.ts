@@ -20,7 +20,11 @@ type SearchChange = object | ((prev: Record<string, unknown>) => object);
  * navigation left for the page once it's read. ignoreBlocker makes the
  * change without asking a settings form on the page about its unsaved
  * changes: for the page's own clean-up of its URL, such as a link's
- * one-time instruction once read, which isn't leaving.
+ * one-time instruction once read, which isn't leaving. While a Back or
+ * Forward waits on the form's question, the browser is already on another
+ * entry, which isn't the page's to change: the clean-up waits until the
+ * browser is back on the page's entry, as after Keep editing, and is
+ * dropped if the page is left.
  *
  * It changes nothing once the URL is another page's, as when a change comes
  * just as the page is left: that entry isn't this page's to change.
@@ -43,8 +47,9 @@ export function useReplaceSearch() {
         ignoreBlocker = false,
       }: { keepScroll?: boolean; state?: Options["state"]; ignoreBlocker?: boolean } = {},
     ) => {
-      if (samePath(router.latestLocation.pathname, page)) {
-        await navigate({
+      const onPage = () => samePath(router.latestLocation.pathname, page);
+      const replace = () =>
+        navigate({
           to: ".",
           // The open page's own search, which its route checks.
           search: search as Options["search"],
@@ -53,10 +58,53 @@ export function useReplaceSearch() {
           ...(state === undefined ? {} : { state }),
           ...(ignoreBlocker ? { ignoreBlocker } : {}),
         });
+      // Without ignoreBlocker a held way out is the blocker's to deal with.
+      if (!ignoreBlocker || onRoutersEntry(router)) {
+        if (onPage()) await replace();
+        return;
       }
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          done = true;
+          unsubscribe();
+          window.removeEventListener("popstate", check);
+          resolve();
+        };
+        // After the router has heard of each move, a turn later.
+        function check() {
+          setTimeout(() => {
+            if (done) return;
+            if (!onPage()) {
+              finish();
+            } else if (onRoutersEntry(router)) {
+              finish();
+              void replace();
+            }
+          }, 0);
+        }
+        const unsubscribe = router.subscribe("onResolved", check);
+        window.addEventListener("popstate", check);
+      });
     },
     [navigate, router, page],
   );
+}
+
+/**
+ * Whether the browser is on the history entry the router shows, rather than
+ * one that a Back or Forward, held by a settings form's question, has
+ * already taken it to. Where either can't say, as with a history in memory,
+ * it is.
+ */
+function onRoutersEntry(router: { history: { location: { state: unknown } } }): boolean {
+  const index = (state: unknown) => {
+    const i = (state as { __TSR_index?: unknown } | null)?.__TSR_index;
+    return typeof i === "number" ? i : undefined;
+  };
+  const shown = index(router.history.location.state);
+  const browser = index(window.history.state);
+  return shown === undefined || browser === undefined || shown === browser;
 }
 
 /** Whether two paths are one, whether or not either ends in a slash. */

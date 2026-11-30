@@ -1166,8 +1166,9 @@ describe("From your Teams", () => {
         name: "Turn off Needs attention emails from the Identity Team?",
       });
       await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
-      expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
-        `Nothing was saved.Your email from the Identity Team didn’t save: ${ownerMessage}`,
+      // Only its own change was tried, so not "Nothing was saved".
+      expect((await within(theBar()).findByRole("alert")).textContent).toBe(
+        `Your email from the Identity Team didn’t save: ${ownerMessage}`,
       );
       const identityRow = await row("Identity");
       const attention = switchFrom(identityRow, "Needs attention", "Identity");
@@ -1231,6 +1232,90 @@ describe("From your Teams", () => {
       const attention = switchFrom(await row("Identity"), "Needs attention", "Identity");
       expect(attention).not.toBeChecked();
       expect(attention).toHaveAccessibleName("Needs attention from Identity");
+    });
+
+    it("keeps the digest's reason from a failed Save, once Turn off has saved", async () => {
+      usePage();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/organization-digest", () =>
+          HttpResponse.json(
+            { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+            { status: 503 },
+          ),
+        ),
+      );
+      const list = held();
+      const sent = useServerTeamEmail(undefined, () => list.gate);
+      renderApp(stopLink(identity, "attention"));
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: /^How often/ }),
+        "daily",
+      );
+      await userEvent.click(saveButton());
+      // The save's reload of the list lets the Teams load too.
+      list.release();
+      const digestFailed =
+        "The Organization digest didn’t save: Lookout couldn’t reach its database. Try again.";
+      // Under the stop link's dialog, which hides the page from roles.
+      await waitFor(() => {
+        expect(document.querySelector('[data-save-bar] [role="alert"]')).toHaveTextContent(
+          digestFailed,
+        );
+      });
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Identity Team?",
+      });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toHaveLength(1);
+      // The digest still didn't save, and the bar still says why.
+      expect(within(theBar()).getByRole("alert")).toHaveTextContent(digestFailed);
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+    });
+
+    it("says nothing turned off when the Team has left the list before Turn off could save", async () => {
+      const digestSave = held();
+      usePage();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/organization-digest", async () => {
+          await digestSave.gate;
+          return HttpResponse.json({ ...weekly, cadence: "daily" });
+        }),
+      );
+      const list = held();
+      const sent = useServerTeamEmail(undefined, () => list.gate);
+      const { queryClient } = renderApp(stopLink(identity, "attention"));
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: /^How often/ }),
+        "daily",
+      );
+      await userEvent.click(saveButton());
+      list.release();
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Identity Team?",
+      });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      // The Account leaves Identity, elsewhere, while the digest saves.
+      server.use(
+        http.get("*/api/v1/orgs/:orgSlug/team-email", () =>
+          HttpResponse.json({
+            ...yourTeamsEmail,
+            teams: yourTeamsEmail.teams.filter((t) => t.team.id !== identity),
+          }),
+        ),
+      );
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "team-email"] }),
+      );
+      digestSave.release();
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(sent).toEqual([]);
+      expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
     });
 
     it("waits for a save already under way, then saves its own change alone", async () => {
