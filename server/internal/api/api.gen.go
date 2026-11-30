@@ -2124,12 +2124,18 @@ type ClientSecret struct {
 
 // ClientSecretCleanup A cleanup of one of the app registration's Expired client secrets, queued or failed.
 type ClientSecretCleanup struct {
-	// CleanupError Why its last try failed, and what to do, if it did.
+	// CleanupError Why its last try failed, and what to do, if it did; or, while
+	// `cleanupUncertain`, why Lookout can't tell yet whether it was
+	// deleted.
 	CleanupError *string `json:"cleanupError"`
 
 	// CleanupQueued Whether it's queued, and not yet done.
-	CleanupQueued bool               `json:"cleanupQueued"`
-	KeyId         openapi_types.UUID `json:"keyId"`
+	CleanupQueued bool `json:"cleanupQueued"`
+
+	// CleanupUncertain Whether Lookout decided to delete it and can't tell yet whether it
+	// did: it looks again in a few minutes. Not a failure.
+	CleanupUncertain bool               `json:"cleanupUncertain"`
+	KeyId            openapi_types.UUID `json:"keyId"`
 }
 
 // ClientSecretCounts defines model for ClientSecretCounts.

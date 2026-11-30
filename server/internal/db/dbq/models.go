@@ -360,6 +360,7 @@ type ExpiredClientSecretCleanup struct {
 	Hint              *string
 	EndAt             *time.Time
 	Recoveries        int32
+	UnclearTries      int32
 	Tries             int32
 	CleanupError      *string
 	FailedAt          *time.Time

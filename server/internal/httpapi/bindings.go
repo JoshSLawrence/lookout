@@ -234,7 +234,7 @@ func expiredCleanupFailure(err error) (apiError, error) {
 			message: "Only the Team owners of the Team that claims this app registration, and Organization admins, can clean up its expired client secrets. Ask one of them."}, nil
 	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
-		return apiError{status: http.StatusConflict, code: "no_write_access", message: "Lookout can't delete client secrets here. " + bindings.WriteModeAdvice(wm.Mode)}, nil
+		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.ExpiredWriteModeAdvice(wm.Mode)}, nil
 	}
 	return bindingFailure(err, appRegistrationNotFound)
 }

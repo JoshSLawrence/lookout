@@ -345,7 +345,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		ClientSecretCleanups:           make([]api.ClientSecretCleanup, len(cleanups)),
 	}
 	for i, c := range cleanups {
-		out.ClientSecretCleanups[i] = api.ClientSecretCleanup{KeyId: c.KeyID, CleanupQueued: c.Queued, CleanupError: c.Error}
+		out.ClientSecretCleanups[i] = api.ClientSecretCleanup{KeyId: c.KeyID, CleanupQueued: c.Queued, CleanupError: c.Error, CleanupUncertain: c.Uncertain}
 	}
 	withSelfRotation(selfRotations, &out.AppRegistration)
 	for i, r := range requests {

@@ -29,8 +29,11 @@
 -- came of it, with its audit entry. Until then no change may undo the
 -- decision, and while Lookout can't tell whether it was deleted, it stays:
 -- the next job checks again and reads Entra, and records the deletion if
--- it's gone. recoveries counts the jobs that couldn't tell; after the last,
--- the audit log says it may have been deleted. That's why a row doesn't go
+-- it's gone. recoveries counts the jobs that couldn't tell, as Entra
+-- couldn't be read; after the last, the audit log says it may have been
+-- deleted. unclear_tries counts the jobs whose removePassword failed in a
+-- way that may have deleted it, though Entra still listed it; after the
+-- last, it's an ordinary failure, with what Graph said. That's why a row doesn't go
 -- with its client secret's mirror row, which a sync may drop first: the
 -- cleanup removes it itself. Never a value.
 CREATE TABLE expired_client_secret_cleanups (
@@ -48,6 +51,7 @@ CREATE TABLE expired_client_secret_cleanups (
     hint text,
     end_at timestamptz,
     recoveries integer NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
+    unclear_tries integer NOT NULL DEFAULT 0 CHECK (unclear_tries >= 0),
     tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
     cleanup_error text CHECK (length(cleanup_error) <= 2000),
     failed_at timestamptz,
