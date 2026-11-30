@@ -1,6 +1,6 @@
 # The audit table on a phone
 
-**Status: proposal, awaiting the owner's decisions (§10).** Design for #365.
+**Status: approved and built (#365).** The owner took every recommendation in §10. Where the build departs from this design or settles one of its doubts, an *As built* note says so, and §12 lists them all.
 
 **Mockup:** [`audit-table-phone/mock.html`](audit-table-phone/mock.html). Open it in a browser. It shows the recommended layout at 390px in light and dark, on the audit log and on an Activity tab, then the desktop table for comparison, then today's table and the two alternatives.
 
@@ -82,9 +82,9 @@ In practice: a phone, a tablet's narrow split view, and a desktop at 400% zoom s
 | Headings | Visually hidden, the same clip `sr-only` uses. Not `display: none`. |
 | Row | A block, padding 10px 12px, a 1px `--border` line between rows. The hover tint, if kept, is on the row, not on each cell. |
 | When | 12px/16px, `--fg-2`, tabular numbers. The same text as today, `29 Nov 2026, 09:46`. |
-| Who | 2px under When, on a 24px line. The name at 13.5px/500, a data link where it is one today. Then ` · ` and the role at 12px `--fg-3`, on the same line, wrapping as text if the name is long. |
+| Who | 2px under When, on a 24px line. The name at 13.5px/500, a data link where it is one today. Then ` · ` and the role at 12px `--fg-3`, on the same line, wrapping as text if the name is long. *As built: the ` · ` is a span shown only when stacked, its spaces read and its dot `aria-hidden`, so the cell reads "Avery Operator Organization admin", not the two run together.* |
 | What | 14px/24px, `--fg`. The outcome Pill first, as today. `overflow-wrap: anywhere` stays, so a long name breaks. |
-| Links | Each link has 3px of padding above and below, so its tap area is the whole 24px line. |
+| Links | Each link has 3px of padding above and below, so its tap area is the whole 24px line. *As built: 3px made a box 22px tall in Who and 23px in What, as Chromium rounds Inter's text box to 16px at 13.5px and 17px at 14px. Who's links have 4px above and below; What's 3px above and 4px below, as the 7px of a 24px line around 14px text falls 3px above and 4px below. Each box is then exactly its 24px line.* |
 
 **At 640px and above:** today's table, unchanged, to the pixel.
 
@@ -175,6 +175,8 @@ The Page rules don't change. "A collection is a table, even of three" (§2.4) st
 6. **Does the rule cover only the audit tables?** Recommended: **yes**, the wording in §8. Other: let any table opt in now. I'd wait for a second table that needs it.
 7. **Add the audit log and one Activity tab to the screenshot tests?** Recommended: **yes**, at both widths in both themes: eight new baselines.
 
+*Decided: the owner took every recommendation, 1 to 7.*
+
 ## 11. Unsure of
 
 - **Safari and VoiceOver.** The explicit roles are the known fix for a table whose cells are blocks, and current Chromium keeps the semantics even without them. *(inference)* The e2e suite runs Chromium only, so nothing in CI proves it on an iPhone. Someone should read three rows with VoiceOver on a real phone before the pull request merges.
@@ -182,3 +184,15 @@ The Page rules don't change. "A collection is a table, even of three" (§2.4) st
 - **The sidebar's own breakpoint.** I didn't check where the sidebar becomes a drawer. The container query makes it not matter: the table stacks whenever its card is narrow.
 - **Row height.** Five or six entries a screen is fewer than I'd like. Decision 4's other option buys a little back. I think the even rows are worth more.
 - **The mockup's sentences** are written by hand to look like the catalogue's. Two may not match `auditSentence` word for word.
+
+## 12. As built
+
+- **`Table stack` and `Row`.** `Table` takes `stack`. Its card is then the container (`@container`), and its parts change under `@max-[40rem]`, Tailwind's `@container (width < 40rem)`. A stacked `Table` gives its rows and cells their roles through a context: its rows are `Row`, a new export of `Table.tsx`, and its cells `Cell`. `SkeletonRows` is unchanged: its rows are `aria-hidden`. A stacked `Table`'s `foot` gets `rowgroup` but isn't laid out for a phone, as no stacked table has one.
+- **The audit table's cells** are `WhenCell`, `WhoCell` and `WhatCell` in `AuditTable.tsx`, with the stacked type sizes and the links' padding. The gallery's `Table stack` uses them too, so it shows what the audit log shows.
+- **Link padding** differs from §4, as its note says, so that each link's box is exactly its 24px line, and the e2e checks hold it to that.
+- **The hover tint** is kept, on the row when stacked.
+- **A one-line row is 86px**, not 84px: 10 + 16 + 2 + 24 + 24 + 10.
+- **The screenshot tests** serve fixed audit entries, through `page.route`, rather than the stack's: which entries the visual Organization has depends on which tests ran before. They're five, written by `auditSentence`, so §11's last doubt doesn't apply to them: a sentence with three links and Who as a fourth, a long Key Vault secret name with a Failed Pill, Lookout, and a Team owner whose name is plain.
+- **The e2e checks** also read Chromium's own accessibility tree, through the DevTools protocol, to show the table, its headings and each row's three cells survive the stacking, not only the attributes.
+- **Still unsure: Safari and VoiceOver.** Nothing here tests them. Someone should read three rows with VoiceOver on a real iPhone before this merges, as §11 says.
+
