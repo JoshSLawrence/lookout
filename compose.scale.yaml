@@ -1,0 +1,21 @@
+# The scale demo: compose.yaml's stack, in fake mode, filled with a large
+# fake Organization to see how the web UI copes. `mise run demo:scale` starts
+# it under a Compose project and ports of its own, and seeds it; see "See
+# the UI at scale" in CONTRIBUTING.md. Not for deployments.
+x-fake: &fake
+  # Whatever the environment says: fake mode never reaches Entra, Key Vault
+  # or Microsoft Graph, and sends email only to Mailpit.
+  LOOKOUT_AZURE: fake
+
+services:
+  migrate:
+    environment: *fake
+  api:
+    environment: *fake
+  # The worker is off: its profile is never enabled. So nothing syncs the
+  # seeded Entra tenants against the fake Graph, rotates, cleans up or sends
+  # email, and the seed stays as it was written. What the UI does still
+  # writes to the database; email it would send waits in the job queue.
+  worker:
+    profiles: ["scale-demo-worker-off"]
+    environment: *fake

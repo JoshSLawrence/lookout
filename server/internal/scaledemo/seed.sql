@@ -1,11 +1,10 @@
--- Fills the lookout-scale stack's Contoso Organization with large, fake
--- data, after bootstrap.sh has made the Organizations, Entra tenants, Key
--- Vault connections and Mail connection through the API. Run as the
--- superuser (psql -U lookout). Not for merging: see README.md.
+-- Fills the scale demo's Contoso Organization with large, fake data, after
+-- prepare.sql and the bootstrap, which makes the Organizations, Entra
+-- tenants, Key Vault connections and Mail connection through the API. Runs
+-- as the owner role. See scaledemo.go, and "See the UI at scale" in
+-- CONTRIBUTING.md.
 --
 -- Everything is fake: placeholder names, example domains, random IDs.
-\set ON_ERROR_STOP on
-\timing off
 SET client_min_messages = warning;
 BEGIN;
 SELECT setseed(0.4242);
@@ -168,9 +167,9 @@ CREATE TEMP TABLE words AS SELECT
         'Supply Chain','Warehouse','Procurement','Expense','Travel','Recruiting','Learning','Facilities','Badge Access','Telemetry','Logging',
         'Backup','Reporting','Forecasting','Recommendations','Chatbot','Document Signing','Contract Management','Tax','Treasury','Audit',
         'Compliance','Risk','Marketing Automation','Email Campaigns','Survey','Feedback','Ticketing','Service Desk','Asset Management',
-        'Patch Management','Build','Release','Feature Flags','Secrets Broker','API Gateway','Event Hub Bridge','Kafka Connector',
-        'SAP Integration','Dynamics Sync','Salesforce Sync','ServiceNow Connector','Workday Connector','Power BI Embedded','SharePoint Migration',
-        'Teams Bot','Graph Reader','Directory Sync','License Reporter','Cost Explorer','Invoice OCR','Translation','Geo Lookup','Maps',
+        'Patch Management','Build','Release','Feature Flags','Secrets Broker','API Gateway','Event Hub Bridge','Queue Connector',
+        'ERP Integration','CRM Sync','Sales Pipeline Sync','ITSM Connector','HRIS Connector','BI Embedded','Intranet Migration',
+        'Chat Integration','Graph Reader','Directory Sync','License Reporter','Cost Explorer','Invoice OCR','Translation','Geo Lookup','Maps',
         'Video Encoding','Image Resizer','Print Service','Kiosk','Point of Sale','Field Service','Fleet Tracking','IoT Ingest','Digital Twin'] AS domain,
   ARRAY['API','Service','Worker','Portal','Connector','Function App','Daemon','SPA','Batch Job','Integration','Web App','Backend','Sync',
         'Exporter','Importer','Scheduler','Gateway','Client','Agent','Processor'] AS kind,
@@ -368,8 +367,8 @@ INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, sta
 SELECT a.id, gen_random_uuid(),
   CASE
     WHEN random() < 0.08 THEN NULL
-    WHEN random() < 0.03 THEN 'Client secret for the nightly reconciliation job between SAP S/4HANA and Dynamics 365 Finance (owner: finance-platform@contoso.example, ticket CHG0012345)'
-    ELSE (ARRAY['prod','production','ci-pipeline','github-actions','azure-devops','terraform','local-dev','backup','old','do-not-delete',
+    WHEN random() < 0.03 THEN 'Client secret for the nightly reconciliation job between the ERP system and the finance ledger (owner: finance-platform@contoso.example, ticket CHG0012345)'
+    ELSE (ARRAY['prod','production','ci-pipeline','ci-workflow','release-pipeline','terraform','local-dev','backup','old','do-not-delete',
       'rotated-2026-q3','rotated-2026-q4','vendor-integration','partner-sync','test','staging','uat','break-glass','temp','migration'])[1 + floor(random() * 20)::int]
   END,
   upper(substr(md5(random()::text), 1, 3)), e - (random() * 600 + 30) * interval '1 day', e, now() - interval '30 days'
@@ -439,7 +438,9 @@ SELECT b.id, c.org, b.app, rv.vault_uri, b.secret_name, rv.id,
   CASE WHEN b.r BETWEEN 0.70 AND 0.80 THEN 'Key Vault refused the write (403 Forbidden): the connection has no permission to set secrets in ' || rv.vault_uri || '. Give it the Key Vault Secrets Officer role, then retry.'
        WHEN b.r BETWEEN 0.80 AND 0.87 THEN 'The current client secret is gone from Entra: someone deleted it outside Lookout.' END,
   now() - (random() * 3) * interval '1 hour',
-  now() - (random() * 80 + 1) * interval '1 day',
+  -- Those with a 90-day lifetime were rotated up to 70 days ago, so some
+  -- are due again within the month, and none is overdue.
+  now() - (random() * CASE WHEN b.r < 0.3 THEN 70 ELSE 80 END + 1) * interval '1 day',
   now() - interval '1 day',
   (SELECT account_id FROM team_members WHERE team_id = b.team_id AND role = 'owner' LIMIT 1),
   now() - (random() * 300 + 30) * interval '1 day',
@@ -448,44 +449,47 @@ SELECT b.id, c.org, b.app, rv.vault_uri, b.secret_name, rv.id,
 FROM binds b JOIN bind_vault bv ON bv.id = b.id JOIN registered_vaults rv ON rv.id = bv.vault
 JOIN app_registrations a ON a.id = b.app, ctx c;
 
--- Each binding's current client secret, which Lookout created, and for
--- about half a superseded one, waiting for cleanup.
+-- Each binding's current client secret, which Lookout created, as long as
+-- its lifetime, and for about half a superseded one, waiting for cleanup.
 CREATE TEMP TABLE bind_secrets AS
 SELECT b.id AS binding_id, b.app, gen_random_uuid() AS cur_key, gen_random_uuid() AS old_key, b.secret_name,
-  rb.last_rotated_at, random() AS r, rb.state
+  rb.last_rotated_at, coalesce(rb.lifetime_days, 180) * interval '1 day' AS lifetime, random() AS r, rb.state
 FROM binds b JOIN rotation_bindings rb ON rb.id = b.id;
 
 INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
 SELECT app, cur_key, 'lookout-' || left(secret_name, 60), upper(substr(md5(cur_key::text), 1, 3)), last_rotated_at,
-  last_rotated_at + interval '180 days'
+  last_rotated_at + lifetime
 FROM bind_secrets WHERE state <> 'broken'
 UNION ALL
-SELECT app, old_key, 'lookout-' || left(secret_name, 60), upper(substr(md5(old_key::text), 1, 3)), last_rotated_at - interval '180 days',
+SELECT app, old_key, 'lookout-' || left(secret_name, 60), upper(substr(md5(old_key::text), 1, 3)), last_rotated_at - lifetime,
   last_rotated_at + (r * 20 - 2) * interval '1 day'
 FROM bind_secrets WHERE r < 0.5;
 
 INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, added_at)
-SELECT binding_id, app, cur_key, 'current', last_rotated_at + interval '180 days', last_rotated_at FROM bind_secrets;
+SELECT binding_id, app, cur_key, 'current', last_rotated_at + lifetime, last_rotated_at FROM bind_secrets;
 INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at,
   cleanup_requested_at, cleanup_attempted_at, cleanup_error)
-SELECT binding_id, app, old_key, 'superseded', last_rotated_at + (r * 20 - 2) * interval '1 day', last_rotated_at - interval '180 days',
+SELECT binding_id, app, old_key, 'superseded', last_rotated_at + (r * 20 - 2) * interval '1 day', last_rotated_at - lifetime,
   last_rotated_at,
   CASE WHEN r < 0.05 THEN now() - interval '2 hours' END,
   CASE WHEN r < 0.08 THEN now() - interval '1 hour' END,
   CASE WHEN r < 0.08 THEN 'Microsoft Graph refused the request (403 Authorization_RequestDenied): Insufficient privileges to complete the operation.' END
 FROM bind_secrets WHERE r < 0.5;
 
--- A dozen rotations in progress: a new client secret created, not yet
--- written to Key Vault.
+-- A dozen rotations in progress: each has created its client secret and
+-- waits to write it to Key Vault. They show as rotating while their lease
+-- lasts, 70 minutes from its start; refresh.sql renews it.
 CREATE TEMP TABLE pending AS
 SELECT DISTINCT ON (bs.app) bs.*, gen_random_uuid() AS new_key FROM bind_secrets bs WHERE bs.state = 'active' ORDER BY bs.app, bs.binding_id;
 DELETE FROM pending WHERE binding_id NOT IN (SELECT binding_id FROM pending ORDER BY binding_id LIMIT 12);
 INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
-SELECT app, new_key, 'lookout-' || left(secret_name, 60), 'NEW', now() - interval '3 minutes', now() + interval '180 days' FROM pending;
-INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at, created_at, app_registration_id)
-SELECT binding_id, new_key, now() + interval '180 days', now() - interval '3 minutes', app FROM pending;
-UPDATE rotation_bindings SET rotation_created_at = now() - interval '3 minutes', rotation_writes_at = now() + interval '8 hours'
-WHERE id IN (SELECT binding_id FROM rotation_pending_client_secrets);
+SELECT app, new_key, 'lookout-' || left(secret_name, 60), 'NEW', now() - interval '3 minutes', now() + lifetime FROM pending;
+INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at, created_at, lease_started_at, app_registration_id)
+SELECT binding_id, new_key, now() + lifetime, now() - interval '3 minutes', now() - interval '4 minutes', app FROM pending;
+UPDATE rotation_bindings b SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '4 minutes', rotation_lease_secs = 4200,
+  rotation_attempt_name = 'lookout-' || left(p.secret_name, 60), rotation_attempt_end = now() + p.lifetime,
+  rotation_created_at = now() - interval '3 minutes', rotation_writes_at = now() + interval '27 minutes'
+FROM pending p WHERE b.id = p.binding_id;
 
 -- --- Exemptions, orphans and Notes ------------------------------------------------
 INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings, created_by)
@@ -807,26 +811,46 @@ SELECT c.org, coalesce(n.updated_by, c.avery), 'team_owner', 'note.edited', 'app
   jsonb_build_object('appRegistration', a.display_name), n.updated_at, a.id, cl.team_id, a.entra_tenant_id
 FROM notes n JOIN app_registrations a ON a.id = n.app_registration_id LEFT JOIN claims cl ON cl.app_registration_id = a.id, ctx c;
 
--- bootstrap.sh's entries (Organizations created, tenants registered) come
--- first by ID, so date them before the rest. The audit log is append-only;
--- as the superuser, skip its trigger for this throwaway demo only.
-SET LOCAL session_replication_role = replica;
-UPDATE audit_entries SET created_at = now() - interval '400 days' + id * interval '1 minute';
-SET LOCAL session_replication_role = origin;
+-- Written in date order, with IDs just below the bootstrap's first entry,
+-- which prepare.sql keeps free: the audit log lists entries by ID, and is
+-- append-only, so the bootstrap's own entries, which come first, can't be
+-- re-dated. Whatever is dated at about now, or after the bootstrap began,
+-- moves back over the day and a half before it.
+CREATE TEMP TABLE audit_first AS SELECT min(id) AS id, least(min(created_at), now()) AS at FROM audit_entries;
+DO $$
+BEGIN
+  IF (SELECT coalesce(id, 0) FROM audit_first) <= (SELECT count(*) FROM audit_tmp) THEN
+    RAISE EXCEPTION 'the audit log has no room for the seed''s history below the bootstrap''s entries'
+      USING HINT = 'Run prepare.sql on the freshly migrated database before the bootstrap, as `mise run demo:scale --reseed` does.';
+  END IF;
+END
+$$;
 
-INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details, created_at,
+INSERT INTO audit_entries (id, organization_id, actor_account_id, acting_role, action, target_type, target_id, details, created_at,
   app_registration_id, team_id, entra_tenant_id)
-SELECT organization_id, actor_account_id, acting_role, action, target_type, target_id, details, at,
+OVERRIDING SYSTEM VALUE
+SELECT f.id - count(*) OVER () + row_number() OVER (ORDER BY x.at, x.action, x.target_id) - 1,
+  organization_id, actor_account_id, acting_role, action, target_type, target_id, details, x.at,
   app_registration_id, team_id, entra_tenant_id
 FROM (
-  -- Those seeded at about now spread over the last day and a half.
-  SELECT t.*, CASE WHEN created_at > now() - interval '10 minutes' THEN now() - interval '2 minutes' - random() * interval '36 hours'
-    ELSE created_at END AS at
-  FROM audit_tmp t
-) x ORDER BY at;
+  SELECT t.*, CASE WHEN t.created_at > least(now() - interval '10 minutes', f.at - interval '1 minute')
+    THEN f.at - interval '2 minutes' - random() * interval '36 hours' ELSE t.created_at END AS at
+  FROM audit_tmp t, audit_first f
+) x, audit_first f;
 
 COMMIT;
-ANALYZE;
+
+-- Fresh statistics for the planner, on the tables the owner role owns: a
+-- bare ANALYZE would try the system catalogs too.
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user LOOP
+    EXECUTE format('ANALYZE %I', t);
+  END LOOP;
+END
+$$;
 
 -- What was seeded.
 SELECT 'accounts' AS kind, count(*) FROM accounts
@@ -858,4 +882,5 @@ UNION ALL SELECT 'Subscriptions', count(*) FROM subscriptions
 UNION ALL SELECT 'Team extra addresses', count(*) FROM team_extra_addresses
 UNION ALL SELECT 'Team digest settings', count(*) FROM team_digest_settings
 UNION ALL SELECT 'Notes', count(*) FROM notes
-UNION ALL SELECT 'audit entries', count(*) FROM audit_entries;
+UNION ALL SELECT 'audit entries', count(*) FROM audit_entries
+ORDER BY 1;

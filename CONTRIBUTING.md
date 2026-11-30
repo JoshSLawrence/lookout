@@ -120,6 +120,55 @@ colour, type, spacing, components and motion, in light and dark themes.
   different, explain why in the pull request. If the same exception comes up
   twice, change the rule there in that pull request.
 
+### See the UI at scale
+
+The scale demo is a fake-mode stack with one large Organization in it, to see
+how pages cope with long lists, long names and many of everything: Contoso
+has about 10,000 members, 300 Teams, 5,000 app registrations, 13,000 client
+secrets, 500 Rotation bindings and 44,000 audit entries.
+
+```sh
+mise run demo:scale            # build, start and seed it, then say how to sign in
+mise run demo:scale            # again: bring its recent activity back to now
+mise run demo:scale --reseed   # remove it and its data, and seed it from scratch
+mise run demo:scale:down       # remove its containers, volume, images and passwords
+```
+
+Open <http://localhost:18600> and pick an identity on the fake sign-in page:
+
+| Persona | What they see |
+| --- | --- |
+| Avery Operator | Platform operator and Contoso's Organization admin: everything |
+| Blake Member | Team owner of Payments Platform (about 500 members and 420 app registrations) and one more Team, and a member of two others |
+| Dana Invitee | A member of three Teams, in two Organizations, so she has the Organization switcher |
+
+To switch persona, open <http://localhost:18600/api/v1/auth/login>.
+
+- **Apart from the other stacks.** It's compose.yaml's stack with
+  `compose.scale.yaml`, under the Compose project `lookout-scale`, on ports
+  18600 (web), 54600 (Postgres), 18625 and 18626 (Mailpit), with the subnet
+  172.16.186.0/24. `LOOKOUT_SCALE_PROJECT`, `LOOKOUT_SCALE_WEB_PORT`,
+  `LOOKOUT_SCALE_POSTGRES_PORT`, `LOOKOUT_SCALE_MAILPIT_UI_PORT`,
+  `LOOKOUT_SCALE_MAILPIT_SMTP_PORT` and `LOOKOUT_SCALE_SUBNET` change them, to
+  run another beside it. It reads nothing from `.env` and always runs in fake
+  mode, so it never reaches Entra, Key Vault, Microsoft Graph or real email.
+  Its database passwords and master key are made when it starts, in
+  `~/.local/state/lookout/scale-demo/`. Its tasks refuse a project that another
+  checkout started.
+- **Seeded, then still.** The worker is off, so nothing syncs, rotates, cleans
+  up or sends email. What you do in the UI still writes to the database; email
+  it would send waits in the job queue. The bootstrap makes the Organizations
+  and connections through the API, and SQL in `server/internal/scaledemo` makes
+  the rest. `TestSeedApplies` applies that SQL to a freshly migrated database,
+  so a migration that breaks it fails `mise run test:go`. When you change the
+  schema, fix the seed in the same change.
+- **Known gaps.** Two of the six Entra tenants, Northwind Traders and a second
+  B2C one, aren't fake Graph tenants, so the seed gives them a copy of
+  Contoso's encrypted connection client secret: anything that used it, such as
+  a sync from the tenant's page, would fail. Dates relative to now, such as
+  the last sync and the dozen rotations in progress, age until you run
+  `mise run demo:scale` again; a rotation shows as in progress for 70 minutes.
+
 ## Commits and pull requests
 
 - Write commit messages and pull request titles as

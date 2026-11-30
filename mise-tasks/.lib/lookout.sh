@@ -145,9 +145,10 @@ use_worktree_image_tag() {
 # would run against one database. Containers from a directory that no
 # longer exists, such as a worktree that was moved, count as this
 # checkout's. It checks only containers: a volume left by
-# `docker compose down` without -v is still reused.
+# `docker compose down` without -v is still reused. HINT, if given, replaces
+# the advice on what to do about it.
 require_own_compose_project() {
-  local root containers project dir
+  local root containers project dir hint="${1:-}"
   root="$(cd "$(project_root)" && pwd -P)"
   if ! containers="$(docker compose ps --all --format '{{.Project}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}')"; then
     die "Couldn't list the Compose project's containers to check which checkout started them (see the error above). Check that Docker is running and that 'docker compose version' is v2 or later."
@@ -159,7 +160,8 @@ require_own_compose_project() {
       continue
     fi
     [[ "$(cd "$dir" && pwd -P)" == "$root" ]] && continue
-    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down --remove-orphans', which stops the Go tests' Postgres too."
+    [[ -n "$hint" ]] || hint="Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down --remove-orphans', which stops the Go tests' Postgres too."
+    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). $hint"
   done < <(printf '%s\n' "$containers" | sort -u)
 }
 

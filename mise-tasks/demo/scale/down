@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Remove the scale demo: its containers, network, database volume, images and passwords"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+# shellcheck source=mise-tasks/.lib/scale.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/scale.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+use_scale_env
+require_own_scale_project
+
+log_step "Removing the scale demo $SCALE_PROJECT"
+run docker compose down --volumes --remove-orphans
+# Only the images it built, which are tagged with its project's name: the
+# others it ran, Postgres's and Mailpit's, other stacks may use.
+images="$(docker compose config --images | grep -E ":${LOOKOUT_IMAGE_TAG}\$" | sort -u)" || images=""
+while IFS= read -r image; do
+  if [[ -n "$image" ]] && docker image inspect "$image" >/dev/null 2>&1; then
+    run docker image rm "$image" >/dev/null
+  fi
+done <<<"$images"
+rm -f "$SCALE_STATE"
+log_ok "Removed the scale demo $SCALE_PROJECT"

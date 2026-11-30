@@ -52,6 +52,7 @@ the worktree's own, and prints them
 | `web/`          | The React web app (Vite, TanStack Router and Query, Tailwind)     |
 | `compose.yaml`  | Postgres, migrate, api, worker, web and Mailpit                   |
 | `compose.test.yaml` | Test-only override that publishes the API for Schemathesis     |
+| `compose.scale.yaml` | Override for the scale demo, a fake-mode stack with a large Organization |
 | `charts/lookout/` | The Helm chart, for Kubernetes                                  |
 | `mise.toml`     | Pinned tool versions and every task                               |
 | `mise-tasks/`   | The scripts behind the longer tasks                               |
@@ -74,6 +75,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
 | `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
+| `mise run demo:scale`   | Start the scale demo, a fake-mode stack with a large fake Organization, on <http://localhost:18600> ([see the UI at scale](CONTRIBUTING.md#see-the-ui-at-scale)) |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
 | `mise run notices`      | Write the third-party notices the images ship, into `third-party-notices/` |
 

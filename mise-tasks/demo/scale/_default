@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+#MISE description="Start the scale demo: a fake-mode stack with a large fake Organization, on http://localhost:18600, to see how the web UI copes"
+#USAGE flag "--reseed" help="Remove the stack and its data, then build, start and seed it again"
+set -euo pipefail
+
+# The stack is compose.yaml's with compose.scale.yaml, under its own Compose
+# project, ports and subnet (LOOKOUT_SCALE_* change them), filled by
+# server/internal/scaledemo's SQL. Run again, it brings a seeded stack's
+# recent activity back to now. See "See the UI at scale" in CONTRIBUTING.md.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+# shellcheck source=mise-tasks/.lib/scale.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/scale.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+require_cmd curl "Install curl."
+require_cmd jq "Run 'mise install jq'."
+use_scale_env
+require_own_scale_project
+
+if [[ "${usage_reseed:-false}" == true ]]; then
+  log_step "Removing the scale demo $SCALE_PROJECT, to seed it again"
+  run docker compose down --volumes --remove-orphans
+  rm -f "$SCALE_STATE"
+elif scale_has_containers && scale_running && scale_seeded; then
+  log_ok "The scale demo $SCALE_PROJECT is already running and seeded. Run with --reseed to start it over."
+  scale_run_sql refresh.sql
+  scale_summary
+  exit 0
+elif [[ -s "$SCALE_STATE" ]] && scale_has_volume; then
+  log_step "Starting the scale demo $SCALE_PROJECT, which is seeded already, if it finished"
+  compose_up --no-build
+  wait_for_url "$SCALE_URL/api/v1/meta"
+  if scale_seeded; then
+    scale_run_sql refresh.sql
+    scale_summary
+    exit 0
+  fi
+  log_warn "The scale demo $SCALE_PROJECT never finished seeding, so it starts over."
+  run docker compose down --volumes --remove-orphans
+  rm -f "$SCALE_STATE"
+elif scale_has_containers || scale_has_volume; then
+  # Its passwords are gone, so nothing could connect to its database.
+  log_warn "The scale demo $SCALE_PROJECT has no passwords in $SCALE_STATE any more, so it starts over."
+  run docker compose down --volumes --remove-orphans
+fi
+
+use_scale_secrets
+log_step "Building and starting the scale demo $SCALE_PROJECT"
+compose_up --build
+wait_for_url "$SCALE_URL/api/v1/meta"
+
+started="$(date +%s)"
+scale_run_sql prepare.sql
+scale_bootstrap
+scale_run_sql seed.sql
+scale_check_personas
+log_ok "Seeded in $(($(date +%s) - started))s"
+scale_summary
