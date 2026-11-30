@@ -32,11 +32,11 @@ export interface SearchBoxState {
  * such as while its tab is the one open.
  *
  * What's typed is trimmed, and cut to 200 characters (code points, as the
- * server counts them), for the URL; the box keeps it as typed. While an input method composes, the URL never
- * rewrites the box, and what's typed is searched for all the same, as
- * keyboards that suggest words, such as Android's, compose every word
- * (useUrlSearchBox). The Enter and Escape that confirm or cancel a
- * composition are the input method's (SearchBox).
+ * server counts them), for the URL; the box keeps it as typed. While an
+ * input method composes, the URL never rewrites the box, and what's typed is
+ * searched for all the same, as keyboards that suggest words, such as
+ * Android's, compose every word (useUrlSearchBox). The Enter and Escape that
+ * confirm or cancel a composition are the input method's (SearchBox).
  */
 export function useSearchBox({
   search,
