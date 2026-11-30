@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertest"
 	"github.com/riverqueue/river/rivertype"
@@ -1053,6 +1054,9 @@ func TestCleanUpExpiredSaysWhatsRunning(t *testing.T) {
 	if !slices.Equal(got.Queued, []uuid.UUID{free}) || len(got.Skipped) != 1 || got.Skipped[0].KeyId != held ||
 		got.Skipped[0].Reason != api.ExpiredCleanupSkippedReasonRunning {
 		t.Errorf("asking for one held and one free: %+v", got)
+	}
+	if want := "1 is already being cleaned up: reload the app registration in a minute."; got.SkippedSummary != want {
+		t.Errorf("the summary of those left says %q, want %q", got.SkippedSummary, want)
 	}
 	var by uuid.UUID
 	if err := h.pool.QueryRow(t.Context(), `SELECT requested_by FROM expired_client_secret_cleanups WHERE key_id = $1`, held).Scan(&by); err != nil || by != o.blake.accountID {
@@ -2116,5 +2120,122 @@ func TestCleanUpExpiredGivesUpNamingEachCall(t *testing.T) {
 		if n := strings.Count(got, "Graph said:"); n != strings.Count(got, ", Graph said:") {
 			t.Errorf("%s: its error has a quote that names no call: %q", tc.name, got)
 		}
+	}
+}
+
+// TestCleanUpExpiredStopsWhatMayBeDone covers a decision whose earlier
+// removePassword may already have deleted the client secret, its answer
+// unconfirmed, ended now by a check that fails or by Graph refusing, with
+// a stale read still listing it: Lookout can't say it left it, so it ends
+// unconfirmed, audited as the person who asked, saying it stopped.
+//   - A lost answer, a 400, then the asker no longer a Team owner;
+//   - a 400, then Graph refusing;
+//   - a lost answer, with no 400, then the client secret exempt.
+//
+// A decision with no unconfirmed try before is left as ever
+// (TestCleanUpExpiredRecoversADecision).
+func TestCleanUpExpiredStopsWhatMayBeDone(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	obj := o.build.ObjectId
+	const earlier = "Earlier, when Lookout tried to delete it, Graph said: 400 Request_BadRequest: fake: No password credential found with keyId."
+	role := func(r api.TeamRole) {
+		t.Helper()
+		wantStatus(t, h.call(o.blake, http.MethodPut, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/members/"+o.dana.accountID.String()+"/role",
+			api.SetTeamMemberRoleRequest{Role: r}), http.StatusOK)
+	}
+	job := func(what string, want func(bindings.ExpiredCleanupResult) bool) {
+		t.Helper()
+		if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || !want(res) {
+			t.Fatalf("%s: %+v, %v", what, res, err)
+		}
+	}
+	kept := func(r bindings.ExpiredCleanupResult) bool { return r.Kept == 1 }
+	stopped := func(r bindings.ExpiredCleanupResult) bool { return r.Unconfirmed == 1 && r.Failed == 0 }
+	actor := func(last int64, who uuid.UUID) {
+		t.Helper()
+		if entries := h.auditEntriesAfter(last); len(entries) != 1 || !sameID(entries[0].actor, &who) {
+			t.Errorf("audited %v; want one entry, as the person who asked", entries)
+		}
+	}
+
+	// Dana asks; job 1 deletes it, its answer lost, and every read after
+	// is stale; job 2 gets a 400; then Dana is a Team member.
+	role(api.TeamRoleOwner)
+	demoted := o.addExpired(obj, "demoted", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.dana, o.build.Id, demoted), http.StatusAccepted)
+	h.graph.LoseNextRemovePasswordAnswers(o.contoso, 1)
+	h.hooks.beforeRemovePassword = func(uuid.UUID) { h.graph.StaleApplicationReads(o.contoso, obj, 4) }
+	job("job 1, its answer lost", kept)
+	h.hooks.beforeRemovePassword = nil
+	job("job 2, a 400", kept)
+	if got, want := h.expiredCounts(demoted), (expiredCounts{unclear: 2, badRequest: true}); got != want {
+		t.Fatalf("after job 2: %+v, want %+v", got, want)
+	}
+	role(api.TeamRoleMember)
+	last := h.lastAuditID()
+	job("job 3, Dana a Team member", stopped)
+	if slices.Contains(o.inEntra(obj), demoted) {
+		t.Error("it's still in Entra")
+	}
+	actor(last, o.dana.accountID)
+	if got, want := h.expiredGivenUp(last, demoted), "The person who asked is no longer a Team owner of the Team that claims it, "+
+		"or an Organization admin, so Lookout stopped. It may already have deleted it. "+earlier; got != want {
+		t.Errorf("its error is %q, want %q", got, want)
+	}
+
+	// A 400 with Entra listing it, then Graph refusing.
+	refused := o.addExpired(obj, "refused", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, refused), http.StatusAccepted)
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.GraphError{Status: 400, Code: "Request_BadRequest", Message: "fake: No password credential found with keyId."})
+	job("a 400", kept)
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.GraphError{Status: 403, Code: "Authorization_RequestDenied", Message: "fake: denied"})
+	last = h.lastAuditID()
+	job("then a 403", stopped)
+	actor(last, o.blake.accountID)
+	if got, want := h.expiredGivenUp(last, refused), "Microsoft Graph refused to delete the client secret, so Lookout stopped. "+
+		"It may already have deleted it. "+earlier+" The last time Lookout tried to delete it, Graph said: 403 Authorization_RequestDenied: fake: denied"; got != want {
+		t.Errorf("its error is %q, want %q", got, want)
+	}
+
+	// A lost answer, no 400, then exempt, with the read still stale.
+	exempt := o.addExpired(obj, "exempt", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, exempt), http.StatusAccepted)
+	h.graph.LoseNextRemovePasswordAnswers(o.contoso, 1)
+	h.hooks.beforeRemovePassword = func(uuid.UUID) { h.graph.StaleApplicationReads(o.contoso, obj, 2) }
+	job("its answer lost", kept)
+	h.hooks.beforeRemovePassword = nil
+	h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
+		VALUES ($1, $2, $3, $4, 'The vendor rotates it.')`, o.orgID, o.build.Id, exempt, o.payments.Id)
+	last = h.lastAuditID()
+	job("then exempt", stopped)
+	if got, want := h.expiredGivenUp(last, exempt), "It's exempt now, so Lookout stopped. It may already have deleted it."; got != want {
+		t.Errorf("its error is %q, want %q", got, want)
+	}
+}
+
+// TestCleanUpExpiredBadRequestNeedsADecision: what Graph said to a 400 is
+// only ever kept with a decision, as only a decision's removePassword gets
+// one, and the database refuses it otherwise.
+func TestCleanUpExpiredBadRequestNeedsADecision(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+	_, err := h.pool.Exec(t.Context(), `UPDATE expired_client_secret_cleanups SET bad_request_said = 'Graph said: 400' WHERE key_id = $1`, key)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("keeping a 400 without a decision: %v; want a check violation (23514)", err)
+	}
+	h.expiredDecision(key)
+	if _, err := h.pool.Exec(t.Context(), `UPDATE expired_client_secret_cleanups SET bad_request_said = 'Graph said: 400' WHERE key_id = $1`, key); err != nil {
+		t.Fatalf("keeping a 400 with a decision: %v", err)
 	}
 }

@@ -133,6 +133,25 @@ func (s ExpiredSkip) Rechecked() string {
 	return s.Message()
 }
 
+// because is why, for one an earlier job decided to delete and may have
+// deleted already, which changed before the job took it: a clause, to end
+// "so Lookout stopped" (stopReason).
+func (s ExpiredSkip) because() string {
+	switch s {
+	case SkipManaged:
+		return "A Rotation binding manages it now"
+	case SkipOrphaned:
+		return "It's an orphaned client secret now, which the Organization's Orphan handling looks after"
+	case SkipExempt:
+		return "It's exempt now"
+	case SkipAttempted:
+		return "A rotation that hasn't finished may have created it"
+	case SkipGone:
+		return "It's no longer in Entra, as of Lookout's last read"
+	}
+	return "Lookout can't clean it up any more"
+}
+
 // skipOf is why c isn't an Expired client secret Lookout may delete as of
 // now, or "" if it is. Only the mirror's view: the job checks Entra's too.
 func skipOf(c dbq.ListExpiredCleanupCandidatesRow, now time.Time) ExpiredSkip {
@@ -208,9 +227,16 @@ func (e *NothingToCleanUpError) Message() string {
 	case 1:
 		return "This client secret can't be cleaned up. " + e.Skipped[0].Reason.Message()
 	}
+	return "None of these can be cleaned up now. " + SkippedSummary(e.Skipped)
+}
+
+// SkippedSummary says why client secrets were left: how many for each
+// reason, the most first, each with what to do about it, if anything; ""
+// if none were.
+func SkippedSummary(skipped []ExpiredSkipped) string {
 	counts := map[ExpiredSkip]int{}
 	var reasons []ExpiredSkip
-	for _, k := range e.Skipped {
+	for _, k := range skipped {
 		if counts[k.Reason] == 0 {
 			reasons = append(reasons, k.Reason)
 		}
@@ -226,7 +252,7 @@ func (e *NothingToCleanUpError) Message() string {
 	for i, r := range reasons {
 		parts[i] = fmt.Sprintf("%d %s", counts[r], r.are(counts[r]))
 	}
-	return "None of these can be cleaned up now. " + strings.Join(parts, " ")
+	return strings.Join(parts, " ")
 }
 
 // skipOrder is the order reasons left as many client secrets are listed in.
@@ -259,11 +285,11 @@ func (s ExpiredSkip) are(n int) string {
 	case SkipOrphaned:
 		return pick("is an orphaned client secret", "are orphaned client secrets") + ", which Orphan handling looks after."
 	case SkipExempt:
-		return pick("is", "are") + " exempt: remove the exemption, then ask again."
+		return pick("is exempt: remove the exemption", "are exempt: remove their exemptions") + ", then ask again."
 	case SkipAttempted:
 		return pick("may belong to an unfinished rotation: try again once it's done.", "may belong to unfinished rotations: try again once they're done.")
 	case SkipRunning:
-		return pick("is", "are") + " already being cleaned up: reload in a minute."
+		return pick("is", "are") + " already being cleaned up: reload the app registration in a minute."
 	}
 	return "can't be cleaned up."
 }
@@ -432,15 +458,26 @@ type expiredTarget struct {
 	// wasUnclear means the decision is let go after its last unclear try,
 	// one of whose answers was a 400: it may have been deleted.
 	wasUnclear bool
+	// stopped means a check or a refusal ends a decision an earlier try
+	// may already have carried out: it may have been deleted.
+	stopped bool
 }
 
 // errLeftAlone wraps why the job left a client secret it was asked to
-// delete, which won't change by trying again.
-type errLeftAlone struct{ message string }
+// delete, which won't change by trying again: the whole message, and why
+// alone, as a clause, for one an earlier try may have deleted (stopReason).
+type errLeftAlone struct{ message, why string }
 
 func (e *errLeftAlone) Error() string { return e.message }
 
-func leftAlone(message string) error { return &errLeftAlone{message: message} }
+func leftAlone(message, why string) error { return &errLeftAlone{message: message, why: why} }
+
+// Why the job stops, for describeExpired and stopReason.
+const (
+	whyForbidden  = "The person who asked is no longer a Team owner of the Team that claims it, or an Organization admin"
+	whyNotClaimed = "No Team claims the app registration any more"
+	whyRefused    = "Microsoft Graph refused to delete the client secret"
+)
 
 // ExpiredMaxRecoveries is how many jobs may find they can't tell whether a
 // client secret was deleted before the last of them gives up, and audits
@@ -603,11 +640,13 @@ func checkExpired(ctx context.Context, q *dbq.Queries, app dbq.GetExpiredCleanup
 ) (audit.Actor, error) {
 	switch {
 	case t.RequestedBy == nil:
-		return audit.Actor{}, leftAlone("The Account that asked for it to be cleaned up no longer exists, so Lookout left it. Ask again.")
+		return audit.Actor{}, leftAlone("The Account that asked for it to be cleaned up no longer exists, so Lookout left it. Ask again.",
+			"The Account that asked for it to be cleaned up no longer exists")
 	case app.TeamID == nil:
 		return audit.Actor{}, ErrNotClaimed
 	case t.TeamID == nil || *t.TeamID != *app.TeamID:
-		return audit.Actor{}, leftAlone("The app registration is now claimed by another Team, so Lookout left it. A Team owner of that Team, or an Organization admin, can ask again.")
+		return audit.Actor{}, leftAlone("The app registration is now claimed by another Team, so Lookout left it. A Team owner of that Team, or an Organization admin, can ask again.",
+			"The app registration is now claimed by another Team")
 	}
 	who := *t.RequestedBy
 	if _, done := access[who]; !done {
@@ -624,12 +663,12 @@ func checkExpired(ctx context.Context, q *dbq.Queries, app dbq.GetExpiredCleanup
 	if i < 0 {
 		// The mirror no longer has it: a sync found it gone, or never
 		// mirrored it again. Not one to delete on its word.
-		return audit.Actor{}, leftAlone(SkipGone.Message())
+		return audit.Actor{}, leftAlone(SkipGone.Message(), SkipGone.because())
 	}
 	// Only what may have changed since it was asked for: its expiry is
 	// Entra's to say, as the job reads it.
 	if why := unmanagedSkip(candidates[i]); why != "" {
-		return audit.Actor{}, leftAlone(why.Rechecked())
+		return audit.Actor{}, leftAlone(why.Rechecked(), why.because())
 	}
 	return actors[who], nil
 }
@@ -657,7 +696,8 @@ func (r *Rotator) deleteExpired(ctx context.Context, app dbq.GetExpiredCleanupAp
 			case t.decided:
 				t.alreadyGone = true
 			default:
-				t.err = leftAlone("Microsoft Graph says the app registration is gone from Entra, so Lookout couldn't delete its client secrets. If it's restored in Entra, clean them up then.")
+				t.err = leftAlone("Microsoft Graph says the app registration is gone from Entra, so Lookout couldn't delete its client secrets. If it's restored in Entra, clean them up then.",
+					"Microsoft Graph says the app registration is gone from Entra")
 			}
 		}
 		return nil
@@ -688,17 +728,19 @@ func (r *Rotator) deleteExpired(ctx context.Context, app dbq.GetExpiredCleanupAp
 		// which is what they agreed to.
 		switch expirySkip(t.liveEnd, now) {
 		case SkipNoExpiry:
-			t.err = leftAlone("Entra says it never expires, so Lookout left it.")
+			t.err = leftAlone("Entra says it never expires, so Lookout left it.", "Entra says it never expires")
 			continue
 		case SkipNotExpired:
-			t.err = leftAlone("Entra says it hasn't expired, so it may still be in use, and Lookout left it.")
+			t.err = leftAlone("Entra says it hasn't expired, so it may still be in use, and Lookout left it.", "Entra says it hasn't expired")
 			continue
 		case SkipExpiredRecently:
-			t.err = leftAlone("Entra says it expired less than 5 minutes ago, so Lookout left it. Try again in a few minutes.")
+			t.err = leftAlone("Entra says it expired less than 5 minutes ago, so Lookout left it. Try again in a few minutes.",
+				"Entra says it expired less than 5 minutes ago")
 			continue
 		}
 		if t.liveEnd.After(t.RequestedAt) {
-			t.err = leftAlone("Entra says it hadn't expired yet when you asked, so Lookout left it. Ask again if it should go.")
+			t.err = leftAlone("Entra says it hadn't expired yet when you asked, so Lookout left it. Ask again if it should go.",
+				"Entra says it hadn't expired yet when it was asked for")
 			continue
 		}
 		var out removeOutcome
@@ -846,6 +888,13 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 						t.unclear, t.exhausted, t.again = false, true, false
 					}
 				}
+				if t.err != nil && !t.unsure && !t.unclear && !t.exhausted && t.mayHaveDeleted() {
+					// A check that fails now, or Graph refusing now, ends a
+					// decision an earlier removePassword may have carried
+					// out, whose answer it never confirmed: Lookout can't
+					// say it left it.
+					t.unsure, t.stopped, last = true, true, true
+				}
 				switch {
 				case (t.unsure || t.unclear) && !last:
 					res.Kept++
@@ -978,6 +1027,9 @@ func held(rows int64, err error, what string) error {
 // Graph said, if it answered. Giving up, with then "", it quotes an
 // earlier 400 too.
 func cantTell(t *expiredTarget, keySource, then string) string {
+	if t.stopped {
+		return endWithSaid(stopReason(t)+", so Lookout stopped. It may already have deleted it.", t.graphSaid(true), maxErrorLength)
+	}
 	var cause string
 	switch {
 	case t.readErr != nil:
@@ -995,6 +1047,37 @@ func cantTell(t *expiredTarget, keySource, then string) string {
 		message += " " + then
 	}
 	return endWithSaid(message, t.graphSaid(then == ""), maxErrorLength)
+}
+
+// mayHaveDeleted reports whether an earlier removePassword for t's
+// decision went out and its answer didn't confirm what came of it: an
+// unclear try, a 400, or a recovery, which only a decision has.
+func (t *expiredTarget) mayHaveDeleted() bool {
+	return t.decided && (t.UnclearTries > 0 || t.Recoveries > 0 || t.BadRequestSaid != nil)
+}
+
+// stopReason is why a check or Graph ended t's decision, as a clause:
+// describeExpired's reason, without saying Lookout left it.
+func stopReason(t *expiredTarget) string {
+	err := t.err
+	var left *errLeftAlone
+	var wm *WriteModeError
+	var ce *azure.ConnectionError
+	switch {
+	case errors.As(err, &left):
+		return left.why
+	case errors.Is(err, tenancy.ErrForbidden):
+		return whyForbidden
+	case errors.Is(err, ErrNotClaimed):
+		return whyNotClaimed
+	case errors.As(err, &wm):
+		return "The Entra connection's write mode no longer lets Lookout delete client secrets in this app registration"
+	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
+		return whyRefused + ": the Entra connection may not write to this app registration"
+	case azure.GraphErrorOf(err) != nil && refused(err):
+		return whyRefused
+	}
+	return "Microsoft Graph didn't delete the client secret"
 }
 
 // graphSaid is what Graph said to each call that failed, in order: an
@@ -1165,9 +1248,9 @@ func describeExpired(t *expiredTarget, keySource string) string {
 	case errors.As(err, &left):
 		message = left.message
 	case errors.Is(err, tenancy.ErrForbidden):
-		message = "The person who asked is no longer a Team owner of the Team that claims it, or an Organization admin, so Lookout left it. Ask one of them."
+		message = whyForbidden + ", so Lookout left it. Ask one of them."
 	case errors.Is(err, ErrNotClaimed):
-		message = "No Team claims the app registration any more, so Lookout left it. Lookout cleans up expired client secrets once a Team has claimed the app registration."
+		message = whyNotClaimed + ", so Lookout left it. Lookout cleans up expired client secrets once a Team has claimed the app registration."
 	case errors.As(err, &wm):
 		message = ExpiredWriteModeAdvice(wm.Mode)
 	case errors.Is(err, errMasterKey):
@@ -1182,7 +1265,7 @@ func describeExpired(t *expiredTarget, keySource string) string {
 	case errors.As(err, &ce) && ce.Problem == azure.ProblemConsentMissing:
 		message = "Microsoft Graph refused to delete the client secret: the Entra connection may not write to this app registration. Check the connection's write mode, and in Owned-only mode that it's one of the app registration's Entra owners."
 	case graph != nil && refused(err):
-		message = "Microsoft Graph refused to delete the client secret, so Lookout left it."
+		message = whyRefused + ", so Lookout left it."
 	default:
 		message = "Microsoft Graph didn't delete the client secret."
 		if !t.again && graph == nil {

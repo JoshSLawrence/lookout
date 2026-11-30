@@ -106,9 +106,9 @@ func TestNothingToCleanUpSaysWhy(t *testing.T) {
 		{skipped(), "None of these can be cleaned up now."},
 		{skipped(SkipExempt), "This client secret can't be cleaned up. It's exempt, so it stays. Remove the exemption, then ask again."},
 		{skipped(SkipManaged, SkipExempt, SkipExempt),
-			"None of these can be cleaned up now. 2 are exempt: remove the exemption, then ask again. 1 is managed by a Rotation binding, which looks after it."},
+			"None of these can be cleaned up now. 2 are exempt: remove their exemptions, then ask again. 1 is managed by a Rotation binding, which looks after it."},
 		{skipped(SkipGone, SkipRunning, SkipRunning, SkipRunning, SkipNotExpired, SkipNotExpired),
-			"None of these can be cleaned up now. 3 are already being cleaned up: reload in a minute. " +
+			"None of these can be cleaned up now. 3 are already being cleaned up: reload the app registration in a minute. " +
 				"2 haven't expired, so they may still be in use. 1 is no longer in Entra, as of Lookout's last read."},
 		{skipped(SkipNoExpiry, SkipNoExpiry, SkipManaged, SkipManaged, SkipOrphaned, SkipAttempted, SkipExpiredRecently),
 			"None of these can be cleaned up now. 2 are managed by Rotation bindings, which look after them. " +
@@ -116,10 +116,13 @@ func TestNothingToCleanUpSaysWhy(t *testing.T) {
 				"1 may belong to an unfinished rotation: try again once it's done. 1 expired less than 5 minutes ago: try again in a few minutes."},
 		{skipped(SkipExempt, SkipRunning, SkipNotExpired, SkipNoExpiry, SkipGone, SkipOrphaned, SkipAttempted, SkipAttempted,
 			SkipOrphaned, SkipExpiredRecently, SkipExpiredRecently, SkipNoExpiry, SkipNotExpired, SkipGone, SkipRunning, SkipExempt),
-			"None of these can be cleaned up now. 2 are exempt: remove the exemption, then ask again. 2 are orphaned client secrets, which Orphan handling looks after. " +
-				"2 may belong to unfinished rotations: try again once they're done. 2 are already being cleaned up: reload in a minute. " +
+			"None of these can be cleaned up now. 2 are exempt: remove their exemptions, then ask again. 2 are orphaned client secrets, which Orphan handling looks after. " +
+				"2 may belong to unfinished rotations: try again once they're done. 2 are already being cleaned up: reload the app registration in a minute. " +
 				"2 haven't expired, so they may still be in use. 2 never expire, so they may still be in use. " +
 				"2 expired less than 5 minutes ago: try again in a few minutes. 2 are no longer in Entra, as of Lookout's last read."},
+		{skipped(SkipExempt, SkipRunning),
+			"None of these can be cleaned up now. 1 is exempt: remove the exemption, then ask again. " +
+				"1 is already being cleaned up: reload the app registration in a minute."},
 		{skipped(SkipNotExpired, SkipNoExpiry, SkipExpiredRecently),
 			"None of these can be cleaned up now. 1 hasn't expired, so it may still be in use. 1 never expires, so it may still be in use. " +
 				"1 expired less than 5 minutes ago: try again in a few minutes."},
