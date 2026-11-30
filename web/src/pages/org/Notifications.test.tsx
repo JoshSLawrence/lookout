@@ -1,7 +1,8 @@
+import { focusManager } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type {
   MyTeamEmailList,
@@ -290,15 +291,22 @@ describe("From your Teams", () => {
   /**
    * The Account's Teams' email as the server keeps it: GET answers with it,
    * and each PUT saves to it, unless answer returns a response instead.
+   * onLoad hears each GET, which answers with the list as it was when it
+   * came, once onLoad's promise is done.
    */
   function useServerTeamEmail(
     answer: (body: TeamEmailReceives) => Promise<Response | undefined> = () =>
       Promise.resolve(undefined),
+    onLoad: () => Promise<void> = () => Promise.resolve(),
   ) {
     let saved = structuredClone(yourTeamsEmail);
     const sent: { teamId: string; body: TeamEmailReceives }[] = [];
     server.use(
-      http.get("*/api/v1/orgs/:orgSlug/team-email", () => HttpResponse.json(saved)),
+      http.get("*/api/v1/orgs/:orgSlug/team-email", async () => {
+        const now = saved;
+        await onLoad();
+        return HttpResponse.json(now);
+      }),
       http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/email/me", async ({ request, params }) => {
         const body = (await request.json()) as TeamEmailReceives;
         const teamId = String(params.teamId);
@@ -449,6 +457,412 @@ describe("From your Teams", () => {
       await screen.findByText("Routine updates from the Payments Team turned on."),
     ).toBeInTheDocument();
     expect(routine).toBeChecked();
+  });
+
+  // #385: another Team's save reloaded the list, which has every Team, while
+  // the first's was out, which showed its old values, and the next press on
+  // it saved them back.
+  describe("while one Team's save is out", () => {
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+    });
+
+    /**
+     * Holds the saves numbered in held until release, or releaseSave for
+     * one of them, and refuses those numbered in failed, and notes, for each
+     * load of the list, whether a held save was still out. holdLoads makes
+     * the loads after it wait for the function it returns, until it's
+     * called again. answer and onLoad go to useServerTeamEmail.
+     */
+    function holdSaves(held = [1], failed: number[] = []) {
+      const opens = new Map<number, () => void>();
+      const gates = new Map(
+        held.map((n) => [
+          n,
+          new Promise<void>((resolve) => {
+            opens.set(n, resolve);
+          }),
+        ]),
+      );
+      const releaseSave = (n: number) => {
+        opens.get(n)?.();
+      };
+      let saves = 0;
+      let holding = 0;
+      const loads: ("held" | "free")[] = [];
+      let loadGate: Promise<void> | undefined;
+      return {
+        loads,
+        release: () => {
+          held.forEach(releaseSave);
+        },
+        releaseSave,
+        holdLoads: () => {
+          let openLoads = () => {};
+          const mine = new Promise<void>((resolve) => {
+            openLoads = resolve;
+          });
+          loadGate = mine;
+          return () => {
+            if (loadGate === mine) loadGate = undefined;
+            openLoads();
+          };
+        },
+        answer: async () => {
+          saves++;
+          const n = saves;
+          const gate = gates.get(n);
+          if (gate) {
+            holding++;
+            await gate;
+            holding--;
+          }
+          if (failed.includes(n)) {
+            return HttpResponse.json(
+              { code: "internal", message: "Lookout couldn’t save that. Try again." },
+              { status: 500 },
+            );
+          }
+          return undefined;
+        },
+        onLoad: async () => {
+          loads.push(holding > 0 ? "held" : "free");
+          if (loadGate) await loadGate;
+        },
+      };
+    }
+
+    /**
+     * Opens the page. loaded waits until the list has loaded at least count
+     * times since, and the last load is in the cache.
+     */
+    async function openPage(loads: unknown[]) {
+      const { queryClient } = renderApp("/o/contoso/notifications");
+      const identityRow = await row("Identity");
+      const paymentsRow = await row("Payments");
+      const shown = loads.length;
+      const loaded = async (count: number) => {
+        await waitFor(() => {
+          expect(loads.length - shown).toBeGreaterThanOrEqual(count);
+        });
+        await waitFor(() => {
+          expect(queryClient.getQueryState(["orgs", "contoso", "team-email"])?.fetchStatus).toBe(
+            "idle",
+          );
+        });
+      };
+      return { loaded, identityRow, paymentsRow, queryClient };
+    }
+    const switchFrom = (r: HTMLElement, group: string, team: string) =>
+      within(r).getByRole("switch", { name: `${group} from ${team}` });
+
+    it("keeps its change through another Team's save, and builds the next on it", async () => {
+      const { loads, release, answer, onLoad } = holdSaves();
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow, paymentsRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      await userEvent.click(switchFrom(paymentsRow, "Routine updates", "Payments"));
+      expect(
+        await screen.findByText("Routine updates from the Payments Team turned off."),
+      ).toBeInTheDocument();
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      // A second press on the first Team keeps its Needs attention off.
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      release();
+      // A load once all are in, and none while the first was out.
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: payments, body: { digest: true, routine: false, attention: true } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+      ]);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Team digest", "Identity")).toBeChecked();
+    });
+
+    it("keeps its change through a reload when the window is focused again", async () => {
+      const { loads, release, answer, onLoad } = holdSaves();
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      // The reload has the Team as it was before the save.
+      await loaded(1);
+      expect(loads).toContain("held");
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(identityRow).toHaveTextContent("3 turned off.");
+
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      release();
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+      ]);
+      await loaded(2);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Team digest", "Identity")).toBeChecked();
+    });
+
+    // The reload a save starts, after one while it was out, can take a
+    // while: until it's in, the page shows what the save sent.
+    it("keeps its change once its save is in, before the reload after it is", async () => {
+      const { loads, release, holdLoads, answer, onLoad } = holdSaves();
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      // A reload while it's out puts the Team as it was in the cache.
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      const releaseLoads = holdLoads();
+      const shown = loads.length;
+      release();
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      // The reload after the save has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThan(shown);
+      });
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+      ]);
+      releaseLoads();
+      await loaded(3);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Team digest", "Identity")).toBeChecked();
+    });
+
+    // A load while the first save was out left the Team as it was in the
+    // cache, which the second save read as what to put back if it's
+    // refused, though the first saved over it.
+    it("puts back what the save ahead saved when the next is refused", async () => {
+      const { loads, release, holdLoads, answer, onLoad } = holdSaves([1], [2]);
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      // The second waits behind the first, and is refused.
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await within(identityRow).findByText("Lookout couldn’t save that. Try again."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(switchFrom(identityRow, "Team digest", "Identity")).not.toBeChecked();
+      });
+      // The first was saved, so Needs attention stays off.
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Routine updates", "Identity"));
+      expect(
+        await screen.findByText("Routine updates from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+        { teamId: identity, body: { digest: false, routine: true, attention: false } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Routine updates", "Identity")).toBeChecked();
+    });
+
+    it("shows the save after a failed one once both are in, before the reload is", async () => {
+      const { loads, release, holdLoads, answer, onLoad } = holdSaves([1], [1]);
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow } = await openPage(loads);
+      // The first is refused; the second waits behind it, and is saved.
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseLoads = holdLoads();
+      const shown = loads.length;
+      release();
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      // The row's error follows its newest save, so only the toast says
+      // which was saved.
+      expect(screen.queryByText("Needs attention from the Identity Team turned off.")).toBeNull();
+      // The reload after them has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThan(shown);
+      });
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(identityRow, "Team digest", "Identity")).toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Routine updates", "Identity"));
+      expect(
+        await screen.findByText("Routine updates from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: true, attention: false } },
+      ]);
+      releaseLoads();
+      await loaded(1);
+      expect(switchFrom(identityRow, "Routine updates", "Identity")).toBeChecked();
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+    });
+
+    // A load in flight when a save answers read the list before it was
+    // saved, and can land after the save shows what it sent.
+    it("drops a load that read it before it was saved, while another Team's save is out", async () => {
+      const { loads, release, releaseSave, holdLoads, answer, onLoad } = holdSaves([1, 2]);
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow, paymentsRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await userEvent.click(switchFrom(paymentsRow, "Routine updates", "Payments"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      const releaseStale = holdLoads();
+      const shown = loads.length;
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(shown + 1);
+      });
+      // The first answers; the other is still out, so nothing reloads.
+      releaseSave(1);
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      releaseStale();
+      await loaded(1);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent[2]).toEqual({
+        teamId: identity,
+        body: { digest: true, routine: false, attention: false },
+      });
+      release();
+      expect(
+        await screen.findByText("Routine updates from the Payments Team turned off."),
+      ).toBeInTheDocument();
+      await loaded(2);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+    });
+
+    it("drops a load that read it before it was saved, which could land before the reload after", async () => {
+      const { loads, release, holdLoads, answer, onLoad } = holdSaves();
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow, queryClient } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseStale = holdLoads();
+      const shown = loads.length;
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(loads).toHaveLength(shown + 1);
+      });
+      // The reload after the save waits. The one in flight is let go once
+      // the save has answered, before that reload starts: dropped by then,
+      // it can't land, but without the drop it would, in that gap.
+      const releaseLater = holdLoads();
+      const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+        if (event.type === "updated" && event.action.type === "success") {
+          unsubscribe();
+          releaseStale();
+        }
+      });
+      release();
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(loads).toHaveLength(shown + 2);
+      });
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+
+      await userEvent.click(switchFrom(identityRow, "Team digest", "Identity"));
+      expect(
+        await screen.findByText("Team digest from the Identity Team turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        { teamId: identity, body: { digest: true, routine: false, attention: false } },
+      ]);
+      releaseLater();
+      await loaded(3);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+    });
+
+    it("reloads once two Teams' saves that finish together are in", async () => {
+      const { loads, release, answer, onLoad } = holdSaves([1, 2]);
+      usePage();
+      const sent = useServerTeamEmail(answer, onLoad);
+      const { loaded, identityRow, paymentsRow } = await openPage(loads);
+      await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
+      await userEvent.click(switchFrom(paymentsRow, "Routine updates", "Payments"));
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      // Both answer from one release.
+      release();
+      expect(
+        await screen.findByText("Needs attention from the Identity Team turned off."),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("Routine updates from the Payments Team turned off."),
+      ).toBeInTheDocument();
+      await loaded(1);
+      expect(loads.filter((l) => l === "held")).toEqual([]);
+      expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
+      expect(switchFrom(paymentsRow, "Routine updates", "Payments")).not.toBeChecked();
+    });
   });
 
   it("goes back, and says why, when saving fails", async () => {
