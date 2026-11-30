@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
@@ -1681,6 +1682,84 @@ describe("A Team role change", () => {
     await waitFor(() => {
       expect(dialog).not.toBeInTheDocument();
     });
+    expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  /** Reloads what the page shows, as the window regaining focus does. */
+  function regainFocus() {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+  }
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  it("says nobody took over when a reload drops the replacement before it's sent", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({ ...payments, owners: [avery] }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.searchMembers(everyone),
+      handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    const search = within(dialog).getByRole("combobox", { name: "Replacement Team owner" });
+    await userEvent.type(search, "bl");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    // Dana became a Team owner meanwhile, so nobody needs to take over.
+    server.use(
+      handlers.team({ ...payments, owners: [avery, dana] }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "owner")] }),
+    );
+    regainFocus();
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("combobox")).toBeNull();
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([{ role: "member" }]);
+    });
+    const toast = await toasts();
+    expect(toast).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(toast).not.toHaveTextContent("Blake Member");
+  });
+
+  it("after a failure, asks in the words a reload makes true", async () => {
+    const sent = openTeam(
+      [teamMember(avery, "owner"), teamMember(dana, "owner")],
+      "Lookout couldn't do that just now. Try again.",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    await settle();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
+    await userEvent.click(verb);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't do that just now. Try again.",
+    );
+    // Avery stopped being an Organization admin meanwhile.
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+    regainFocus();
+    await waitFor(() => {
+      expect(dialog).toHaveAccessibleDescription(memberDemotion);
+    });
+    expect(verb).toHaveClass("bg-danger");
     expect(sent).toEqual([{ role: "member" }]);
   });
 });

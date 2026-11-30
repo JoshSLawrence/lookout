@@ -654,6 +654,14 @@ function MemberRow({
   );
 }
 
+/** What a Team member's change was sent with, as its dialog showed it. */
+interface SentChange {
+  orgAdmin: boolean;
+  replacing: boolean;
+  /** Who takes over, if it asked. */
+  replacement: AccountSummary | undefined;
+}
+
 /**
  * Confirms changing a Team member's Team role, or removing them. When
  * they're the last Team owner, it also asks who takes over, as every Team
@@ -689,24 +697,21 @@ function MemberChangeDialog({
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
-  // Whether you're an Organization admin decides its words, so it's reloaded
-  // as it opens.
+  // Whether you're an Organization admin decides the words for your own row,
+  // so it's reloaded as that opens, reusing a reload that's already out.
   useEffect(() => {
-    void queryClient.invalidateQueries({ queryKey: orgQuery(orgSlug).queryKey, exact: true });
-  }, [queryClient, orgSlug]);
+    if (!self) return;
+    void queryClient.invalidateQueries(
+      { queryKey: orgQuery(orgSlug).queryKey, exact: true },
+      { cancelRefetch: false },
+    );
+  }, [queryClient, orgSlug, self]);
   // Who takes over is asked only when the last Team owner is demoted or removed.
   const live = { orgAdmin: liveOrgAdmin, replacing: lastOwner && action !== "promote" };
-  // What it was sent with, so a reload that lands while it's sent can't
-  // change its words, its verb's colour or its replacement; null until it's
-  // sent, and again after a failure, to show what's true now.
-  const [sentWith, setSentWith] = useState<typeof live | null>(null);
-  const { orgAdmin, replacing } = sentWith ?? live;
   const confirm = useMutation({
-    mutationFn: () => onConfirm(replacing ? replacement?.id : undefined),
-    onError: () => {
-      setSentWith(null);
-    },
-    onSuccess: () => {
+    // What it's sent with is what it showed, so its toast says what was sent.
+    mutationFn: (sent: SentChange) => onConfirm(sent.replacement?.id),
+    onSuccess: (_, sent) => {
       setOpen(false);
       if (action === "promote") {
         toast.show({
@@ -719,11 +724,17 @@ function MemberChangeDialog({
           title: self
             ? `You’re now a Team member of the ${team.name} Team.`
             : `Made ${name} a Team member of the ${team.name} Team.`,
-          ...(replacement && { description: `${replacement.displayName} is a Team owner now.` }),
+          ...(sent.replacement && {
+            description: `${sent.replacement.displayName} is a Team owner now.`,
+          }),
         });
       }
     },
   });
+  // While it's sent, and once it's done, it shows what it was sent with, so a
+  // reload that lands meanwhile can't change its words, its verb's colour or
+  // its replacement. After a failure it shows what's true now.
+  const { orgAdmin, replacing } = confirm.isPending || confirm.isSuccess ? confirm.variables : live;
 
   const verb =
     action === "promote"
@@ -803,8 +814,7 @@ function MemberChangeDialog({
           e.preventDefault();
           // Enter in the form while it's sent sends nothing more.
           if (confirm.isPending) return;
-          setSentWith(live);
-          confirm.mutate();
+          confirm.mutate({ ...live, replacement: live.replacing ? replacement : undefined });
         }}
       >
         {replacing && (
