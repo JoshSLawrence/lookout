@@ -526,6 +526,64 @@ test("a stacked action group is one column of buttons as wide as each other, pri
   expect(claim.width).toBe(request.width);
 });
 
+test("a name wraps to two lines and is then cut, with its title only when it's cut", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const measure = (box: string) =>
+    page.getByTestId(box).evaluate((list) => {
+      const edge = list.getBoundingClientRect().right;
+      return [...list.querySelectorAll<HTMLElement>("[data-name]")].map((name) => {
+        const lineHeight = parseFloat(getComputedStyle(name).lineHeight);
+        return {
+          text: name.textContent,
+          limit: Number(name.dataset.lines),
+          lines: Math.round(name.getBoundingClientRect().height / lineHeight),
+          inside: name.getBoundingClientRect().right <= edge,
+          cut: name.scrollHeight > name.clientHeight + 1,
+          title: name.getAttribute("title"),
+        };
+      });
+    });
+
+  for (const box of ["names-narrow", "names-wide"]) {
+    const names = await measure(box);
+    expect(names.length, box).toBe(7);
+    for (const name of names) {
+      expect(name.lines, `${box}: ${name.text}`).toBeLessThanOrEqual(name.limit);
+      // A string with no spaces breaks, rather than widening its box.
+      expect(name.inside, `${box}: ${name.text}`).toBe(true);
+      expect(name.title, `${box}: ${name.text}`).toBe(name.cut ? name.text : null);
+    }
+    // One line, whole; and the 123-character Key Vault secret name, cut at
+    // two lines and at one.
+    expect(names[0]).toMatchObject({ limit: 2, lines: 1, cut: false, title: null });
+    expect(names.slice(4, 6)).toMatchObject([
+      { limit: 2, lines: 2, cut: true },
+      { limit: 1, lines: 1, cut: true },
+    ]);
+  }
+  // The narrow box has a name of two lines, whole, and one of more, cut; and
+  // the Key Vault secret name cut at three.
+  const narrow = await measure("names-narrow");
+  expect(narrow.slice(1, 3)).toMatchObject([
+    { lines: 2, cut: false },
+    { lines: 2, cut: true },
+  ]);
+  expect(narrow[6]).toMatchObject({ limit: 3, lines: 3, cut: true });
+
+  // In a page title it's whole: more than two lines, and no title.
+  const whole = page.getByTestId("names-whole").locator("[data-name]");
+  await expect(whole).not.toHaveAttribute("title");
+  const [height, lineHeight, wider] = await whole.evaluate((name) => [
+    name.getBoundingClientRect().height,
+    parseFloat(getComputedStyle(name).lineHeight),
+    name.scrollWidth > name.clientWidth ? 1 : 0,
+  ]);
+  expect(height / lineHeight).toBeGreaterThan(2);
+  expect(wider).toBe(0);
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

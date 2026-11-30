@@ -43,6 +43,7 @@ import {
   Input,
   ListStatus,
   Loading,
+  Name,
   PageHeader,
   Pill,
   Radio,
@@ -128,6 +129,7 @@ export function ComponentGallery() {
       />
       <Buttons />
       <Links />
+      <Names />
       <Pills />
       <Tables />
       <ListFoots />
@@ -262,7 +264,7 @@ function Links() {
         <a href="#links" className={cx("font-medium", dataLinkStyles)}>
           Payroll API
         </a>
-        <a href="#links" className={cx("block max-w-32 truncate font-medium", dataLinkStyles)}>
+        <a href="#links" className={cx("font-medium", dataLinkStyles)}>
           Storefront web production
         </a>
         <a href="#links" className={dataLinkStyles}>
@@ -294,6 +296,83 @@ function Links() {
         <span className="font-medium">Payroll API</span>
         <SeverityCount count={14} severity="many" share="19%" />
       </Demo>
+    </Section>
+  );
+}
+
+/** Names of one, two and three lines or more, the last two of them cut in a narrow box. */
+const nameSamples = [
+  "Payments",
+  "Identity and Access Management",
+  "Enterprise Site Reliability and IoT Modernisation Programme Working Group for EMEA, APAC and the Americas",
+];
+// A Key Vault secret's name with no spaces or hyphens, 123 characters: it
+// can only break between any two letters.
+const unbrokenName =
+  "ContosoPayrollApiClientSecretForTheImageResizerConsolidationProgrammeEuDataBoundaryActiveActiveFailoverProductionWorkloads1";
+
+function Names() {
+  return (
+    <Section
+      title="Names"
+      description="Two lines, then an ellipsis, with the whole name in its tooltip only when it’s cut."
+    >
+      <div className="mt-3 flex flex-wrap items-start gap-6">
+        {(
+          [
+            ["narrow", "w-44"],
+            ["wide", "w-96 max-w-full"],
+          ] as const
+        ).map(([box, width]) => (
+          <div key={box} className="max-w-full min-w-0">
+            <span className="text-xs text-fg-3">In a {box} box</span>
+            <ul
+              data-testid={`names-${box}`}
+              className={cx(
+                "mt-1.5 flex flex-col gap-3 rounded-lg border border-border p-3",
+                width,
+              )}
+            >
+              {nameSamples.map((n) => (
+                <li key={n}>
+                  <Name>
+                    <a href="#names" className={cx("font-medium", dataLinkStyles)}>
+                      {n}
+                    </a>
+                  </Name>
+                </li>
+              ))}
+              <li>
+                <Name className="text-fg-2">{nameSamples[2]}</Name>
+              </li>
+              <li>
+                <Name className="font-mono text-[13px]">{unbrokenName}</Name>
+              </li>
+              {([1, 3] as const).map((lines) => (
+                <li key={lines}>
+                  <span className="text-xs text-fg-3">
+                    {lines === 1 ? "One line" : "Three lines"}, for a rule of its own
+                  </span>
+                  <Name lines={lines} className="font-mono text-[13px]">
+                    {unbrokenName}
+                  </Name>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <span className="text-xs text-fg-3">Whole, in a page title</span>
+          <div
+            data-testid="names-whole"
+            className="mt-1.5 w-44 rounded-lg border border-border p-3"
+          >
+            <h3 className="text-base font-semibold">
+              <Name whole>{unbrokenName}</Name>
+            </h3>
+          </div>
+        </div>
+      </div>
     </Section>
   );
 }
