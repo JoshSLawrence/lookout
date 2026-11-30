@@ -6,7 +6,7 @@
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 #USAGE flag "--all" help="With --update-snapshots: rewrite every baseline, also those that changed only within the tolerance, as after a deliberate change to the colours"
-#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples nor the tests tagged @names, as each of CI's e2e-shard jobs does"
+#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/4, and not the email samples nor the tests tagged @names, as each of CI's e2e-shard jobs does"
 #USAGE flag "--workers <workers>" help="How many tests run at once. Default: half of the cores, or 2 in CI"
 #USAGE flag "--results <dir>" help="Write which tests there are, and which ran, to this directory for web/scripts/e2e-shards.ts to check"
 set -euo pipefail

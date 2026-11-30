@@ -180,7 +180,7 @@ for names in success failure cancelled ""; do
 done
 log_ok "$combinations combinations of results checked"
 
-for tests in machine affected names nightly shard-seconds; do
+for tests in machine affected names nightly shard-seconds e2e-check; do
   bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
 done
 

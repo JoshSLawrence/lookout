@@ -129,6 +129,43 @@ describe("checkShards", () => {
     ]);
   });
 
+  it("with four shards planned from the tests, passes when each ran its own, and names a missing shard's tests", () => {
+    // Eight files of one to three tests, timed unevenly, in CI's four shards.
+    const files = { a: 3, b: 1, c: 2, d: 1, e: 2, f: 1, g: 3, h: 1 };
+    const tests = Object.entries(files).flatMap(([f, n]) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `[chromium] › ${f}.spec.ts › ${String(i)}`,
+        project: "chromium",
+        file: `${f}.spec.ts`,
+        status: "expected",
+      })),
+    );
+    const seconds = { "a.spec.ts": 90, "b.spec.ts": 40, "c.spec.ts": 35, "g.spec.ts": 30 };
+    const plan = planShards(tests, seconds, 4);
+    expect(plan).toHaveLength(4);
+    const listed = tests.map((t) => ({ ...t, status: "skipped" }));
+    const shards = plan.map((p, i) => ({
+      name: `e2e-results-${String(i + 1)}`,
+      listed,
+      ran: tests.filter((t) => p.files.includes(t.file)),
+      errors: [] as string[],
+    }));
+    expect(shards.every((sh) => sh.ran.length > 0)).toBe(true);
+    expect(checkShards(shards)).toEqual([]);
+    for (const [i, missing] of shards.entries()) {
+      const rest = shards.filter((_, j) => j !== i);
+      expect(checkShards(rest).toSorted()).toEqual(
+        missing.ran.map((t) => `ran in no shard: ${t.id}`).toSorted(),
+      );
+    }
+    const [first, second] = shards;
+    if (!first || !second) throw new Error("four shards");
+    const again = { ...second, ran: [...second.ran, ...first.ran] };
+    expect(checkShards([first, again, ...shards.slice(2)])).toEqual(
+      first.ran.map((t) => `ran in e2e-results-1 and e2e-results-2: ${t.id}`),
+    );
+  });
+
   it("fails when a test was skipped, failed or ran twice", () => {
     expect(checkShards([shard("1", ["one"], [ran("one", "skipped")])])).toEqual([
       "skipped in 1: [chromium] › a.spec.ts › one",

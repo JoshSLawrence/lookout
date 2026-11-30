@@ -216,7 +216,7 @@ function main(argv: string[]): number {
     const [shard = "", list = ""] = args;
     const [, k = "", n = ""] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard) ?? [];
     if (k === "" || Number(k) > Number(n)) {
-      console.error(`'${shard}' isn't a shard. Give one as K/N, from 1/N to N/N, such as 2/3.`);
+      console.error(`'${shard}' isn't a shard. Give one as K/N, from 1/N to N/N, such as 2/4.`);
       return 2;
     }
     const tests = testsIn(readReport(list));
