@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { RotationBinding } from "./api/client";
 import { formatTimeOfDay, rotationPhase, type RotationPhase } from "./rotation";
+import { markChangedElsewhere } from "./usePagedList";
 
 /**
  * What's new of a binding's rotation, for a screen reader, as the page updates
@@ -45,7 +46,11 @@ export function useRotationNews(orgSlug: string, b: RotationBinding, onEnd: () =
   const wasIdle = useRef(idle);
   useEffect(() => {
     if (idle && !wasIdle.current) {
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+      // A rotation may have been scheduled, not the person's doing: a paged
+      // list, such as its Activity, may say it has changed.
+      const lists = ["orgs", orgSlug, "app-registrations"];
+      markChangedElsewhere(queryClient, lists);
+      void queryClient.invalidateQueries({ queryKey: lists });
     }
     wasIdle.current = idle;
   }, [idle, orgSlug, queryClient]);

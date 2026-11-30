@@ -25,6 +25,7 @@ import { RouterRoot } from "./RouterRoot";
 import { trackQueryClient } from "./test/queryClients";
 import {
   firstPageDiffers,
+  markChangedElsewhere,
   pagedListGcMs,
   patchPagedLists,
   usePagedList,
@@ -2084,6 +2085,180 @@ describe("Coming back to a list", () => {
       await settle();
       expect(notice()).toBeNull();
     }
+  });
+  it("brings back a dismissed notice for a change someone else made, such as a rotation that ended (S1)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // A scheduled rotation ends: someone else's change, which the page says so.
+    edits.set("Item 02", "Item 02, rotated");
+    act(() => {
+      markChangedElsewhere(queryClient, ["items"]);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    // The next, unmarked, is the person's own again, and stays quiet.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    edits.set("Item 03", "Item 03, by the person");
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBeGreaterThan(before);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("keeps a check's reason when another trigger arrives while it's out: someone else's change still says so (S2)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    act(() => {
+      history.forward();
+    });
+    await screen.findByText("Elsewhere");
+    // Someone else changes a row meanwhile; Back's check is held.
+    edits.set("Item 02", "Item 02, by someone else");
+    later(2 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // The person's own action marks it out of date while Back's check is out.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    release();
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    // The queued check ran after it, against what it found: one more request.
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    await settle();
+    expect(asked.length).toBe(before + 2);
+  });
+
+  it("keeps a check's reason when another trigger arrives while it's out: the person's own change stays quiet (S2)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    listSize = 61;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss: This list has changed since it loaded." }),
+    );
+    await waitFor(() => {
+      expect(notice()).toBeNull();
+    });
+    // The person's own action adds a row at the top, as an audit entry would,
+    // and its check is held.
+    edits.set("Item 01", "Item 01, by the person");
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // The window comes back after a minute away while it's out.
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    later(2 * 60_000);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+    release();
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    await settle();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("drops a queued check on Refresh, and asks nothing more (S2)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    holding = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    // Queued behind Back's check.
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    // Refresh's own request.
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 2);
+    });
+    release();
+    await settle();
+    await settle();
+    expect(asked.length).toBe(before + 2);
+    expect(rows()).toHaveLength(25);
   });
 });
 
