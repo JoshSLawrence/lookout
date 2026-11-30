@@ -42,7 +42,12 @@ function loaded(entries: AuditEntry[]): AuditList {
       announcement: "",
       footRef: () => undefined,
     },
-    status: { ago: undefined, refresh: () => undefined, ref: () => undefined },
+    status: {
+      loadedAt: undefined,
+      outOfDate: false,
+      refresh: () => undefined,
+      ref: () => undefined,
+    },
   };
 }
 

@@ -57,6 +57,8 @@ let listGate: Promise<void> = Promise.resolve();
 let listSize = 60;
 /** Items the server has changed since, and what each is now. */
 let edits = new Map<string, string>();
+/** Items, as they are now, that the server has taken out of the list. */
+let taken = new Set<string>();
 /** How many rows the list drew in its first render, each time it was mounted. */
 let drawnOnMount: (number | undefined)[] = [];
 
@@ -79,7 +81,9 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
     failFirstPage = false;
     throw new Error("The first page didn’t load.");
   }
-  const all = items(filter).map((i) => edits.get(i) ?? i);
+  const all = items(filter)
+    .map((i) => edits.get(i) ?? i)
+    .filter((i) => !taken.has(i));
   const from = cursor === "" ? 0 : Number(cursor);
   const to = Math.min(all.length, from + limit);
   return {
@@ -159,6 +163,8 @@ function List() {
       describe: (added, shown, total) =>
         `${String(added)} more items shown. Showing ${String(shown)} of ${String(total)}.`,
       noun: { one: "item", many: "items" },
+      // What a row is before a change renames it.
+      id: (i) => i.split(",")[0] ?? i,
     },
   );
   useState(() => {
@@ -168,12 +174,7 @@ function List() {
   // A change made from the list, as a claim is: the server's answer goes
   // in place in the rows, then the list is marked out of date.
   const change = (item: string, to: string) => {
-    edits.set(item, to);
-    patchPagedLists<Page>(queryClient, ["items"], (p) => ({
-      ...p,
-      items: p.items.map((i) => (i === item ? to : i)),
-    }));
-    void queryClient.invalidateQueries({ queryKey: ["items"] });
+    changeOnServer(queryClient, item, to);
   };
   return (
     <>
@@ -284,6 +285,22 @@ function seed(queryClient: QueryClient, pages: number, ago: number) {
   queryClient.setQueryData(["items", "Item", 25], data, { updatedAt: Date.now() - ago });
 }
 
+/**
+ * A change to item, which is now to: the server's answer goes in place in
+ * the rows, as a claim's or an app registration's own page's does, and
+ * the lists are marked out of date. With leaves, it also takes the item
+ * out of the list, as a claim does on a list of the unclaimed.
+ */
+function changeOnServer(queryClient: QueryClient, item: string, to: string, leaves = false) {
+  edits.set(item, to);
+  if (leaves) taken.add(to);
+  patchPagedLists<Page>(queryClient, ["items"], item, (p) => ({
+    ...p,
+    items: p.items.map((i) => (i === item ? to : i)),
+  }));
+  void queryClient.invalidateQueries({ queryKey: ["items"] });
+}
+
 /** Waits a little, for what would happen next if anything were going to. */
 async function settle() {
   await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
@@ -303,6 +320,7 @@ beforeEach(() => {
   listGate = Promise.resolve();
   listSize = 60;
   edits = new Map();
+  taken = new Set();
   drawnOnMount = [];
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -802,8 +820,10 @@ describe("Coming back to a list", () => {
       },
     });
     await screen.findByRole("link", { name: "Item 0001" });
-    await settle();
-    expect(asked).toEqual([]);
+    // A new visit checks its first page.
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
     act(() => {
       history.push("/other");
     });
@@ -814,11 +834,11 @@ describe("Coming back to a list", () => {
     });
     await screen.findByRole("link", { name: "Item 0001" });
     await waitFor(() => {
-      expect(asked).toHaveLength(2);
+      expect(asked).toHaveLength(3);
     });
     await settle();
     // The first page, with the true total, and the page fetched ahead, which nobody has seen.
-    expect(asked).toEqual([
+    expect(asked.slice(1)).toEqual([
       { filter: "Item", cursor: "", limit: 25 },
       { filter: "Item", cursor: "25", limit: 25 },
     ]);
@@ -826,11 +846,11 @@ describe("Coming back to a list", () => {
     expect(notice()).toBeNull();
   });
 
-  it("starts afresh on a new visit to rows over a minute old: one request, the first page, no notice", async () => {
+  it("checks the first page on a new visit, whatever its age, and keeps every cached page when it's the same", async () => {
     listSize = 1025;
     const { queryClient } = renderList({
       before: (client) => {
-        seed(client, 40, 2 * 60_000);
+        seed(client, 40, 20_000);
       },
     });
     await screen.findByRole("link", { name: "Item 0001" });
@@ -839,26 +859,42 @@ describe("Coming back to a list", () => {
     });
     await settle();
     expect(asked).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
+    // For the entries that showed more of it.
+    expect(queryClient.getQueryData<InfiniteData<Page>>(["items", "Item", 25])?.pages).toHaveLength(
+      40,
+    );
+    expect(notice()).toBeNull();
+  });
+
+  it("replaces the cached pages with the first, quietly, on a new visit that finds it changed", async () => {
+    listSize = 1025;
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 40, 20_000);
+      },
+    });
+    edits.set("Item 0002", "Item 0002, renamed");
+    expect(await screen.findByRole("link", { name: "Item 0002, renamed" })).toBeInTheDocument();
+    await settle();
+    expect(asked).toEqual([{ filter: "Item", cursor: "", limit: 25 }]);
     expect(queryClient.getQueryData<InfiniteData<Page>>(["items", "Item", 25])?.pages).toHaveLength(
       1,
     );
     expect(notice()).toBeNull();
-    // They're new, so their age isn't said.
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
-    });
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 
-  it("asks nothing for rows under a minute old", async () => {
-    listSize = 1025;
-    renderList({
-      before: (queryClient) => {
-        seed(queryClient, 40, 30_000);
-      },
+  it("asks nothing on Back to rows under a minute old", async () => {
+    const { history } = renderList();
+    await showThreePagesAndLeave(history);
+    const before = asked.length;
+    later(50_000);
+    act(() => {
+      history.back();
     });
-    await screen.findByRole("link", { name: "Item 0001" });
+    await screen.findByRole("link", { name: "Item 01" });
     await settle();
-    expect(asked).toEqual([]);
+    expect(asked.length).toBe(before);
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 
@@ -1078,7 +1114,11 @@ describe("Coming back to a list", () => {
     await screen.findByRole("link", { name: "Item 01" });
     await settle();
     expect(rows()).toHaveLength(25);
-    expect(ownScrolls(scrollTo).at(-1)).toEqual([{ left: 0, top: 0 }]);
+    // Straight to the top, never where it was left, even for a frame.
+    expect(ownScrolls(scrollTo).length).toBeGreaterThan(0);
+    expect(ownScrolls(scrollTo).every(([to]) => JSON.stringify(to) === '{"left":0,"top":0}')).toBe(
+      true,
+    );
   });
 
   it("keeps the window where it is when a filter is turned on and off again", async () => {
@@ -1129,9 +1169,228 @@ describe("Coming back to a list", () => {
       focusManager.setFocused(undefined);
     });
   });
+  it("keeps the server's count, the rows' age and the notice through Show more after Back (B1)", async () => {
+    listSize = 100;
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 001" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    listSize = 105;
+    later(12 * 60_000);
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 001" });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    // The page fetched ahead is shown, and the one after it fetched.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "75", limit: 25 });
+    });
+    await settle();
+    expect(rows()).toHaveLength(75);
+    expect(screen.getAllByRole("status")[0]?.parentElement).toHaveTextContent(
+      "105 items · loaded 12 min ago Refresh",
+    );
+    expect(shownLine()).toHaveTextContent("Showing 75 of 105");
+    expect(notice()).toBeInTheDocument();
+  });
+
+  it("keeps the rows' age through Show more on a list sat on for 12 minutes (B1)", async () => {
+    listSize = 100;
+    renderList();
+    await screen.findByRole("link", { name: "Item 001" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    later(12 * 60_000);
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    expect(screen.getAllByRole("status")[0]?.parentElement).toHaveTextContent(
+      "100 items · loaded 12 min ago Refresh",
+    );
+  });
+
+  it("asks twice at most when one page shown over 40 cached is marked out of date (B2)", async () => {
+    listSize = 1025;
+    const { queryClient } = renderList({
+      before: (client) => {
+        seed(client, 40, 20_000);
+      },
+    });
+    await screen.findByRole("link", { name: "Item 0001" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await settle();
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(3);
+    });
+    await settle();
+    expect(asked.slice(1)).toEqual([
+      { filter: "Item", cursor: "", limit: 25 },
+      { filter: "Item", cursor: "25", limit: 25 },
+    ]);
+  });
+
+  it("has a change made on a row's own page on Back within the minute, and says the rows' age (B3)", async () => {
+    const { history, queryClient } = renderList();
+    await showThreePagesAndLeave(history);
+    // On the row's own page, which has it as the API answers.
+    act(() => {
+      changeOnServer(queryClient, "Item 30", "Item 30, exempt");
+    });
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Item 30, exempt" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(60);
+    // Marked out of date, it says how old they are, and checks them.
+    expect(screen.getAllByRole("status")[0]?.parentElement).toHaveTextContent(
+      "60 items · loaded 0 s ago Refresh",
+    );
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("has a change made on a row's own page on Back to a list of one page (B3)", async () => {
+    const { history, queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    await settle();
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, exempt");
+    });
+    act(() => {
+      history.back();
+    });
+    expect(await screen.findByRole("link", { name: "Item 10, exempt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    await settle();
+    expect(notice()).toBeNull();
+  });
+
+  it("doesn't put back the page ahead once Show more has shown it while the check ran (S2)", async () => {
+    listSize = 100;
+    const { history } = renderList();
+    await screen.findByRole("link", { name: "Item 001" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    act(() => {
+      history.push("/other");
+    });
+    await screen.findByText("Elsewhere");
+    edits.set("Item 060", "Item 060, renamed");
+    later(12 * 60_000);
+    holding = true;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 001" });
+    // Shows the page fetched ahead from the cache while the check is out.
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    expect(screen.getByRole("link", { name: "Item 060" })).toBeInTheDocument();
+    release();
+    await settle();
+    await settle();
+    expect(screen.getByRole("link", { name: "Item 060" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Item 060, renamed" })).toBeNull();
+  });
+
+  it("doesn't try a failed check again (S4)", async () => {
+    const { history } = renderList({
+      before: (client) => {
+        client.setDefaultOptions({ queries: { retry: 3, retryDelay: 0 } });
+      },
+    });
+    await showThreePagesAndLeave(history);
+    later(12 * 60_000);
+    failFirstPage = true;
+    const before = asked.length;
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole("link", { name: "Item 01" });
+    await waitFor(() => {
+      expect(asked.length).toBe(before + 1);
+    });
+    await settle();
+    await settle();
+    expect(asked.length).toBe(before + 1);
+    // Nothing changed: the rows and their age stay.
+    expect(rows()).toHaveLength(60);
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(notice()).toBeNull();
+  });
 });
 
 describe("A change made from a list", () => {
+  it("counts the person's own change quietly: the total moves, with no notice (S3)", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    // Claimed on a list of the unclaimed: it leaves the list, from the first page.
+    act(() => {
+      changeOnServer(queryClient, "Item 10", "Item 10, claimed", true);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+    });
+    expect(screen.getByRole("link", { name: "Item 10, claimed" })).toBeInTheDocument();
+    await settle();
+    expect(notice()).toBeNull();
+    // And again.
+    act(() => {
+      changeOnServer(queryClient, "Item 20", "Item 20, claimed", true);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^58 items$/);
+    });
+    await settle();
+    expect(notice()).toBeNull();
+    expect(rows()).toHaveLength(50);
+  });
+
   it("is refetched after a change, once a check has answered one made elsewhere", async () => {
     const { history, queryClient } = renderList();
     await screen.findByRole("link", { name: "Item 01" });

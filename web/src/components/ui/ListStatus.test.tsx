@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { ListStatus } from "./ListStatus";
 
@@ -43,27 +43,34 @@ it("says nothing until there's a count, but is there to announce it", () => {
 });
 
 it("says how old a paged list's rows are, outside the live region, with Refresh", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const refresh = vi.fn();
+  const loadedAt = Date.now() - 30_000;
+  const status = (outOfDate: boolean) => ({
+    loadedAt,
+    outOfDate,
+    refresh,
+    ref: () => undefined,
+  });
   const { container, rerender } = render(
-    <ListStatus
-      count={9999}
-      noun="member"
-      loaded={{ ago: undefined, refresh, ref: () => undefined }}
-    />,
+    <ListStatus count={9999} noun="member" loaded={status(false)} />,
   );
+  // Under a minute old, it says nothing of it.
   expect(container).toHaveTextContent(/^9,999 members$/);
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  // Marked out of date, it says how old they are, whatever that is.
+  rerender(<ListStatus count={9999} noun="member" loaded={status(true)} />);
+  expect(container).toHaveTextContent("9,999 members · loaded 30 s ago Refresh");
 
-  rerender(
-    <ListStatus
-      count={9999}
-      noun="member"
-      loaded={{ ago: "12 min ago", refresh, ref: () => undefined }}
-    />,
-  );
+  vi.setSystemTime(loadedAt + 12 * 60_000);
+  rerender(<ListStatus count={9999} noun="member" loaded={status(false)} />);
   expect(container).toHaveTextContent("9,999 members · loaded 12 min ago Refresh");
   // Read out when the count changes, not each minute.
   expect(text()).toBe("9,999 members");
+  vi.useRealTimers();
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(refresh).toHaveBeenCalledOnce();
 });

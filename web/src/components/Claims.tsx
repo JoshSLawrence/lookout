@@ -1,23 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 
-import {
-  ApiError,
-  type AppRegistration,
-  type AppRegistrationPage,
-  type ClaimRequest,
-} from "../api/client";
+import { ApiError, type AppRegistration, type ClaimRequest } from "../api/client";
 import {
   cancelClaimRequest,
   claimAppRegistration,
   createClaimRequest,
   myOrgTeamsQuery,
   orgQuery,
+  patchListedAppRegistration,
   releaseAppRegistration,
   teamSearchQuery,
 } from "../api/queries";
 import { canBeClaimed } from "../labels";
-import { patchPagedLists } from "../usePagedList";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   ActionGroup,
@@ -82,16 +77,7 @@ function useManageableTeams(orgSlug: string): {
 function useReloadClaims(orgSlug: string) {
   const queryClient = useQueryClient();
   return async (changed?: AppRegistration) => {
-    if (changed) {
-      patchPagedLists<AppRegistrationPage>(
-        queryClient,
-        ["orgs", orgSlug, "app-registrations", "list"],
-        (page) => ({
-          ...page,
-          appRegistrations: page.appRegistrations.map((a) => (a.id === changed.id ? changed : a)),
-        }),
-      );
-    }
+    if (changed) patchListedAppRegistration(queryClient, orgSlug, changed);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "claim-requests"] }),

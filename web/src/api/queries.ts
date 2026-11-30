@@ -6,6 +6,7 @@ import {
   ValidationFailedError,
   api,
   setCsrfToken,
+  type AppRegistration,
   type AppRegistrationFilters,
   type AppRegistrationPage,
   type AuditPage,
@@ -37,6 +38,7 @@ import {
   type TeamRole,
   type Violation,
 } from "./client";
+import { patchPagedLists } from "../usePagedList";
 import { defaultRows } from "../useRowsAtATime";
 
 /**
@@ -1133,6 +1135,29 @@ export const appRegistrationsQuery = (
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/**
+ * Puts an app registration, as the API answered it, in every cached page
+ * of the master list and its views that has it (patchPagedLists): after a
+ * change made from a list, such as a claim, and whenever its own page
+ * loads it, so a change made there is in the list Back returns to
+ * (lists-at-scale.md §4.5).
+ */
+export function patchListedAppRegistration(
+  queryClient: QueryClient,
+  orgSlug: string,
+  app: AppRegistration,
+) {
+  patchPagedLists<AppRegistrationPage>(
+    queryClient,
+    ["orgs", orgSlug, "app-registrations", "list"],
+    app.id,
+    (page) => ({
+      ...page,
+      appRegistrations: page.appRegistrations.map((a) => (a.id === app.id ? app : a)),
+    }),
+  );
+}
 
 /** How many app registrations on the master list match the filters. */
 export const appRegistrationCountQuery = (orgSlug: string, filters: AppRegistrationFilters) =>
