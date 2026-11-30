@@ -45,22 +45,13 @@ const knownFailures = new Map<string, string>([
   // A Team's members are #391's (ui-review-at-scale.md §10).
   ["Team, Members at 1280px: Members scrolls sideways", "F30, #391"],
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
-  // Found by this test: a member's name in Team members' choices.
-  [
-    "Team, Notifications at 1280px: Team members’ choices scrolls sideways",
-    "new: Name for the member",
-  ],
-  [
-    "Team, Notifications at 1280px: Team members’ choices has a row taller than 120px",
-    "new: Name for the member",
-  ],
+  // Found by this test, #414: a member's name in Team members' choices.
+  ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
+  ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
   ["Team, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
   ["Registered vault at 1280px: Rotation bindings has a row taller than 120px", "F20, slice 7"],
-  // Found by this test: a delivery's subject names the Team in full.
-  [
-    "Email, Deliveries at 1280px: Email deliveries has a row taller than 120px",
-    "new: Name for the subject",
-  ],
+  // Found by this test, #414: a delivery's subject names the Team in full.
+  ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
   ["Requests, To decide at 1280px: Requests to decide scrolls sideways", "F23, slice 8"],
   ["Requests, To decide at 1280px: Requests to decide has a row taller than 120px", "F23, slice 8"],
   ["Requests, Yours at 1280px: Your requests has a row taller than 120px", "F23, slice 8"],
