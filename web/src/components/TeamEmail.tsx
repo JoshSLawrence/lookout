@@ -422,6 +422,11 @@ function TeamEmailRow({
       if (context?.before) show(context.before);
     },
     onSuccess: (_saved, { group, receives }) => {
+      // The newest save, still counting itself, puts what it saved in the
+      // cache, which the page shows once no save is out: a load while it
+      // was out, or a failed save's rollback, may have put older values
+      // there, and the load after it can take a while.
+      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
       toast.show({
         title: `${teamEmailGroupLabel[group]} from the ${team.team.name} Team turned ${receives[group] ? "on" : "off"}.`,
         tone: "success",
@@ -989,6 +994,9 @@ function ExtraAddressRow({
       if (context?.before) show(context.before);
     },
     onSuccess: (_saved, { group, receives }) => {
+      // As on the Notifications page: the newest save puts what it saved
+      // in the cache, over what a load or a rollback left there.
+      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
       toast.show({
         title: `${teamEmailGroupLabel[group]} to ${address.address} turned ${receives[group] ? "on" : "off"}.`,
         tone: "success",

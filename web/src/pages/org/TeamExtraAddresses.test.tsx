@@ -103,10 +103,12 @@ async function openCard() {
  * address ignoring case: the Team's email answers with them, and each save,
  * addition and removal changes them once it answers. The saves numbered in
  * held, the first by default, wait for one release, so they're still out
- * while other changes answer at once. Each load of the Team's email says
- * whether a held save was still out when it came.
+ * while other changes answer at once, and those numbered in failed are
+ * refused instead. Each load of the Team's email says whether a held save
+ * was still out when it came. holdLoads makes the loads after it wait for
+ * the function it returns.
  */
-function useServerAddresses(addresses: TeamExtraAddress[], held = [1]) {
+function useServerAddresses(addresses: TeamExtraAddress[], held = [1], failed: number[] = []) {
   let saved = structuredClone(addresses);
   const sent: { id: string; body: TeamEmailReceives }[] = [];
   const loads: ("held" | "free")[] = [];
@@ -117,20 +119,40 @@ function useServerAddresses(addresses: TeamExtraAddress[], held = [1]) {
   });
   const byAddress = (a: TeamExtraAddress, b: TeamExtraAddress) =>
     a.address.toLowerCase().localeCompare(b.address.toLowerCase()) || a.id.localeCompare(b.id);
+  let loadGate: Promise<void> | undefined;
+  const holdLoads = () => {
+    let open = () => {};
+    loadGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return () => {
+      loadGate = undefined;
+      open();
+    };
+  };
   const base = "*/api/v1/orgs/:orgSlug/teams/:teamId/email";
   server.use(
-    http.get(base, () => {
+    http.get(base, async () => {
       loads.push(holding > 0 ? "held" : "free");
-      return HttpResponse.json(managed([...saved].sort(byAddress)));
+      const answer = managed([...saved].sort(byAddress));
+      if (loadGate) await loadGate;
+      return HttpResponse.json(answer);
     }),
     http.patch(`${base}/addresses/:addressId`, async ({ request, params }) => {
       const id = String(params.addressId);
       const body = (await request.json()) as TeamEmailReceives;
       sent.push({ id, body });
-      if (held.includes(sent.length)) {
+      const n = sent.length;
+      if (held.includes(n)) {
         holding++;
         await gate;
         holding--;
+      }
+      if (failed.includes(n)) {
+        return HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t save that. Try again." },
+          { status: 409 },
+        );
       }
       saved = saved.map((x) => (x.id === id ? { ...x, receives: body } : x));
       return HttpResponse.json(saved.find((x) => x.id === id));
@@ -152,7 +174,7 @@ function useServerAddresses(addresses: TeamExtraAddress[], held = [1]) {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { sent, loads, release };
+  return { sent, loads, release, holdLoads };
 }
 
 /**
@@ -365,6 +387,88 @@ describe("A Team's extra addresses", () => {
       expect(loads.filter((l) => l === "held")).toEqual([]);
       expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
       expect(switchTo(card, "Team digest", oncall.address)).toBeChecked();
+    });
+
+    // The reload a save starts, after one while it was out, can take a
+    // while: until it's in, the page shows what the save sent.
+    it("keeps its change once its save is in, before the reload after it is", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders]);
+      const { card, loaded } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      // A reload while it's out puts the address as it was in the cache.
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await loaded(1);
+      expect(loads).toContain("held");
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      // The reload after the save has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThanOrEqual(3);
+      });
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(3);
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+    });
+
+    it("shows the save after a failed one once both are in, before the reload is", async () => {
+      useTeam(managed([stakeholders]));
+      const { sent, loads, release, holdLoads } = useServerAddresses([stakeholders], [1], [1]);
+      const { card, loaded } = await openCardWithClient(loads);
+      // The first is refused; the second waits behind it, and is saved.
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Routine updates", stakeholders.address));
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      const releaseLoads = holdLoads();
+      release();
+      expect(
+        await screen.findByText("Routine updates to it-stakeholders@contoso.example turned on."),
+      ).toBeInTheDocument();
+      // The row's error follows its newest save, so only the toast says
+      // which was saved.
+      expect(
+        screen.queryByText("Needs attention to it-stakeholders@contoso.example turned on."),
+      ).toBeNull();
+      // The reload after them has started, and waits.
+      await waitFor(() => {
+        expect(loads.length).toBeGreaterThanOrEqual(2);
+      });
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
+      expect(switchTo(card, "Routine updates", stakeholders.address)).toBeChecked();
+
+      await userEvent.click(switchTo(card, "Team digest", stakeholders.address));
+      expect(
+        await screen.findByText("Team digest to it-stakeholders@contoso.example turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+        { id: stakeholders.id, body: { digest: true, routine: true, attention: true } },
+        { id: stakeholders.id, body: { digest: false, routine: true, attention: true } },
+      ]);
+      releaseLoads();
+      await loaded(2);
+      expect(switchTo(card, "Team digest", stakeholders.address)).not.toBeChecked();
+      expect(switchTo(card, "Needs attention", stakeholders.address)).toBeChecked();
     });
 
     it("keeps its change when another address is removed, which goes at once", async () => {
