@@ -1438,6 +1438,42 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
+  test("the master list, after a change on an app registration's page: has it on Back within the minute, and says the rows' age", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    const list = at(`${p.o}/app-registrations`);
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    const row = page.getByRole("row", { name: /Contoso Payroll API/ });
+    await expect(row).toContainText("Partially managed");
+    await row.getByRole("link", { name: "Contoso Payroll API", exact: true }).click();
+    await expect(heading(page, "Contoso Payroll API")).toBeVisible();
+    await openTab(page, "Client secrets");
+    const secrets = page.getByRole("tabpanel", { name: /^Client secrets/ });
+    await secrets
+      .getByRole("row", { name: /payroll-prod/ })
+      .getByRole("button", { name: "Actions for the client secret payroll-prod" })
+      .click();
+    await page.getByRole("menuitem", { name: "Exempt…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    await dialog.getByLabel("Reason").fill("Pasted into the vendor’s portal by hand.");
+    await dialog.getByRole("button", { name: "Exempt" }).click();
+    await expect(dialog).toBeHidden();
+
+    await back(page, at(payroll.path));
+    await back(page, list);
+    // The change is in its row, and the list, marked out of date, says how old it is.
+    await expect(row).toContainText("Exempt");
+    await expect(row).not.toContainText("Partially managed");
+    await expect(page.getByRole("main").getByRole("button", { name: "Refresh" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("status").first().locator("..")).toContainText(
+      " · loaded ",
+    );
+  });
+
   // A list that isn't paged loads again with one request, so the window
   // follows its page as it grows. A paged one opens at the top instead (above).
   test("the Teams list, once it has gone from the cache: where it was, once it has loaded", async ({
