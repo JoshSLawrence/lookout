@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Name } from "./Name";
@@ -13,6 +13,7 @@ const long =
 let contentHeight = 40;
 let boxHeight = 40;
 let resized: (() => void) | undefined;
+let observersMade = 0;
 
 beforeEach(() => {
   contentHeight = 40;
@@ -24,7 +25,9 @@ beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(private readonly callback: () => void) {}
+      constructor(private readonly callback: () => void) {
+        observersMade++;
+      }
       observe() {
         resized = this.callback;
       }
@@ -36,6 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   resized = undefined;
+  observersMade = 0;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -65,6 +69,13 @@ describe("Name", () => {
     expect(name).toHaveClass("line-clamp-1");
     expect(name).not.toHaveClass("line-clamp-2");
     expect(name).toHaveAttribute("title", long);
+  });
+
+  it("breaks anywhere, for a table cell with a width of its own to keep", () => {
+    render(<Name anywhere>contoso_payroll_api</Name>);
+    const name = screen.getByText("contoso_payroll_api");
+    expect(name).toHaveClass("[overflow-wrap:anywhere]");
+    expect(name).not.toHaveClass("[overflow-wrap:break-word]");
   });
 
   it("has no title while it isn't cut", () => {
@@ -105,14 +116,23 @@ describe("Name", () => {
     expect(name).not.toHaveAttribute("title");
   });
 
-  it("measures again when the name changes", () => {
+  it("measures again when the name changes", async () => {
     const { rerender } = render(<Name>Payments</Name>);
     contentHeight = 60;
     rerender(<Name>{long}</Name>);
-    expect(screen.getByText(long)).toHaveAttribute("title", long);
+    await waitFor(() => {
+      expect(screen.getByText(long)).toHaveAttribute("title", long);
+    });
   });
 
-  it("takes the title from a link inside it, which keeps its own accessible name", () => {
+  it("doesn't start measuring again when its parent renders again", () => {
+    const { rerender } = render(<Name>Payments</Name>);
+    rerender(<Name>Payments</Name>);
+    rerender(<Name>Payments</Name>);
+    expect(observersMade).toBe(1);
+  });
+
+  it("cuts a link inside it, not the box around it, so the link's focus ring isn't clipped", () => {
     contentHeight = 60;
     render(
       <Name>
@@ -120,7 +140,11 @@ describe("Name", () => {
       </Name>,
     );
     const link = screen.getByRole("link", { name: long });
-    expect(link.parentElement).toHaveAttribute("title", long);
+    const box = link.parentElement;
+    expect(box).toHaveClass("*:line-clamp-2");
+    expect(box).not.toHaveClass("line-clamp-2");
+    // The whole name is in the box's title, which the link's hover shows.
+    expect(box).toHaveAttribute("title", long);
   });
 
   it("is whole, with no limit and no title, in a page's title", () => {

@@ -782,7 +782,9 @@ describe("the Overview", () => {
     const table = await yourTeamsTable();
     const link = within(table).getByRole("link", { name });
     expect(link).toHaveAttribute("href", `/o/fabrikam/teams/${billing.id}`);
-    expect(link.parentElement).toHaveClass("line-clamp-2");
+    // The box around it cuts it, the link, at two lines, so its focus ring
+    // isn't clipped.
+    expect(link.parentElement).toHaveClass("*:line-clamp-2");
     expect(link.closest("td")).not.toHaveClass("whitespace-nowrap");
   });
 

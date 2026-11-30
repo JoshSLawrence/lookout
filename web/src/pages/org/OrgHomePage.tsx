@@ -797,8 +797,9 @@ function YourTeamRow({
     <tr>
       <Cell>
         {/* At least as wide as the one line it had, so the table can't
-            squeeze it to a few characters. */}
-        <Name className="min-w-48">
+            squeeze it to a few characters, and breaking anywhere, so a name
+            with no spaces can't widen the table. */}
+        <Name className="min-w-48" anywhere>
           <Link
             to="/o/$orgSlug/teams/$teamId"
             params={{ orgSlug, teamId: team.id }}

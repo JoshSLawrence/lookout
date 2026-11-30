@@ -540,7 +540,8 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
           limit: Number(name.dataset.lines),
           lines: Math.round(name.getBoundingClientRect().height / lineHeight),
           inside: name.getBoundingClientRect().right <= edge,
-          cut: name.scrollHeight > name.clientHeight + 1,
+          // What's cut: the one element in it, such as a link, or the name.
+          cut: ((c) => c.scrollHeight > c.clientHeight + 1)(name.firstElementChild ?? name),
           title: name.getAttribute("title"),
         };
       });
@@ -582,6 +583,56 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
   ]);
   expect(height / lineHeight).toBeGreaterThan(2);
   expect(wider).toBe(0);
+});
+
+test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing inside the page", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const names = page.getByTestId("names-narrow");
+  for (const link of [
+    names.getByRole("link", { name: "Payments" }),
+    names.getByRole("link", { name: /^Enterprise Site Reliability/ }),
+  ]) {
+    // From the keyboard, so the ring is :focus-visible's.
+    await link.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    const ring = await link.evaluate((a) => {
+      const style = getComputedStyle(a);
+      const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = a.getBoundingClientRect();
+      const edges = {
+        left: box.left - out,
+        top: box.top - out,
+        right: box.right + out,
+        bottom: box.bottom + out,
+      };
+      const clippedBy: string[] = [];
+      const scrolled: string[] = a.scrollTop || a.scrollLeft ? ["the link"] : [];
+      // Every box between the link and the page that could clip or scroll.
+      for (let el = a.parentElement; el && el !== document.body; el = el.parentElement) {
+        const what = `${el.tagName.toLowerCase()}.${el.className}`;
+        if (el.scrollTop || el.scrollLeft) scrolled.push(what);
+        const s = getComputedStyle(el);
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        const r = el.getBoundingClientRect();
+        const left = r.left + el.clientLeft;
+        const top = r.top + el.clientTop;
+        if (
+          edges.left < left - 0.5 ||
+          edges.top < top - 0.5 ||
+          edges.right > left + el.clientWidth + 0.5 ||
+          edges.bottom > top + el.clientHeight + 0.5
+        ) {
+          clippedBy.push(what);
+        }
+      }
+      return { style: style.outlineStyle, width: style.outlineWidth, clippedBy, scrolled };
+    });
+    expect(ring).toEqual({ style: "solid", width: "2px", clippedBy: [], scrolled: [] });
+  }
 });
 
 test("a link in running text is underlined", async ({ page }) => {
