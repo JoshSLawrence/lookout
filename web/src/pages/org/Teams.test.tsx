@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
@@ -70,6 +71,18 @@ function teamPageExtras() {
     }),
   ];
 }
+
+/** The toasts, once one says something. */
+async function toasts() {
+  const region = await screen.findByRole("region", { name: "Notifications" });
+  await waitFor(() => {
+    expect(region).not.toBeEmptyDOMElement();
+  });
+  return region;
+}
+
+/** Long enough for a request that was sent to have arrived. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
 /** Answers one operation with a 409, once refuse is called, and records each request to it. */
 function refusedLater(method: "post" | "delete", path: string) {
@@ -320,12 +333,12 @@ describe("Teams", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Make Team member: Avery Operator" }));
     const dialog = await screen.findByRole("dialog", {
-      name: "Make Avery Operator a Team member?",
+      name: "Make yourself a Team member of Payments?",
     });
     const form = within(dialog).getByRole("form", { name: "Replacement Team owner" });
     expect(sent).toEqual([]);
     const confirm = within(dialog).getByRole("button", {
-      name: "Make Avery Operator a Team member",
+      name: "Make yourself a Team member",
     });
     expect(confirm).toBeDisabled();
     const replacement = within(form).getByRole("combobox", { name: "Replacement Team owner" });
@@ -345,6 +358,10 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
     });
+    // A role change says it's done.
+    const toast = await toasts();
+    expect(toast).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(toast).toHaveTextContent("Dana Invitee is a Team owner now.");
   });
 
   // Each dialog has someone picked, and another name half typed over them.
@@ -399,6 +416,10 @@ describe("Teams", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Leave Team" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    // Avery is an Organization admin.
+    expect(dialog).toHaveAccessibleDescription(
+      "You leave the Payments Team. As an Organization admin, you can add yourself back.",
+    );
     const confirm = within(dialog).getByRole("button", { name: "Leave this Team" });
     expect(confirm).toBeDisabled();
     await userEvent.type(
@@ -444,11 +465,45 @@ describe("Teams", () => {
     });
   });
 
+  it("keeps the remove dialog open while removing, and shows why it failed", async () => {
+    const removed: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      http.delete("*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId", async ({ params }) => {
+        removed.push(String(params.accountId));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json(
+          { code: "conflict", message: "Dana Invitee left the Organization. Reload the page." },
+          { status: 409 },
+        );
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Dana Invitee" }));
+    // Escape while it's being sent leaves the dialog, to say how it ends.
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    expect(removed).toEqual([dana.id]);
+  });
+
   it("lets a Team member who can't manage the Team leave it", async () => {
     const removed: (string | undefined)[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(contoso),
+      // An Organization admin could manage it.
+      handlers.getOrganization({ ...contoso, role: "member" }),
       handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
       handlers.removeTeamMember((_, p) => {
@@ -464,6 +519,9 @@ describe("Teams", () => {
     expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Leave Team" }));
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You leave the Payments Team. A Team owner can add you back.",
+    );
     await userEvent.click(within(dialog).getByRole("button", { name: "Leave this Team" }));
     await waitFor(() => {
       expect(removed).toEqual([avery.id]);
@@ -1287,5 +1345,668 @@ describe("Teams for members who aren't Organization admins", () => {
     expect(box).toHaveAttribute("aria-expanded", "false");
     expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Add to Team" })).toBeDisabled();
+  });
+});
+
+// Changing someone's Team role is an action, not a setting: it asks first in
+// a dialog, sends nothing until its verb is pressed, and says it's done in a
+// toast (#388, D11).
+describe("A Team role change", () => {
+  /**
+   * Opens Payments with members, recording each Team role PUT's body. The
+   * PUT answers with what fail says, or else 200, after a short wait, so a
+   * second press of the verb would land while the first is out.
+   */
+  function openTeam(members: TeamMember[], fail?: string, orgRole: "admin" | "member" = "admin") {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization({ ...contoso, role: orgRole }),
+      handlers.team({
+        ...payments,
+        owners: members.filter((m) => m.role === "owner").map((m) => m.account),
+      }),
+      handlers.teamMembers({ members }),
+      http.put(
+        "*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId/role",
+        async ({ request }) => {
+          const body = (await request.json()) as { role: TeamMember["role"] };
+          sent.push(body);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          if (fail !== undefined) {
+            return HttpResponse.json({ code: "conflict", message: fail }, { status: 409 });
+          }
+          return HttpResponse.json(teamMember(dana, body.role));
+        },
+      ),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    return sent;
+  }
+
+  it("asks before making someone a Team owner, and Cancel or Escape sends nothing", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "member")]);
+    const button = await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" });
+
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", {
+      name: "Make Dana Invitee a Team owner of Payments?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "As a Team owner, Dana Invitee can manage the Payments Team’s members, claim and release app registrations for it, and configure their rotation.",
+    );
+    // Nobody needs replacing.
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await userEvent.click(button);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+
+    await settle();
+    expect(sent).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    {
+      change: "makes someone a Team owner",
+      from: "member",
+      to: "owner",
+      trigger: "Make Team owner: Dana Invitee",
+      title: "Make Dana Invitee a Team owner of Payments?",
+      verb: "Make Dana Invitee a Team owner",
+      then: "Make Team member: Dana Invitee",
+      toast: "Made Dana Invitee a Team owner of the Payments Team.",
+    },
+    {
+      change: "makes a Team owner a Team member",
+      from: "owner",
+      to: "member",
+      trigger: "Make Team member: Dana Invitee",
+      title: "Make Dana Invitee a Team member of Payments?",
+      verb: "Make Dana Invitee a Team member",
+      then: "Make Team owner: Dana Invitee",
+      toast: "Made Dana Invitee a Team member of the Payments Team.",
+    },
+  ] as const)(
+    "$change with one request once it's confirmed, and says so",
+    async ({ from, to, trigger, title, verb, then, toast }) => {
+      const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, from)]);
+      await userEvent.click(await screen.findByRole("button", { name: trigger }));
+      const dialog = screen.getByRole("dialog", { name: title });
+      expect(sent).toEqual([]);
+      // What the page reloads once it's done.
+      server.use(
+        handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, to)] }),
+      );
+      // A second press, while the first is out, sends nothing more.
+      await userEvent.dblClick(within(dialog).getByRole("button", { name: verb }));
+      await waitFor(() => {
+        expect(dialog).not.toBeInTheDocument();
+      });
+      expect(await toasts()).toHaveTextContent(toast);
+      // Focus goes back to the row's button, which now does the opposite.
+      expect(await screen.findByRole("button", { name: then })).toHaveFocus();
+      await settle();
+      expect(sent).toEqual([{ role: to }]);
+    },
+  );
+
+  it("shows a failure in the dialog, which stays open, with no toast", async () => {
+    const sent = openTeam(
+      [teamMember(avery, "owner"), teamMember(dana, "member")],
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    // Escape while it's being sent leaves the dialog, to say how it ends.
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Dana Invitee left the Organization. Reload the page.",
+    );
+    expect(dialog).toBeInTheDocument();
+    await settle();
+    expect(sent).toEqual([{ role: "owner" }]);
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it("asks before making yourself a Team member, says you may not undo it, then goes to the page's title", async () => {
+    // Avery isn't an Organization admin here, so as a Team member she can't
+    // manage the Team.
+    const sent = openTeam(
+      [teamMember(avery, "owner"), teamMember(dana, "owner")],
+      undefined,
+      "member",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.",
+    );
+    // Dana is a Team owner too, so nobody needs to take over.
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    // You can't undo it.
+    expect(within(dialog).getByRole("button", { name: "Make yourself a Team member" })).toHaveClass(
+      "bg-danger",
+    );
+    expect(sent).toEqual([]);
+    // Once you're a Team member, you can't manage the Team.
+    server.use(
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
+      handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "owner")] }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(screen.queryByRole("button", { name: /^Make Team / })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
+    });
+    await settle();
+    expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  it("lets an Organization admin make themselves a Team member and a Team owner again, each a primary verb", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const demote = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    expect(demote).toHaveAccessibleDescription(
+      "You’ll stay on the Payments Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.",
+    );
+    // One press undoes it, as an Organization admin still manages the Team.
+    const verb = within(demote).getByRole("button", { name: "Make yourself a Team member" });
+    expect(verb).toHaveClass("bg-accent");
+    // As the server answers: an Organization admin still manages the Team.
+    // Whether you're one is reloaded too, as it may have changed.
+    let orgReloads = 0;
+    server.use(
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: true }),
+      handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "owner")] }),
+      http.get("*/api/v1/orgs/:orgSlug", () => {
+        orgReloads++;
+        return HttpResponse.json(contoso);
+      }),
+    );
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(demote).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(orgReloads).toBeGreaterThan(0);
+    // Focus goes back to the row's button, which now does the opposite.
+    const promote = await screen.findByRole("button", { name: "Make Team owner: Avery Operator" });
+    await waitFor(() => {
+      expect(promote).toHaveFocus();
+    });
+
+    await userEvent.click(promote);
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team owner of Payments?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "As a Team owner, you’ll be listed as one of the Payments Team’s Team owners and sent its Team owners’ emails, such as requests to join.",
+    );
+    server.use(
+      handlers.team({ ...payments, owners: [avery, dana], myRole: "owner", canManage: true }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "owner")] }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team owner" }),
+    );
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You’re now a Team owner of the Payments Team.");
+    await settle();
+    expect(sent).toEqual([{ role: "member" }, { role: "owner" }]);
+  });
+
+  it("asks who takes over before making the last Team owner, someone else, a Team member", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: true }),
+      handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "owner")] }),
+      handlers.searchMembers(everyone),
+      handlers.setTeamMemberRole(teamMember(dana, "member"), (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Make Dana Invitee a Team member of Payments?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "Dana Invitee stays on the Payments Team as a Team member.",
+    );
+    const form = within(dialog).getByRole("form", { name: "Replacement Team owner" });
+    expect(form).toHaveTextContent("Dana Invitee is this Team’s only Team owner.");
+    const verb = within(dialog).getByRole("button", { name: "Make Dana Invitee a Team member" });
+    expect(verb).toBeDisabled();
+    expect(verb).toHaveClass("bg-accent");
+    await userEvent.type(
+      within(form).getByRole("combobox", { name: "Replacement Team owner" }),
+      "bl",
+    );
+    await userEvent.click(await within(form).findByRole("option", { name: "Blake Member" }));
+    expect(sent).toEqual([]);
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(sent).toEqual([{ role: "member", replacementOwnerId: blake.id }]);
+    });
+    const toast = await toasts();
+    expect(toast).toHaveTextContent("Made Dana Invitee a Team member of the Payments Team.");
+    expect(toast).toHaveTextContent("Blake Member is a Team owner now.");
+  });
+
+  const adminDemotion =
+    "You’ll stay on the Payments Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.";
+  const memberDemotion =
+    "You’ll stay on the Payments Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.";
+
+  it("reloads whether you're an Organization admin as it opens, to ask in the right words", async () => {
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    const button = await screen.findByRole("button", { name: "Make Team member: Avery Operator" });
+    // Avery stopped being an Organization admin since the page loaded.
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    await waitFor(() => {
+      expect(dialog).toHaveAccessibleDescription(memberDemotion);
+    });
+    expect(within(dialog).getByRole("button", { name: "Make yourself a Team member" })).toHaveClass(
+      "bg-danger",
+    );
+  });
+
+  it("keeps its words and its verb while it's sent, though a reload lands meanwhile", async () => {
+    const sent = openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    // The reload as it opens has answered.
+    await settle();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
+    expect(verb).toHaveClass("bg-accent");
+    // After the change, the Organization's reload answers at once, saying
+    // Avery isn't an Organization admin now, and Dana has left as Team
+    // owner; the Team's members answer late, so the dialog is still sending.
+    let orgReloads = 0;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug", () => {
+        orgReloads++;
+        return HttpResponse.json({ ...contoso, role: "member" });
+      }),
+      handlers.team({ ...payments, owners: [avery], myRole: "owner", canManage: true }),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return HttpResponse.json({
+          members: [teamMember(avery, "member"), teamMember(dana, "member")],
+        });
+      }),
+    );
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(orgReloads).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    expect(verb).toHaveClass("bg-accent");
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  /** Reloads what the page shows, as the window regaining focus does. */
+  function regainFocus() {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+  }
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+  });
+
+  it("says nobody took over when a reload drops the replacement before it's sent", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({ ...payments, owners: [avery] }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.searchMembers(everyone),
+      handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    const search = within(dialog).getByRole("combobox", { name: "Replacement Team owner" });
+    await userEvent.type(search, "bl");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    // Dana became a Team owner meanwhile, so nobody needs to take over.
+    server.use(
+      handlers.team({ ...payments, owners: [avery, dana] }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "owner")] }),
+    );
+    regainFocus();
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("combobox")).toBeNull();
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([{ role: "member" }]);
+    });
+    const toast = await toasts();
+    expect(toast).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    expect(toast).not.toHaveTextContent("Blake Member");
+  });
+
+  it("after a failure, asks in the words a reload makes true", async () => {
+    const sent = openTeam(
+      [teamMember(avery, "owner"), teamMember(dana, "owner")],
+      "Lookout couldn't do that just now. Try again.",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    await settle();
+    expect(dialog).toHaveAccessibleDescription(adminDemotion);
+    const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
+    await userEvent.click(verb);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't do that just now. Try again.",
+    );
+    // Avery stopped being an Organization admin meanwhile.
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+    regainFocus();
+    await waitFor(() => {
+      expect(dialog).toHaveAccessibleDescription(memberDemotion);
+    });
+    expect(verb).toHaveClass("bg-danger");
+    expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  /** Payments with Avery, who is signed in, Dana and Blake searchable, and how many Team owners. */
+  function useTeam(owners: (typeof avery)[]) {
+    const role = (a: typeof avery) => (owners.some((o) => o.id === a.id) ? "owner" : "member");
+    server.use(
+      handlers.team({ ...payments, owners }),
+      handlers.teamMembers({
+        members: [teamMember(avery, role(avery)), teamMember(dana, role(dana))],
+      }),
+    );
+  }
+
+  /** Answers path's method with a 409 of code, after a short wait, recording each request's body. */
+  function conflict(method: "put" | "delete", path: string, code: string, message: string) {
+    const sent: unknown[] = [];
+    server.use(
+      http[method](path, async ({ request }) => {
+        sent.push(method === "put" ? await request.json() : new URL(request.url).search);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json({ code, message }, { status: 409 });
+      }),
+    );
+    return sent;
+  }
+
+  const rolePath = "*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId/role";
+  // The server's own messages (server/internal/httpapi/errors.go).
+  const lastTeamOwner =
+    "Every Team keeps at least one Team owner. Name a replacement Team owner, or make someone else a Team owner first.";
+  const replacementNotNeeded =
+    "Name a replacement Team owner only when demoting or removing a Team owner, and only for Teams they're a Team owner of. Reload the page and try again.";
+
+  function openPage() {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+  }
+
+  it("asks who takes over once the server says you're now the last Team owner", async () => {
+    useTeam([avery, dana]);
+    const sent = conflict("put", rolePath, "last_team_owner", lastTeamOwner);
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    // Dana stopped being a Team owner in another tab.
+    useTeam([avery]);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(lastTeamOwner);
+    const search = await within(dialog).findByRole("combobox", { name: "Replacement Team owner" });
+    // The verb it had is disabled now: focus goes to the search, which says why.
+    await waitFor(() => {
+      expect(search).toHaveFocus();
+    });
+    expect(search).toHaveAccessibleDescription(expect.stringContaining(lastTeamOwner));
+    expect(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    ).toBeDisabled();
+    expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  it("stops asking who takes over once the server says they aren't a Team owner now", async () => {
+    // Dana is the only Team owner, and Avery, an Organization admin, a Team member.
+    useTeam([dana]);
+    const sent = conflict("put", rolePath, "replacement_not_needed", replacementNotNeeded);
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Make Dana Invitee a Team member of Payments?",
+    });
+    await userEvent.type(
+      within(dialog).getByRole("combobox", { name: "Replacement Team owner" }),
+      "bl",
+    );
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    // In another tab, Avery became a Team owner and Dana a Team member.
+    useTeam([avery]);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team member" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(replacementNotNeeded);
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("combobox")).toBeNull();
+    });
+    expect(sent).toEqual([{ role: "member", replacementOwnerId: blake.id }]);
+  });
+
+  it("asks who takes over when leaving, once the server says you're now the last Team owner", async () => {
+    useTeam([avery, dana]);
+    const sent = conflict(
+      "delete",
+      "*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId",
+      "last_team_owner",
+      lastTeamOwner,
+    );
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Avery Operator" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Leave Team" }));
+    const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    useTeam([avery]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Leave this Team" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(lastTeamOwner);
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Replacement Team owner" }),
+    ).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps who was sent as the replacement, whoever is picked while it's sent", async () => {
+    useTeam([avery]);
+    const sent: unknown[] = [];
+    server.use(
+      http.put(rolePath, async ({ request }) => {
+        sent.push(await request.json());
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return HttpResponse.json(teamMember(avery, "member"));
+      }),
+    );
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    const search = within(dialog).getByRole("combobox", { name: "Replacement Team owner" });
+    await userEvent.type(search, "bl");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make yourself a Team member" }),
+    );
+    // While it's sent, the search takes no typing, and Blake stays picked.
+    expect(search).toHaveAttribute("readonly");
+    await userEvent.type(search, "{Backspace}{Backspace}da");
+    expect(search).toHaveValue("bl");
+    // Nor does pressing another result pick it, and its results say so.
+    expect(within(dialog).getByRole("option", { name: "Dana Invitee" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.click(within(dialog).getByRole("option", { name: "Dana Invitee" }));
+    expect(within(dialog).getByRole("option", { name: "Dana Invitee" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    expect(within(dialog).getByRole("option", { name: "Blake Member" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("Blake Member is a Team owner now.");
+    expect(sent).toEqual([{ role: "member", replacementOwnerId: blake.id }]);
+  });
+
+  it("reloads the Team once the dialog saying someone has gone is closed, not before", async () => {
+    useTeam([avery]);
+    let reloads = 0;
+    server.use(
+      http.put(rolePath, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json(
+          {
+            code: "not_found",
+            message:
+              "This Account isn't on this Team, or isn't a member of this Organization. Reload the Team's members.",
+          },
+          { status: 404 },
+        );
+      }),
+    );
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    // Dana left the Team in another tab.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", () => {
+        reloads++;
+        return HttpResponse.json({ members: [teamMember(avery, "owner")] });
+      }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("isn't on this Team");
+    await settle();
+    expect(reloads).toBe(0);
+    expect(dialog).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("row", { name: /Dana Invitee/ })).toBeNull();
+    });
+    expect(reloads).toBeGreaterThan(0);
+    // Her row's button has gone: focus is on the Members tab's panel.
+    expect(screen.getByRole("tabpanel")).toHaveFocus();
+  });
+
+  it("goes to the page's title once a dialog that found the Team deleted is closed", async () => {
+    useTeam([avery]);
+    const teamNotFound = {
+      code: "team_not_found",
+      message: "This Organization has no Team with this ID. Reload the list of Teams.",
+    };
+    server.use(
+      http.put(rolePath, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json(teamNotFound, { status: 404 });
+      }),
+    );
+    openPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    // The Team was deleted in another tab.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
+        HttpResponse.json(teamNotFound, { status: 404 }),
+      ),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", () =>
+        HttpResponse.json(teamNotFound, { status: 404 }),
+      ),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("no Team with this ID");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const title = await screen.findByRole("heading", { level: 1, name: "Team not found" });
+    await waitFor(() => {
+      expect(title).toHaveFocus();
+    });
   });
 });

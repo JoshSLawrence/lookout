@@ -27,6 +27,27 @@ describe("Field", () => {
     expect(textarea).toHaveAccessibleDescription("Shown in emails. Enter a display name.");
   });
 
+  it("describes its control with more text it names, after the help and error", () => {
+    render(
+      <>
+        <Field
+          label="Replacement Team owner"
+          help="Type a name."
+          error="Pick someone."
+          describedBy="why"
+        >
+          <Input />
+        </Field>
+        <p id="why">Every Team keeps at least one Team owner.</p>
+      </>,
+    );
+    expect(
+      screen.getByRole("textbox", { name: "Replacement Team owner" }),
+    ).toHaveAccessibleDescription(
+      "Type a name. Pick someone. Every Team keeps at least one Team owner.",
+    );
+  });
+
   it("labels a Select", () => {
     render(
       <Field label="Rotation threshold">

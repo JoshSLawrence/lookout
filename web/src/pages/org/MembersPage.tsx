@@ -7,6 +7,7 @@ import type { Invitation, Member, Role } from "../../api/client";
 import {
   createInvitation,
   invitationsQuery,
+  meQuery,
   membersQuery,
   orgQuery,
   removeMember,
@@ -44,6 +45,7 @@ import {
   stickyActionsHead,
   type Column,
   type PillTone,
+  useToast,
 } from "../../components/ui";
 import { invitationStatusLabel, roleLabel } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
@@ -191,6 +193,7 @@ function MembersPanel({
   open: boolean;
 }) {
   const queryClient = useQueryClient();
+  const me = useQuery(meQuery);
   const q = validateMembersSearch(useSearch({ strict: false })).q;
   const {
     text: search,
@@ -221,16 +224,11 @@ function MembersPanel({
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug] }),
       queryClient.invalidateQueries({ queryKey: ["me"] }),
     ]);
-  const roleMutation = useMutation({
-    mutationFn: ({ accountId, role }: { accountId: string; role: Role }) =>
-      setMemberRole(orgSlug, accountId, role),
-    onSuccess: refresh,
-  });
   const removeMutation = useMutation({
     mutationFn: (accountId: string) => removeMember(orgSlug, accountId),
     onSuccess: refresh,
   });
-  const busy = roleMutation.isPending || removeMutation.isPending;
+  const busy = removeMutation.isPending;
   const head: Column[] = [
     "Name",
     "Role",
@@ -242,7 +240,7 @@ function MembersPanel({
 
   return (
     <>
-      <ErrorAlert error={roleMutation.error ?? removeMutation.error} />
+      <ErrorAlert error={removeMutation.error} />
       <ErrorAlert error={members.error} />
       {!members.isError && (
         <>
@@ -305,9 +303,11 @@ function MembersPanel({
                   <MemberRow
                     key={m.account.id}
                     member={m}
+                    self={m.account.id === me.data?.account.id}
                     busy={busy}
-                    onRole={(role) => {
-                      roleMutation.mutate({ accountId: m.account.id, role });
+                    onRole={async (role) => {
+                      await setMemberRole(orgSlug, m.account.id, role);
+                      await refresh();
                     }}
                     onRemove={() => {
                       removeMutation.mutate(m.account.id);
@@ -325,13 +325,16 @@ function MembersPanel({
 
 function MemberRow({
   member,
+  self,
   busy,
   onRole,
   onRemove,
 }: {
   member: Member;
+  /** Whether it's the signed-in Account's own row. */
+  self: boolean;
   busy: boolean;
-  onRole: (role: Role) => void;
+  onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
   const orgSlug = useOrgSlug();
@@ -361,22 +364,33 @@ function MemberRow({
         <Time at={member.lastSignInAt} />
       </Cell>
       <Cell actions className={stickyActions}>
-        <MemberActions member={member} busy={busy} onRole={onRole} onRemove={onRemove} />
+        <MemberActions
+          member={member}
+          self={self}
+          busy={busy}
+          onRole={onRole}
+          onRemove={onRemove}
+        />
       </Cell>
     </tr>
   );
 }
 
-/** A member's one text action, which changes their role, and a menu with Remove. */
+/**
+ * A member's one text action, which changes their role once a dialog has
+ * asked, and a menu with Remove.
+ */
 function MemberActions({
   member,
+  self,
   busy,
   onRole,
   onRemove,
 }: {
   member: Member;
+  self: boolean;
   busy: boolean;
-  onRole: (role: Role) => void;
+  onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
   const { account, role } = member;
@@ -386,18 +400,16 @@ function MemberActions({
   const actionLabel = role === "admin" ? "Make member" : "Make Organization admin";
   return (
     <div className="inline-flex items-center gap-1">
-      <Button
-        size="sm"
-        variant="ghost"
+      <RoleChangeDialog
+        name={name}
+        self={self}
+        to={role === "admin" ? "member" : "admin"}
         disabled={busy}
         // Its name, "Make member: <name>", starts with what it shows.
-        aria-label={`${actionLabel}: ${name}`}
-        onClick={() => {
-          onRole(role === "admin" ? "member" : "admin");
-        }}
-      >
-        {actionLabel}
-      </Button>
+        triggerLabel={`${actionLabel}: ${name}`}
+        triggerText={actionLabel}
+        onConfirm={onRole}
+      />
       <DropdownMenu
         align="end"
         label={`More actions for ${name}`}
@@ -431,11 +443,7 @@ function MemberActions({
             menuButton.current.focus();
           } else {
             // The row has gone: focus the page's title instead.
-            const title = document.querySelector<HTMLElement>("main h1");
-            if (title) {
-              title.tabIndex = -1;
-              title.focus();
-            }
+            focusPageTitle();
           }
         }}
         title={`Remove ${name}?`}
@@ -459,6 +467,133 @@ function MemberActions({
         }
       />
     </div>
+  );
+}
+
+/** Focuses the page's title, made focusable from script only. */
+function focusPageTitle() {
+  const title = document.querySelector<HTMLElement>("main h1");
+  if (title) {
+    title.tabIndex = -1;
+    title.focus();
+  }
+}
+
+/**
+ * Asks before changing a member's Organization role, saying what it gives
+ * or takes away, and, for your own, that you can't undo it. A failure shows
+ * in the dialog; a success closes it, with a toast. Cancel, Escape and the
+ * backdrop send nothing. Its trigger is the row's button, which gets focus
+ * back as it closes, or, once it's gone, as after making yourself a member,
+ * which closes this page, the page's title.
+ */
+function RoleChangeDialog({
+  name,
+  self,
+  to,
+  disabled,
+  triggerLabel,
+  triggerText,
+  onConfirm,
+}: {
+  name: string;
+  /** Whether it's your own role. */
+  self: boolean;
+  /** The role it gives them. */
+  to: Role;
+  disabled: boolean;
+  triggerLabel: string;
+  triggerText: string;
+  onConfirm: (role: Role) => Promise<void>;
+}) {
+  const toast = useToast();
+  const trigger = useRef<HTMLButtonElement>(null);
+  // The role the open dialog gives, fixed as it opens, so a reload under it
+  // can't change what's sent; null while it's closed.
+  const [giving, setGiving] = useState<Role | null>(null);
+  const change = useMutation({
+    mutationFn: onConfirm,
+    onSuccess: (_, role) => {
+      setGiving(null);
+      toast.show({
+        title:
+          role === "admin"
+            ? `Made ${name} an Organization admin.`
+            : self
+              ? "You’re no longer an Organization admin."
+              : `${name} is no longer an Organization admin.`,
+      });
+    },
+  });
+  const shown = giving ?? to;
+  const verb =
+    shown === "admin"
+      ? `Make ${name} an Organization admin`
+      : self
+        ? "Make yourself a member"
+        : `Make ${name} a member`;
+  return (
+    <Dialog
+      open={giving !== null}
+      onOpenChange={(open) => {
+        // Not while it's being sent: the dialog shows how that ends.
+        if (change.isPending) return;
+        if (open) {
+          change.reset();
+          setGiving(to);
+        } else {
+          setGiving(null);
+        }
+      }}
+      onCloseAutoFocus={(event) => {
+        if (trigger.current?.isConnected) return;
+        event.preventDefault();
+        focusPageTitle();
+      }}
+      trigger={
+        <Button
+          ref={trigger}
+          size="sm"
+          variant="ghost"
+          disabled={disabled}
+          aria-label={triggerLabel}
+        >
+          {triggerText}
+        </Button>
+      }
+      title={`${verb}?`}
+      description={
+        shown === "admin"
+          ? `As an Organization admin, ${name} can manage this Organization’s members, Entra tenants, Key Vaults, defaults and mail configuration, and act as a Team owner of any of its Teams.`
+          : self
+            ? "You’ll stay a member of this Organization and keep your Team roles, but you’ll no longer be an Organization admin: you can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of Teams you don’t own, and you’ll no longer see this page. Another Organization admin can make you one again."
+            : `${name} stays a member of this Organization and keeps their Team roles, but is no longer an Organization admin: they can’t manage its members, Entra tenants, Key Vaults, defaults or mail configuration, or act as a Team owner of Teams they don’t own.`
+      }
+      footer={
+        <>
+          <DialogClose>
+            <Button disabled={change.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            // One press undoes it, so it's not a red verb, unless it's your
+            // own admin role, which you can't give yourself back.
+            variant={shown === "member" && self ? "danger-solid" : "primary"}
+            disabled={disabled}
+            loading={change.isPending}
+            // Focus stays on it while it's sent, and after a failure.
+            keepFocus
+            onClick={() => {
+              if (!change.isPending) change.mutate(shown);
+            }}
+          >
+            {verb}
+          </Button>
+        </>
+      }
+    >
+      {/* Nothing until a try fails, so the dialog has no empty body. */}
+      {change.error ? <ErrorAlert error={change.error} /> : undefined}
+    </Dialog>
   );
 }
 

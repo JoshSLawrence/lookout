@@ -1,9 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { SelfRotation } from "../api/client";
 import { describeExpiry, selfRotationStatusLabel, selfRotationTone } from "../labels";
-import { Badge, Button, Callout, ErrorAlert, Pill, Time } from "./ui";
+import { Badge, Button, Callout, Dialog, DialogClose, ErrorAlert, Pill, Time } from "./ui";
 
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -69,11 +69,17 @@ export function SelfRotationSummary({
 export function SelfRotationStatus({
   selfRotation: sr,
   label,
+  rotatesItself = false,
   onToggle,
 }: {
   selfRotation: SelfRotation;
   /** What the toggle names, such as "the Entra connection of Contoso". */
   label: string;
+  /**
+   * Whether it's an Entra connection, which rotates its own client secret,
+   * rather than one rotated through its Entra tenant's Entra connection.
+   */
+  rotatesItself?: boolean;
   onToggle?: (enabled: boolean) => Promise<unknown>;
 }) {
   return (
@@ -124,40 +130,119 @@ export function SelfRotationStatus({
           </p>
         </Callout>
       )}
-      {onToggle && <SelfRotationToggle enabled={sr.enabled} label={label} onToggle={onToggle} />}
+      {onToggle && (
+        <SelfRotationToggle
+          enabled={sr.enabled}
+          problem={sr.problem}
+          label={label}
+          rotatesItself={rotatesItself}
+          onToggle={onToggle}
+        />
+      )}
     </div>
   );
 }
 
-/** Turns a connection's self-rotation on or off, for an Organization admin. */
+/**
+ * Turns a connection's self-rotation on or off, for an Organization admin.
+ * It's an action, not a setting, so it asks first, in a dialog that says
+ * what Lookout will then do; nothing is sent until the verb is pressed.
+ */
 function SelfRotationToggle({
   enabled,
+  problem,
   label,
+  rotatesItself,
   onToggle,
 }: {
   enabled: boolean;
+  /** What stops Lookout rotating it, if anything. */
+  problem: string | null;
   label: string;
+  rotatesItself: boolean;
   onToggle: (enabled: boolean) => Promise<unknown>;
 }) {
-  const toggle = useMutation({ mutationFn: onToggle });
+  // What the open dialog turns it to, fixed as it opens, so a reload under
+  // it can't change what's sent; null while it's closed. So is the problem
+  // it shows.
+  const [turnOn, setTurnOn] = useState<boolean | null>(null);
+  const [shownProblem, setShownProblem] = useState<string | null>(null);
+  const toggle = useMutation({
+    mutationFn: onToggle,
+    onSuccess: () => {
+      setTurnOn(null);
+    },
+  });
+  const shown = turnOn ?? !enabled;
   return (
     <div className="mt-2">
-      <Button
-        disabled={toggle.isPending}
-        onClick={() => {
-          toggle.mutate(!enabled);
+      <Dialog
+        open={turnOn !== null}
+        onOpenChange={(open) => {
+          // Not while it's being sent: the dialog shows how that ends.
+          if (toggle.isPending) return;
+          if (open) {
+            toggle.reset();
+            setTurnOn(!enabled);
+            setShownProblem(problem);
+          } else {
+            setTurnOn(null);
+          }
         }}
-        aria-label={`${enabled ? "Turn off" : "Turn on"} self-rotation of ${label}`}
+        trigger={
+          <Button
+            disabled={toggle.isPending}
+            aria-label={`${enabled ? "Turn off" : "Turn on"} self-rotation of ${label}`}
+          >
+            {enabled ? "Turn off self-rotation" : "Turn on self-rotation"}
+          </Button>
+        }
+        title={shown ? "Turn on self-rotation?" : "Turn off self-rotation?"}
+        description={
+          shown
+            ? `Lookout itself will replace the client secret of ${label} before it expires, ${rotatesItself ? "" : "when the Entra connection of its Entra tenant can, "}and remove the old one once it expires. Turn it off here at any time.`
+            : `Lookout will stop replacing the client secret of ${label}, and email Organization admins Expiry warnings before it expires instead. Turn it back on here at any time.`
+        }
+        footer={
+          <>
+            <DialogClose>
+              <Button disabled={toggle.isPending}>
+                {shown ? "Cancel" : "Keep self-rotation on"}
+              </Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              loading={toggle.isPending}
+              loadingLabel={shown ? "Turning on…" : "Turning off…"}
+              // Focus stays on it while it's sent, and after a failure.
+              keepFocus
+              onClick={() => {
+                if (!toggle.isPending) toggle.mutate(shown);
+              }}
+            >
+              {shown ? "Turn on self-rotation" : "Turn off self-rotation"}
+            </Button>
+          </>
+        }
       >
-        {enabled ? "Turn off self-rotation" : "Turn on self-rotation"}
-      </Button>
+        {/* Nothing unless there's a problem or a failure, so the dialog has no empty body. */}
+        {shownProblem !== null || toggle.error ? (
+          <>
+            {shownProblem !== null && (
+              <Callout tone="warning">
+                <p>{shownProblem}</p>
+              </Callout>
+            )}
+            <ErrorAlert error={toggle.error} />
+          </>
+        ) : undefined}
+      </Dialog>
       {!enabled && (
         <p className="mt-1.5 text-xs text-fg-3">
           While it’s off, Lookout emails Organization admins Expiry warnings before the client
           secret expires instead.
         </p>
       )}
-      <ErrorAlert error={toggle.error} />
     </div>
   );
 }

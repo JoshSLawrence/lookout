@@ -202,6 +202,10 @@ describe("A Key Vault connection's page", () => {
     });
     server.use(handlers.keyVaultConnection(writer({ selfRotation: off })));
     await userEvent.click(button);
+    // It asks first.
+    const dialog = screen.getByRole("dialog", { name: "Turn off self-rotation?" });
+    expect(sent).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn off self-rotation" }));
     expect(
       await screen.findByRole("button", {
         name: "Turn on self-rotation of the Key Vault connection Vault writer",

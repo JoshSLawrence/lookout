@@ -91,7 +91,7 @@ import { useOrgSlug } from "./useOrgSlug";
 type TabValue = TeamTab;
 
 /** A change to a Team member that may need a replacement Team owner. */
-type MemberChange = "demote" | "remove";
+type MemberChange = "promote" | "demote" | "remove";
 
 /** The Team members table's columns. Only Organization admins see last sign-ins (ADR-0012). */
 function memberColumns(showSignIns: boolean): Column[] {
@@ -117,6 +117,18 @@ export function TeamPage() {
   if (teamId === undefined) throw new Error("TeamPage is only for /o/$orgSlug/teams/$teamId");
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
+  // Set when a dialog found the Team deleted: once the reload says so,
+  // focus goes to the page's title, which then says the Team wasn't found.
+  const titleOnceGone = useRef(false);
+  useEffect(() => {
+    if (!titleOnceGone.current || !team.isError) return;
+    titleOnceGone.current = false;
+    const title = document.querySelector<HTMLElement>("main h1");
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }, [team.isError]);
   const canManage = team.data?.canManage === true;
   const org = useQuery(orgQuery(orgSlug));
   const canSeeActivity =
@@ -151,24 +163,35 @@ export function TeamPage() {
   const notificationsPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-  const setRole = useMutation({
-    mutationFn: ({ accountId, role }: { accountId: string; role: TeamRole }) =>
-      setTeamMemberRole(orgSlug, teamId, accountId, role),
-    onSuccess: refresh,
-  });
-  // Demoting or removing a member, naming a replacement if they're the last
-  // Team owner.
+  // Changing a member's Team role, or removing them, naming a replacement
+  // if they're the last Team owner.
   const change = async (
     member: TeamMember,
     action: MemberChange,
     replacement: string | undefined,
   ) => {
-    if (action === "demote") {
-      await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
-    } else {
-      await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+    try {
+      if (action === "promote") {
+        await setTeamMemberRole(orgSlug, teamId, member.account.id, "owner");
+      } else if (action === "demote") {
+        await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
+      } else {
+        await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+      }
+    } catch (error) {
+      // A conflict, such as a Team owner count this page had stale, is
+      // reloaded before the dialog says so, so it then asks for, or stops
+      // asking for, a replacement as the Team now needs.
+      if (error instanceof ApiError && error.status === 409) await refresh();
+      throw error;
     }
-    await refresh();
+    await Promise.all([
+      refresh(),
+      // A role change asks whether you're an Organization admin, which may
+      // have changed meanwhile, so it's reloaded too.
+      action !== "remove" &&
+        queryClient.invalidateQueries({ queryKey: orgQuery(orgSlug).queryKey, exact: true }),
+    ]);
   };
 
   if (team.isPending) {
@@ -237,7 +260,6 @@ export function TeamPage() {
           </>
         }
       />
-      <ErrorAlert error={setRole.error} />
 
       <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         <Tabs
@@ -271,16 +293,14 @@ export function TeamPage() {
                             team={t}
                             showSignIn={showSignIns}
                             self={m.account.id === me.data?.account.id}
+                            orgAdmin={org.data?.role === "admin"}
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
-                            busy={setRole.isPending}
-                            onPromote={() => {
-                              setRole.mutate({ accountId: m.account.id, role: "owner" });
-                            }}
-                            onDemote={() => {
-                              setRole.mutate({ accountId: m.account.id, role: "member" });
-                            }}
                             onChange={(action, replacement) => change(m, action, replacement)}
+                            onReload={(teamGone) => {
+                              titleOnceGone.current = teamGone;
+                              void refresh();
+                            }}
                           />
                         ))
                       )}
@@ -502,34 +522,35 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
 }
 
 /**
- * One Team member. Its one text action changes their Team role; the menu
- * beside it removes them, or, on your own row, leaves the Team.
+ * One Team member. Its one text action changes their Team role, once a
+ * dialog has asked; the menu beside it removes them, or, on your own row,
+ * leaves the Team.
  */
 function MemberRow({
   member,
   team,
   showSignIn,
   self,
+  orgAdmin,
   lastOwner,
   orgSlug,
-  busy,
-  onPromote,
-  onDemote,
   onChange,
+  onReload,
 }: {
   member: TeamMember;
   team: Team;
   /** Whether to show their last sign-in, which only Organization admins see. */
   showSignIn: boolean;
   self: boolean;
+  /** Whether you're an Organization admin, who manages every Team whatever your Team role. */
+  orgAdmin: boolean;
   /** Whether they're its only Team owner, so a change needs a replacement. */
   lastOwner: boolean;
   /** The Organization to search for a replacement Team owner in. */
   orgSlug: string;
-  busy: boolean;
-  onPromote: () => void;
-  onDemote: () => void;
   onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
+  /** Reloads the Team and its members, saying whether the Team was found deleted. */
+  onReload: (teamGone: boolean) => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
@@ -548,18 +569,11 @@ function MemberRow({
       ref={roleButton}
       size="sm"
       variant="ghost"
-      disabled={busy}
       // Its name, "Make Team owner: <name>", starts with what it shows.
       aria-label={`${roleLabel}: ${name}`}
       onClick={() => {
-        if (role === "member") {
-          onPromote();
-        } else if (lastOwner) {
-          returnFocus.current = roleButton;
-          setChanging("demote");
-        } else {
-          onDemote();
-        }
+        returnFocus.current = roleButton;
+        setChanging(role === "member" ? "promote" : "demote");
       }}
     >
       {roleLabel}
@@ -635,6 +649,7 @@ function MemberRow({
             member={member}
             team={team}
             self={self}
+            orgAdmin={orgAdmin}
             action={changing}
             lastOwner={lastOwner}
             orgSlug={orgSlug}
@@ -642,11 +657,20 @@ function MemberRow({
             onClose={() => {
               setChanging(null);
             }}
+            onGone={onReload}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               const target = returnFocus.current.current;
               if (target?.isConnected) {
                 target.focus();
+              } else if (self && changing === "demote") {
+                // You can't manage the Team now, so the page has changed
+                // around you: start again at its title.
+                const title = document.querySelector<HTMLElement>("main h1");
+                if (title) {
+                  title.tabIndex = -1;
+                  title.focus();
+                }
               } else {
                 document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
               }
@@ -658,76 +682,187 @@ function MemberRow({
   );
 }
 
+/** What a Team member's change was sent with, as its dialog showed it. */
+interface SentChange {
+  orgAdmin: boolean;
+  replacing: boolean;
+  /** Who takes over, if it asked. */
+  replacement: AccountSummary | undefined;
+}
+
 /**
- * Confirms demoting or removing a Team member. When they're the last Team
- * owner, it also asks who takes over, as every Team keeps one.
+ * Confirms changing a Team member's Team role, or removing them. When
+ * they're the last Team owner, it also asks who takes over, as every Team
+ * keeps one. A role change shows a toast once it's done.
  */
 function MemberChangeDialog({
   member,
   team,
   self,
+  orgAdmin: liveOrgAdmin,
   action,
   lastOwner,
   orgSlug,
   onConfirm,
   onClose,
+  onGone,
   onCloseAutoFocus,
 }: {
   member: TeamMember;
   team: Team;
   self: boolean;
+  /** Whether you're an Organization admin, who can undo your own Team role change. */
+  orgAdmin: boolean;
   action: MemberChange;
   lastOwner: boolean;
   orgSlug: string;
   onConfirm: (replacement: string | undefined) => Promise<void>;
   onClose: () => void;
+  /**
+   * Reloads the Team, once the dialog has closed on someone who isn't on it
+   * any more, or on a Team that's been deleted (teamGone).
+   */
+  onGone: (teamGone: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
+  // Whether you're an Organization admin decides the words for your own row,
+  // so it's reloaded as that opens, reusing a reload that's already out.
+  useEffect(() => {
+    if (!self) return;
+    void queryClient.invalidateQueries(
+      { queryKey: orgQuery(orgSlug).queryKey, exact: true },
+      { cancelRefetch: false },
+    );
+  }, [queryClient, orgSlug, self]);
+  // Who takes over is asked only when the last Team owner is demoted or removed.
+  const live = { orgAdmin: liveOrgAdmin, replacing: lastOwner && action !== "promote" };
   const confirm = useMutation({
-    mutationFn: () => onConfirm(lastOwner ? replacement?.id : undefined),
-    onSuccess: () => {
+    // What it's sent with is what it showed, so its toast says what was sent.
+    mutationFn: (sent: SentChange) => onConfirm(sent.replacement?.id),
+    onSuccess: (_, sent) => {
       setOpen(false);
+      if (action === "promote") {
+        toast.show({
+          title: self
+            ? `You’re now a Team owner of the ${team.name} Team.`
+            : `Made ${name} a Team owner of the ${team.name} Team.`,
+        });
+      } else if (action === "demote") {
+        toast.show({
+          title: self
+            ? `You’re now a Team member of the ${team.name} Team.`
+            : `Made ${name} a Team member of the ${team.name} Team.`,
+          ...(sent.replacement && {
+            description: `${sent.replacement.displayName} is a Team owner now.`,
+          }),
+        });
+      }
     },
   });
+  // While it's sent, and once it's done, it shows what it was sent with, so a
+  // reload that lands meanwhile can't change its words, its verb's colour or
+  // its replacement. After a failure it shows what's true now.
+  const { orgAdmin, replacing } = confirm.isPending || confirm.isSuccess ? confirm.variables : live;
+  const sending = confirm.isPending || confirm.isSuccess;
+  const verbButton = useRef<HTMLButtonElement>(null);
+  const alertId = useId();
+  const lastOwnerRefused =
+    confirm.error instanceof ApiError && confirm.error.code === "last_team_owner";
+  const formElement = useRef<HTMLFormElement>(null);
+  // A failure that leaves it asking who takes over, such as the server
+  // saying they're now the last Team owner, disables the verb, which had
+  // focus: focus goes to the search for who takes over instead.
+  useEffect(() => {
+    if (!confirm.isError || !replacing || replacement !== undefined) return;
+    const active = document.activeElement;
+    if (active !== document.body && active !== verbButton.current) return;
+    formElement.current?.querySelector<HTMLInputElement>("[role=combobox]")?.focus();
+  }, [confirm.isError, confirm.error, replacing, replacement]);
 
   const verb =
-    action === "demote"
-      ? `Make ${name} a Team member`
-      : self
-        ? "Leave this Team"
-        : `Remove ${name}`;
+    action === "promote"
+      ? self
+        ? "Make yourself a Team owner"
+        : `Make ${name} a Team owner`
+      : action === "demote"
+        ? self
+          ? "Make yourself a Team member"
+          : `Make ${name} a Team member`
+        : self
+          ? "Leave this Team"
+          : `Remove ${name}`;
+  // A role change names the Team, which the verb leaves out.
+  const title = action === "remove" ? `${verb}?` : `${verb} of ${team.name}?`;
   const consequence =
-    action === "demote"
-      ? `${name} stays on the ${team.name} Team as a Team member.`
-      : self
-        ? `You leave the ${team.name} Team. A Team owner can add you back.`
-        : `${name} leaves the ${team.name} Team. You can add them back.`;
+    action === "promote"
+      ? self
+        ? `As a Team owner, you’ll be listed as one of the ${team.name} Team’s Team owners and sent its Team owners’ emails, such as requests to join.`
+        : `As a Team owner, ${name} can manage the ${team.name} Team’s members, claim and release app registrations for it, and configure their rotation.`
+      : action === "demote"
+        ? self
+          ? orgAdmin
+            ? `You’ll stay on the ${team.name} Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.`
+            : `You’ll stay on the ${team.name} Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
+          : `${name} stays on the ${team.name} Team as a Team member.`
+        : self
+          ? orgAdmin
+            ? `You leave the ${team.name} Team. As an Organization admin, you can add yourself back.`
+            : `You leave the ${team.name} Team. A Team owner can add you back.`
+          : `${name} leaves the ${team.name} Team. You can add them back.`;
 
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
-      onCloseAutoFocus={(event) => {
-        onCloseAutoFocus(event);
-        onClose();
+      onOpenChange={(o) => {
+        // Not while it's being sent: the dialog shows how that ends.
+        if (!confirm.isPending) setOpen(o);
       }}
-      title={`${verb}?`}
+      onCloseAutoFocus={(event) => {
+        // They've left the Team, or the Organization, or the Team is gone,
+        // since the page loaded: the page is reloaded now the dialog that
+        // said so has closed. Not before, as a reload without them would
+        // take the dialog away with their row. Their row's button is about
+        // to go, so focus goes to the Members tab instead.
+        const gone =
+          confirm.error instanceof ApiError && confirm.error.status === 404 ? confirm.error : null;
+        if (gone) {
+          event.preventDefault();
+          document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
+        } else {
+          onCloseAutoFocus(event);
+        }
+        onClose();
+        if (gone) onGone(gone.code === "team_not_found");
+      }}
+      title={title}
       description={consequence}
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={confirm.isPending}>Cancel</Button>
           </DialogClose>
           <Button
+            ref={verbButton}
             type="submit"
             form={formId}
-            variant="danger-solid"
-            disabled={lastOwner && replacement === undefined}
+            // A role change is undone with one press, so it's not a red verb,
+            // unless it's your own demotion and you aren't an Organization
+            // admin, who still manages the Team: then you can't undo it.
+            variant={
+              action === "remove" || (action === "demote" && self && !orgAdmin)
+                ? "danger-solid"
+                : "primary"
+            }
+            disabled={replacing && replacement === undefined}
             loading={confirm.isPending}
+            // Focus stays on it while it's sent, and after a failure.
+            keepFocus
           >
             {verb}
           </Button>
@@ -735,15 +870,18 @@ function MemberChangeDialog({
       }
     >
       <form
+        ref={formElement}
         id={formId}
-        aria-label={lastOwner ? "Replacement Team owner" : verb}
+        aria-label={replacing ? "Replacement Team owner" : verb}
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          confirm.mutate();
+          // Enter in the form while it's sent sends nothing more.
+          if (confirm.isPending) return;
+          confirm.mutate({ ...live, replacement: live.replacing ? replacement : undefined });
         }}
       >
-        {lastOwner && (
+        {replacing && (
           <>
             <Callout tone="warning">
               <p>
@@ -756,12 +894,21 @@ function MemberChangeDialog({
               orgSlug={orgSlug}
               label="Replacement Team owner"
               exclude={new Set([member.account.id])}
-              value={replacement}
+              // While it's sent, and once it's done, who was sent, and no
+              // other can be picked.
+              value={sending ? confirm.variables.replacement : replacement}
               onChange={setReplacement}
+              readOnly={sending}
+              // Told why it's asking now, once focus has moved here.
+              describedBy={lastOwnerRefused ? alertId : undefined}
             />
           </>
         )}
-        <ErrorAlert error={confirm.error} />
+        {confirm.error && (
+          <div id={alertId}>
+            <ErrorAlert error={confirm.error} />
+          </div>
+        )}
       </form>
     </Dialog>
   );

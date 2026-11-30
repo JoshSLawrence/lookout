@@ -39,6 +39,7 @@ export function Field({
   help,
   error,
   changed,
+  describedBy: more,
   className,
   children,
 }: {
@@ -48,6 +49,8 @@ export function Field({
   error?: ReactNode;
   /** Whether it differs from what's saved, in a settings form: a dot, and "not saved". */
   changed?: boolean;
+  /** The ids of more that describes the control, after its help and error, such as an alert about it. */
+  describedBy?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -56,8 +59,9 @@ export function Field({
   const errorId = `${id}-error`;
   const hasError = error !== undefined && error !== null && error !== false;
   const describedBy =
-    [help === undefined ? null : helpId, hasError ? errorId : null].filter(Boolean).join(" ") ||
-    undefined;
+    [help === undefined ? null : helpId, hasError ? errorId : null, more ?? null]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
     <div className={cx("flex min-w-0 flex-col gap-1", className)}>
       <label htmlFor={id} className="text-xs font-medium text-fg-2">
