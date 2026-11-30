@@ -21,6 +21,7 @@
   "key-vaults.spec.ts": 98,
   "links.spec.ts": 11,
   "list-foot.spec.ts": 32,
+  "lists.spec.ts": 17,
   "mail.spec.ts": 4,
   "master-list.spec.ts": 49,
   "members.spec.ts": 45,

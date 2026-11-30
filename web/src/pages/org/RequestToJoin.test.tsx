@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import type { Team } from "../../api/client";
@@ -151,10 +152,36 @@ describe("Request to join on the Teams list", () => {
     expect(contoso.role).toBe("admin");
   });
 
+  /**
+   * Holds the Teams list's requests for its rows until release is called,
+   * once hold is: so a test sees what the row shows from the API's
+   * answer alone, before the list could load again.
+   */
+  function holdTeamList() {
+    let holding = false;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams", async ({ request }) => {
+        // The list's pages, not a toggle's count.
+        if (holding && new URL(request.url).searchParams.get("limit") !== "1") await held;
+      }),
+    );
+    return {
+      hold: () => {
+        holding = true;
+      },
+      release,
+    };
+  }
+
   it("asks to join with a message, then shows the request pending", async () => {
     const teams = [{ ...billing }];
     const sent: unknown[] = [];
     useTeams(teams);
+    const list = holdTeamList();
     server.use(
       handlers.createMembershipRequest(membershipRequest(billing, "pending"), (r, p) => {
         expect(p.teamId).toBe(billing.id);
@@ -171,6 +198,9 @@ describe("Request to join on the Teams list", () => {
       within(dialog).getByRole("textbox", { name: "Message (optional)" }),
       "I'm on call for billing-api.",
     );
+    // The row shows the request from the API's answer, without the list
+    // loading again, as it pages (lists-at-scale.md §4.5).
+    list.hold();
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
 
     expect(await notifications()).toHaveTextContent("Asked to join the Billing Team.");
@@ -183,6 +213,7 @@ describe("Request to join on the Teams list", () => {
         name: "Cancel request to join the Billing Team",
       }),
     ).toHaveFocus();
+    list.release();
   });
 
   it("sends no message when none is written", async () => {
@@ -208,6 +239,7 @@ describe("Request to join on the Teams list", () => {
     const teams = [{ ...payroll }];
     const cancelled: (string | undefined)[] = [];
     useTeams(teams);
+    const list = holdTeamList();
     server.use(
       handlers.cancelMembershipRequest(membershipRequest(payroll, "cancelled"), (_r, p) => {
         cancelled.push(p.membershipRequestId);
@@ -215,9 +247,11 @@ describe("Request to join on the Teams list", () => {
       }),
     );
     renderApp("/o/fabrikam/teams?mine=false");
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Cancel request to join the Payroll Team" }),
-    );
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel request to join the Payroll Team",
+    });
+    list.hold();
+    await userEvent.click(cancel);
     expect(await notifications()).toHaveTextContent(
       "Cancelled your request to join the Payroll Team.",
     );
@@ -227,6 +261,7 @@ describe("Request to join on the Teams list", () => {
     });
     expect(ask).toHaveFocus();
     expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
+    list.release();
   });
 
   it("says in the dialog when you've already asked (409)", async () => {

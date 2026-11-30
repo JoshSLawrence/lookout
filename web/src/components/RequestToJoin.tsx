@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, type Team } from "../api/client";
-import { cancelMembershipRequest, createMembershipRequest } from "../api/queries";
+import { cancelMembershipRequest, createMembershipRequest, patchListedTeam } from "../api/queries";
 import {
   Button,
   Callout,
@@ -49,10 +49,16 @@ export function RequestToJoin({
   const row = placement === "row";
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+  // The Teams list pages, so it isn't refetched whole: its row is put in
+  // place first, from what the API answered (lists-at-scale.md §4.5).
+  const patch = (myMembershipRequest: Team["myMembershipRequest"]) => {
+    patchListedTeam(queryClient, orgSlug, { ...team, myMembershipRequest }, { own: true });
+  };
   const cancel = useMutation({
     mutationFn: (id: string) => cancelMembershipRequest(orgSlug, id),
     onSuccess: async () => {
       focusRequestButton.current = true;
+      patch(null);
       await refresh();
       toast.show({
         title: `Cancelled your request to join the ${team.name} Team.`,
@@ -125,7 +131,10 @@ export function RequestToJoin({
         team={team}
         open={open}
         onOpenChange={setOpen}
-        onRequested={refresh}
+        onRequested={async (created) => {
+          if (created) patch({ id: created.id, createdAt: created.createdAt });
+          await refresh();
+        }}
         onCloseAutoFocus={(event) => {
           // Once asked, Request to join is gone: Cancel request takes focus.
           const target = cancelButton.current ?? requestButton.current;
@@ -156,8 +165,8 @@ function RequestToJoinDialog({
   team: Team;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Reloads the Team, so the page shows the request. */
-  onRequested: () => Promise<unknown>;
+  /** Reloads the Team, so the page shows the request: the one made, or one already made, as a 409 says. */
+  onRequested: (created?: { id: string; createdAt: string }) => Promise<unknown>;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
@@ -165,8 +174,8 @@ function RequestToJoinDialog({
   const [message, setMessage] = useState("");
   const request = useMutation({
     mutationFn: () => createMembershipRequest(orgSlug, team.id, message),
-    onSuccess: async () => {
-      await onRequested();
+    onSuccess: async (created) => {
+      await onRequested(created);
       toast.show({
         title: `Asked to join the ${team.name} Team.`,
         description: "Its Team owners decide, and you’ll get an email when they do.",

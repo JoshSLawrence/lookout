@@ -1,4 +1,5 @@
 import type { TeamFilters } from "../../api/queries";
+import { cutToMaxLength } from "../../search";
 
 /**
  * The Teams page's search and Your Teams / All Teams toggle, as they live in
@@ -8,9 +9,6 @@ import type { TeamFilters } from "../../api/queries";
  */
 export type TeamsSearch = TeamFilters;
 
-/** The longest name search the API takes. */
-export const MAX_TEAM_QUERY_LENGTH = 100;
-
 /**
  * Keeps only what the API would accept in a URL's search, and drops the
  * rest, so a mistyped link shows the list rather than an error.
@@ -18,7 +16,7 @@ export const MAX_TEAM_QUERY_LENGTH = 100;
 export function validateTeamsSearch(search: Record<string, unknown>): TeamsSearch {
   const out: TeamsSearch = {};
   if (typeof search.q === "string" || typeof search.q === "number") {
-    const q = String(search.q).trim().slice(0, MAX_TEAM_QUERY_LENGTH);
+    const q = cutToMaxLength(String(search.q)).trim();
     if (q) out.q = q;
   }
   if (search.mine === true || search.mine === "true") out.mine = true;

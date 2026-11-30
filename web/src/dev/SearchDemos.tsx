@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 
-import { Highlight, SearchBox, Section } from "../components/ui";
+import { Highlight, ListStatus, SearchBox, Section } from "../components/ui";
 import { useSearchBox } from "../useSearchBox";
 
 // The gallery's SearchBox and Highlight (lists-at-scale.md §5.4, §5.5), with
 // no API: a box whose search is held here rather than in the URL, and says
-// what it searched for, and one of each other state. Each box searches
+// what it searched for, and one of each other state, with the ListStatus a
+// list shows while its search is out. Each box searches
 // something else, so each landmark has a name of its own.
 
 function Demo({ label, children }: { label: string; children: ReactNode }) {
@@ -71,6 +72,9 @@ export function SearchBoxes() {
           initial="anders"
           searching
         />
+      </Demo>
+      <Demo label="Its list’s status line meanwhile">
+        <ListStatus count={9999} noun="member" searching />
       </Demo>
     </Section>
   );

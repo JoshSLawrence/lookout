@@ -37,7 +37,9 @@ function useAgo(loaded: PagedListStatus | undefined): string | undefined {
  * rows are once they're a minute old, or whenever they're marked out of
  * date, with Refresh, which starts it again at its top (lists-at-scale.md
  * §4.5). The age is outside the live region,
- * so it isn't read out each minute.
+ * so it isn't read out each minute. While a search is out (searching), it
+ * says what's searched instead, "Searching 300 Teams…", count being the
+ * whole list's (§4.7).
  */
 export function ListStatus({
   count,
@@ -46,6 +48,7 @@ export function ListStatus({
   plural = `${noun}s`,
   qualifiers = [],
   loaded,
+  searching = false,
   children,
 }: {
   count: number | undefined;
@@ -59,6 +62,8 @@ export function ListStatus({
   qualifiers?: ReactNode[];
   /** A paged list's rows' age and Refresh, from usePagedList. */
   loaded?: PagedListStatus;
+  /** Whether a search of the list is out, when count is how many it searches. */
+  searching?: boolean;
   children?: ReactNode;
 }) {
   const ago = useAgo(loaded);
@@ -66,7 +71,10 @@ export function ListStatus({
     <div className="mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
       <p>
         <span role="status" ref={loaded?.ref}>
-          {count !== undefined && (
+          {count !== undefined && searching && (
+            <>{`Searching ${count.toLocaleString()} ${count === 1 ? noun : plural}…`}</>
+          )}
+          {count !== undefined && !searching && (
             <>
               <b className="font-semibold text-fg">{count.toLocaleString()}</b>
               {of !== undefined && ` of ${of.toLocaleString()}`}
@@ -80,7 +88,7 @@ export function ListStatus({
             </>
           )}
         </span>
-        {count !== undefined && loaded !== undefined && ago !== undefined && (
+        {count !== undefined && !searching && loaded !== undefined && ago !== undefined && (
           <>
             {` · loaded ${ago} `}
             <button

@@ -150,30 +150,31 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
 
   await toggle.getByRole("button", { name: /^All Teams/ }).click();
   await expect(status).toHaveText("2 Teams · All Teams");
-  const search = page.getByRole("searchbox", { name: "Team name contains" });
+  const search = page.getByRole("searchbox", { name: "Search Teams" });
   await search.fill("IDEN");
-  await expect(status).toHaveText("1 Team · All Teams · “IDEN”");
+  await expect(status).toHaveText("1 of 2 Teams · All Teams · “IDEN”");
   await expect(main.getByRole("link", { name: "Identity" })).toBeVisible();
   await expect(main.getByRole("link", { name: "Payments" })).toBeHidden();
   await expect(page).toHaveURL(/[?&]q=IDEN/);
 
   // A reload keeps the search and the toggle.
   await page.reload();
-  await expect(status).toHaveText("1 Team · All Teams · “IDEN”");
+  await expect(status).toHaveText("1 of 2 Teams · All Teams · “IDEN”");
   await expect(search).toHaveValue("IDEN");
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     expect(await pageAxeViolations(page)).toEqual([]);
   }
 
-  // Nothing matches; Clear filters clears the search and stays on All Teams.
+  // Nothing matches; Clear search clears the search and stays on All Teams.
   await search.fill("nothing-like-this");
-  await expect(main.getByText("Nothing matches")).toBeVisible();
+  await expect(main.getByText("No Team matches “nothing-like-this”")).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     expect(await pageAxeViolations(page)).toEqual([]);
   }
-  await main.getByRole("button", { name: "Clear filters" }).click();
+  // The message's, not the ✕ in the box, which has the same name.
+  await main.locator("button", { hasText: "Clear search" }).click();
   await expect(status).toHaveText("2 Teams · All Teams");
   await expect(search).toHaveValue("");
 });

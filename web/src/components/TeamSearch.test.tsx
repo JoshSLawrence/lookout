@@ -209,7 +209,31 @@ describe("TeamSearch", () => {
     expect(options()).toEqual(["Team 0001", "Team 0004", "Team 0007", "Team 0010"]);
     expect(screen.getByText("4 Teams match.")).toBeInTheDocument();
     expect(asked.map((q) => [q.get("q"), q.get("mine"), q.get("match"), q.get("limit")])).toEqual([
-      ["team", "true", "fuzzy", "500"],
+      ["team", "true", "fuzzy", "100"],
+    ]);
+  });
+
+  it("reads a Team owner's Teams a page at a time, so one they own past the first 100 is offered", async () => {
+    const asked: URLSearchParams[] = [];
+    // On 230 Teams, owning only the last.
+    const on = manyTeams(230).map((t, i) => ({
+      ...t,
+      myRole: i === 229 ? ("owner" as const) : ("member" as const),
+      canManage: i === 229,
+    }));
+    server.use(
+      handlers.getOrganization(fabrikam),
+      handlers.teams({ teams: on }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    renderWithQueries(<ChooseOne manageable />);
+    await userEvent.type(combobox(), "team");
+    expect(await screen.findByRole("option", { name: "Team 0230" })).toBeInTheDocument();
+    await settled();
+    expect(options()).toEqual(["Team 0230"]);
+    expect(asked.map((q) => [q.get("limit"), q.get("cursor")])).toEqual([
+      ["100", null],
+      ["100", "at100"],
+      ["100", "at200"],
     ]);
   });
 

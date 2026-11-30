@@ -76,6 +76,12 @@ export type AppRegistrationFilters = Omit<
 >;
 export type MemberDetail = Schemas["MemberDetail"];
 export type Team = Schemas["Team"];
+export type TeamList = Schemas["TeamList"];
+/** What GET .../teams takes, but for the page: its search, match and toggle. */
+export type TeamListFilters = Omit<
+  NonNullable<paths["/api/v1/orgs/{orgSlug}/teams"]["get"]["parameters"]["query"]>,
+  "cursor" | "limit"
+>;
 export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];

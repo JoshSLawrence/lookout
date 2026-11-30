@@ -34,7 +34,10 @@ import {
   type UpdateKeyVaultConnectionRequest,
   type UpdateKeyVaultSettingsRequest,
   type UpdateRegisteredVaultRequest,
+  type Team,
   type TeamEmailReceives,
+  type TeamList,
+  type TeamListFilters,
   type TeamRole,
   type Violation,
 } from "./client";
@@ -403,29 +406,49 @@ export async function deleteSubscription(orgSlug: string, subscriptionId: string
 // --- Teams --------------------------------------------------------------------
 
 /** The most Teams the API lists at once. */
-export const MAX_TEAMS = 500;
+export const TEAMS_API_LIMIT = 100;
 
-/** How many Teams the Teams page lists before it asks for a narrower search. */
-export const TEAMS_PAGE_LIMIT = 200;
+/** The most Teams a picker reads, a page of TEAMS_API_LIMIT at a time. */
+export const MAX_TEAMS = 500;
 
 /** How many Teams a Team search offers at once. */
 export const TEAM_SEARCH_LIMIT = 8;
 
 /**
- * The Teams the signed-in Account is on, up to the API's limit, which say
- * which of them it owns. An Organization can have more Teams than the API
- * lists at once, so pickers search its Teams rather than list them all.
+ * The Teams that query keeps, read a page of TEAMS_API_LIMIT at a time up to
+ * MAX_TEAMS, as one list, with the total of every match. For pickers, which
+ * search what they hold whole.
+ */
+async function readTeams(what: string, orgSlug: string, query: TeamListFilters): Promise<TeamList> {
+  const teams: TeamList["teams"] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = unwrap(
+      what,
+      await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+        params: {
+          path: { orgSlug },
+          query: { ...query, limit: TEAMS_API_LIMIT, ...(cursor ? { cursor } : {}) },
+        },
+      }),
+    );
+    teams.push(...page.teams);
+    cursor = page.nextCursor ?? undefined;
+    if (cursor === undefined || teams.length >= MAX_TEAMS) {
+      return { ...page, teams: teams.slice(0, MAX_TEAMS), nextCursor: null };
+    }
+  }
+}
+
+/**
+ * The Teams the signed-in Account is on, up to MAX_TEAMS, which say which of
+ * them it owns. An Organization can have more Teams than the API lists at
+ * once, so pickers search its Teams rather than list them all.
  */
 export const myOrgTeamsQuery = (orgSlug: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "mine"],
-    queryFn: async () =>
-      unwrap(
-        "Loading your Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: { path: { orgSlug }, query: { mine: true, limit: MAX_TEAMS } },
-        }),
-      ),
+    queryFn: () => readTeams("Loading your Teams", orgSlug, { mine: true }),
   });
 
 /**
@@ -449,28 +472,19 @@ export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_
   });
 
 /**
- * The Teams the signed-in Account is on that match q, best match first,
- * up to the API's limit: a Team search's for an Account that can manage
- * only the Teams it owns, which are among them.
+ * The Teams the signed-in Account is on that match q, best match first, up
+ * to MAX_TEAMS: a Team search's for an Account that can manage only the
+ * Teams it owns, which are among them.
  */
 export const myTeamSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "mine", "search", q.trim()],
-    queryFn: async () =>
-      unwrap(
-        "Searching your Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: {
-            path: { orgSlug },
-            query: {
-              ...(q.trim() ? { q: q.trim() } : {}),
-              mine: true,
-              match: "fuzzy",
-              limit: MAX_TEAMS,
-            },
-          },
-        }),
-      ),
+    queryFn: () =>
+      readTeams("Searching your Teams", orgSlug, {
+        ...(q.trim() ? { q: q.trim() } : {}),
+        mine: true,
+        match: "fuzzy",
+      }),
   });
 
 /** The Teams page's filters, as GET .../teams takes them. */
@@ -479,18 +493,50 @@ export interface TeamFilters {
   mine?: boolean;
 }
 
-/** The Teams page's list: the Teams that match, up to TEAMS_PAGE_LIMIT, and how many match. */
-export const teamListQuery = (orgSlug: string, filters: TeamFilters) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", "list", filters],
-    queryFn: async () =>
+/**
+ * The Teams page's list, limit at a time: the Teams that match, by name, or
+ * best match first with a search, and how many match; or, when nothing
+ * matches, the closest (closeMatches).
+ */
+export const teamListQuery = (orgSlug: string, filters: TeamFilters, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<TeamList> =>
       unwrap(
         "Loading Teams",
         await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: { path: { orgSlug }, query: { ...filters, limit: TEAMS_PAGE_LIMIT } },
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
       ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How patchPagedLists finds a Team in the Teams list's pages. */
+const teamRows: PagedRows<TeamList, Team> = {
+  items: (page) => page.teams,
+  withItems: (page, teams) => ({ ...page, teams }),
+  id: (team) => team.id,
+};
+
+/**
+ * Puts a Team, as the API answered it, in place in every cached page of the
+ * Teams list that has it (patchPagedLists): after a change made from the
+ * list, such as a request to join, which is the person's own (own), and
+ * whenever the Team's own page loads it afresh, so a change made there is
+ * in the list Back returns to (lists-at-scale.md §4.5).
+ */
+export function patchListedTeam(
+  queryClient: QueryClient,
+  orgSlug: string,
+  team: Team,
+  { own }: { own: boolean },
+) {
+  patchPagedLists(queryClient, ["orgs", orgSlug, "teams", "list"], team, teamRows, { own });
+}
 
 /** How many Teams match the filters. */
 export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>

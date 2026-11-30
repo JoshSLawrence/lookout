@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import type { Team } from "../api/client";
 import {
-  MAX_TEAMS,
+  TEAMS_API_LIMIT,
   TEAM_SEARCH_LIMIT,
   myTeamSearchQuery,
   orgQuery,
@@ -89,7 +89,7 @@ export function TeamSearch({
     (!manageable || org.data !== undefined) &&
     !(settled === "" && searchFor !== "");
   // Enough that the Teams left out don't shorten the list.
-  const limit = Math.min(TEAM_SEARCH_LIMIT + (exclude?.size ?? 0), MAX_TEAMS);
+  const limit = Math.min(TEAM_SEARCH_LIMIT + (exclude?.size ?? 0), TEAMS_API_LIMIT);
   const search = useQuery({
     ...teamSearchQuery(orgSlug, settled, limit),
     enabled: ready && !owned,
