@@ -19,30 +19,54 @@ import { fakeContoso, signIn, unique } from "./helpers";
 // the test fails on a problem that isn't in it, and on one in it that has
 // gone, so the list is trimmed as each page is fixed.
 //
-// The Team, the Key Vault secret and the 64 Teams are real. The fake Graph's
-// app registrations and the fake sign-in's people have fixed names, so the
+// A Team's and an app registration's name also come with no spaces, words
+// joined by underscores, which aren't a place to break a line: Name breaks
+// such a string to fit a box with a width, but in a table it widens the
+// column (direction.md, Names).
+//
+// The Teams and the Key Vault secret are real. The fake Graph's app
+// registrations and the fake sign-in's people have fixed names, so the
 // API's answers have those names swapped for long ones on their way to the
 // page (lengthenNames).
+//
+// It runs in the scale project, in the pinned Playwright container's
+// browser, as the screenshot tests do: a row's height depends on the fonts,
+// and the mono font is the system's, so it would measure differently on
+// macOS and on CI's Linux.
 
 /** The pages that don't pass yet, each with the finding and slice that fix it. */
 const knownFailures = new Map<string, string>([
-  ["Overview at 1280px: a table scrolls sideways", "F2, slice 6"],
-  ["App registration, Client secrets at 1280px: a row is taller than 120px", "F18, slice 7"],
-  ["App registration, Activity at 1280px: a row is taller than 120px", "F24, slice 8"],
-  // A Team's members are #390 to #394's (ui-review-at-scale.md §10).
-  ["Team, Members at 1280px: a table scrolls sideways", "F30, #390 to #394"],
-  ["Team, Members at 1280px: a row is taller than 120px", "F30, #390 to #394"],
+  ["Overview at 1280px: Your Teams scrolls sideways", "F2, slice 6"],
+  ["App registration, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
+  // The Teams list is #390 to #394's (ui-review-at-scale.md §10): a Team's
+  // name with no spaces widens it.
+  ["Teams at 1280px: Teams scrolls sideways", "F29, #390 to #394"],
+  ["Teams at 1280px: Teams has a row taller than 120px", "F29, #390 to #394"],
+  // So are a Team's members.
+  ["Team, Members at 1280px: Members scrolls sideways", "F30, #390 to #394"],
+  ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #390 to #394"],
   // Found by this test: a member's name in Team members' choices.
-  ["Team, Notifications at 1280px: a table scrolls sideways", "new: Name for the member"],
-  ["Team, Notifications at 1280px: a row is taller than 120px", "new: Name for the member"],
-  ["Team, Activity at 1280px: a row is taller than 120px", "F24, slice 8"],
-  ["Registered vault at 1280px: a row is taller than 120px", "F20, slice 7"],
+  [
+    "Team, Notifications at 1280px: Team members’ choices scrolls sideways",
+    "new: Name for the member",
+  ],
+  [
+    "Team, Notifications at 1280px: Team members’ choices has a row taller than 120px",
+    "new: Name for the member",
+  ],
+  ["Team, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
+  ["Registered vault at 1280px: Rotation bindings has a row taller than 120px", "F20, slice 7"],
   // Found by this test: a delivery's subject names the Team in full.
-  ["Email, Deliveries at 1280px: a row is taller than 120px", "new: Name for the subject"],
-  ["Requests, To decide at 1280px: a table scrolls sideways", "F23, slice 8"],
-  ["Requests, To decide at 1280px: a row is taller than 120px", "F23, slice 8"],
-  ["Requests, Yours at 1280px: a row is taller than 120px", "F23, slice 8"],
-  ["Audit log at 1280px: a row is taller than 120px", "F24, slice 8"],
+  [
+    "Email, Deliveries at 1280px: Email deliveries has a row taller than 120px",
+    "new: Name for the subject",
+  ],
+  ["Requests, To decide at 1280px: Requests to decide scrolls sideways", "F23, slice 8"],
+  ["Requests, To decide at 1280px: Requests to decide has a row taller than 120px", "F23, slice 8"],
+  ["Requests, Yours at 1280px: Your requests has a row taller than 120px", "F23, slice 8"],
+  ["Audit log at 1280px: Audit log has a row taller than 120px", "F24, slice 8"],
+  // A Team's name with no spaces in From your Teams.
+  ["Notifications at 390px: the page scrolls sideways", "F25, slice 8"],
 ]);
 
 const widths = [1280, 390] as const;
@@ -64,6 +88,13 @@ function lengthen(name: string, n: number) {
 }
 
 const teamName = lengthen("Enterprise Site Reliability and IoT Modernisation Working Group", 100);
+/** name, made exactly n characters long, with underscores for its spaces. */
+function unbroken(name: string, n: number) {
+  return lengthen(name, n).replace(/[^A-Za-z0-9]+/g, "_");
+}
+
+// First by name, so the Overview's Your Teams, which shows ten, shows it.
+const unbrokenTeamName = unbroken("Analytics Platform Operations EMEA", 100);
 // A Key Vault secret's name: letters, digits and hyphens, no spaces.
 const secretName = lengthen("contoso-payroll-api-client-secret", 123)
   .toLowerCase()
@@ -87,7 +118,17 @@ interface Scale {
 
 let scale: Scale;
 
+/** Fails unless the test runs in the pinned container's browser. */
+function requirePinnedBrowser(project: { use: { connectOptions?: unknown } }) {
+  if (!project.use.connectOptions) {
+    throw new Error(
+      "The scale test measures layout in the pinned Playwright container's browser, so it measures the same on every machine. Run it with 'mise run test:e2e scale.spec.ts', which starts the container.",
+    );
+  }
+}
+
 test.beforeAll(async ({ browser }, testInfo) => {
+  requirePinnedBrowser(testInfo.project);
   testInfo.setTimeout(240_000);
   const page = await browser.newPage();
   await signIn(page, /Avery Operator/);
@@ -119,6 +160,8 @@ test.beforeAll(async ({ browser }, testInfo) => {
   // The Team with the long name. Avery, who creates it, is its Team owner,
   // so the Overview and Notifications list it.
   const team = await api<{ id: string }>("POST", `${o}/teams`, { name: teamName });
+  // And one with no spaces, which Avery owns too.
+  await api("POST", `${o}/teams`, { name: unbrokenTeamName });
 
   // 64 Teams that set their own Lifetime, 6 of them Locked.
   const defaults = await api<{ lifetime: { days: number; allowedDays: number[] } }>(
@@ -200,7 +243,13 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await api("POST", `${o}/invitations`, { email: `scale-${org.suffix}@fabrikam.example` });
 
   const names: [string, string][] = [
-    ...apps.map((a): [string, string] => [a.displayName, lengthen(a.displayName, 180)]),
+    ...apps.map((a): [string, string] => [
+      a.displayName,
+      // One of them with no spaces.
+      a.displayName === "Contoso Data Export"
+        ? unbroken(a.displayName, 180)
+        : lengthen(a.displayName, 180),
+    ]),
     [me.account.displayName, lengthen(`${me.account.displayName} Wolfeschlegelsteinhausen`, 100)],
   ];
 
@@ -210,9 +259,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
   scale = {
     slug: org.slug,
     names,
-    // Not the Account page: it lists every Organization Avery is in, and
-    // the other specs make theirs in the same database, so what it shows
-    // changes from run to run.
+    // Not the Account page nor the Platform pages: they list every
+    // Organization Avery is in, or every one there is, and their operators
+    // and audit log, and the other specs make theirs in the same database,
+    // so what they show changes from run to run. None has a search to show
+    // only this run's.
     paths: [
       ["Overview", base],
       ["App registrations", `${base}/app-registrations`],
@@ -246,9 +297,6 @@ test.beforeAll(async ({ browser }, testInfo) => {
       ["Requests, Yours", `${base}/requests?tab=yours`],
       ["Requests, Decided", `${base}/requests?tab=decided`],
       ["Audit log", `${base}/audit`],
-      ["Platform, Organizations", "/platform"],
-      ["Platform, Operators", "/platform/operators"],
-      ["Platform, Audit log", "/platform/audit"],
     ],
   };
   await page.close();
@@ -278,12 +326,15 @@ async function lengthenNames(page: Page) {
   });
 }
 
-/** What's wrong with the page as it is, at width: each problem, and what shows it. */
+/**
+ * What's wrong with the page as it is, at width: each problem, keyed by what
+ * it is and the table it's in, and what shows it.
+ */
 async function problems(page: Page, width: number): Promise<[string, string][]> {
   const measured = await page.evaluate(() => {
     const shown = (el: Element) => el.getClientRects().length > 0;
     const doc = document.documentElement;
-    const tables = [...document.querySelectorAll("table")].filter(shown).map((table) => {
+    const tables = [...document.querySelectorAll("table")].filter(shown).map((table, i) => {
       // The box it scrolls in, if any: the nearest one that scrolls sideways.
       let box = table.parentElement;
       while (box && !/auto|scroll/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
@@ -293,12 +344,13 @@ async function problems(page: Page, width: number): Promise<[string, string][]> 
           !t || r.getBoundingClientRect().height > t.getBoundingClientRect().height ? r : t,
         undefined,
       );
-      const name =
+      const label =
         table.closest("[role=region]")?.getAttribute("aria-label") ??
-        table.getAttribute("aria-label") ??
-        "a table";
+        table.getAttribute("aria-label");
       return {
-        name: name.length > 40 ? `${name.slice(0, 40)}…` : name,
+        // Its name without the long name it's of, such as "Members" for
+        // "Members of Payments", so the key stays put; or which table it is.
+        name: label?.replace(/ (?:of|on) .*$/, "") ?? `table ${String(i + 1)}`,
         scrolls: box && box !== doc ? box.scrollWidth - box.clientWidth : 0,
         tallest: Math.round(tallest?.getBoundingClientRect().height ?? 0),
         tallestText: (tallest?.textContent ?? "").slice(0, 60),
@@ -311,19 +363,16 @@ async function problems(page: Page, width: number): Promise<[string, string][]> 
     found.push(["the page scrolls sideways", `by ${String(measured.pageScrolls)}px`]);
   }
   if (width < 1280) return found;
-  const scrolling = measured.tables.filter((t) => t.scrolls > 1);
-  if (scrolling.length > 0) {
-    found.push([
-      "a table scrolls sideways",
-      scrolling.map((t) => `${t.name} by ${String(t.scrolls)}px`).join("; "),
-    ]);
-  }
-  const tall = measured.tables.filter((t) => t.tallest > tallestRow);
-  if (tall.length > 0) {
-    found.push([
-      `a row is taller than ${String(tallestRow)}px`,
-      tall.map((t) => `${t.name}, ${String(t.tallest)}px: “${t.tallestText}…”`).join("; "),
-    ]);
+  for (const t of measured.tables) {
+    if (t.scrolls > 1) {
+      found.push([`${t.name} scrolls sideways`, `by ${String(t.scrolls)}px`]);
+    }
+    if (t.tallest > tallestRow) {
+      found.push([
+        `${t.name} has a row taller than ${String(tallestRow)}px`,
+        `${String(t.tallest)}px: “${t.tallestText}…”`,
+      ]);
+    }
   }
   return found;
 }
@@ -331,6 +380,7 @@ async function problems(page: Page, width: number): Promise<[string, string][]> 
 test("no page scrolls sideways, and no table is too wide or too tall, with long names", async ({
   page,
 }) => {
+  requirePinnedBrowser(test.info().project);
   test.setTimeout(600_000);
   await lengthenNames(page);
   await signIn(page, /Avery Operator/);

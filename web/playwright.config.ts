@@ -94,9 +94,18 @@ export default defineConfig({
       snapshotPathTemplate: visualSnapshots,
       use: visual,
     },
+    // The scale test measures the layout of every page with long names. A
+    // row's height depends on the fonts, and the mono font is the system's,
+    // so it runs in the pinned container's browser too, and measures the
+    // same on every machine and in CI. No screenshots.
+    {
+      name: "scale",
+      testMatch: "scale.spec.ts",
+      use: visual,
+    },
     {
       name: "chromium",
-      testIgnore: ["components.spec.ts", "emails.spec.ts"],
+      testIgnore: ["components.spec.ts", "emails.spec.ts", "scale.spec.ts"],
       grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"] },
     },
