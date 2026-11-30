@@ -518,6 +518,11 @@ func TestDigestAndSummaryRespectExpiryWarnings(t *testing.T) {
 		api.SetExemptionRequest{Reason: "Rotated by hand", ExpiryWarnings: true}), http.StatusOK)
 	wantStatus(t, h.call(o.blake, http.MethodPut, clientSecretExemptionPath(o.build.Id, next),
 		api.SetExemptionRequest{Reason: "Retiring it", ExpiryWarnings: false}), http.StatusOK)
+	// Payments' next digest is hours away, so ci expires before it,
+	// whatever the day and time.
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), api.SetTeamDigestRequest{
+		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday,
+	}), http.StatusOK)
 
 	wantStatus(t, h.sendTeamDigest(o.blake, o.payments.Id, api.Self), http.StatusOK)
 	d := h.lastDigest(notify.KindTeamDigest)

@@ -843,6 +843,11 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "identity-admins@contoso.example", api.OrganizationDigestExtraVersionAdmin), http.StatusCreated)
 	h.exec(`INSERT INTO organization_digest_extra_addresses (organization_id, address, address_key) VALUES ($1, 'ops@fabrikam.example', 'ops@fabrikam.example')`,
 		o.orgID)
+	// Their next digest is hours away, so it comes after the connection
+	// problem, whatever the day and time.
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{
+		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday,
+	}), http.StatusOK)
 	// A connection problem before the next digest, and a rotation since
 	// the addresses were added, which an admin's digest links to in the
 	// audit log: what tells the versions apart.

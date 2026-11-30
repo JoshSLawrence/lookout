@@ -169,6 +169,13 @@ func teamDigestPath(teamID uuid.UUID) string {
 // atMinute is t's time of day, as the API takes it.
 func atMinute(t time.Time) string { return t.UTC().Format("15:04") }
 
+// inThreeHours is the time of day, as the API takes it, of a daily digest
+// next due about three hours from now. A test that sends a digest now and
+// wants it to list something due within the hour sets it: the default,
+// Monday at 08:00, is next due within the hour from 07:00 on a Monday, and
+// a digest lists only what's due before the next one.
+func inThreeHours() string { return atMinute(time.Now().Add(3 * time.Hour)) }
+
 // TestTeamDigestSettings covers the Team digest settings: any member reads
 // them, with the default of weekly on Monday at 08:00 in the Organization's
 // time zone; only the Team's Team owners and Organization admins change
