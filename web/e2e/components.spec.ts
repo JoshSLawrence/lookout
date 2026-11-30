@@ -66,6 +66,30 @@ for (const palette of palettes) {
         await expect(dialog).toHaveScreenshot(`leave-${palette.id}-${theme}.png`);
       });
 
+      // The question after a save it didn't start failed under it, saying why.
+      test(
+        "asks on leaving after a save failed as it did",
+        { tag: "@visual" },
+        async ({ page }, testInfo) => {
+          requireScreenshotBrowser(testInfo);
+          await page.setViewportSize({ width: 1280, height: 900 });
+          await openGallery(page, palette);
+          await page
+            .getByRole("button", { name: "Leave without saving, after a save failed?…" })
+            .click();
+          const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
+          await expect(dialog.getByRole("status")).toContainText("didn’t save");
+          await page.waitForFunction(() =>
+            document
+              .getAnimations()
+              .every(
+                (a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity,
+              ),
+          );
+          await expect(dialog).toHaveScreenshot(`leave-failed-${palette.id}-${theme}.png`);
+        },
+      );
+
       // The whole gallery, with each overlay open in a test of its own:
       // axe over the whole gallery takes seconds on a slow runner, so one
       // test of every state could run out of time (#354).
@@ -101,6 +125,16 @@ for (const palette of palettes) {
         test("with the question on leaving open", async ({ page }) => {
           await page.getByRole("button", { name: "Leave without saving?…" }).click();
           await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with the question on leaving open, after a save failed", async ({ page }) => {
+          await page
+            .getByRole("button", { name: "Leave without saving, after a save failed?…" })
+            .click();
+          await expect(
+            page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("status"),
+          ).toContainText("didn’t save");
           expect(await axeViolations(page)).toEqual([]);
         });
 
