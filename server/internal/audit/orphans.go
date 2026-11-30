@@ -24,3 +24,14 @@ const (
 	// details.keyIds lists them. Each attempt is audited once.
 	OrphanAmbiguous Action = "client_secret.orphan_ambiguous"
 )
+
+// ExpiredCleanedUp is a Team owner of the claiming Team, or an Organization
+// admin, having Lookout delete an Expired client secret from Entra: an
+// unmanaged one, not exempt, that has expired (#400). The person who asked
+// is its actor, though the worker deletes it moments later. It targets the
+// app registration and names the client secret in details.keyId,
+// details.clientSecret and details.hint, with details.expiresAt;
+// details.alreadyGone says Entra no longer had it, and details.bulkActionId,
+// if set, is the bulk action it was part of. Asking, and a try that fails,
+// change nothing, so they have no entry of their own.
+const ExpiredCleanedUp Action = "client_secret.cleaned_up"

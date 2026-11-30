@@ -765,6 +765,26 @@ func (g *FakeGraph) SetClientSecretStart(tenantID, objectID, keyID uuid.UUID, st
 	t.changed(a)
 }
 
+// SetClientSecretEnd changes when Entra says a client secret expires, or
+// with nil gives it no expiry, so tests can make one expire, or Entra
+// disagree with the mirror.
+func (g *FakeGraph) SetClientSecretEnd(tenantID, objectID, keyID uuid.UUID, end *time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	for i := range a.app.ClientSecrets {
+		if a.app.ClientSecrets[i].KeyID == keyID {
+			a.app.ClientSecrets[i].End = nil
+			if end != nil {
+				e := end.UTC()
+				a.app.ClientSecrets[i].End = &e
+			}
+		}
+	}
+	t.changed(a)
+}
+
 // RemoveClientSecret deletes a client secret from an app registration.
 func (g *FakeGraph) RemoveClientSecret(tenantID, objectID, keyID uuid.UUID) {
 	g.mu.Lock()

@@ -236,6 +236,10 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
+	// Asking changes nothing in Entra: the worker's deletion is audited, as
+	// the person who asked, once it's done (#400, §8.8).
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": canWrite(
+		"it queues the cleanup: each client secret the worker deletes is audited then, as the Account that asked", audit.ExpiredCleanedUp),
 
 	// Approving claims the app registration for the request's Team.
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": writes(actsAsAdmin, audit.AppRegistrationClaimed, audit.ClaimRequestApproved),
@@ -291,9 +295,11 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.ConnectionRotationFailed:       "TestEveryWorkerChangeIsAudited",
 	audit.PlatformOperatorConfigRevoked:  "signin.TestRevokeDelistedOperatorsKeepsGrants",
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
-	audit.BindingRecovered:               "TestFalseBrokenClearsItself",
-	audit.BindingPaused:                  "TestDeletedInEntraPausesBindings",
-	audit.BindingResumed:                 "TestDeletedInEntraPausesBindings",
+	// The worker's, as the person who asked.
+	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
+	audit.BindingRecovered: "TestFalseBrokenClearsItself",
+	audit.BindingPaused:    "TestDeletedInEntraPausesBindings",
+	audit.BindingResumed:   "TestDeletedInEntraPausesBindings",
 	// Locking a default clears its overrides (#131), and migration 00029
 	// cleared those a Lock had already overridden.
 	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",

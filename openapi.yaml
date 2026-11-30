@@ -4316,6 +4316,70 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired:
+    post:
+      operationId: cleanUpExpiredClientSecrets
+      summary: Clean up expired client secrets
+      description: |
+        Queues the deletion from Entra of some of the app registration's
+        Expired client secrets, named by key ID: unmanaged ones that
+        expired at least 5 minutes ago and aren't exempt. The worker reads
+        the app registration live from Entra first, and deletes only those
+        Entra says expired before this request; one Entra no longer has
+        counts as deleted. Each one deleted has an audit entry,
+        `client_secret.cleaned_up`, with the signed-in Account as actor, and
+        is counted in the next digests. Nobody is emailed. Until it's done,
+        `clientSecretCleanups` on the app registration says it's queued,
+        and says why if it fails.
+
+        Only on a claimed app registration, by Team owners of the claiming
+        Team and Organization admins: an unclaimed one answers 409
+        `not_claimed`. A connection's answers 409
+        `connection_app_registration`, one deleted in Entra 409
+        `deleted_in_entra`, and one its Entra tenant's write mode doesn't
+        let Lookout write to, Read-only or Owned-only without being one of
+        its Entra owners, 409 `no_write_access`.
+
+        Any client secret named that isn't an Expired client secret Lookout
+        may delete now is left, and `skipped` says why: one a Rotation
+        binding manages, as current, superseded or pending; an orphaned or
+        exempt one; one that hasn't expired, has no expiry, or expired less
+        than 5 minutes ago. If that's all of them, it answers 409
+        `nothing_to_clean_up`. Asking again for one already queued does
+        nothing more.
+      tags:
+        - app-registrations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanUpExpiredRequest"
+      responses:
+        "202":
+          description: The cleanup is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpiredCleanupQueued"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim:
     post:
       operationId: claimAppRegistration
@@ -10333,6 +10397,7 @@ components:
         - canExempt
         - rotationPropagationWaitSeconds
         - canSeeActivity
+        - clientSecretCleanups
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -10385,6 +10450,14 @@ components:
           description: |
             Whether the signed-in Account may read its Activity: a Team
             member of the Team that claims it now, or an Organization admin.
+        clientSecretCleanups:
+          type: array
+          description: |
+            The cleanups of its Expired client secrets that are queued, or
+            whose last try failed, by key ID. A superseded client secret's
+            cleanup is its Rotation binding's instead.
+          items:
+            $ref: "#/components/schemas/ClientSecretCleanup"
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -11441,6 +11514,90 @@ components:
           minLength: 1
           maxLength: 512
           description: The app registration's display name, typed to confirm.
+    CleanUpExpiredRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - keyIds
+      properties:
+        keyIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          description: The key IDs of the Expired client secrets to delete, as the person confirmed them.
+          items:
+            type: string
+            format: uuid
+    ExpiredCleanupQueued:
+      type: object
+      additionalProperties: false
+      required:
+        - queued
+        - skipped
+      properties:
+        queued:
+          type: array
+          description: The key IDs queued for deletion, in the order asked.
+          items:
+            type: string
+            format: uuid
+        skipped:
+          type: array
+          description: Those left, and why.
+          items:
+            $ref: "#/components/schemas/ExpiredCleanupSkipped"
+    ExpiredCleanupSkipped:
+      type: object
+      additionalProperties: false
+      required:
+        - keyId
+        - reason
+        - message
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum:
+            - not_found
+            - no_expiry
+            - not_expired
+            - expired_recently
+            - managed
+            - orphaned
+            - exempt
+            - attempted
+          description: |
+            Why it was left: the mirror no longer has it (`not_found`); it
+            never expires (`no_expiry`), hasn't expired (`not_expired`), or
+            expired less than 5 minutes ago (`expired_recently`); a Rotation
+            binding manages it (`managed`); it's orphaned (`orphaned`) or
+            exempt (`exempt`); or a rotation that hasn't finished may have
+            created it (`attempted`).
+        message:
+          type: string
+          description: The same, in a sentence for the person who asked.
+    ClientSecretCleanup:
+      type: object
+      additionalProperties: false
+      description: A cleanup of one of the app registration's Expired client secrets, queued or failed.
+      required:
+        - keyId
+        - cleanupQueued
+        - cleanupError
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        cleanupQueued:
+          type: boolean
+          description: Whether it's queued, and not yet done.
+        cleanupError:
+          type: string
+          nullable: true
+          description: Why its last try failed, and what to do, if it did.
     RepairRotationBindingRequest:
       type: object
       additionalProperties: false

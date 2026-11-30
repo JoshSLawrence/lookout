@@ -453,6 +453,18 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired", func(to *orgFixture) any {
+		return api.CleanUpExpiredRequest{KeyIds: []uuid.UUID{to.clientSecretKeyID}}
+	}).with(func(from, to *orgFixture) []attack {
+		// Your own app registration doesn't reach another Organization's
+		// client secret: it isn't one of yours, so there's nothing to clean
+		// up.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/client-secrets/clean-up-expired",
+			body: api.CleanUpExpiredRequest{KeyIds: []uuid.UUID{to.clientSecretKeyID}},
+			want: []int{http.StatusNotFound, http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", func(to *orgFixture) any {
 		return api.RepairRotationBindingRequest{ClientSecretId: to.clientSecretID}
 	}).with(func(from, to *orgFixture) []attack {

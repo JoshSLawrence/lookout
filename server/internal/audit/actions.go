@@ -185,6 +185,8 @@ var specs = []spec{
 	{OrphanDeleted, GroupCleanup, relApp},
 	{OrphanReported, GroupCleanup, relApp},
 	{OrphanAmbiguous, GroupCleanup, relApp},
+	// Only on a claimed app registration, so it always names its Team.
+	{ExpiredCleanedUp, GroupCleanup, relApp | RelTeam},
 
 	{AuditLogExported, GroupAuditLog, 0},
 }

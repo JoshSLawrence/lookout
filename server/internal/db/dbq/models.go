@@ -345,6 +345,19 @@ type Exemption struct {
 	UpdatedAt         time.Time
 }
 
+type ExpiredClientSecretCleanup struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	OrganizationID    uuid.UUID
+	RequestedBy       *uuid.UUID
+	RequestedAt       *time.Time
+	Lease             *uuid.UUID
+	LeaseUntil        *time.Time
+	Tries             int32
+	CleanupError      *string
+	FailedAt          *time.Time
+}
+
 type Invitation struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID

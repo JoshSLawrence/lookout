@@ -296,12 +296,16 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	// (#273), or a self-rotation naming a client secret it doesn't list.
 	var a entra.AppRegistration
 	var selfRotations map[selfrotation.AppKey]selfrotation.View
+	var cleanups []bindings.ExpiredCleanup
 	rotation, err := s.Bindings.ForAppWith(ctx, m, id, func(db dbq.DBTX) error {
 		var err error
 		if a, err = s.Entra.AppRegistrationIn(ctx, db, m, id); err != nil {
 			return err
 		}
-		selfRotations, err = s.selfRotationsOf(ctx, db, m, a)
+		if selfRotations, err = s.selfRotationsOf(ctx, db, m, a); err != nil {
+			return err
+		}
+		cleanups, err = bindings.ExpiredCleanupsOf(ctx, db, m.OrgID, id)
 		return err
 	})
 	if err != nil {
@@ -338,6 +342,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		CanExempt:                      canExempt,
 		CanSeeActivity:                 canSeeActivity,
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
+		ClientSecretCleanups:           make([]api.ClientSecretCleanup, len(cleanups)),
+	}
+	for i, c := range cleanups {
+		out.ClientSecretCleanups[i] = api.ClientSecretCleanup{KeyId: c.KeyID, CleanupQueued: c.Queued, CleanupError: c.Error}
 	}
 	withSelfRotation(selfRotations, &out.AppRegistration)
 	for i, r := range requests {

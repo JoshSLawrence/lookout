@@ -1,0 +1,691 @@
+package httpapi_test
+
+// Cleaning up Expired client secrets (#400, slice 1 of
+// docs/design/proposals/bulk-actions.md): a Team owner of the claiming Team,
+// or an Organization admin, has Lookout delete an app registration's
+// unmanaged client secrets that have expired, and nothing else.
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertest"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+)
+
+func cleanUpExpiredPath(appID uuid.UUID) string {
+	return appPath(appID) + "/client-secrets/clean-up-expired"
+}
+
+// cleanUpExpired asks, as b, for the app registration's client secrets
+// keys to be cleaned up.
+func (h *harness) cleanUpExpired(b *browser, appID uuid.UUID, keys ...uuid.UUID) *response {
+	h.t.Helper()
+	return h.call(b, http.MethodPost, cleanUpExpiredPath(appID), api.CleanUpExpiredRequest{KeyIds: keys})
+}
+
+// expiredOutcome is what one cleanup job did.
+type expiredOutcome struct {
+	bindings.ExpiredCleanupResult
+	err error
+}
+
+// cleanExpiredAll does the worker's part of Clean up expired: it runs every
+// job queued so far, once each, and returns what each did, by app
+// registration.
+func (h *harness) cleanExpiredAll() map[uuid.UUID]expiredOutcome {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT DISTINCT (args->>'appRegistrationId')::uuid FROM river_job WHERE kind = $1`,
+		bindings.ExpiredCleanupArgs{}.Kind())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+	out := map[uuid.UUID]expiredOutcome{}
+	for _, id := range ids {
+		res, err := h.rotator.CleanUpExpired(h.t.Context(), id)
+		out[id] = expiredOutcome{res, err}
+	}
+	return out
+}
+
+// expiredJobs counts the cleanup jobs queued for an app registration.
+func (h *harness) expiredJobs(appID uuid.UUID) int {
+	h.t.Helper()
+	return h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND args->>'appRegistrationId' = $2`,
+		bindings.ExpiredCleanupArgs{}.Kind(), appID.String())
+}
+
+// addExpired adds to an app registration in Contoso a client secret that
+// expired ago, and syncs, and returns its key ID.
+func (o *bindingsOrg) addExpired(objectID uuid.UUID, name string, ago time.Duration) uuid.UUID {
+	o.h.t.Helper()
+	return o.h.graph.AddClientSecret(o.contoso, objectID, azure.FakeCredential{DisplayName: name, Lifetime: -ago}).KeyID
+}
+
+// cleanupsOf is the app registration's queued or failed cleanups of
+// Expired client secrets, by key ID.
+func (o *bindingsOrg) cleanupsOf(appID uuid.UUID) map[uuid.UUID]api.ClientSecretCleanup {
+	o.h.t.Helper()
+	out := map[uuid.UUID]api.ClientSecretCleanup{}
+	for _, c := range o.detail(appID).ClientSecretCleanups {
+		out[c.KeyId] = c
+	}
+	return out
+}
+
+// TestCleanUpExpiredQualifies covers which client secrets Clean up expired
+// deletes (§10.2, D15-D17): an unmanaged one that has expired, even
+// yesterday, and never a Rotation binding's current, superseded or pending
+// one, an orphaned or exempt one, one with an unresolved attempt's name,
+// one with no expiry, one that hasn't expired, or one that expired less than
+// 5 minutes ago. Nor any on a connection's app registration, or one deleted
+// in Entra.
+func TestCleanUpExpiredQualifies(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	// Build Pipeline's ci becomes superseded, and the binding gets a new
+	// current one.
+	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	superseded, current := b.SupersededClientSecrets[0].KeyId, b.CurrentClientSecret.KeyId
+	obj := o.build.ObjectId
+	keys := map[string]uuid.UUID{
+		"old":       o.addExpired(obj, "legacy-deploy-2024", 200*24*time.Hour),
+		"yesterday": o.addExpired(obj, "ci-runner", 24*time.Hour),
+		"recent":    o.addExpired(obj, "just-now", time.Minute),
+		"working":   keyOf(t, o.build, "ci-next"),
+		"no expiry": o.addExpired(obj, "forever", 24*time.Hour),
+		"pending":   o.addExpired(obj, "Lookout: pending", 24*time.Hour),
+		"orphaned":  o.addExpired(obj, "Lookout: orphan", 24*time.Hour),
+		"exempt":    o.addExpired(obj, "vendor-portal", 24*time.Hour),
+		"attempted": o.addExpired(obj, "Lookout: attempted", 24*time.Hour),
+	}
+	h.graph.SetClientSecretEnd(o.contoso, obj, keys["no expiry"], nil)
+	// Each of the binding's own is expired, by Entra and the mirror.
+	past := time.Now().Add(-48 * time.Hour)
+	h.graph.SetClientSecretEnd(o.contoso, obj, superseded, &past)
+	h.graph.SetClientSecretEnd(o.contoso, obj, current, &past)
+	h.sync(o.contoso)
+	keys["current"], keys["superseded"] = current, superseded
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
+		SELECT $1, $2, key_id, end_at FROM client_secrets WHERE app_registration_id = $2 AND key_id = $3`, b.Id, o.build.Id, keys["pending"])
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, o.build.Id, o.orgID, keys["orphaned"])
+	h.recordAttempt(o.build.Id, "Lookout: attempted", time.Now().Add(-24*time.Hour), time.Now().Add(-25*time.Hour))
+	app := o.detail(o.build.Id).AppRegistration
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/client-secrets/"+secretID(t, app, "vendor-portal").String()+"/exemption",
+		api.SetExemptionRequest{Reason: "The vendor rotates it by hand.", ExpiryWarnings: true}), http.StatusOK)
+
+	want := map[string]api.ExpiredCleanupSkippedReason{
+		"recent": api.ExpiredCleanupSkippedReasonExpiredRecently, "working": api.ExpiredCleanupSkippedReasonNotExpired, "no expiry": api.ExpiredCleanupSkippedReasonNoExpiry,
+		"current": api.ExpiredCleanupSkippedReasonManaged, "superseded": api.ExpiredCleanupSkippedReasonManaged, "pending": api.ExpiredCleanupSkippedReasonManaged,
+		"orphaned": api.ExpiredCleanupSkippedReasonOrphaned, "exempt": api.ExpiredCleanupSkippedReasonExempt, "attempted": api.ExpiredCleanupSkippedReasonAttempted,
+	}
+	order := []string{"old", "yesterday", "recent", "working", "no expiry", "current", "superseded", "pending", "orphaned", "exempt", "attempted"}
+	var all []uuid.UUID
+	for _, name := range order {
+		all = append(all, keys[name])
+	}
+	// One the mirror doesn't have, such as another app registration's.
+	all = append(all, keyOf(t, o.hr, "hr-portal"))
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	res := h.cleanUpExpired(o.blake, o.build.Id, all...)
+	wantStatus(t, res, http.StatusAccepted)
+	got := decode[api.ExpiredCleanupQueued](t, res)
+	if !slices.Equal(got.Queued, []uuid.UUID{keys["old"], keys["yesterday"]}) {
+		t.Errorf("queued %v, want the two expired ones, old %s and yesterday's %s", got.Queued, keys["old"], keys["yesterday"])
+	}
+	skipped := map[uuid.UUID]api.ExpiredCleanupSkipped{}
+	for _, s := range got.Skipped {
+		skipped[s.KeyId] = s
+	}
+	for name, reason := range want {
+		if s := skipped[keys[name]]; s.Reason != reason || s.Message == "" {
+			t.Errorf("%s: skipped as %q (%q), want %q", name, s.Reason, s.Message, reason)
+		}
+	}
+	if s := skipped[keyOf(t, o.hr, "hr-portal")]; s.Reason != api.ExpiredCleanupSkippedReasonNotFound {
+		t.Errorf("another app registration's: skipped as %q, want not_found", s.Reason)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("asking called Graph: deleting is the worker's job")
+	}
+	if c := o.cleanupsOf(o.build.Id); len(c) != 2 || !c[keys["old"]].CleanupQueued || !c[keys["yesterday"]].CleanupQueued {
+		t.Errorf("the page's cleanups: %+v", c)
+	}
+
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 2 || out.Failed != 0 {
+		t.Fatalf("the cleanup job: %+v", out)
+	}
+	left := o.inEntra(obj)
+	for name, key := range keys {
+		gone := !slices.Contains(left, key)
+		if gone != (name == "old" || name == "yesterday") {
+			t.Errorf("%s: gone from Entra is %v", name, gone)
+		}
+	}
+	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 2 {
+		t.Errorf("%d removePassword calls, want 2", n)
+	}
+	// Gone from the mirror at once, with what was queued for them.
+	if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = ANY ($1)`, []uuid.UUID{keys["old"], keys["yesterday"]}); n != 0 {
+		t.Errorf("the mirror still has %d of them", n)
+	}
+	if c := o.cleanupsOf(o.build.Id); len(c) != 0 {
+		t.Errorf("cleanups left: %+v", c)
+	}
+	// The binding is as it was.
+	if got := o.binding(o.build.Id, b.Id); got.CurrentClientSecret.KeyId != current || len(got.SupersededClientSecrets) != 1 {
+		t.Errorf("the binding after the cleanup: %+v", got)
+	}
+
+	// Asking for only those that don't qualify refuses, saying why.
+	wantError(t, h.cleanUpExpired(o.blake, o.build.Id, keys["exempt"]), http.StatusConflict, "nothing_to_clean_up")
+
+	// A connection's app registration, and one deleted in Entra.
+	connExpired := h.graph.AddClientSecret(o.contoso, o.conn.ObjectId, azure.FakeCredential{DisplayName: "old", Lifetime: -24 * time.Hour})
+	h.sync(o.contoso)
+	wantError(t, h.cleanUpExpired(o.avery, o.conn.Id, connExpired.KeyID), http.StatusConflict, "connection_app_registration")
+	hrExpired := o.addExpired(o.hr.ObjectId, "hr-old", 24*time.Hour)
+	h.sync(o.contoso)
+	h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
+	h.sync(o.contoso)
+	wantError(t, h.cleanUpExpired(o.blake, o.hr.Id, hrExpired), http.StatusConflict, "deleted_in_entra")
+	if n := h.expiredJobs(o.conn.Id) + h.expiredJobs(o.hr.Id); n != 0 {
+		t.Errorf("%d jobs queued for refused requests", n)
+	}
+}
+
+// TestCleanUpExpiredWhoMay covers who may (D18): Team owners of the
+// claiming Team and Organization admins, on a claimed app registration only.
+// Another Team's owner and a Team member are refused, and on an unclaimed
+// app registration so is an Organization admin, told to claim it first.
+func TestCleanUpExpiredWhoMay(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	a := o.addExpired(o.build.ObjectId, "a", 24*time.Hour)
+	b := o.addExpired(o.build.ObjectId, "b", 24*time.Hour)
+	unclaimed := o.addExpired(o.export.ObjectId, "export-old", 24*time.Hour)
+	h.sync(o.contoso)
+
+	wantError(t, h.cleanUpExpired(o.dana, o.build.Id, a), http.StatusForbidden, "forbidden")
+	o.addDana()
+	wantError(t, h.cleanUpExpired(o.dana, o.build.Id, a), http.StatusForbidden, "forbidden")
+	res := h.cleanUpExpired(o.avery, o.export.Id, unclaimed)
+	wantError(t, res, http.StatusConflict, "not_claimed")
+	if !strings.Contains(string(res.Body), "Lookout cleans up expired client secrets once a Team has claimed the app registration. Claim it first.") {
+		t.Errorf("not claimed says %s", res.Body)
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups`); n != 0 {
+		t.Fatalf("%d cleanups queued by refused requests", n)
+	}
+
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, a), http.StatusAccepted)
+	wantStatus(t, h.cleanUpExpired(o.avery, o.build.Id, b), http.StatusAccepted)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 2 {
+		t.Fatalf("the cleanup job: %+v", out)
+	}
+
+	// Each person is checked again as the job runs: one no longer a Team
+	// owner leaves theirs queued, and it fails, saying why.
+	c := o.addExpired(o.build.ObjectId, "c", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.call(o.blake, http.MethodPut, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/members/"+o.dana.accountID.String()+"/role",
+		api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}), http.StatusOK)
+	wantStatus(t, h.cleanUpExpired(o.dana, o.build.Id, c), http.StatusAccepted)
+	wantStatus(t, h.call(o.blake, http.MethodPut, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/members/"+o.dana.accountID.String()+"/role",
+		api.SetTeamMemberRoleRequest{Role: api.TeamRoleMember}), http.StatusOK)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 0 || out.Failed != 1 || out.Again {
+		t.Fatalf("the cleanup job, as someone no longer a Team owner: %+v", out)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed || !slices.Contains(o.inEntra(o.build.ObjectId), c) {
+		t.Error("it deleted the client secret of someone no longer a Team owner")
+	}
+	got := o.cleanupsOf(o.build.Id)[c]
+	if got.CleanupQueued || got.CleanupError == nil || !strings.Contains(*got.CleanupError, "no longer a Team owner") {
+		t.Errorf("after a refusal: %+v", got)
+	}
+}
+
+// TestCleanUpExpiredWriteModes covers the Entra tenant's write modes (D19):
+// Lookout deletes where it may create a client secret, Tenant-wide or
+// Owned-only as one of the app registration's Entra owners, and is refused
+// in Read-only, or Owned-only without ownership; the job checks again.
+func TestCleanUpExpiredWriteModes(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	sp := h.graph.ServicePrincipalID(o.contoso)
+	h.exec(`UPDATE entra_tenants SET service_principal_id = $2 WHERE tenant_id = $1`, o.contoso, sp)
+	setMode := func(mode azure.WriteMode) {
+		t.Helper()
+		h.graph.SetWriteMode(o.contoso, mode)
+		h.exec(`UPDATE entra_tenants SET write_mode = $2 WHERE tenant_id = $1`, o.contoso, string(mode))
+	}
+	owners := func(ids ...uuid.UUID) {
+		t.Helper()
+		h.graph.SetOwners(o.contoso, o.build.ObjectId, ids)
+		h.sync(o.contoso)
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  azure.WriteMode
+		owner bool
+		want  int
+	}{
+		{"Read-only", azure.WriteModeReadOnly, false, http.StatusConflict},
+		{"Owned-only, not an Entra owner", azure.WriteModeOwnedOnly, false, http.StatusConflict},
+		{"Owned-only, an Entra owner", azure.WriteModeOwnedOnly, true, http.StatusAccepted},
+		{"Tenant-wide", azure.WriteModeTenantWide, false, http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := o.addExpired(o.build.ObjectId, "old "+tc.name, 24*time.Hour)
+			if tc.owner {
+				owners(sp)
+			} else {
+				owners()
+			}
+			setMode(tc.mode)
+			res := h.cleanUpExpired(o.blake, o.build.Id, key)
+			if tc.want == http.StatusConflict {
+				wantError(t, res, tc.want, "no_write_access")
+				if h.expiredJobs(o.build.Id) != 0 {
+					t.Error("a refused request queued a job")
+				}
+				return
+			}
+			wantStatus(t, res, tc.want)
+			if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+				t.Fatalf("the cleanup job: %+v", out)
+			}
+			if slices.Contains(o.inEntra(o.build.ObjectId), key) {
+				t.Error("still in Entra")
+			}
+		})
+	}
+
+	// Asked for while Lookout could write, and Read-only by the time the
+	// job runs: left, saying why, and not tried again.
+	setMode(azure.WriteModeTenantWide)
+	key := o.addExpired(o.build.ObjectId, "old again", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
+	setMode(azure.WriteModeReadOnly)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Failed != 1 || out.Again {
+		t.Fatalf("the cleanup job in Read-only: %+v", out)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("the job called removePassword in Read-only")
+	}
+	if got := o.cleanupsOf(o.build.Id)[key]; got.CleanupQueued || got.CleanupError == nil || !strings.Contains(*got.CleanupError, "Lookout can't delete it") {
+		t.Errorf("after Read-only: %+v", got)
+	}
+}
+
+// TestCleanUpExpiredReadsEntraLive covers the live read the job makes
+// before deleting (§10.4): a client secret the mirror has that Entra no
+// longer lists counts as deleted, without calling removePassword; one
+// whose expiry Entra has later than the mirror, after the person asked,
+// or less than 5 minutes ago, is left.
+func TestCleanUpExpiredReadsEntraLive(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	obj := o.build.ObjectId
+	gone := o.addExpired(obj, "gone", 24*time.Hour)
+	later := o.addExpired(obj, "later", 24*time.Hour)
+	recent := o.addExpired(obj, "recent", 24*time.Hour)
+	stays := o.addExpired(obj, "stays", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, gone, later, recent, stays), http.StatusAccepted)
+
+	// Since the mirror was read: one deleted outside Lookout, unseen by
+	// any sync; one Entra says expires next week; one Entra says expired a
+	// minute ago.
+	h.graph.RemoveClientSecretUnreported(o.contoso, obj, gone)
+	nextWeek, aMinuteAgo := time.Now().Add(7*24*time.Hour), time.Now().Add(-time.Minute)
+	h.graph.SetClientSecretEnd(o.contoso, obj, later, &nextWeek)
+	h.graph.SetClientSecretEnd(o.contoso, obj, recent, &aMinuteAgo)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	last := h.lastAuditID()
+	out := h.cleanExpiredAll()[o.build.Id]
+	if out.err != nil || out.Deleted != 2 || out.Failed != 2 || out.Again {
+		t.Fatalf("the cleanup job: %+v", out)
+	}
+	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 1 {
+		t.Errorf("%d removePassword calls, want only the one Entra listed as expired", n)
+	}
+	left := o.inEntra(obj)
+	if !slices.Contains(left, later) || !slices.Contains(left, recent) || slices.Contains(left, stays) {
+		t.Errorf("in Entra after the job: %v", left)
+	}
+	entries := h.auditEntriesAfter(last)
+	var alreadyGone []string
+	for _, e := range entries {
+		var d struct {
+			KeyID       string `json:"keyId"`
+			AlreadyGone bool   `json:"alreadyGone"`
+		}
+		if err := json.Unmarshal(e.details, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.AlreadyGone {
+			alreadyGone = append(alreadyGone, d.KeyID)
+		}
+	}
+	if len(entries) != 2 || !slices.Equal(alreadyGone, []string{gone.String()}) {
+		t.Errorf("audited %v; already gone %v, want %s", entries, alreadyGone, gone)
+	}
+	if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, gone); n != 0 {
+		t.Error("the mirror still has the one already gone")
+	}
+	c := o.cleanupsOf(o.build.Id)
+	for key, want := range map[uuid.UUID]string{later: "hasn't expired", recent: "less than 5 minutes ago"} {
+		if got := c[key]; got.CleanupQueued || got.CleanupError == nil || !strings.Contains(*got.CleanupError, want) {
+			t.Errorf("%s: %+v, want an error saying %q", key, got, want)
+		}
+	}
+
+	// One that Entra says expired after the person asked isn't theirs to
+	// have agreed to.
+	afterAsking := o.addExpired(obj, "after asking", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, afterAsking), http.StatusAccepted)
+	h.exec(`UPDATE expired_client_secret_cleanups SET requested_at = now() - interval '2 days' WHERE key_id = $1`, afterAsking)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.Failed != 1 || !slices.Contains(o.inEntra(obj), afterAsking) {
+		t.Errorf("one that expired after the person asked: %+v", out)
+	}
+	if got := o.cleanupsOf(o.build.Id)[afterAsking]; got.CleanupError == nil || !strings.Contains(*got.CleanupError, "when you asked") {
+		t.Errorf("one that expired after the person asked: %+v", got)
+	}
+}
+
+// TestCleanUpExpiredGraphFailures covers Graph throttling, which its client
+// retries; a delete that fails partway, which leaves the rest done and
+// audited, queues the failed one for another try with why, and is done by
+// the next; one Graph refuses, which isn't tried again; and one that keeps
+// failing, which is tried ExpiredCleanupTries times.
+func TestCleanUpExpiredGraphFailures(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	obj := o.build.ObjectId
+
+	// Throttled, and retried by the Graph client.
+	throttled := o.addExpired(obj, "throttled", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, throttled), http.StatusAccepted)
+	h.graph.ThrottleNext(o.contoso, 2)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+		t.Fatalf("throttled: %+v", out)
+	}
+
+	// Partly done: one of three fails, the job asks River to try again, and
+	// the next try does the one that's left.
+	var three []uuid.UUID
+	for _, name := range []string{"one", "two", "three"} {
+		three = append(three, o.addExpired(obj, name, 24*time.Hour))
+	}
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, three...), http.StatusAccepted)
+	h.graph.FailNextRemovePasswords(o.contoso, 1)
+	out := h.cleanExpiredAll()[o.build.Id]
+	var ce *bindings.CleanupError
+	if out.Deleted != 2 || out.Failed != 1 || !out.Again || !errors.As(out.err, &ce) {
+		t.Fatalf("partly done: %+v", out)
+	}
+	var failed uuid.UUID
+	for _, k := range three {
+		if slices.Contains(o.inEntra(obj), k) {
+			failed = k
+		}
+	}
+	got := o.cleanupsOf(o.build.Id)
+	if len(got) != 1 || !got[failed].CleanupQueued || got[failed].CleanupError == nil ||
+		!strings.Contains(*got[failed].CleanupError, "Microsoft Graph didn't delete the client secret") {
+		t.Errorf("after partly done: %+v", got)
+	}
+	// River's next try: the job isn't queued again by the harness, which
+	// runs what's queued, so run it as River would.
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Deleted != 1 {
+		t.Fatalf("the next try: %+v, %v", res, err)
+	}
+	if slices.Contains(o.inEntra(obj), failed) || len(o.cleanupsOf(o.build.Id)) != 0 {
+		t.Error("the next try left it")
+	}
+
+	// Refused: not tried again.
+	refused := o.addExpired(obj, "refused", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, refused), http.StatusAccepted)
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.ConnectionError{Problem: azure.ProblemConsentMissing,
+		Err: &azure.GraphError{Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges"}})
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Failed != 1 || out.Again {
+		t.Fatalf("refused: %+v", out)
+	}
+	if got := o.cleanupsOf(o.build.Id)[refused]; got.CleanupQueued || got.CleanupError == nil || !strings.Contains(*got.CleanupError, "refused") {
+		t.Errorf("after a refusal: %+v", got)
+	}
+
+	// Failing every time: tried ExpiredCleanupTries times, then left with
+	// why, until someone asks again, which starts afresh.
+	failing := o.addExpired(obj, "failing", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, failing), http.StatusAccepted)
+	h.graph.FailNextRemovePasswords(o.contoso, 100)
+	for i := range bindings.ExpiredCleanupTries {
+		res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id)
+		if again := i+1 < bindings.ExpiredCleanupTries; res.Failed != 1 || res.Again != again || (err != nil) != again {
+			t.Fatalf("try %d: %+v, %v", i+1, res, err)
+		}
+	}
+	if got := o.cleanupsOf(o.build.Id)[failing]; got.CleanupQueued || got.CleanupError == nil {
+		t.Errorf("after the last try: %+v", got)
+	}
+	h.graph.FailNextRemovePasswords(o.contoso, 0)
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, failing, refused), http.StatusAccepted)
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 2 {
+		t.Fatalf("asked again: %+v", out)
+	}
+}
+
+// TestCleanUpExpiredAuditsEachAsThePerson covers what's recorded (§10.4,
+// §8.8, D22): one audit entry for each client secret deleted, with the
+// person who asked as actor, in the role they asked in, naming the app
+// registration, its Entra tenant and Team, and the client secret; no email;
+// and a count in the next Team digest's "Since the last digest".
+func TestCleanUpExpiredAuditsEachAsThePerson(t *testing.T) {
+	parallel(t)
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	byBlake := []uuid.UUID{o.addExpired(o.build.ObjectId, "legacy-deploy-2024", 30*24*time.Hour), o.addExpired(o.build.ObjectId, "ci-runner", 24*time.Hour)}
+	byAvery := o.addExpired(o.build.ObjectId, "unnamed", 24*time.Hour)
+	h.sync(o.contoso)
+	h.deliverAll()
+	sent := len(h.mail.Sent())
+
+	last := h.lastAuditID()
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, byBlake...), http.StatusAccepted)
+	if entries := h.auditEntriesAfter(last); len(entries) != 0 {
+		t.Errorf("asking audited %v: only deleting is", entries)
+	}
+	h.cleanExpiredAll()
+	wantStatus(t, h.cleanUpExpired(o.avery, o.build.Id, byAvery), http.StatusAccepted)
+	h.cleanExpiredAll()
+
+	entries := h.auditEntriesAfter(last)
+	if len(entries) != 3 {
+		t.Fatalf("audited %v, want one entry for each client secret", entries)
+	}
+	for i, e := range entries {
+		actor, role, key := o.blake.accountID, audit.RoleTeamOwner, byBlake[min(i, 1)]
+		if i == 2 {
+			actor, role, key = o.avery.accountID, audit.RoleOrganizationAdmin, byAvery
+		}
+		var d map[string]any
+		if err := json.Unmarshal(e.details, &d); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case e.action != string(audit.ExpiredCleanedUp), e.role != string(role), !sameID(e.actor, &actor):
+			t.Errorf("entry %d: %s by %v as %s, want %s by %s as %s", i, e.action, e.actor, e.role, audit.ExpiredCleanedUp, actor, role)
+		case !sameID(e.org, &o.orgID), !sameID(e.app, &o.build.Id), !sameID(e.team, &o.payments.Id), !sameID(e.tenant, &o.contoso):
+			t.Errorf("entry %d names the wrong objects: %s", i, e)
+		case e.targetType != audit.TargetAppRegistration, e.targetID != o.build.Id.String():
+			t.Errorf("entry %d targets %s %s", i, e.targetType, e.targetID)
+		case i < 2 && d["keyId"] != byBlake[0].String() && d["keyId"] != byBlake[1].String(), i == 2 && d["keyId"] != key.String():
+			t.Errorf("entry %d names key %v", i, d["keyId"])
+		case d["expired"] != true, d["alreadyGone"] != false, d["expiresAt"] == nil, d["hint"] == nil, d["clientSecret"] == nil, d["team"] != "Payments":
+			t.Errorf("entry %d details: %v", i, d)
+		}
+	}
+
+	// No email, now or when the events are delivered: they're the
+	// digest's.
+	h.deliverAll()
+	if n := len(h.mail.Sent()) - sent; n != 0 {
+		t.Errorf("%d emails sent", n)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = $1`, string(notify.KindExpiredCleanedUp)); n != 3 {
+		t.Errorf("%d digest events, want 3", n)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_deliveries d JOIN notification_events e ON e.id = d.event_id WHERE e.kind = $1`,
+		string(notify.KindExpiredCleanedUp)); n != 0 {
+		t.Errorf("%d deliveries of them", n)
+	}
+	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("sent %d digests", n)
+	}
+	d := h.digestData(notify.KindTeamDigest)[0]
+	if got := countsOf(d.Since)["Expired client secrets cleaned up"]; got != 3 {
+		t.Errorf("the Team digest counts %d expired client secrets cleaned up, want 3: %v", got, d.Since.Counts)
+	}
+}
+
+// TestCleanUpExpiredTwice covers pressing twice: the second asks for
+// nothing more, queues no second job, and the job deletes each client
+// secret once; asking again once they're gone answers that there's
+// nothing to clean up.
+func TestCleanUpExpiredTwice(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	a := o.addExpired(o.build.ObjectId, "a", 24*time.Hour)
+	b := o.addExpired(o.build.ObjectId, "b", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, a, b), http.StatusAccepted)
+	var first time.Time
+	if err := h.pool.QueryRow(t.Context(), `SELECT requested_at FROM expired_client_secret_cleanups WHERE key_id = $1`, a).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	res := h.cleanUpExpired(o.avery, o.build.Id, a, b)
+	wantStatus(t, res, http.StatusAccepted)
+	if got := decode[api.ExpiredCleanupQueued](t, res); len(got.Queued) != 2 {
+		t.Errorf("the second press: %+v", got)
+	}
+	if n := h.expiredJobs(o.build.Id); n != 1 {
+		t.Errorf("%d jobs queued, want 1", n)
+	}
+	var again time.Time
+	var by uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `SELECT requested_at, requested_by FROM expired_client_secret_cleanups WHERE key_id = $1`, a).Scan(&again, &by); err != nil {
+		t.Fatal(err)
+	}
+	if !again.Equal(first) || by != o.blake.accountID {
+		t.Errorf("the second press changed the request: %s by %s", again, by)
+	}
+	removed, last := h.graph.PasswordsRemoved(o.contoso), h.lastAuditID()
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 2 {
+		t.Fatalf("the cleanup job: %+v", out)
+	}
+	// The job run again, as River might after a lost answer, does nothing.
+	if res, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil || res.Deleted != 0 || res.Failed != 0 {
+		t.Errorf("the job again: %+v, %v", res, err)
+	}
+	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 2 {
+		t.Errorf("%d removePassword calls, want 2", n)
+	}
+	if n := len(h.auditEntriesAfter(last)); n != 2 {
+		t.Errorf("%d audit entries, want 2", n)
+	}
+	wantError(t, h.cleanUpExpired(o.blake, o.build.Id, a, b), http.StatusConflict, "nothing_to_clean_up")
+
+	// A job that died holding them: once its lease runs out, the scheduler
+	// queues another, which finds them.
+	c := o.addExpired(o.build.ObjectId, "c", 24*time.Hour)
+	h.sync(o.contoso)
+	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, c), http.StatusAccepted)
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.ExpiredCleanupArgs{}.Kind())
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() - interval '1 second',
+		requested_at = now() - interval '10 minutes' WHERE key_id = $1`, c)
+	worker := &bindings.ScheduleCleanupsWorker{Queries: dbqOf(h), Log: slog.New(slog.DiscardHandler)}
+	if err := worker.Work(rivertest.WorkContext(t.Context(), h.jobs), &river.Job[bindings.ScheduleCleanupsArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.expiredJobs(o.build.Id); n != 1 {
+		t.Fatalf("the scheduler queued %d jobs, want 1", n)
+	}
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+		t.Errorf("after a job died: %+v", out)
+	}
+}
+
+// TestCleanUpExpiredAfterDeletingABinding covers #377 (§10.8): deleting a
+// Rotation binding leaves its client secrets in Entra, unmanaged, so its
+// superseded one, once expired, is an Expired client secret, and Clean up
+// expired removes it.
+func TestCleanUpExpiredAfterDeletingABinding(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	old := b.SupersededClientSecrets[0].KeyId
+	yesterday := time.Now().Add(-24 * time.Hour)
+	h.graph.SetClientSecretEnd(o.contoso, o.build.ObjectId, old, &yesterday)
+	h.sync(o.contoso)
+	// While the binding has it, it's the binding's to clean up.
+	wantError(t, h.cleanUpExpired(o.blake, o.build.Id, old), http.StatusConflict, "nothing_to_clean_up")
+
+	wantStatus(t, h.call(o.blake, http.MethodDelete, bindingPath(o.build.Id, b.Id), nil), http.StatusOK)
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.CleanupArgs{}.Kind())
+	for _, s := range o.detail(o.build.Id).AppRegistration.ClientSecrets {
+		if s.KeyId == old && (s.Managed || s.Superseded) {
+			t.Fatalf("after deleting the binding, its old client secret is %+v", s)
+		}
+	}
+	res := h.cleanUpExpired(o.blake, o.build.Id, old)
+	wantStatus(t, res, http.StatusAccepted)
+	if got := decode[api.ExpiredCleanupQueued](t, res); !slices.Equal(got.Queued, []uuid.UUID{old}) {
+		t.Errorf("queued %v", got.Queued)
+	}
+	if out := h.cleanExpiredAll()[o.build.Id]; out.err != nil || out.Deleted != 1 {
+		t.Fatalf("the cleanup job: %+v", out)
+	}
+	if slices.Contains(o.inEntra(o.build.ObjectId), old) {
+		t.Error("the deleted binding's old client secret is still in Entra")
+	}
+}
