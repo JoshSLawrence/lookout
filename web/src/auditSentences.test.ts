@@ -926,11 +926,44 @@ describe("the vaults and connections an audit sentence names", () => {
           ...binding,
           registeredVaultId: "v1",
           registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
           kept: { current: [], superseded: [], pending: [] },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A} in ${V}, which had no client secret`,
+      `Deleted the Rotation binding payroll of ${A}, which was to write to ${V}, before it had a client secret`,
       2,
+    ],
+    [
+      "a Rotation binding deleted before it had a client secret, on an unregistered vault",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          keyVaultSecretWritten: false,
+          kept: { current: [], superseded: [], pending: [] },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} before it had a client secret`,
+      1,
+    ],
+    [
+      "a Rotation binding deleted that adopted its client secret, and never wrote to the vault",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          keyVaultSecretWritten: false,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "hr-portal", expiresAt: null, inEntra: true }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which was to write to ${V}, leaving [1 client secret](client_secret ${appId}/k1) in Entra`,
+      3,
     ],
     [
       "a Broken Rotation binding deleted, whose only client secret was gone from Entra already",
@@ -940,6 +973,7 @@ describe("the vaults and connections an audit sentence names", () => {
           ...binding,
           registeredVaultId: "v1",
           registeredVault: "Payments prod",
+          keyVaultSecretWritten: true,
           kept: {
             current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
             superseded: [],
@@ -947,7 +981,7 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving nothing in Entra`,
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving nothing in Entra`,
       2,
     ],
     [

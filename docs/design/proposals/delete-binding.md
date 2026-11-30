@@ -1,6 +1,6 @@
 # Delete a single Rotation binding
 
-**Status: approved, with D1 to D9 as recommended, and built in one slice (§11).** Spike for #377. As built, the binding's queued rotation and cleanup jobs are also cancelled when it's deleted; the binding's API answer counts what an interrupted rotation left pending (`interruptedClientSecrets`), for the dialog's row of them; and the delete answers 200 with what it left in Entra (`leftInEntra`, `exempt`), which the toast says, so it agrees with the audit entry.
+**Status: approved, with D1 to D9 as recommended, and built in one slice (§11).** Spike for #377. As built, the binding's queued rotation and cleanup jobs are also cancelled when it's deleted; the binding's API answer counts what an interrupted rotation left pending (`interruptedClientSecrets`), for the dialog's row of them; the delete answers 200 with what it left in Entra (`leftInEntra`, `exempt`), which the toast says, so it agrees with the audit entry; and the action shows to whoever may manage the bindings (`canManageBindings`), even where the other actions are hidden, such as a Paused binding or a Read-only Entra tenant (D7).
 
 **Mockup:** [`delete-binding/mock.html`](delete-binding/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the action in the binding page's header, the confirm dialog, three of the dialog's other states, and the app registration afterwards.
 
@@ -49,7 +49,7 @@ The server part is small: it's `releaseBindings` for one binding (§2). Most of 
 
 **Where.** In the binding page's header group, last: `Write now` (while a rotation waits), `Repair` (while Broken), `Force rotation`, `Edit`, then **`Delete Rotation binding…`** as a red ghost (`danger`, `md`). There's no divider: a divider separates ghost utilities, and this group has none (`direction.md` §3, Buttons and action groups). Mockup 1.
 
-**Who sees it.** Whoever sees the other actions today: `canManage` (`web/src/pages/org/BindingPage.tsx:210`).
+**Who sees it.** Whoever may manage the binding's app registration's Rotation bindings: `canManageBindings` (`web/src/pages/org/BindingPage.tsx`), a Team owner of the claiming Team or an Organization admin. That's more than see the other actions, which also need Lookout able to rotate (`canManage`): Delete shows on a Paused binding and in a Read-only Entra tenant, where nothing else does (D7).
 
 **In every state.** Active, Failing, Broken and Paused. A Failing binding that never got its first client secret is the case #377 was opened for.
 
@@ -76,6 +76,7 @@ The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 | The binding | What the dialog says instead |
 |---|---|
 | **No client secret yet** (a first rotation that never succeeded, #298) | Current client secret: "None. Lookout hasn’t created one for this binding." Key Vault secret: "Lookout never wrote it. If it was there before, it’s as it was." No superseded row |
+| **No client secret yet, and its first rotation was interrupted** | Current client secret: "None. Its first rotation was interrupted before Lookout recorded one." Key Vault secret: "Keeps whatever it holds: an interrupted rotation may have written to it." With the row below for the interrupted rotation's client secret |
 | **Broken** | Current client secret: "Already gone from Entra." Key Vault secret: "Keeps its value, which no longer works." |
 | **Paused** | Under the description: "billing-api was deleted in Entra. If it’s restored, its client secrets come back unmanaged." If billing-api has an exemption of its own, "exempt" instead of "unmanaged" |
 | **An interrupted rotation left one pending** | One more row, "1 client secret from an interrupted rotation": "It stays in Entra and becomes unmanaged. Its value may be the one in the Key Vault secret." |
@@ -160,7 +161,7 @@ One entry, `rotation_binding.deleted`, in the Rotation group, in the app registr
 | `registeredVaultId`, `registeredVault` | Its Registered vault, if it was on one | The Team's members and Organization admins (`TeamDetails`, `server/internal/audit/bindings.go:121`) |
 | `vaultConnection…` | The connection that reached the vault (`connectionDetails`) | Organization admins (`AdminDetails`, `:133`) |
 | `state` | Active, Failing, Broken or Paused when deleted | Everyone |
-| `kept` | `current`, `superseded` and `pending`: each client secret's `keyId`, display name, expiry and `inEntra`. Empty lists when there were none. `inEntra` is whether it was in Entra when Lookout last saw it: Lookout's mirror has it; or it's the current one and the binding isn't Broken, as a sync can miss it for a while; or it's pending and no successful sync that started more than `BrokenGrace` (10 minutes) after it was created has missed it | Everyone |
+| `kept` | `current`, `superseded` and `pending`: each client secret's `keyId`, display name, expiry and `inEntra`. Empty lists when there were none. `inEntra` is whether it was in Entra when Lookout last saw it: Lookout's mirror has it; or it's the current one and the binding isn't Broken, as a sync can miss it for a while; or it's pending, unless the Entra tenant's latest sync started more than `BrokenGrace` (10 minutes) after it was created, and succeeded, without finding it | Everyone |
 | `keyVaultSecretWritten` | Whether Lookout ever wrote the Key Vault secret | Everyone |
 | `settings` | Its overrides and extra addresses, as `rotation_binding.updated` records them, so it can be set up again | As `rotation_binding.updated` |
 | `noteDeleted` | Whether it had a Note with something in it: a cleared one doesn't count | Everyone |
@@ -168,8 +169,9 @@ One entry, `rotation_binding.deleted`, in the Rotation group, in the app registr
 **The sentence**, built from parts (#294):
 
 - "Deleted the Rotation binding billing-api-client-secret of [billing-api], which wrote to [Payments production], leaving [2 client secrets] in Entra", counting only those `inEntra`
-- With none tracked at all: "Deleted the Rotation binding … of [billing-api] in [Payments production], which had no client secret"
-- With some tracked, none of them in Entra any more, such as a Broken binding's only one: "… of [billing-api] in [Payments production], leaving nothing in Entra"
+- With none tracked at all: "Deleted the Rotation binding … of [billing-api], which was to write to [Payments production], before it had a client secret"
+- With some tracked, none of them in Entra any more, such as a Broken binding's only one: "… of [billing-api], which wrote to [Payments production], leaving nothing in Entra"
+- The vault clause is "which wrote to" once Lookout has written the Key Vault secret (`keyVaultSecretWritten`), and "which was to write to" before, such as for a binding that adopted its client secret and never rotated.
 - On an unregistered vault, or for a reader who doesn't get the vault: no vault clause.
 
 **Links (#294).** The app registration links, by `appRegistrationId`. The Registered vault links for Organization admins, by `registeredVaultId`, which `ObjectIDKeys` already resolves (`server/internal/audit/objects.go:42`). The binding's own name is plain text: it's gone. On the app registration's own Activity its name is plain too. Since #381 `keyId` resolves to a client secret (`ObjectIDKeys`), by the entry's app registration, so "[2 client secrets]" links to its Client secrets tab: as words, heard with the app registration's name, opening the one row for a single client secret, and the tab, unmarked, for several (`anyOf`). Only those `inEntra` are counted and linked.

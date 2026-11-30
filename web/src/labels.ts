@@ -918,13 +918,18 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         .flatMap((role) => (Array.isArray(kept[role]) ? (kept[role] as unknown[]) : []))
         .map(record);
       const left = tracked.filter((cs) => cs.inEntra !== false);
+      // Its Registered vault, if it was on one and the reader may know it,
+      // as Lookout wrote to it or had yet to.
       const vault = text(d, "registeredVault");
+      const wrote = vault
+        ? s`, ${d.keyVaultSecretWritten === false ? "which was to write to" : "which wrote to"} ${named("key_vault", text(d, "registeredVaultId"), vault)}`
+        : [];
       if (tracked.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, which had no client secret`;
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}${vault ? "," : ""} before it had a client secret`;
       }
       // It had some, all gone from Entra already, such as a Broken one's.
       if (left.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, leaving nothing in Entra`;
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}, leaving nothing in Entra`;
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
@@ -938,7 +943,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
               about: names(app(e)),
               ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
             };
-      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${vault ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}` : ""}, leaving ${secrets} in Entra`;
+      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${wrote}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;

@@ -29,9 +29,10 @@ type KeptClientSecret struct {
 	// binding's, whose app registration is deleted in Entra); or it's the
 	// binding's current one and the binding isn't Broken, as a sync can miss
 	// it for a while and Broken is what says it's gone; or it's one a
-	// rotation left pending that no successful sync, started more than
-	// BrokenGrace after it, has missed. So a Broken binding's current client
-	// secret that the mirror lacks isn't, and isn't one it leaves.
+	// rotation left pending, unless the Entra tenant's latest sync started
+	// more than BrokenGrace after it was created, and succeeded, without
+	// finding it. So a Broken binding's current client secret that the
+	// mirror lacks isn't, and isn't one it leaves.
 	InEntra bool `json:"inEntra"`
 }
 
