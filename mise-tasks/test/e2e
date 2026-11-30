@@ -40,14 +40,19 @@ cd web
 # Vite dev server of their own (web/playwright.config.ts).
 gallery='\[(components[a-z0-9.-]*|engines-[a-z]+)\]'
 # CI's e2e-names job runs the tests tagged @names, without the Compose
-# stack, and the shards leave them out. So a test tagged @names in a project
-# that needs the stack would run in neither as it should: refuse it, in
-# every run, so a pull request that does it fails. Playwright's list
-# doesn't print tags, so this lists the tagged ones.
+# stack, and the shards leave them out. It runs them for a pull request only
+# when it changes what name-ellipsis.spec.ts depends on (names.sh). So a test
+# tagged @names in another file wouldn't run for the pull request that
+# changes it, and one in a project that needs the stack would run nowhere as
+# it should: refuse both, in every run, so a pull request that does either
+# fails. Playwright's list doesn't print tags, so this lists the tagged ones.
 names_listed="$(pnpm exec playwright test --list --grep @names 2>&1 || true)"
-stacked="$(grep ' › ' <<<"$names_listed" | grep -vE "$gallery" || true)"
+elsewhere="$(grep ' › ' <<<"$names_listed" | grep -v ' › name-ellipsis\.spec\.ts:' | sed 's/^ *//' || true)"
+[[ -z "$elsewhere" ]] ||
+  die "These tests are tagged @names but aren't in web/e2e/name-ellipsis.spec.ts: $(head -3 <<<"$elsewhere"). CI's e2e-names job runs the tag only when a pull request changes what that file depends on (mise-tasks/.lib/names.sh), so here they'd go unrun. Move them into name-ellipsis.spec.ts, under its describe, or take the tag off."
+stacked="$(grep ' › ' <<<"$names_listed" | grep -vE "$gallery" | sed 's/^ *//' || true)"
 [[ -z "$stacked" ]] ||
-  die "These tests are tagged @names, which CI's e2e-names job runs without the Compose stack, but they're in a project that needs it: $(head -3 <<<"$stacked") Tag only the component gallery's tests @names (the components and engines projects), or take the tag off."
+  die "These tests are tagged @names, which CI's e2e-names job runs without the Compose stack, but they're in a project that needs it: $(head -3 <<<"$stacked"). Tag only the component gallery's tests @names (the components and engines projects), or take the tag off."
 # A change to every colour can stay inside the screenshots' tolerance, so
 # =changed keeps those baselines; --all rewrites them too.
 rewrite=changed
