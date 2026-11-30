@@ -573,6 +573,16 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
   ]);
   expect(narrow[6]).toMatchObject({ limit: 3, lines: 3, cut: true });
 
+  // In a table short of room, with a min-w-* and anywhere, a name with no
+  // spaces breaks inside its cell: the table doesn't scroll sideways.
+  const table = page.getByTestId("names-table").getByRole("table");
+  const fits = await table.evaluate((t) => {
+    const box = t.parentElement;
+    return box ? box.scrollWidth <= box.clientWidth : false;
+  });
+  expect(fits).toBe(true);
+  await expect(table.locator("[data-name]")).toHaveAttribute("title", /^ContosoPayroll/);
+
   // In a page title it's whole: more than two lines, and no title.
   const whole = page.getByTestId("names-whole").locator("[data-name]");
   await expect(whole).not.toHaveAttribute("title");

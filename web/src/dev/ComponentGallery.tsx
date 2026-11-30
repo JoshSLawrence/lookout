@@ -373,6 +373,33 @@ function Names() {
           </div>
         </div>
       </div>
+      <div className="mt-4 w-96 max-w-full">
+        <span className="text-xs text-fg-3">
+          In a table short of room: min-w-32 on the Name, and anywhere
+        </span>
+        <div data-testid="names-table" className="mt-1.5">
+          <Table
+            label="Teams, short of room"
+            head={[
+              "Team",
+              { label: "Members", kind: "num" },
+              { label: "App registrations", kind: "num" },
+            ]}
+          >
+            <tr>
+              <Cell>
+                <Name className="min-w-32" anywhere>
+                  <a href="#names" className={cx("font-medium", dataLinkStyles)}>
+                    {unbrokenName}
+                  </a>
+                </Name>
+              </Cell>
+              <Cell num>12</Cell>
+              <Cell num>420</Cell>
+            </tr>
+          </Table>
+        </div>
+      </div>
     </Section>
   );
 }
