@@ -1599,6 +1599,11 @@ export interface paths {
          *     bindings on unregistered vaults that recorded it, of app
          *     registrations in other Entra tenants. Bindings of its own app
          *     registrations are removed with it.
+         *
+         *     While Lookout is cleaning up an Expired client secret of one of its
+         *     app registrations, or has deleted one and not yet recorded doing so,
+         *     it answers 409 `cleanup_in_progress`: try again in a few minutes, once
+         *     it's done. Cleanups only queued go with the tenant.
          */
         delete: operations["removeEntraTenant"];
         options?: never;
