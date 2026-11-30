@@ -66,7 +66,9 @@ export function Dialog({
   /**
    * Makes the fields and footer one form, named label, so the verb can be
    * its submit button and Enter in a field submits it, except in a Team or
-   * member search, where Enter only picks.
+   * member search, where Enter only picks. Its submit stays its own: it
+   * doesn't reach a form the Dialog sits in, such as a settings form, though
+   * React carries events up through the portal.
    */
   form?: { label: string; onSubmit: () => void };
   className?: string;
@@ -127,6 +129,7 @@ export function Dialog({
                   aria-label={form.label}
                   onSubmit={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     form.onSubmit();
                   }}
                 >

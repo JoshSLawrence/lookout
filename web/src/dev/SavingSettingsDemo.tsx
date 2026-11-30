@@ -39,6 +39,8 @@ export function SavingSettings() {
     invalid: (values) => !/^\d{1,6}$/.test(values.threshold.trim()),
   });
   const [leaving, setLeaving] = useState(false);
+  const [leavingAfterFailure, setLeavingAfterFailure] = useState(false);
+  const [leavingWhileSaving, setLeavingWhileSaving] = useState(false);
   const thresholdInvalid = !/^\d{1,6}$/.test(form.values.threshold.trim());
   return (
     <Section
@@ -233,6 +235,56 @@ export function SavingSettings() {
           }}
           onSave={() => {
             setLeaving(false);
+          }}
+        />{" "}
+        <Button
+          onClick={() => {
+            setLeavingAfterFailure(true);
+          }}
+        >
+          Leave without saving, after a save failed?…
+        </Button>
+        {/* As over a stop link's Turn off that failed while it was open. */}
+        <LeaveDialog
+          open={leavingAfterFailure}
+          count={2}
+          place="Notifications"
+          status={{
+            text: "Your email from the Payments Team didn’t save: Lookout couldn’t reach its database. Try again.",
+            failed: true,
+          }}
+          onDiscard={() => {
+            setLeavingAfterFailure(false);
+          }}
+          onKeep={() => {
+            setLeavingAfterFailure(false);
+          }}
+          onSave={() => {
+            setLeavingAfterFailure(false);
+          }}
+        />{" "}
+        <Button
+          onClick={() => {
+            setLeavingWhileSaving(true);
+          }}
+        >
+          Leave without saving, while a save runs?…
+        </Button>
+        {/* As over a stop link's Turn off, while it saves. */}
+        <LeaveDialog
+          open={leavingWhileSaving}
+          count={2}
+          place="Notifications"
+          busy
+          status={{ text: "Saving your change…", failed: false }}
+          onDiscard={() => {
+            setLeavingWhileSaving(false);
+          }}
+          onKeep={() => {
+            setLeavingWhileSaving(false);
+          }}
+          onSave={() => {
+            setLeavingWhileSaving(false);
           }}
         />
       </div>

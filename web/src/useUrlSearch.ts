@@ -17,7 +17,14 @@ type SearchChange = object | ((prev: Record<string, unknown>) => object);
  * keepScroll leaves the page where it is, as for a filter within a tab;
  * otherwise it goes to the top, as a list that starts over does. state
  * changes the entry's history state too, such as to take out what a
- * navigation left for the page once it's read.
+ * navigation left for the page once it's read. ignoreBlocker makes the
+ * change without asking a settings form on the page about its unsaved
+ * changes: for the page's own clean-up of its URL, such as a link's
+ * one-time instruction once read, which isn't leaving. While a Back or
+ * Forward waits on the form's question, the browser is already on another
+ * entry, which isn't the page's to change: the clean-up waits until the
+ * browser is back on the page's entry, as after Keep editing, and is
+ * dropped if the page is left.
  *
  * It changes nothing once the URL is another page's, as when a change comes
  * just as the page is left: that entry isn't this page's to change.
@@ -34,21 +41,73 @@ export function useReplaceSearch() {
   return useCallback(
     async (
       search: SearchChange,
-      { keepScroll = false, state }: { keepScroll?: boolean; state?: Options["state"] } = {},
+      {
+        keepScroll = false,
+        state,
+        ignoreBlocker = false,
+      }: { keepScroll?: boolean; state?: Options["state"]; ignoreBlocker?: boolean } = {},
     ) => {
-      if (samePath(router.latestLocation.pathname, page)) {
-        await navigate({
+      const onPage = () => samePath(router.latestLocation.pathname, page);
+      const replace = () =>
+        navigate({
           to: ".",
           // The open page's own search, which its route checks.
           search: search as Options["search"],
           replace: true,
           resetScroll: !keepScroll,
           ...(state === undefined ? {} : { state }),
+          ...(ignoreBlocker ? { ignoreBlocker } : {}),
         });
+      // The entry the page is on now, which is the one to clean up.
+      const entry = keyOf(router.history.location.state);
+      const browserOnEntry = () => {
+        const browser = keyOf(window.history.state);
+        // Where either can't say, as with a history in memory, it is.
+        return entry === undefined || browser === undefined || browser === entry;
+      };
+      // Without ignoreBlocker a held way out is the blocker's to deal with.
+      if (!ignoreBlocker || browserOnEntry()) {
+        if (onPage()) await replace();
+        return;
       }
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          done = true;
+          unsubscribe();
+          window.removeEventListener("popstate", check);
+          resolve();
+        };
+        // After the router has heard of each move, a turn later.
+        function check() {
+          setTimeout(() => {
+            if (done) return;
+            // Another entry, as Discard changes lets the Back go to, even
+            // one of this page: there's nothing of this one's to clean.
+            if (!onPage() || keyOf(router.history.location.state) !== entry) {
+              finish();
+            } else if (browserOnEntry()) {
+              finish();
+              void replace();
+            }
+          }, 0);
+        }
+        const unsubscribe = router.subscribe("onResolved", check);
+        window.addEventListener("popstate", check);
+      });
     },
     [navigate, router, page],
   );
+}
+
+/**
+ * A history entry's key, as the router keeps it in its state, to tell the
+ * entry the page is on from one a Back or Forward, held by a settings
+ * form's question, has already taken the browser to.
+ */
+function keyOf(state: unknown): string | undefined {
+  const key = (state as { __TSR_key?: unknown } | null)?.__TSR_key;
+  return typeof key === "string" ? key : undefined;
 }
 
 /** Whether two paths are one, whether or not either ends in a slash. */

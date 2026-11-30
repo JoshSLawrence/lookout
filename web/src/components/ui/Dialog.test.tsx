@@ -60,6 +60,43 @@ describe("Dialog", () => {
     );
   });
 
+  it("keeps its form's submit to itself, inside a form of the page's", async () => {
+    const dialogSubmit = vi.fn();
+    const pageSubmit = vi.fn();
+    render(
+      // A settings form with a Dialog inside it in React's tree, as the
+      // Notifications page's Send now is: the Dialog's portal puts it
+      // outside in the DOM, but React carries its submit up regardless.
+      <form
+        aria-label="Settings"
+        onSubmit={(e) => {
+          e.preventDefault();
+          pageSubmit();
+        }}
+      >
+        <Dialog
+          trigger={<Button>Send now</Button>}
+          title="Send it now"
+          form={{ label: "Send it now", onSubmit: dialogSubmit }}
+          footer={
+            <Button type="submit" variant="primary">
+              Send
+            </Button>
+          }
+        >
+          <Field label="Note">
+            <Input />
+          </Field>
+        </Dialog>
+      </form>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Note" }), "now{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(dialogSubmit).toHaveBeenCalledTimes(2);
+    expect(pageSubmit).not.toHaveBeenCalled();
+  });
+
   it("traps focus inside it", async () => {
     render(<ClaimDialog />);
     await userEvent.click(screen.getByRole("button", { name: "Claim" }));

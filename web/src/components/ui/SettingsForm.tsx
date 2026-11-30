@@ -26,6 +26,7 @@ type SettingsFormControl = Pick<
   ReturnType<typeof useSettingsForm>,
   | "count"
   | "saving"
+  | "savingCount"
   | "outcome"
   | "save"
   | "discard"
@@ -89,12 +90,79 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
   }
   const reasons = outcome.failures.filter((f) => f.refused === null);
   const { fix, unshown } = outcome;
+  // A saveOnly sent only its own changes: the bar says what of them didn't
+  // save, and that the rest are still to save, not "Nothing was saved".
+  const only = outcome.only ?? [];
+  const tried = outcome.failures.filter((f) => only.includes(f.name));
+  if (tried.length > 0) {
+    // Every unsaved change a line of its own already names, its own or an
+    // earlier Save's: "Your other changes" only for one none names.
+    const named = outcome.failures.reduce((n, f) => n + f.count, 0);
+    return {
+      tone: "danger",
+      title: tried.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" "),
+      children: (
+        <>
+          {reasons
+            .filter((f) => !only.includes(f.name))
+            .map((f) => (
+              <p key={f.name}>
+                {f.subject} didn’t save: {f.error.message}
+              </p>
+            ))}
+          {unshown.map(({ name, subject, message }) => (
+            <p key={`${name} ${message}`}>
+              {subject} didn’t save: {message}
+            </p>
+          ))}
+          {fix.length > 0 && (
+            <>
+              <p>{needs(fix.length)}</p>
+              <FixLinks fix={fix} />
+            </>
+          )}
+          {count > named ? (
+            <p>Your other changes aren’t saved yet.</p>
+          ) : (
+            <p>Your changes are still here.</p>
+          )}
+        </>
+      ),
+    };
+  }
   // Only settings to fix, each marked with why: the bar names them.
   if (outcome.saved === 0 && reasons.length === 0 && unshown.length === 0) {
     return {
       tone: "danger",
       title: needs(outcome.fix.length),
       children: <FixLinks fix={outcome.fix} />,
+    };
+  }
+  // Once a saveOnly has saved since, "Nothing was saved" isn't true of the
+  // page: the first of what this Save didn't save heads the bar instead.
+  const lines = [
+    ...reasons.map((f) => `${f.subject} didn’t save: ${f.error.message}`),
+    ...unshown.map(({ subject, message }) => `${subject} didn’t save: ${message}`),
+  ];
+  const [first, ...rest] = lines;
+  if (outcome.savedSince && outcome.saved === 0 && first !== undefined) {
+    return {
+      tone: "danger",
+      title: first,
+      children: (
+        <>
+          {rest.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          {fix.length > 0 && (
+            <>
+              <p>{needs(fix.length)}</p>
+              <FixLinks fix={fix} />
+            </>
+          )}
+          <p>Your changes are still here.</p>
+        </>
+      ),
     };
   }
   return {
@@ -107,12 +175,12 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
       <>
         {reasons.map((f) => (
           <p key={f.name}>
-            The {f.name} didn’t save: {f.error.message}
+            {f.subject} didn’t save: {f.error.message}
           </p>
         ))}
-        {unshown.map(({ name, message }) => (
+        {unshown.map(({ name, subject, message }) => (
           <p key={`${name} ${message}`}>
-            The {name} didn’t save: {message}
+            {subject} didn’t save: {message}
           </p>
         ))}
         {fix.length > 0 && (
@@ -154,7 +222,7 @@ export function SettingsForm({
   className?: string;
   children: ReactNode;
 }) {
-  const { count, saving, outcome, attach } = form;
+  const { count, saving, savingCount, outcome, attach } = form;
   const messageId = useId();
   const dirty = count > 0;
 
@@ -172,8 +240,14 @@ export function SettingsForm({
   // isn't a way out.
   const returning = useRef(false);
   const focusAfterQuestion = useRef<HTMLElement | null>(null);
+  // Whether Save and leave stayed, as it didn't save: focus goes back into
+  // the form, to the setting that last had it, if none can't be saved.
+  const stayedAfterSave = useRef(false);
   // What had focus as the question opened, such as a link in the drawer.
   const opener = useRef<Element | null>(null);
+  // Whether the form is still on the page: once it's gone, nothing it left
+  // waiting may decide, schedule, or move the browser (#388).
+  const mounted = useRef(false);
   const dirtyRef = useRef(dirty);
   useLayoutEffect(() => {
     dirtyRef.current = dirty;
@@ -194,7 +268,6 @@ export function SettingsForm({
       new Promise<boolean>((resolve) => {
         if (waiting.current.length === 0) {
           formEntry.current = indexOf(router.history.location.state);
-          opener.current = document.activeElement;
           setGrouped(true);
           if (open) setAsking(true);
         }
@@ -203,9 +276,9 @@ export function SettingsForm({
     [router],
   );
   const { afterSave, unsaved } = form;
-  // A decision waiting for what a save reloaded to render, cleared as the
-  // form goes.
-  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Decisions waiting for what a save reloaded to render, each its own, so
+  // one can't cancel another's; all cleared as the form goes.
+  const reloadTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   /**
    * Runs decide once what a save just reloaded has rendered. TanStack Query
    * tells components about new data on a timer of its own, set as the data
@@ -215,15 +288,21 @@ export function SettingsForm({
    * unsaved() is current.
    */
   const afterReload = useCallback((decide: () => void) => {
-    clearTimeout(reloadTimer.current);
-    reloadTimer.current = setTimeout(decide, 0);
+    if (!mounted.current) return;
+    const timers = reloadTimers.current;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      decide();
+    }, 0);
+    timers.add(timer);
   }, []);
-  useEffect(
-    () => () => {
-      clearTimeout(reloadTimer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const timers = reloadTimers.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   // The latest answer, for a save that settles the ways out waiting on it.
   const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
   /**
@@ -250,13 +329,35 @@ export function SettingsForm({
             else setAsking(true);
           });
         };
-        void saving.then((clean) => {
-          // Everything saved: nothing is unsaved, whatever has rendered, so
-          // the group goes at once, and no way out can come between the
-          // save and its answer.
-          if (clean) void answerRef.current(true);
-          else settle();
-        }, settle);
+        /**
+         * Follows a save to its end, and then any save that started as it
+         * ended, such as a stop link's Turn off that waited for it: the
+         * group is decided by the last, on what's left unsaved (#388).
+         */
+        const follow = (current: Promise<boolean>) => {
+          const next = () => {
+            const another = afterSave();
+            if (another && another !== current) {
+              follow(another);
+              return true;
+            }
+            return false;
+          };
+          void current.then(
+            (clean) => {
+              if (next()) return;
+              // Everything saved: nothing is unsaved, whatever has
+              // rendered, so the group goes at once, and no way out can
+              // come between the save and its answer.
+              if (clean) void answerRef.current(true);
+              else settle();
+            },
+            () => {
+              if (!next()) settle();
+            },
+          );
+        };
+        follow(saving);
         return decided;
       }
       if (!dirtyRef.current) return Promise.resolve(false);
@@ -271,6 +372,8 @@ export function SettingsForm({
    * history took it away. False if it couldn't be sure it got there.
    */
   const returnToForm = async (): Promise<boolean> => {
+    // Gone, the browser is wherever the page went: not the form's to move.
+    if (!mounted.current) return true;
     const target = formEntry.current;
     const now = indexOf(window.history.state);
     if (target === undefined || now === undefined || now === target) return true;
@@ -295,8 +398,15 @@ export function SettingsForm({
     return arrived;
   };
 
+  /**
+   * Which Save and leave is the question's: an answer, whoever gives it,
+   * makes any before it stale, so it can't answer a later question.
+   */
+  const leaveToken = useRef(0);
   /** Settles every way out waiting, with leave or stay. */
   const answer = async (leave: boolean) => {
+    leaveToken.current++;
+    if (!mounted.current) return;
     const waiters = waiting.current;
     waiting.current = [];
     setAsking(false);
@@ -326,18 +436,27 @@ export function SettingsForm({
   useEffect(() => {
     answerRef.current = answer;
   });
+  /** What a Save and leave left for the question's close, if it's answered otherwise. */
+  const forgetLeave = () => {
+    focusAfterQuestion.current = null;
+    stayedAfterSave.current = false;
+  };
 
   // A group of ways out still waiting as the form goes, on the question or
   // on a save, such as on the session ending, is let through: nothing
   // blocks.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const tokens = leaveToken;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // What a Save and leave still had to decide is the gone form's.
+      tokens.current++;
       const waiters = waiting.current;
       waiting.current = [];
       for (const { resolve } of waiters) resolve(false);
-    },
-    [],
-  );
+    };
+  }, []);
 
   useBlocker({
     shouldBlockFn: useCallback(
@@ -372,8 +491,27 @@ export function SettingsForm({
     [guards, ask, afterSave],
   );
 
+  // What the question says of a save it didn't start: that it's saving,
+  // then, if it failed, why, as the bar behind it does, until it closes.
+  const busy = saving && !leaveSaving;
+  const [wasBusy, setWasBusy] = useState(false);
+  const [busyFailed, setBusyFailed] = useState<string | null>(null);
+  if (asking && busy !== wasBusy) {
+    setWasBusy(busy);
+    setBusyFailed(busy ? null : failureLine(outcome));
+  } else if (!asking && (wasBusy || busyFailed !== null)) {
+    setWasBusy(false);
+    setBusyFailed(null);
+  }
+  const questionStatus =
+    asking && busy
+      ? { text: savingCount === 1 ? "Saving your change…" : "Saving your changes…", failed: false }
+      : busyFailed !== null
+        ? { text: busyFailed, failed: true }
+        : undefined;
+
   const announcement = saving
-    ? `Saving ${changes(count)}…`
+    ? `Saving ${changes(savingCount)}…`
     : outcome?.kind === "saved"
       ? `Saved ${changes(outcome.count)}.`
       : outcome?.kind === "discarded"
@@ -403,6 +541,9 @@ export function SettingsForm({
         className={className}
         onSubmit={(e) => {
           e.preventDefault();
+          // Only its own submit: React carries one from a form inside it in
+          // its tree, such as a Dialog's through its portal, up to it.
+          if (e.target !== e.currentTarget) return;
           void form.save();
         }}
         onFocus={(e) => {
@@ -422,7 +563,8 @@ export function SettingsForm({
         </p>
         {showBar && (
           <SaveBar
-            count={count}
+            // While it saves, how many it's saving, which saveOnly makes fewer.
+            count={saving ? savingCount : count}
             saving={saving}
             saved={outcome?.kind === "saved" ? outcome.count : undefined}
             problem={problemOf(outcome, count)}
@@ -440,26 +582,78 @@ export function SettingsForm({
         count={count}
         place={place}
         saving={leaveSaving}
+        // A save it didn't start, such as a stop link's Turn off pressed
+        // over it: its answer is decided on what that save leaves.
+        busy={busy}
+        status={questionStatus}
+        onOpen={() => {
+          // What has focus as it opens, such as a setting the API refused
+          // that a save gave focus to, gets it back, as it closes.
+          opener.current = document.activeElement;
+        }}
         onDiscard={() => {
           form.discard();
+          forgetLeave();
           void answer(true);
         }}
         onKeep={() => {
+          forgetLeave();
           void answer(false);
         }}
         onSave={() => {
+          const token = ++leaveToken.current;
+          // Whether this Save and leave is still the question's to answer.
+          const live = () => leaveToken.current === token;
           setLeaveSaving(true);
+          // What it says now is of this save, in the bar.
+          setBusyFailed(null);
+          /**
+           * Decides once its own save has ended: saved, or with nothing left
+           * unsaved, as after a conflict whose reload of theirs matched
+           * every change, it goes, as a held Back does. Otherwise it stays,
+           * the question closes, and the bar says why; focus goes to the
+           * first setting that can't be saved, if one can't.
+           */
+          const decide = (saved: boolean) => {
+            if (!live()) return;
+            setLeaveSaving(false);
+            const leave = saved || unsaved() === 0;
+            focusAfterQuestion.current = leave ? null : form.firstInvalid();
+            stayedAfterSave.current = !leave;
+            void answer(leave);
+          };
+          /**
+           * Whether a save chained onto it is under way, such as a stop
+           * link's Turn off pressed over the question. If so, the question
+           * turns busy for it, as for a save it didn't start, even if it
+           * ends before it has rendered. If its own save saved, that save
+           * decides: the question goes once nothing is left unsaved (the
+           * layout effect below), or stays, saying why. If its own didn't,
+           * once every chained save has ended it decides as it would have,
+           * so the bar says what didn't save, its own and theirs.
+           */
+          const chained = (saved: boolean) => {
+            if (!afterSave()) return false;
+            setLeaveSaving(false);
+            setWasBusy(true);
+            if (!saved) {
+              void (async () => {
+                for (let next = afterSave(); next && live(); next = afterSave()) {
+                  await next.catch(() => false);
+                }
+                if (!live()) return;
+                afterReload(() => {
+                  decide(false);
+                });
+              })();
+            }
+            return true;
+          };
           void form.save().then((saved) => {
+            if (!live() || chained(saved)) return;
             afterReload(() => {
-              setLeaveSaving(false);
-              // Saved, or with nothing left unsaved, as after a conflict
-              // whose reload of theirs matched every change, it goes, as a
-              // held Back does. Otherwise it stays, and the bar says why;
-              // focus goes to the first setting that can't be saved, if
-              // one can't.
-              const leave = saved || unsaved() === 0;
-              focusAfterQuestion.current = leave ? null : form.firstInvalid();
-              void answer(leave);
+              if (!live() || chained(saved)) return;
+              decide(saved);
             });
           });
         }}
@@ -468,19 +662,48 @@ export function SettingsForm({
           focusAfterQuestion.current = null;
           const from = opener.current;
           opener.current = null;
+          const stayed = stayedAfterSave.current;
+          stayedAfterSave.current = false;
           if (target?.isConnected) {
             event.preventDefault();
             target.focus();
-          } else if (!(from instanceof HTMLElement) || !from.isConnected) {
-            // What opened it has gone, such as a link in the drawer, which
-            // closed: focus goes back to the setting that last had it.
+          } else if (
+            stayed ||
+            !(from instanceof HTMLElement) ||
+            from === document.body ||
+            !from.isConnected
+          ) {
+            // Save and leave didn't save, or what opened it has gone, such
+            // as a link in the drawer, which closed: focus goes back to the
+            // setting that last had it, by the bar that says why.
             event.preventDefault();
             form.focusLastSetting();
+          } else {
+            // Back to what had focus as it opened, as the question has no
+            // trigger for Radix to give focus back to; if that can't take
+            // it, such as a setting disabled while a save runs, to the
+            // setting that last had it, or the page's heading.
+            event.preventDefault();
+            from.focus({ preventScroll: true });
+            if (document.activeElement !== from) form.focusLastSetting();
           }
         }}
       />
     </>
   );
+}
+
+/** What the last save didn't save, in the bar's words, if it failed. */
+function failureLine(outcome: SaveOutcome | null): string | null {
+  // Saved, though an earlier Save's failures may still be said in the bar.
+  if (outcome?.kind !== "failed" || outcome.savedSince) return null;
+  const only = outcome.only ?? [];
+  // A saveOnly's own parts, not what it kept of an earlier Save.
+  const failures = outcome.only
+    ? outcome.failures.filter((f) => only.includes(f.name))
+    : outcome.failures;
+  const line = failures.map((f) => `${f.subject} didn’t save: ${f.error.message}`).join(" ");
+  return line === "" ? null : line;
 }
 
 /** A way out waiting for the question's answer, which resolves true to block it. */

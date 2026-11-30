@@ -26,7 +26,6 @@ import {
   addTeamExtraAddress,
   myTeamEmailQuery,
   removeTeamExtraAddress,
-  setMyTeamEmail,
   setTeamExtraAddress,
   teamEmailQuery,
 } from "../api/queries";
@@ -43,6 +42,7 @@ import {
   teamEmailGroupLabel,
   teamRoleLabel,
 } from "../labels";
+import { teamEmailKey, teamEmailPartName, teamReceivesOf } from "../notificationSettings";
 import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
   Button,
@@ -66,6 +66,7 @@ import {
   dataLinkStyles,
   linkStyles,
   useToast,
+  type SettingsFormState,
 } from "./ui";
 
 /** The three groups of a Team's email, in the order every view shows them. */
@@ -78,23 +79,26 @@ const rowGrid =
 /**
  * The "From your Teams" card on the Notifications page: a row for each Team
  * the signed-in Account is on in the Organization, with a Switch for each
- * group of its email. Each change saves at once, sending all three, shows
- * at once, and goes back with an error if it fails. A Team owner's Needs
- * attention is locked on.
+ * group of its email. The switches are settings of the page's form, saved
+ * with its one Save, a request for each Team that changed. A Team owner's
+ * Needs attention is locked on.
  *
  * An email footer's stop link (stopLink) highlights its Team's row and
  * asks, in a Dialog, before it turns that group off; nothing changes until
- * "Turn off" is pressed. A link it can't act on, for a Team the Account
- * isn't on, a group already off or a Team owner's Needs attention, says
- * why in a Callout instead. Once read, onStopLinkRead takes it out of the
- * URL.
+ * "Turn off" is pressed, which saves it at once, through the form. A link
+ * it can't act on, for a Team the Account isn't on, a group already off or
+ * a Team owner's Needs attention, says why in a Callout instead. Once read,
+ * onStopLinkRead takes it out of the URL.
  */
 export function YourTeamsEmail({
   orgSlug,
+  form,
   stopLink,
   onStopLinkRead,
 }: {
   orgSlug: string;
+  /** The Notifications page's settings form, which saves the switches. */
+  form: SettingsFormState;
   stopLink?: StopSearch;
   onStopLinkRead?: () => void;
 }) {
@@ -129,9 +133,9 @@ export function YourTeamsEmail({
       footer={
         teams !== undefined && teams.length > 0 ? (
           <p className="text-[12.5px] text-fg-2">
-            Changes save as you make them, and your Teams’ Team owners and Organization admins can
-            see what you turn off. Your own Subscriptions still reach you, and you get each email
-            once, however many Teams and Subscriptions include you.
+            Your Teams’ Team owners and Organization admins can see what you turn off. Your own
+            Subscriptions still reach you, and you get each email once, however many Teams and
+            Subscriptions include you.
           </p>
         ) : undefined
       }
@@ -188,6 +192,7 @@ export function YourTeamsEmail({
               <TeamEmailRow
                 key={t.team.id}
                 orgSlug={orgSlug}
+                form={form}
                 team={t}
                 timeZone={timeZone}
                 highlighted={t.team.id === highlighted}
@@ -390,6 +395,7 @@ function whenNoneOut(queryClient: QueryClient, mutationKey: MutationKey, reload:
 
 function TeamEmailRow({
   orgSlug,
+  form,
   team,
   timeZone,
   highlighted = false,
@@ -397,6 +403,7 @@ function TeamEmailRow({
   onStopClosed,
 }: {
   orgSlug: string;
+  form: SettingsFormState;
   team: MyTeamEmail;
   timeZone: string;
   /** Whether a stop link named this Team: its row is marked, and scrolled to. */
@@ -409,84 +416,65 @@ function TeamEmailRow({
   useEffect(() => {
     if (highlighted) row.current?.scrollIntoView({ block: "center" });
   }, [highlighted]);
-  const queryClient = useQueryClient();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const teamId = team.team.id;
-  const listKey = myTeamEmailQuery(orgSlug).queryKey;
-  // Every Team's saves start with the list's key, since one load of the list
-  // has them all: so each can tell whether another Team's is still out.
-  const mutationKey = [...listKey, teamId];
-  /** What the page shows this Team gets. */
-  const receives = usePendingReceives(mutationKey) ?? team.receives;
-  /**
-   * What the page shows this Team gets now, which a change is made from:
-   * the row's props can be a render behind.
-   */
-  const current = () =>
-    pendingReceives(queryClient, mutationKey) ??
-    queryClient.getQueryData<MyTeamEmailList>(listKey)?.teams.find((t) => t.team.id === teamId)
-      ?.receives ??
-    team.receives;
-  /** Puts receives in the cached list for this Team, as the page shows it. */
-  const show = (receives: TeamEmailReceives) => {
-    queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
-      old
-        ? { ...old, teams: old.teams.map((t) => (t.team.id === teamId ? { ...t, receives } : t)) }
-        : old,
-    );
-  };
-  const save = useMutation({
-    mutationKey,
-    // One save at a time for each Team, in the order they were made, so
-    // the last press is what's saved however the requests race.
-    scope: { id: `team-email-${teamId}` },
-    mutationFn: ({ receives }: Change) => setMyTeamEmail(orgSlug, teamId, receives),
-    onMutate: async (change) => {
-      const ahead = savesAhead(queryClient, mutationKey, change);
-      // A load in flight would put back what was there before.
-      await queryClient.cancelQueries({ queryKey: listKey });
-      const before = queryClient
-        .getQueryData<MyTeamEmailList>(listKey)
-        ?.teams.find((t) => t.team.id === teamId)?.receives;
-      show(change.receives);
-      return { before, ahead };
-    },
-    onError: (_error, _change, context) => {
-      const back = context && rollbackTo(context.ahead, context.before);
-      if (back) show(back);
-    },
-    onSuccess: async (_saved, { group, receives }) => {
-      // A load still in flight may have read the list before this was
-      // saved, so it's dropped; one started from now on reads it.
-      await queryClient.cancelQueries({ queryKey: listKey });
-      // The newest save, still counting itself, puts what it saved in the
-      // cache, which the page shows once no save is out: a load while it
-      // was out, or a failed save's rollback, may have put older values
-      // there, and the load after it can take a while.
-      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
-      toast.show({
-        title: `${teamEmailGroupLabel[group]} from the ${team.team.name} Team turned ${receives[group] ? "on" : "off"}.`,
-        tone: "success",
-      });
-    },
-    onSettled: () => {
-      // Load what was saved once the last change that load could undo is
-      // in. The list has every Team, so it waits for all of them; the
-      // Team's counts and Team digest recipients, which a change also
-      // changes, wait only for this Team's.
-      whenNoneOut(queryClient, listKey, () => queryClient.invalidateQueries({ queryKey: listKey }));
-      whenNoneOut(queryClient, mutationKey, () =>
-        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
-      );
-    },
-  });
+  /** What the page shows this Team gets: what's saved, with any change over it. */
+  const receives = teamReceivesOf(form.values, teamId);
+  const switchOf = (group: TeamEmailGroup | undefined) =>
+    row.current?.querySelector<HTMLElement>(`[data-group="${group ?? ""}"] [role="switch"]`);
   const off = groups.filter((g) => !receives[g]).length;
   const name = team.team.name;
-  /** Focus goes to the switch the dialog was about, as it closes. */
+  // Why its last Save didn't save it, under it, as the bar says too.
+  const failed = form.errorOf(teamEmailPartName(name));
+  /**
+   * Saves a stop link's group off at once, as the dialog was the question,
+   * and only that: any other change on the page stays unsaved, for the
+   * bar. A save already under way ends first, so this one isn't lost. The
+   * person came from an email, so a toast says what stopped, as well as
+   * the bar.
+   */
+  const turnOff = async (group: TeamEmailGroup) => {
+    // The switch gets focus back after, as it's disabled while the form saves.
+    const target = switchOf(group);
+    if (target) form.noteFocus(target);
+    // After any save under way, as the save under way from now: a way out
+    // pressed meanwhile waits for it too, and asks if it fails.
+    await form.saveOnlyAfterSave({ [teamEmailKey(teamId, group)]: false });
+    // Said only once what's saved has it off: not if the save failed, or
+    // the Team has gone from the list.
+    const savedNow = queryClient
+      .getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey)
+      ?.teams.find((t) => t.team.id === teamId)?.receives[group];
+    if (savedNow === false) {
+      toast.show({
+        title: `${teamEmailGroupLabel[group]} from the ${name} Team turned off.`,
+        tone: "success",
+      });
+    }
+  };
+  /** What had focus as the stop dialog opened, such as a dialog under it. */
+  const openedFrom = useRef<Element | null>(null);
+  /**
+   * Focus goes to the switch the dialog was about, as it closes, unless
+   * another dialog is open under it, such as "Leave without saving?": the
+   * switch is then behind that one, so focus goes back where it was in it.
+   */
   const focusSwitch = (event: Event) => {
-    const target = row.current?.querySelector<HTMLElement>(
-      `[data-group="${confirmStop ?? ""}"] [role="switch"]`,
-    );
+    const target = switchOf(confirmStop);
+    const from = openedFrom.current;
+    openedFrom.current = null;
+    if (target?.closest("[aria-hidden=true], [inert]")) {
+      if (from instanceof HTMLElement && from.isConnected) {
+        event.preventDefault();
+        // The stop dialog goes in sendOnly's flushSync, before the form is
+        // saving, so what had focus can take it back; then, as the question
+        // turns busy and disables it, LeaveDialog moves focus to Keep
+        // editing.
+        from.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (target) {
       event.preventDefault();
       target.focus({ preventScroll: true });
@@ -508,6 +496,9 @@ function TeamEmailRow({
           onOpenChange={(open) => {
             if (!open) onStopClosed?.();
           }}
+          onOpenAutoFocus={() => {
+            openedFrom.current = document.activeElement;
+          }}
           onCloseAutoFocus={focusSwitch}
           title={`Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`}
           description={stopDescription({ ...team, receives }, confirmStop)}
@@ -519,11 +510,9 @@ function TeamEmailRow({
               <Button
                 variant="primary"
                 onClick={() => {
-                  save.mutate({
-                    group: confirmStop,
-                    receives: { ...current(), [confirmStop]: false },
-                  });
+                  const group = confirmStop;
                   onStopClosed?.();
+                  void turnOff(group);
                 }}
               >
                 Turn off
@@ -572,18 +561,19 @@ function TeamEmailRow({
                 label={`${teamEmailGroupLabel[g]} from ${name}`}
                 labelHidden
                 checked={locked || receives[g]}
+                changed={form.isChanged(teamEmailKey(teamId, g))}
                 locked={locked ? "Always on for Team owners" : undefined}
                 onCheckedChange={(on) => {
-                  save.mutate({ group: g, receives: { ...current(), [g]: on } });
+                  form.set(teamEmailKey(teamId, g), on);
                 }}
               />
             </div>
           );
         })}
       </div>
-      {save.error && (
+      {failed && (
         <div className="-mt-1 px-[18px] pb-3">
-          <ErrorAlert error={save.error} />
+          <ErrorAlert error={failed} />
         </div>
       )}
     </li>
@@ -1033,10 +1023,9 @@ function ExtraAddressRow({
       if (back) show(back);
     },
     onSuccess: async (_saved, { group, receives }) => {
-      // As on the Notifications page: a load still in flight may have read
-      // the address before this was saved, so it's dropped, and the newest
-      // save puts what it saved in the cache, over what a load or a
-      // rollback left there.
+      // A load still in flight may have read the address before this was
+      // saved, so it's dropped, and the newest save puts what it saved in
+      // the cache, over what a load or a rollback left there.
       await queryClient.cancelQueries({ queryKey: emailKey });
       if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
       toast.show({
