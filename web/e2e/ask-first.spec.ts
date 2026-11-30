@@ -241,7 +241,7 @@ test("a Team role change and an Organization role change ask first, and say they
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
   await inviteDana(page, browser, org);
-  await createTeam(page, team);
+  const teamPath = await createTeam(page, team);
   await page.getByRole("button", { name: "Add a member" }).click();
   await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
@@ -309,6 +309,46 @@ test("a Team role change and an Organization role change ask first, and say they
     await expect(role).toHaveText("Team member");
     await settle(page);
     expect(sent).toHaveLength(1);
+  });
+
+  await test.step("a refusal that leaves it asking who takes over moves focus to the search", async () => {
+    // The page says Dana and Avery are both Team owners; in another tab,
+    // Dana becomes a Team member, so Avery is the last one.
+    const teamId = teamPath.split("/").at(-1) ?? "";
+    const api = `/api/v1/orgs/${org.slug}/teams/${teamId}/members`;
+    const members = (await (await page.request.get(api)).json()) as {
+      members: { account: { id: string; displayName: string } }[];
+    };
+    const danaId = members.members.find((m) => m.account.displayName === "Dana Invitee")?.account
+      .id;
+    const setDana = async (role: "owner" | "member") => {
+      const res = await page.request.put(`${api}/${danaId ?? ""}/role`, {
+        headers: await csrf(page),
+        data: { role },
+      });
+      expect(res.ok()).toBe(true);
+    };
+    await setDana("owner");
+    await page.reload();
+    await expect(role).toHaveText("Team owner");
+    await setDana("member");
+
+    await page.getByRole("button", { name: "Make Team member: Avery Operator" }).click();
+    const dialog = page.getByRole("dialog", { name: `Make yourself a Team member of ${team}?` });
+    await expect(dialog.getByRole("combobox")).toHaveCount(0);
+    const verb = dialog.getByRole("button", { name: "Make yourself a Team member" });
+    await verb.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Every Team keeps at least one Team owner.",
+    );
+    // The Team was reloaded, so it asks who takes over, and the verb, which
+    // had focus, is disabled until someone is picked.
+    const search = dialog.getByRole("combobox", { name: "Replacement Team owner" });
+    await expect(search).toBeFocused();
+    await expect(verb).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(role).toHaveText("Team member");
   });
 
   await test.step("making Dana an Organization admin asks first, then says it's done", async () => {
