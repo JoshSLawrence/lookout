@@ -1,0 +1,74 @@
+# shellcheck shell=bash
+# What web/e2e/name-ellipsis.spec.ts depends on: the only changes that can
+# move where the browser cuts a Name and draws its ellipsis, or change how
+# the tests measure it. CI's e2e-names job runs those tests only for a pull
+# request that changes one of these (mise run ci:names-changed). If you
+# change something else that could move a name's width, run them with
+# `mise run test:e2e name-ellipsis.spec.ts`, and add it here.
+
+# Extended regexes, each matched against a changed file's path from the
+# repository's root.
+NAMES_PATHS=(
+  # The component, and the class helpers and link styles its samples use.
+  '^web/src/components/ui/Name\.tsx$'
+  '^web/src/components/ui/styles\.ts$'
+  # Tailwind and the design tokens, which Name's classes resolve to, and the
+  # colour schemes' tokens.
+  '^web/src/index\.css$'
+  '^web/src/palettes(\.ts$|/)'
+  # Imports the font, Inter, and index.css.
+  '^web/src/main\.tsx$'
+  # The gallery page, and its Names section, which the tests measure.
+  '^web/src/dev/ComponentGallery\.tsx$'
+  # Builds the gallery's CSS, with Tailwind's plugin.
+  '^web/vite\.config\.ts$'
+  # The versions of the font, Tailwind, React, Playwright and its browsers.
+  '^web/package\.json$'
+  '^web/pnpm-lock\.yaml$'
+  # The tests, their helpers, and the projects that run them: the densities,
+  # and WebKit and Firefox.
+  '^web/e2e/name-ellipsis\.spec\.ts$'
+  '^web/e2e/gallery\.ts$'
+  '^web/e2e/helpers\.ts$'
+  '^web/playwright\.config\.ts$'
+  # Pins the Playwright container, whose WebKit and Firefox run them, and
+  # starts it; and the task that runs them.
+  '^mise-tasks/\.lib/lookout\.sh$'
+  '^mise-tasks/test/e2e$'
+  # This list and what reads it, and the job.
+  '^mise-tasks/\.lib/names\.sh$'
+  '^mise-tasks/ci/names-changed$'
+  '^\.github/workflows/ci\.yml$'
+)
+
+# names_changed ROOT BASE -> decide whether the change from BASE to HEAD in
+# the repository at ROOT, and anything uncommitted, touches NAMES_PATHS.
+# Sets NAMES_RUN to true or false, and NAMES_WHY to a line saying why. When
+# it can't tell, it says run.
+names_changed() {
+  local root="$1" base="$2" from file pattern changed
+  NAMES_RUN=true
+  if ! from="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" || [[ -z "$from" ]]; then
+    NAMES_WHY="there's no telling what changed, as '$base' isn't here or has no commit in common with HEAD"
+    return 0
+  fi
+  # Without renames, a file that moved counts in both places.
+  if ! changed="$(
+    git -C "$root" diff --name-only --no-renames --no-ext-diff "$from" -- &&
+      git -C "$root" ls-files --others --exclude-standard
+  )"; then
+    NAMES_WHY="git couldn't list what changed"
+    return 0
+  fi
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    for pattern in "${NAMES_PATHS[@]}"; do
+      if [[ "$file" =~ $pattern ]]; then
+        NAMES_WHY="$file changed"
+        return 0
+      fi
+    done
+  done <<<"$changed"
+  NAMES_RUN=false
+  NAMES_WHY="nothing a name's ellipsis depends on changed since $base"
+}

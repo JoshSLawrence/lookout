@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Say whether a change since a base touches what web/e2e/name-ellipsis.spec.ts depends on (mise-tasks/.lib/names.sh), for CI's e2e-names job"
+#USAGE flag "--base <base>" help="What to compare HEAD with, such as origin/main. Default: \$NAMES_BASE, or origin/main"
+set -euo pipefail
+
+# Prints "run" or "skip", and why. In GitHub Actions it also writes run=true
+# or run=false to the step's outputs. CI runs it with bash before installing
+# anything, so it needs only bash and git; it takes its base from NAMES_BASE
+# then, as there's no mise to read --base.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>', or set MISE_PROJECT_ROOT to the checkout}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/names.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/names.sh"
+install_traps
+
+base="${usage_base:-${NAMES_BASE:-origin/main}}"
+names_changed "$(project_root)" "$base"
+if [[ "$NAMES_RUN" == true ]]; then
+  log_info "run: $NAMES_WHY"
+else
+  log_info "skip: $NAMES_WHY"
+fi
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "run=$NAMES_RUN" >>"$GITHUB_OUTPUT"
+fi

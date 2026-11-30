@@ -326,6 +326,74 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # web/e2e/name-ellipsis.spec.ts: a Name's title against the ellipsis the
+  # browser draws, at three densities and in WebKit and Firefox. It's slow,
+  # and only the paths in mise-tasks/.lib/names.sh can change what it checks,
+  # so the e2e shards leave it out, and this runs it only for a pull request
+  # that changes one of them. It always runs and reports, so it can be a
+  # required check: with nothing to check, it passes in seconds, before
+  # anything is installed. A run started by hand runs it. It needs no images
+  # or stack: the tests run against the gallery's own Vite dev server, and
+  # WebKit and Firefox in the pinned Playwright container. Its timeout is the
+  # tests' 14 minutes or so in CI (web/e2e/shard-seconds.json counts them at
+  # 850 seconds, on two workers) and the set-up, with room for a slow run.
+  e2e-names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base branch's history too, to tell what the pull request
+          # changed.
+          fetch-depth: 0
+      - name: Decide whether a name's ellipsis could have changed
+        id: names
+        env:
+          EVENT: ${{ github.event_name }}
+          NAMES_BASE: origin/${{ github.base_ref }}
+          MISE_PROJECT_ROOT: ${{ github.workspace }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            bash mise-tasks/ci/names-changed
+          else
+            echo "A run started by hand runs them."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.names.outputs.run == 'true'
+        uses: ./.github/actions/setup
+        with:
+          tools: node pnpm
+          web: "true"
+      - name: Read the Playwright version
+        if: steps.names.outputs.run == 'true'
+        id: playwright
+        run: echo "version=$(pnpm --dir web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        if: steps.names.outputs.run == 'true'
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install the Playwright browser
+        if: steps.names.outputs.run == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --dir web exec playwright install --with-deps chromium
+      - name: Install the Playwright browser's system dependencies
+        if: steps.names.outputs.run == 'true' && steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --dir web exec playwright install-deps chromium
+      - name: Check names' ellipses
+        if: steps.names.outputs.run == 'true'
+        run: mise run test:e2e name-ellipsis.spec.ts --workers 2
+      - name: Upload the Playwright report
+        if: failure() && steps.names.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-names
+          path: web/playwright-report
+          retention-days: 7
+          overwrite: true
+
   # The required check for all of the above but contract, by this exact name.
   # It always runs, as a job that's skipped passes, and `mise run ci:e2e-gate`
   # decides: it passes only when images, every shard and emails succeeded.

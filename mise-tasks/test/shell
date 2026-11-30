@@ -165,7 +165,7 @@ gate fail success yes success success success
 gate fail success true success neutral success
 log_ok "$combinations combinations of results checked"
 
-for tests in machine affected; do
+for tests in machine affected names; do
   bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
 done
 
