@@ -571,6 +571,11 @@ export interface paths {
          *     claims, deleting their Rotation bindings. While one of those is
          *     rotating, it answers 409 `rotation_in_progress`: try again in a
          *     minute.
+         *
+         *     While Lookout is cleaning up a client secret of one of the app
+         *     registrations it claims as an Expired client secret, it answers 409
+         *     `cleanup_in_progress`: try again in a few minutes, once it's done. One
+         *     that's only queued for cleanup is dropped from the queue instead.
          */
         post: operations["deleteTeam"];
         delete?: never;
@@ -2281,6 +2286,11 @@ export interface paths {
          *     still to come, not those that passed while they were off. Team owners
          *     of the Team that claims it, and Organization admins, can, whether or
          *     not Lookout can write to it. Every change is in the audit log.
+         *
+         *     While Lookout is cleaning up one of its client secrets as an Expired
+         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
+         *     few minutes, once it's done. One that's only queued for cleanup is
+         *     dropped from the queue instead.
          */
         put: operations["setAppRegistrationExemption"];
         post?: never;
@@ -2312,6 +2322,11 @@ export interface paths {
          *     orphaned one. A client secret's own exemption is the one in force on
          *     it when its app registration has one too. Who can is as for the app
          *     registration's.
+         *
+         *     While Lookout is cleaning up the client secret as an Expired client
+         *     secret, it answers 409 `cleanup_in_progress`: try again in a few
+         *     minutes, once it's done. One that's only queued for cleanup is dropped
+         *     from the queue instead.
          */
         put: operations["setClientSecretExemption"];
         post?: never;
@@ -2366,8 +2381,8 @@ export interface paths {
          *     nothing more: the latest asker's rights are checked when it runs.
          *
          *     While the worker is deleting one, a change that would stop it
-         *     qualifying answers 409 `cleanup_in_progress`, to try again in a
-         *     minute: adopting it into a Rotation binding, as one is created or
+         *     qualifying answers 409 `cleanup_in_progress`, to try again in a few
+         *     minutes: adopting it into a Rotation binding, as one is created or
          *     repaired, exempting it or its app registration, releasing the app
          *     registration or deleting the claiming Team. Such a change while one
          *     is only queued drops it from the queue.
@@ -2438,6 +2453,11 @@ export interface paths {
          *     Rotation bindings is rotating, it answers 409
          *     `rotation_in_progress`: try again once it's done, which can take
          *     several minutes.
+         *
+         *     While Lookout is cleaning up one of its client secrets as an Expired
+         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
+         *     few minutes, once it's done. One that's only queued for cleanup is
+         *     dropped from the queue instead.
          */
         post: operations["releaseAppRegistration"];
         delete?: never;
@@ -2585,6 +2605,11 @@ export interface paths {
          *     across Teams, the Organization digest and Rotation bindings. Each
          *     gets a first notice, unless Lookout sent it one in the last 24
          *     hours, and each addition is audited.
+         *
+         *     While Lookout is cleaning up the client secret it adopts as an Expired
+         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
+         *     few minutes, once it's done. One that's only queued for cleanup is
+         *     dropped from the queue instead.
          */
         post: operations["createRotationBinding"];
         delete?: never;
@@ -2795,6 +2820,11 @@ export interface paths {
          *     tracks as current, superseded or pending, 409
          *     `client_secret_managed`; and while a rotation or cleanup
          *     of the binding is in progress, 409 `rotation_in_progress`.
+         *
+         *     While Lookout is cleaning up the client secret it adopts as an Expired
+         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
+         *     few minutes, once it's done. One that's only queued for cleanup is
+         *     dropped from the queue instead.
          */
         post: operations["repairRotationBinding"];
         delete?: never;
@@ -6106,11 +6136,12 @@ export interface components {
              *     never expires (`no_expiry`), hasn't expired (`not_expired`), or
              *     expired less than 5 minutes ago (`expired_recently`); a Rotation
              *     binding manages it (`managed`); it's orphaned (`orphaned`) or
-             *     exempt (`exempt`); or a rotation that hasn't finished may have
-             *     created it (`attempted`).
+             *     exempt (`exempt`); a rotation that hasn't finished may have
+             *     created it (`attempted`); or a cleanup of it is already running
+             *     (`running`).
              * @enum {string}
              */
-            reason: "not_found" | "no_expiry" | "not_expired" | "expired_recently" | "managed" | "orphaned" | "exempt" | "attempted";
+            reason: "not_found" | "no_expiry" | "not_expired" | "expired_recently" | "managed" | "orphaned" | "exempt" | "attempted" | "running";
             /** @description The same, in a sentence for the person who asked. */
             message: string;
         };
