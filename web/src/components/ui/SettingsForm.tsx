@@ -108,6 +108,17 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
                 {f.subject} didn’t save: {f.error.message}
               </p>
             ))}
+          {unshown.map(({ name, subject, message }) => (
+            <p key={`${name} ${message}`}>
+              {subject} didn’t save: {message}
+            </p>
+          ))}
+          {fix.length > 0 && (
+            <>
+              <p>{needs(fix.length)}</p>
+              <FixLinks fix={fix} />
+            </>
+          )}
           {count > triedCount && <p>Your other changes aren’t saved yet.</p>}
         </>
       ),

@@ -393,6 +393,13 @@ export function useSettingsForm<V extends SettingValues>({
       only && before?.kind === "failed"
         ? before.failures.filter((f) => !tried.includes(f.name))
         : [];
+    // And its refusals of them: what it said the page shows nowhere, and
+    // the settings it marked.
+    const keptUnshown =
+      only && before?.kind === "failed"
+        ? before.unshown.filter((u) => !tried.includes(u.name))
+        : [];
+    const keptFix = only && before?.kind === "failed" && kept.length > 0 ? before.fix : [];
     setOutcome(kept.length > 0 ? before : null);
     const total = keys.length;
     // The settings that saved, kept here so that even a save that throws
@@ -534,14 +541,14 @@ export function useSettingsForm<V extends SettingValues>({
           saved: savedKeys.size,
           total,
           failures: [...failures, ...kept],
-          fix: [],
-          unshown: [],
+          fix: keptFix,
+          unshown: keptUnshown,
           conflict,
           ...(only ? { only: tried } : {}),
         });
       });
       const refusals = failures.filter((f) => f.refused !== null);
-      const fix = refusals.length > 0 ? invalidControls(formRef.current) : [];
+      const fix = refusals.length > 0 ? invalidControls(formRef.current) : keptFix;
       // What the API said that the page now shows nowhere, such as of a
       // setting it has no control for, goes in the bar.
       const shown = formRef.current?.textContent ?? "";
@@ -559,7 +566,9 @@ export function useSettingsForm<V extends SettingValues>({
           }
         }
       }
-      setOutcome((o) => (o?.kind === "failed" ? { ...o, fix, unshown } : o));
+      setOutcome((o) =>
+        o?.kind === "failed" ? { ...o, fix, unshown: [...unshown, ...keptUnshown] } : o,
+      );
       if (fix.length > 0) focusFirst(fix);
       else restoreFocus();
       return false;
@@ -567,14 +576,25 @@ export function useSettingsForm<V extends SettingValues>({
   };
 
   /** Runs send, one save at a time, as the save under way that ways out wait for. */
+  /**
+   * Makes run the save under way, which ways out wait for, from now until
+   * it ends.
+   */
+  const track = (run: () => Promise<{ clean: boolean; done: boolean }>) => {
+    let mine: Promise<boolean> | null = null;
+    // Cleared before whoever started it hears how it ended, unless a save
+    // chained onto it has taken its place (saveOnlyAfterSave).
+    const running = run().finally(() => {
+      if (inFlight.current === mine) inFlight.current = null;
+    });
+    mine = running.then((r) => r.clean);
+    inFlight.current = mine;
+    return running;
+  };
+
   const start = (only?: readonly string[], before: SaveOutcome | null = null) => {
     if (inFlight.current) return null;
-    // Cleared before whoever started it hears how it ended.
-    const running = send(only, before).finally(() => {
-      inFlight.current = null;
-    });
-    inFlight.current = running.then((r) => r.clean);
-    return running;
+    return track(() => send(only, before));
   };
 
   /** Sends each part that changed. True when nothing is left unsaved. */
@@ -589,9 +609,28 @@ export function useSettingsForm<V extends SettingValues>({
    */
   const saveOnly = (changes: Partial<V>): Promise<boolean> => {
     if (inFlight.current || savingNow.current) return Promise.resolve(false);
+    return track(() => sendOnly(changes)).then((r) => r.done);
+  };
+
+  /**
+   * saveOnly, once the save under way, if one is, has ended. It becomes the
+   * save under way at once, so a way out that comes, or came, during the
+   * other waits for it too, whichever was pressed first, and asks if it
+   * fails. As for a stop link's Turn off pressed during a Save.
+   */
+  const saveOnlyAfterSave = (changes: Partial<V>): Promise<boolean> => {
+    const ahead = inFlight.current;
+    if (!ahead) return saveOnly(changes);
+    const ended = () => undefined;
+    return track(() => ahead.then(ended, ended).then(() => sendOnly(changes))).then((r) => r.done);
+  };
+
+  /** Makes these changes, and sends only them: saveOnly's work. */
+  const sendOnly = (changes: Partial<V>) => {
     const before = latest.current.outcome;
     const keys = Object.keys(changes) as (keyof V & string)[];
-    clearTimeout(savedTimer.current);
+    // send clears "Saved 3 changes." once it has something to send: with
+    // nothing, the bar keeps saying it, and its timer still takes it away.
     // Rendered first, so the save has them.
     flushSync(() => {
       setEdits((e) => {
@@ -605,7 +644,7 @@ export function useSettingsForm<V extends SettingValues>({
         return next;
       });
     });
-    return start(keys, before)?.then((r) => r.done) ?? Promise.resolve(false);
+    return send(keys, before);
   };
 
   /**
@@ -650,6 +689,7 @@ export function useSettingsForm<V extends SettingValues>({
     errorOf,
     save,
     saveOnly,
+    saveOnlyAfterSave,
     discard,
     discardPart,
     attach,

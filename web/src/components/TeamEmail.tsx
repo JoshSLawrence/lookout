@@ -435,11 +435,12 @@ function TeamEmailRow({
    * the bar.
    */
   const turnOff = async (group: TeamEmailGroup) => {
-    await form.afterSave();
     // The switch gets focus back after, as it's disabled while the form saves.
     const target = switchOf(group);
     if (target) form.noteFocus(target);
-    await form.saveOnly({ [teamEmailKey(teamId, group)]: false });
+    // After any save under way, as the save under way from now: a way out
+    // pressed meanwhile waits for it too, and asks if it fails.
+    await form.saveOnlyAfterSave({ [teamEmailKey(teamId, group)]: false });
     // Said only once what's saved has it off: not if the save failed, or
     // the Team has gone from the list.
     const savedNow = queryClient

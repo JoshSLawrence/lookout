@@ -7,7 +7,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, use } from "react";
 import { createPortal } from "react-dom";
@@ -34,6 +34,8 @@ interface Setup {
   queryInParent?: boolean;
   /** How long the server takes to answer that query, after the first time. */
   serverMs?: number;
+  /** useSettingsForm's refusal: what the API said of each setting it refused. */
+  refusal?: (error: Error) => string[] | null;
   /**
    * A "Save A only" button after the form, which calls saveOnly with A as it is, and
    * gives onlyDone what it resolves with.
@@ -44,8 +46,8 @@ interface Setup {
   /** A form of its own inside it, portalled out, as a Dialog's is. */
   innerForm?: boolean;
   /**
-   * A "Then save C" button after the form, which waits for the save under
-   * way, then saves C as 9 alone, as a stop link's Turn off does.
+   * A "Then save C" button after the form, which saves C as 9 alone, once
+   * the save under way has ended, as a stop link's Turn off does.
    */
   thenSaveC?: boolean;
 }
@@ -133,10 +135,7 @@ function SampleForm({ setup, saved: savedNow }: { setup: Setup; saved: Values })
         <button
           type="button"
           onClick={() => {
-            void (async () => {
-              await form.afterSave();
-              await form.saveOnly({ c: "9" });
-            })();
+            void form.saveOnlyAfterSave({ c: "9" });
           }}
         >
           Then save C
@@ -897,6 +896,108 @@ describe("SettingsForm's saveOnly", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(router.state.location.pathname).toBe("/");
     expect(input("C")).toHaveAccessibleName("C not saved");
+  });
+});
+
+describe("SettingsForm's saveOnlyAfterSave", () => {
+  /** A Save of A held, then a link, then C saved alone after it, failing or not. */
+  async function linkThenC(cFails: boolean) {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { parts, sent } = partsFor((key) =>
+      key === "a"
+        ? held
+        : key === "c" && cFails
+          ? Promise.reject(new Error("c is no longer allowed."))
+          : Promise.resolve(),
+    );
+    const { router } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    // The link first, while A saves; then C, after the save.
+    router.history.push("/elsewhere");
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    release();
+    return { router, sent };
+  }
+
+  it("holds a way out that came before it until it has ended, and asks if it failed", async () => {
+    const { router, sent } = await linkThenC(true);
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(sent.map((x) => x.part)).toEqual(["a", "c"]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(router.state.location.pathname).toBe("/");
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The c part didn’t save: c is no longer allowed.",
+    );
+    expect(input("C")).toHaveAccessibleName("C not saved");
+  });
+
+  it("lets a way out that came before it go, without asking, once it has saved", async () => {
+    const { router, sent } = await linkThenC(false);
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    expect(router.state.location.pathname).toBe("/elsewhere");
+    expect(sent.map((x) => x.part)).toEqual(["a", "c"]);
+  });
+});
+
+describe("SettingsForm's saveOnly, after a Save", () => {
+  it("still lets the bar's Saved line go after 4 seconds when it has nothing to send", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { parts } = partsFor();
+      renderSample({ saved, parts, onlyDone: () => undefined });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(bar()).toHaveTextContent("Saved 1 change.");
+      });
+      // A as it's saved: nothing to send.
+      await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+      act(() => {
+        vi.advanceTimersByTime(4100);
+      });
+      expect(bar()).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps what the API refused of other parts in the last Save, when it fails", async () => {
+    const results: boolean[] = [];
+    const refused = new Error("refused");
+    const { parts } = partsFor((key) =>
+      key === "b"
+        ? Promise.reject(refused)
+        : key === "a"
+          ? Promise.reject(new Error("a is no longer allowed."))
+          : Promise.resolve(),
+    );
+    renderSample({
+      saved,
+      parts,
+      onlyA: "5",
+      onlyDone: (done) => results.push(done),
+      refusal: (e) => (e === refused ? ["b may not be 2."] : null),
+    });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
+      "The b part didn’t save: b may not be 2.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save A only" }));
+    await waitFor(() => {
+      expect(results).toEqual([false]);
+    });
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "The a part didn’t save: a is no longer allowed.The b part didn’t save: b may not be 2.Your other changes aren’t saved yet.",
+    );
   });
 });
 

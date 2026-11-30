@@ -1582,9 +1582,15 @@ test.describe("Notifications", () => {
     });
   });
 
-  test("Turn off during a save, then a link: it waits for both, and asks when Turn off fails", async ({
-    page,
-  }) => {
+  /**
+   * The stop link's page, its Teams held, with the digest changed and
+   * saving, held; then, in order, Turn off and a link to Teams, either way
+   * round. Turn off's PUT fails, or not, a second after it's sent.
+   */
+  async function turnOffAndALink(
+    page: Page,
+    { linkFirst, turnOffFails }: { linkFirst: boolean; turnOffFails: boolean },
+  ) {
     const n = await openNotifications(page, 1);
     const [a] = n.teams;
     if (!a) throw new Error("a Team");
@@ -1610,6 +1616,7 @@ test.describe("Notifications", () => {
       if (route.request().method() !== "PUT") return route.fallback();
       teamPuts.push(route.request().postData() ?? "");
       await new Promise((r) => setTimeout(r, 1000));
+      if (!turnOffFails) return route.fallback();
       return route.fulfill({
         status: 503,
         json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
@@ -1619,30 +1626,58 @@ test.describe("Notifications", () => {
     await n.often.selectOption("daily");
     await n.bar.getByRole("button", { name: "Save" }).click();
     await expect(n.bar).toContainText("Saving 1 change");
-    releaseList();
     const dialog = page.getByRole("dialog", {
       name: `Turn off Routine updates from the ${a.name} Team?`,
     });
+    // The link waits on the digest's save, as does the page behind it.
+    if (linkFirst) await orgTab(page, "Teams").click();
+    releaseList();
     await dialog.getByRole("button", { name: "Turn off" }).click();
     await expect(dialog).toHaveCount(0);
-    await orgTab(page, "Teams").click();
+    if (!linkFirst) await orgTab(page, "Teams").click();
     releaseDigest();
-    // The digest saves, then Turn off's own save fails: the link waits for
-    // both, then asks, as Turn off's change isn't saved.
-    await expect(n.leave).toBeVisible({ timeout: 10_000 });
-    expect(teamPuts).toHaveLength(1);
-    await n.leave.getByRole("button", { name: "Keep editing" }).click();
-    await expect(page).toHaveURL(new RegExp(`${n.path}$`));
-    await expect(n.bar.getByRole("alert")).toHaveText(
-      `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
-    );
-    await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
-      `Routine updates from ${a.name} not saved`,
-    );
-    await expect(page.getByText(`Routine updates from the ${a.name} Team turned off.`)).toHaveCount(
-      0,
-    );
-  });
+    return { n, a, teamPuts };
+  }
+
+  for (const linkFirst of [false, true]) {
+    const order = linkFirst
+      ? "a link during a save, then Turn off"
+      : "Turn off during a save, then a link";
+    test(`${order}: it waits for both, and asks when Turn off fails`, async ({ page }) => {
+      const { n, a, teamPuts } = await turnOffAndALink(page, { linkFirst, turnOffFails: true });
+      // The digest saves, then Turn off's own save fails: the link waits for
+      // both, then asks, as Turn off's change isn't saved.
+      await expect(n.leave).toBeVisible({ timeout: 10_000 });
+      expect(teamPuts).toHaveLength(1);
+      await n.leave.getByRole("button", { name: "Keep editing" }).click();
+      await expect(page).toHaveURL(new RegExp(`${n.path}$`));
+      await expect(n.bar.getByRole("alert")).toHaveText(
+        `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
+      );
+      await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
+        `Routine updates from ${a.name} not saved`,
+      );
+      await expect(
+        page.getByText(`Routine updates from the ${a.name} Team turned off.`),
+      ).toHaveCount(0);
+    });
+
+    test(`${order}: it waits for both, then goes without asking when Turn off saves`, async ({
+      page,
+    }) => {
+      const { n, a, teamPuts } = await turnOffAndALink(page, { linkFirst, turnOffFails: false });
+      await expect(page).toHaveURL(new RegExp(`/o/${n.org.slug}/teams$`), { timeout: 10_000 });
+      await expect(n.leave).toHaveCount(0);
+      expect(teamPuts).toHaveLength(1);
+      // Saved before the page went, and said so.
+      await expect(
+        page.getByText(`Routine updates from the ${a.name} Team turned off.`),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
+      await expect(n.often).toHaveValue("daily");
+    });
+  }
 
   test("leaving asks: a link, Back, and Sign out", async ({ page }) => {
     const n = await openNotifications(page);
