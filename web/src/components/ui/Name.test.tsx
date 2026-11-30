@@ -66,7 +66,7 @@ describe("Name", () => {
     boxHeight = 20;
     render(<Name lines={1}>{long}</Name>);
     const name = screen.getByText(long);
-    expect(name).toHaveClass("line-clamp-1");
+    expect(name).toHaveClass("truncate");
     expect(name).not.toHaveClass("line-clamp-2");
     expect(name).toHaveAttribute("title", long);
   });
@@ -113,6 +113,44 @@ describe("Name", () => {
     const box = screen.getByText(long);
     expect(box).toHaveClass("line-clamp-2");
     expect(box).toHaveAttribute("title", long);
+  });
+
+  it("cuts the box when its link turns into text, and the link when it turns back", () => {
+    const { rerender } = render(
+      <Name>
+        <a href="/o/contoso/teams/1">Payments</a>
+      </Name>,
+    );
+    const box = () => screen.getByText("Payments").closest("[data-name]");
+    expect(box()).toHaveClass("*:line-clamp-2");
+    rerender(<Name>Payments</Name>);
+    expect(box()).toHaveClass("line-clamp-2");
+    expect(box()).not.toHaveClass("*:line-clamp-2");
+    rerender(
+      <Name>
+        <a href="/o/contoso/teams/1">Payments</a>
+      </Name>,
+    );
+    expect(box()).toHaveClass("*:line-clamp-2");
+    expect(box()).not.toHaveClass("line-clamp-2");
+  });
+
+  it("cuts one line where it runs out of room, without wrapping", () => {
+    render(<Name lines={1}>{long}</Name>);
+    const name = screen.getByText(long);
+    expect(name).toHaveClass("truncate");
+    expect(name).not.toHaveClass("whitespace-normal");
+  });
+
+  it("makes the one element inside it as wide as its text, up to the box's width", () => {
+    render(
+      <Name>
+        <a href="/o/contoso/teams/1">Payments</a>
+      </Name>,
+    );
+    const box = screen.getByRole("link", { name: "Payments" }).parentElement;
+    expect(box).toHaveClass("*:w-fit");
+    expect(box).toHaveClass("*:max-w-full");
   });
 
   it("breaks anywhere, for a table cell with a width of its own to keep", () => {

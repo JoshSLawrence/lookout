@@ -541,7 +541,10 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
           lines: Math.round(name.getBoundingClientRect().height / lineHeight),
           inside: name.getBoundingClientRect().right <= edge,
           // What's cut: the one element in it, such as a link, or the name.
-          cut: ((c) => c.scrollHeight > c.clientHeight + 1)(name.firstElementChild ?? name),
+          // Cut below, at its lines, or at the side, as one line is.
+          cut: ((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1)(
+            name.firstElementChild ?? name,
+          ),
           title: name.getAttribute("title"),
         };
       });
@@ -639,9 +642,31 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
           clippedBy.push(what);
         }
       }
-      return { style: style.outlineStyle, width: style.outlineWidth, clippedBy, scrolled };
+      // The link is as wide as its text, up to the box, so the ring and what
+      // can be clicked end where the name does.
+      const text = document.createRange();
+      text.selectNodeContents(a);
+      const asWideAsText =
+        Math.abs(box.width - text.getBoundingClientRect().width) <= 1 ||
+        Math.abs(box.width - (a.parentElement?.clientWidth ?? 0)) <= 1;
+      return {
+        style: style.outlineStyle,
+        width: style.outlineWidth,
+        clippedBy,
+        scrolled,
+        asWideAsText,
+        narrower: box.width < (a.parentElement?.clientWidth ?? 0) - 1,
+      };
     });
-    expect(ring).toEqual({ style: "solid", width: "2px", clippedBy: [], scrolled: [] });
+    expect(ring).toMatchObject({
+      style: "solid",
+      width: "2px",
+      clippedBy: [],
+      scrolled: [],
+      asWideAsText: true,
+    });
+    // "Payments" is shorter than its box: the link ends where it does.
+    if ((await link.textContent()) === "Payments") expect(ring.narrower).toBe(true);
   }
 });
 

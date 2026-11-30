@@ -13,7 +13,8 @@ import { cx } from "./styles";
  *
  * `lines` changes the limit, for a name with a rule of its own: a Key Vault
  * secret's name in a bindings table is one line where the table is wide and
- * three where it's narrow. `whole` is for a page's title, which is never
+ * three where it's narrow. One line doesn't wrap: it's cut where it runs out
+ * of room, mid-word, as a wrapped line would be cut at the last whole word. `whole` is for a page's title, which is never
  * cut: the name wraps, and breaks a string with no spaces, but has no limit
  * and no tooltip.
  *
@@ -21,7 +22,8 @@ import { cx } from "./styles";
  * the name: `<Name><Link className={dataLinkStyles}>…</Link></Name>`. When
  * what it renders is one element and nothing else, that element is what's
  * cut, so a link's focus ring, outside its own box, isn't clipped as it
- * would be by a box around it. Anything else, such as text, or a Fragment of
+ * would be by a box around it; it's as wide as its text, so the ring and
+ * what can be clicked end where the name does. Anything else, such as text, or a Fragment of
  * text and links, is cut by the box. A name is cut only where it links to
  * its page, or where the page it's on shows it whole, so nobody needs the
  * tooltip.
@@ -33,10 +35,15 @@ import { cx } from "./styles";
  * could squeeze the name to a letter a line.
  */
 // Whole class names, so Tailwind finds them: for the name itself, and for
-// the one element that holds it. Each is a display of its own, so never with
-// block on the same element.
-const clamps = { 1: "line-clamp-1", 2: "line-clamp-2", 3: "line-clamp-3" } as const;
-const childClamps = { 1: "*:line-clamp-1", 2: "*:line-clamp-2", 3: "*:line-clamp-3" } as const;
+// the one element that holds it, which is as wide as its text up to the
+// box's width. A line clamp is a display of its own, so never with block on
+// the same element.
+const clamps = { 1: "block truncate", 2: "line-clamp-2", 3: "line-clamp-3" } as const;
+const childClamps = {
+  1: "block *:block *:w-fit *:max-w-full *:truncate",
+  2: "block *:w-fit *:max-w-full *:line-clamp-2",
+  3: "block *:w-fit *:max-w-full *:line-clamp-3",
+} as const;
 
 export function Name({
   children,
@@ -54,7 +61,7 @@ export function Name({
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const element = useOneElement(ref);
+  const element = useOneElement(ref, children);
   const title = useCutTitle(ref, !whole, element);
   return (
     <span
@@ -66,9 +73,11 @@ export function Name({
         // break-word unless anywhere: a table can't squeeze a name narrower
         // than its longest word, and a string with no spaces still breaks to
         // fit a box that has a width.
-        "min-w-0 whitespace-normal",
+        "min-w-0",
+        // One line of text is truncate's, which doesn't wrap.
+        (whole || element || lines > 1) && "whitespace-normal",
         anywhere ? "[overflow-wrap:anywhere]" : "[overflow-wrap:break-word]",
-        whole ? "block" : element ? `block ${childClamps[lines]}` : clamps[lines],
+        whole ? "block" : element ? childClamps[lines] : clamps[lines],
         className,
       )}
     >
@@ -83,15 +92,23 @@ export function Name({
  * again when the box's children change. A Fragment, or a component that
  * renders text, is known only once it's rendered.
  */
-function useOneElement(ref: RefObject<HTMLElement | null>): boolean {
+function useOneElement(ref: RefObject<HTMLElement | null>, children: ReactNode): boolean {
   const [one, setOne] = useState(false);
+  // After a render with new children, before it's painted, so a name that
+  // changes from an element to text, or back, is never painted cut the
+  // wrong way. It renders again only if the answer changed. It's cheap, so
+  // new children on every render of the parent cost little.
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (box) setOne(holdsOneElement(box));
+  }, [ref, children]);
+  // And when what's in it changes without a render of its own.
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const look = () => {
-      setOne(box.childNodes.length === 1 && box.firstChild?.nodeType === Node.ELEMENT_NODE);
+      setOne(holdsOneElement(box));
     };
-    look();
     const changed = new MutationObserver(look);
     changed.observe(box, { childList: true });
     return () => {
@@ -99,6 +116,10 @@ function useOneElement(ref: RefObject<HTMLElement | null>): boolean {
     };
   }, [ref]);
   return one;
+}
+
+function holdsOneElement(box: HTMLElement) {
+  return box.childNodes.length === 1 && box.firstChild?.nodeType === Node.ELEMENT_NODE;
 }
 
 /**
