@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, use } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { trackQueryClient } from "../../test/queryClients";
 import { Field, Input } from "./Field";
@@ -26,23 +26,49 @@ interface Setup {
   onSettled?: () => Promise<unknown>;
   /** What the server holds, read through a query keyed sampleKey, in place of saved. */
   server?: () => Values;
+  /**
+   * Whether that query is in a parent, which gives the form what's saved
+   * as a prop, as Defaults' page does, rather than in the form itself.
+   */
+  queryInParent?: boolean;
 }
 
 const sampleKey = ["sample"];
 
 const SetupContext = createContext<Setup | null>(null);
 
-/** Three text settings, a, b and c, in one form. */
-function Sample() {
-  const setup = use(SetupContext);
-  if (!setup) throw new Error("Render Sample inside SetupContext.");
+/** What the server holds, through sampleKey's query, when the setup has a server. */
+function useSampleQuery(setup: Setup) {
   const { server } = setup;
-  const query = useQuery({
+  return useQuery({
     queryKey: sampleKey,
     queryFn: () => Promise.resolve(server?.() ?? setup.saved),
     enabled: server !== undefined,
   });
-  const form = useSettingsForm<Values>({ ...setup, saved: query.data ?? setup.saved });
+}
+
+/** Sample, with what's saved read in the form, or in a parent that passes it down. */
+function Sample() {
+  const setup = use(SetupContext);
+  if (!setup) throw new Error("Render Sample inside SetupContext.");
+  return setup.queryInParent ? <SampleParent setup={setup} /> : <SampleOwnQuery setup={setup} />;
+}
+
+function SampleOwnQuery({ setup }: { setup: Setup }) {
+  const query = useSampleQuery(setup);
+  return <SampleForm setup={setup} saved={query.data ?? setup.saved} />;
+}
+
+/** As Defaults' page: the query in the parent, what's saved a prop of the form. */
+function SampleParent({ setup }: { setup: Setup }) {
+  const query = useSampleQuery(setup);
+  if (!query.data) return <p>Loading</p>;
+  return <SampleForm setup={setup} saved={query.data} />;
+}
+
+/** Three text settings, a, b and c, in one form. */
+function SampleForm({ setup, saved: savedNow }: { setup: Setup; saved: Values }) {
+  const form = useSettingsForm<Values>({ ...setup, saved: savedNow });
   return (
     <main>
       <h1>Sample</h1>
@@ -318,42 +344,68 @@ describe("SettingsForm", () => {
     return { promise, settle };
   }
 
-  it("ends a save that throws, and asks the way out waiting on it", async () => {
+  it("fails only the part whose callback throws, says so plainly, logs it, and asks the way out waiting", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let reloads = 0;
     const save = held();
     const parts: SettingsPart<Values>[] = [
+      { name: "a part", keys: ["a"], save: () => Promise.resolve() },
       {
-        name: "Team defaults",
-        keys: ["a"],
+        name: "b part",
+        keys: ["b"],
         save: () => save.promise,
         conflict: () => {
           throw new Error("The conflict callback broke.");
         },
       },
     ];
-    const { router } = renderSample({ saved, parts });
-    await screen.findByRole("form", { name: "Sample settings" });
-    await change("A", "2");
-    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(theBar()).toHaveTextContent("Saving 1 change…");
-    });
-    // A link waits on the save.
-    router.history.push("/elsewhere");
-    save.settle(new Error("version_conflict"));
+    try {
+      const { router } = renderSample({
+        saved,
+        parts,
+        onSettled: () => {
+          reloads++;
+          return Promise.resolve();
+        },
+      });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await change("B", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("Saving 2 changes…");
+      });
+      // A link waits on the save.
+      router.history.push("/elsewhere");
+      save.settle(new Error("version_conflict"));
 
-    // The save ends: the settings come back, and the bar says it failed.
-    // The question opens over them, hiding them from a screen reader.
-    const under = { hidden: true };
-    const barUnder = () => screen.getByRole("region", { name: "Unsaved changes", ...under });
-    await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: /^A/, ...under })).toBeEnabled();
-    });
-    expect(barUnder()).not.toHaveTextContent("Saving 1 change");
-    expect(barUnder()).toHaveTextContent("The settings didn’t save: The conflict callback broke.");
-    // The change is still unsaved, so the link's question opens.
-    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+      // The save ends: the settings come back, and the bar says what saved,
+      // and plainly what didn't. The question opens over them, hiding them
+      // from a screen reader.
+      const under = { hidden: true };
+      const barUnder = () => screen.getByRole("region", { name: "Unsaved changes", ...under });
+      await waitFor(() => {
+        expect(screen.getByRole("textbox", { name: /^B/, ...under })).toBeEnabled();
+      });
+      expect(barUnder()).not.toHaveTextContent("Saving 2 changes");
+      expect(within(barUnder()).getByRole("alert", under)).toHaveTextContent(
+        "Saved 1 of 2 changes.The b part didn’t save: something went wrong. Try again.",
+      );
+      expect(barUnder()).not.toHaveTextContent("conflict callback");
+      expect(logged).toHaveBeenCalledWith(
+        "The b part part's callback threw:",
+        new Error("The conflict callback broke."),
+      );
+      // The save still ended as one: one reload.
+      expect(reloads).toBe(1);
+      // b is still unsaved, so the link's question opens.
+      const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      expect(dialog).toHaveTextContent("You have 1 unsaved change");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }));
+      expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   /** A part whose save meets a conflict, after which the server holds theirs: the same as a's change. */
@@ -385,7 +437,7 @@ describe("SettingsForm", () => {
     save.settle();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "Sam Rivera changed the Team defaults at 10:14, after you opened them.They saved what you’d changed it to, so nothing is left to save.",
+      "Sam Rivera changed the Team defaults at 10:14, after you opened them.What they saved matches your changes, so nothing is left to save.",
     );
     expect(theBar()).not.toHaveTextContent(/unsaved change/);
     expect(within(theBar()).queryByRole("button")).not.toBeInTheDocument();
@@ -403,6 +455,82 @@ describe("SettingsForm", () => {
     save.settle();
     expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  describe("with what's saved from a query in a parent, as on Defaults", () => {
+    /** Records whether a question ever opened, however briefly. */
+    function watchForQuestion() {
+      let seen = false;
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[role="dialog"]')) seen = true;
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return {
+        get seen() {
+          return seen;
+        },
+        stop: () => {
+          observer.disconnect();
+        },
+      };
+    }
+
+    it("lets a way out waiting on a save go when theirs matches every change, never asking", async () => {
+      const { save, parts, server } = sameAsMine();
+      const { router } = renderSample({ saved, parts, server, queryInParent: true });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      router.history.push("/elsewhere");
+      const question = watchForQuestion();
+      save.settle();
+      expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+      question.stop();
+      expect(question.seen).toBe(false);
+    });
+
+    it("keeps the conflict's reason in view, with nothing to save", async () => {
+      const { save, parts, server } = sameAsMine();
+      renderSample({ saved, parts, server, queryInParent: true });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      save.settle();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "What they saved matches your changes, so nothing is left to save.",
+      );
+      expect(theBar()).not.toHaveTextContent(/unsaved change/);
+    });
+
+    it("leaves with Save and leave when theirs matches every change", async () => {
+      const { save, parts, server } = sameAsMine();
+      const { router } = renderSample({ saved, parts, server, queryInParent: true });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      router.history.push("/elsewhere");
+      const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+      save.settle();
+      expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    });
+  });
+
+  it("takes a failed save's bar away once a reload shows what the person chose", async () => {
+    const parts: SettingsPart<Values>[] = [
+      {
+        name: "a part",
+        keys: ["a"],
+        save: () => Promise.reject(new Error("Lookout couldn’t be reached. Try again.")),
+      },
+    ];
+    const { reload } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was saved.");
+    // Someone saved the same: nothing is left, and no stale "Nothing was saved".
+    reload({ a: "2", b: "1", c: "1" });
+    expect(bar()).not.toBeInTheDocument();
   });
 
   it("asks before leaving, but not on going to sign in, as the session has ended", async () => {

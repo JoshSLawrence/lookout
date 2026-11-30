@@ -198,6 +198,19 @@ export function SavingSettings() {
             onDiscardTheirs={() => undefined}
           />
         </BarState>
+        <BarState label="Changed by someone else, to the same">
+          <SaveBar
+            count={0}
+            conflict
+            problem={{
+              tone: "warning",
+              title: "Sam Rivera changed the Team defaults at 10:14, after you opened them.",
+              children: <p>What they saved matches your changes, so nothing is left to save.</p>,
+            }}
+            onDiscard={() => undefined}
+            onDiscardTheirs={() => undefined}
+          />
+        </BarState>
       </form>
 
       <div className="mt-4">

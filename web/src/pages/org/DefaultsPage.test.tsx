@@ -1261,10 +1261,13 @@ describe("Organization defaults' one save bar", () => {
       const threshold = await changeThreshold();
       await userEvent.click(overview());
       await userEvent.click(within(dialog()).getByRole("button", { name: "Save and leave" }));
-      expect(await within(theForm()).findByRole("alert")).toHaveTextContent(
+      // The question closes once the save's end has rendered.
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+      expect(within(theForm()).getByRole("alert")).toHaveTextContent(
         "Nothing was saved.The defaults didn’t save: Lookout couldn’t reach its database.",
       );
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(window.location.pathname).toBe("/o/contoso/defaults");
       expect(threshold).toHaveValue("25");
     });

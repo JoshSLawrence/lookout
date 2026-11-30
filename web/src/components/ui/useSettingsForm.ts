@@ -84,6 +84,9 @@ export type SaveOutcome =
       conflict?: { part: string; message: ReactNode };
     };
 
+/** What a save says of a part it couldn't make sense of, after "The X didn’t save: ". */
+const somethingWrong = "something went wrong. Try again.";
+
 /** How long "Saved 3 changes." stays in the bar. */
 export const SAVED_MS = 4000;
 
@@ -349,19 +352,31 @@ export function useSettingsForm<V extends SettingValues>({
     setSaving(true);
     setOutcome(null);
     const total = keys.length;
+    // The settings that saved, kept here so that even a save that throws
+    // says how many.
+    const savedKeys = new Set<string>();
     // Whatever goes wrong, the save ends: a throw, such as from a part's
     // conflict callback, is a failed save, and the settings come back.
     try {
       return await sendParts();
     } catch (thrown) {
-      const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+      // A last resort: each part's own callbacks fail only that part.
+      console.error("A settings form's save threw:", thrown);
       flushSync(() => {
+        setEdits((e) => without(e, savedKeys));
         setSaving(false);
         setOutcome({
           kind: "failed",
-          saved: 0,
+          saved: savedKeys.size,
           total,
-          failures: [{ name: "settings", error, count: total, refused: null }],
+          failures: [
+            {
+              name: "settings",
+              error: new Error(somethingWrong),
+              count: total - savedKeys.size,
+              refused: null,
+            },
+          ],
           fix: [],
           unshown: [],
         });
@@ -390,7 +405,6 @@ export function useSettingsForm<V extends SettingValues>({
         }),
         AT_ONCE,
       );
-      const savedKeys = new Set<string>();
       const failures: PartFailure[] = [];
       let conflict: { part: string; message: ReactNode } | undefined;
       todo.forEach(({ part, held }, i) => {
@@ -401,16 +415,28 @@ export function useSettingsForm<V extends SettingValues>({
         }
         const error =
           result?.reason instanceof Error ? result.reason : new Error(String(result?.reason));
-        const said = part.conflict?.(error);
-        if (said !== undefined && said !== null && said !== false && !conflict) {
-          conflict = { part: part.name, message: said };
+        // A part's own callback that throws fails that part, plainly, and
+        // the others keep what they did.
+        try {
+          const said = part.conflict?.(error);
+          if (said !== undefined && said !== null && said !== false && !conflict) {
+            conflict = { part: part.name, message: said };
+          }
+          failures.push({
+            name: part.name,
+            error,
+            count: held.length,
+            refused: now.refusal(error),
+          });
+        } catch (thrown) {
+          console.error(`The ${part.name} part's callback threw:`, thrown);
+          failures.push({
+            name: part.name,
+            error: new Error(somethingWrong),
+            count: held.length,
+            refused: null,
+          });
         }
-        failures.push({
-          name: part.name,
-          error,
-          count: held.length,
-          refused: now.refusal(error),
-        });
       });
       // One reload: of what the parts change elsewhere, and of a part
       // someone else changed first, to have theirs to show.

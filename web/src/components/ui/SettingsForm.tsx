@@ -81,7 +81,7 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
       children: (
         <p>
           {count === 0
-            ? "They saved what you’d changed it to, so nothing is left to save."
+            ? "What they saved matches your changes, so nothing is left to save."
             : `Your ${changes(count)} ${count === 1 ? "wasn’t" : "weren’t"} saved. Discard yours to see theirs, then change what you still need.`}
         </p>
       ),
@@ -200,6 +200,27 @@ export function SettingsForm({
     [router],
   );
   const { afterSave, unsaved } = form;
+  // A decision waiting for what a save reloaded to render, cleared as the
+  // form goes.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /**
+   * Runs decide once what a save just reloaded has rendered. TanStack Query
+   * tells components about new data on a timer of its own, set as the data
+   * came, during the save, so a page whose saved values come from a query
+   * in a parent, as Defaults' do, renders them only after that. This
+   * timer, set after it, runs after that render has committed, so
+   * unsaved() is current.
+   */
+  const afterReload = useCallback((decide: () => void) => {
+    clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(decide, 0);
+  }, []);
+  useEffect(
+    () => () => {
+      clearTimeout(reloadTimer.current);
+    },
+    [],
+  );
   // The latest answer, for a save that settles the ways out waiting on it.
   const answerRef = useRef<(leave: boolean) => Promise<void>>(() => Promise.resolve());
   /**
@@ -216,13 +237,15 @@ export function SettingsForm({
       const saving = afterSave();
       if (saving) {
         const decided = wait(through, { open: false });
-        // Once the save has ended: the group goes if nothing is left
-        // unsaved, as after a conflict whose reload of theirs matched
-        // every change; otherwise the question opens over it. A save that
-        // threw has ended too.
+        // Once the save has ended, and what it reloaded has rendered: the
+        // group goes if nothing is left unsaved, as after a conflict whose
+        // reload of theirs matched every change; otherwise the question
+        // opens over it. A save that threw has ended too.
         const settle = () => {
-          if (unsaved() === 0) void answerRef.current(true);
-          else setAsking(true);
+          afterReload(() => {
+            if (unsaved() === 0) void answerRef.current(true);
+            else setAsking(true);
+          });
         };
         void saving.then(settle, settle);
         return decided;
@@ -230,7 +253,7 @@ export function SettingsForm({
       if (!dirtyRef.current) return Promise.resolve(false);
       return wait(through);
     },
-    [wait, afterSave, unsaved],
+    [wait, afterSave, unsaved, afterReload],
   );
   const ask = useCallback(() => shouldBlock("sign out").then((block) => !block), [shouldBlock]);
 
@@ -344,11 +367,18 @@ export function SettingsForm({
         : dirty
           ? changes(count, "unsaved")
           : "";
-  // A failed save stays in view even with nothing left unsaved, as after a
-  // conflict whose reload of theirs matched every change, so its reason is
-  // seen.
-  const showBar = dirty || saving || outcome?.kind === "saved" || outcome?.kind === "failed";
   const conflict = outcome?.kind === "failed" ? outcome.conflict : undefined;
+  // A conflict stays in view even with nothing left unsaved, after its
+  // reload of theirs matched every change, so its reason is seen. Any other
+  // failed save goes with the last change, such as when a reload shows what
+  // the person chose.
+  const showBar = dirty || saving || outcome?.kind === "saved" || conflict !== undefined;
+
+  // An open question about nothing, as when what a save reloaded matches
+  // every change, answers itself: there's nothing to lose by leaving.
+  useLayoutEffect(() => {
+    if (asking && !dirty && !leaveSaving && !saving) void answerRef.current(true);
+  }, [asking, dirty, leaveSaving, saving]);
 
   return (
     <>
@@ -406,11 +436,17 @@ export function SettingsForm({
         onSave={() => {
           setLeaveSaving(true);
           void form.save().then((saved) => {
-            setLeaveSaving(false);
-            // It stays, and the bar says why; focus goes to the first
-            // setting that can't be saved, if one can't.
-            focusAfterQuestion.current = saved ? null : form.firstInvalid();
-            void answer(saved);
+            afterReload(() => {
+              setLeaveSaving(false);
+              // Saved, or with nothing left unsaved, as after a conflict
+              // whose reload of theirs matched every change, it goes, as a
+              // held Back does. Otherwise it stays, and the bar says why;
+              // focus goes to the first setting that can't be saved, if
+              // one can't.
+              const leave = saved || unsaved() === 0;
+              focusAfterQuestion.current = leave ? null : form.firstInvalid();
+              void answer(leave);
+            });
           });
         }}
         onCloseAutoFocus={(event) => {
