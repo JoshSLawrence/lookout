@@ -290,6 +290,8 @@ Replace "hints at its Rotation bindings on a 12px line under the name", "beside 
 
 > has its name on a line of its own (§Names), and under it one line: its management Pill, the danger dot Pill "3 need attention" when some do, then in 12px its Entra tenant and its Rotation bindings ("Contoso · 6 Rotation bindings · 1 rotating"). There's no column for the Entra tenant or the bindings. On a phone the Pills go on a line of their own, under "Entra tenant · Team", the Team a data link, or "Unclaimed".
 
+And remove, from Names, the exception for the App registration lists' Entra tenant and Team (slice 1, as built), as the Entra tenant goes under the name and the Team column is 170px and wraps to two lines (§5.1 A).
+
 ### 6.6 Naming a Rotation binding (a new paragraph in §Detail page layout, before "A **Rotation binding's page**")
 
 > A Key Vault secret's name is unique only within its vault, so a **Rotation binding is named by both, vault first**, wherever its vault isn't already in view. In a line of text, a toast, a dialog's `subject`, an audit sentence or an accessible name it's "contoso-prod / test-secret": the Registered vault's name, or an unregistered vault's host, then the Key Vault secret's name (`BindingName`, and `bindingLabel` for plain text). In a table cell or a block, the vault is a 12px `--fg-2` line, one line, above the secret's name, which is the link. On a Registered vault's own page, and in a binding's own Activity, the name alone is enough. The breadcrumb's crumb is the secret's name alone, as the header under it names the vault.
@@ -306,7 +308,7 @@ One pull request each, in this order. Slice 1 is needed by the rest; after it, 2
 |---|---|---|---|
 | 1 | `Name`, and the scale test | #398 | `ui/Name.tsx`, its place in `/dev/components`, §6.1 in `direction.md`, the ESLint rule, and the no-sideways-scroll test of §8 with its known failures listed |
 | 2 | Breadcrumb and titles | #398 | `Breadcrumbs.tsx` (§6.4); the mono title's size on a phone |
-| 3 | App registration lists | #395 | The three lists' rows at 1280 and on a phone (§6.5) |
+| 3 | App registration lists | #395 | The three lists' rows at 1280 and on a phone (§6.5), and removes direction.md's Names exception for Entra tenant and Team |
 | 4 | Key Vaults tables | #396 | The number last (§6.2); the Vaults and Entra connections tables as blocks on a phone; Shared with |
 | 5 | Defaults | #397 | The count and its dialog (§6.3); one policy warning; the Lock's list of five |
 | 6 | Overview, Your Teams | #398 | Wrapping headings, the Team's `Name`, blocks on a phone, the container fix: `relative` on `Table`'s scroll box always (`web/src/components/ui/Table.tsx`; today only a stacked table's), so absolutely placed text in a cell, such as a share's `sr-only` words, is clipped by it and can't widen the page (F1). With it, the Overview's sideways scroll at 390px is 0 |
