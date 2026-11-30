@@ -202,6 +202,33 @@ test("self-rotation asks first, on the Mail connection, an Entra tenant and a Ke
       sent.length = 0;
     });
   }
+
+  await test.step("a connection's problem shows in the dialog", async () => {
+    const problem = "Add the Entra connection as an owner of this app registration.";
+    const path = `${api}/key-vault-connections/${kvId}`;
+    // What Lookout says once it finds it can't rotate it, which takes hours.
+    await page.route(`**${path}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = (await response.json()) as { selfRotation: Record<string, unknown> };
+      body.selfRotation = { ...body.selfRotation, status: "blocked", problem };
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto(`/o/${org.slug}/key-vaults/connections/${kvId}`);
+    await page
+      .getByRole("button", {
+        name: "Turn off self-rotation of the Key Vault connection Vault writer",
+      })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Turn off self-rotation?" });
+    await expect(dialog.getByText(problem)).toBeVisible();
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Keep self-rotation on" }).click();
+    await expect(dialog).toBeHidden();
+    await page.unroute(`**${path}`);
+    await settle(page);
+    expect(sent).toEqual([]);
+  });
 });
 
 test("a Team role change and an Organization role change ask first, and say they're done", async ({

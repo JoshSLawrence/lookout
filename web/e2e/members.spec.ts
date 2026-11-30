@@ -146,7 +146,11 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   await pickMember(demote, "Replacement Team owner", "avery", "Avery Operator");
   // She isn't an Organization admin, so she can't undo it: it's red.
   await expect(demote).toContainText("Another Team owner or an Organization admin can make you");
-  await demote.getByRole("button", { name: "Make yourself a Team member" }).click();
+  const verb = demote.getByRole("button", { name: "Make yourself a Team member" });
+  await expect(verb).toHaveClass(/\bbg-danger\b/);
+  // The red verb and the replacement's combobox pass axe in both themes.
+  expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
+  await verb.click();
   await expect(demote).toBeHidden();
   // She can't manage the Team now, so its role buttons have gone, and focus
   // starts again at the page's title.
