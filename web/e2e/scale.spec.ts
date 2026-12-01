@@ -43,7 +43,6 @@ const knownFailures = new Map<string, string>([
   ["Overview at 390px: the page scrolls sideways", "F1, slice 6"],
   ["App registration, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
   // A Team's members are #391's (ui-review-at-scale.md §10).
-  ["Team, Members at 1280px: Members scrolls sideways", "F30, #391"],
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
   // Found by this test, #414: a member's name in Team members' choices.
   ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
