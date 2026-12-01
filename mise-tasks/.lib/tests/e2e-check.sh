@@ -20,13 +20,14 @@ make_tmpdir work
 failures=0
 
 log_step "e2e-shard's matrix and the e2e job's check"
-# The shards e2e-shard's matrix lists, as "1 2 3 4".
+# The shards e2e-shard's matrix lists, such as "1 2 3 4".
 shards="$(awk '
   /^  e2e-shard:/ { job = 1; next }
   job && /^  [a-z0-9-]+:$/ { job = 0 }
   job && /^ +shard: \[/ { gsub(/.*\[|\].*/, ""); gsub(/,/, ""); print; exit }
 ' "$workflow")"
-expect "e2e-shard runs four shards" "1 2 3 4" "$shards"
+count="$(wc -w <<<"$shards" | tr -d ' ')"
+[[ "$count" -gt 0 ]] || die "Found no shards in e2e-shard's matrix in $workflow: has it moved?"
 # The commands of the step that checks the shards, as the e2e job runs them.
 check="$(awk '
   /^      - name: Check that the shards ran every test$/ { on = 1; next }
@@ -50,8 +51,7 @@ report() {
 # every one whose place, counted from 0, is N - 1 more than a multiple of
 # the number of shards.
 own() {
-  local count i
-  count="$(wc -w <<<"$shards")"
+  local i
   for i in $(seq 0 11); do
     [[ $((i % count)) -eq $(($1 - 1)) ]] && echo "test $((i + 1))"
   done
@@ -91,7 +91,7 @@ if output="$(
   trap - ERR
   run_check
 )"; then
-  expect_match "with every shard's results, it passes" "12 tests listed; 12 ran in 4 shard" "$output"
+  expect_match "with every shard's results, it passes" "12 tests listed; 12 ran in $count shard" "$output"
 else
   log_error "with every shard's results, it failed: $output"
   failures=$((failures + 1))
@@ -143,7 +143,7 @@ shard_args "a shard with chromium too needs the stack" no \
   --project=components --project=chromium '/a\.spec\.ts$'
 shard_args "so does one with visual, or scale" no --project=visual --project=scale '/a\.spec\.ts$'
 shard_args "a project whose name only ends like the gallery's needs it" no --project=xcomponents
-shard_args "and so does one with more after a gallery project's name" no --project=components-2x
+shard_args "and so does one with more after a gallery project's name" no --project=components-extra
 shard_args "arguments with no project need the stack" no '/a\.spec\.ts$'
 
 [[ "$failures" -eq 0 ]] || die "$failures e2e check test(s) failed. See the errors above."

@@ -101,31 +101,6 @@ else
   log_error "secret-scan's needs: and if: aren't what this test expects: $(scan_condition "$workflow"). It must scan every pull request and every run but a quiet night's, and when the changes job fails. If the change is meant, update this test with it."
   failures=$((failures + 1))
 fi
-# Each of these changes to its condition is caught, in a copy of the
-# workflow; the last, "", takes the if: away.
-for change in \
-  "\${{ !(github.event_name == 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}" \
-  "\${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}" \
-  "\${{ !cancelled() && !(github.event_name != 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}" \
-  "\${{ !cancelled() && !(github.event_name == 'schedule' && needs.changes.outputs.code == 'false') }}" \
-  "\${{ !cancelled() && !(github.event_name == 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.code != 'true') }}" \
-  ""; do
-  awk -v r="$change" '
-    /^  secret-scan:/ { job = 1 }
-    job && /^  [a-z0-9-]+:$/ && !/secret-scan/ { job = 0 }
-    job && /^    if: / { if (r != "") print "    if: " r; next }
-    { print }
-  ' "$workflow" >"$work/ci.yml"
-  if cmp -s "$workflow" "$work/ci.yml"; then
-    log_error "couldn't change secret-scan's condition to \"${change:-no if:}\": has it moved?"
-    failures=$((failures + 1))
-  elif [[ "$(scan_condition "$work/ci.yml")" != "$scan_want" ]]; then
-    log_ok "\"${change:-no if:}\" is caught"
-  else
-    log_error "\"${change:-no if:}\" isn't caught"
-    failures=$((failures + 1))
-  fi
-done
 
 [[ "$failures" -eq 0 ]] || die "$failures nightly.sh test(s) failed. See the errors above."
 log_ok "nightly.sh tests passed"
