@@ -469,16 +469,22 @@ export function useSettingsForm<V extends SettingValues>({
     setSaving(true);
     setSavingCount(keys.length);
     const tried = todo.map(({ part }) => part.name);
+    // The settings it sends parts of, which a failure is of if it held any:
+    // by key, not name, as a part may have been renamed since, such as a
+    // Team on Notifications.
+    const sentKeys = new Set<string>(todo.flatMap(({ part }) => part.keys));
     // What the last Save said of parts a saveOnly doesn't touch stays said.
     const kept =
       only && before?.kind === "failed"
-        ? before.failures.filter((f) => !tried.includes(f.name))
+        ? before.failures.filter(
+            (f) => !tried.includes(f.name) && !f.keys.some((k) => sentKeys.has(k)),
+          )
         : [];
     // And its refusals of them: what it said the page shows nowhere, and
     // the settings it marked.
     const keptUnshown =
       only && before?.kind === "failed"
-        ? before.unshown.filter((u) => !tried.includes(u.name))
+        ? before.unshown.filter((u) => kept.some((f) => f.name === u.name))
         : [];
     // A Save that sent nothing, as settings it doesn't send can't be saved:
     // what it said of them stays said, as a failed Save's does.
@@ -630,7 +636,7 @@ export function useSettingsForm<V extends SettingValues>({
                 ? {
                     ...before,
                     failures: kept,
-                    unshown: before.unshown.filter((u) => !tried.includes(u.name)),
+                    unshown: keptUnshown,
                     savedSince: true,
                     // Its parts have saved: nothing of it is the bar's to say.
                     only: undefined,

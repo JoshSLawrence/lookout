@@ -923,6 +923,36 @@ describe("SettingsForm, with parts that come and go", () => {
     });
   });
 
+  it("stops saying a renamed part didn't save once a saveOnly has saved it", async () => {
+    let refuseC = true;
+    const { parts } = partsFor((key) =>
+      key === "a" || (key === "c" && refuseC)
+        ? Promise.reject(new Error(`${key} is no longer allowed.`))
+        : Promise.resolve(),
+    );
+    const { withParts } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert")).toHaveTextContent("The c part didn’t save");
+    });
+    // c's part is renamed, as a Team on Notifications is by a reload: it
+    // holds the same settings.
+    withParts(parts.map((p) => (p.name === "c part" ? { ...p, name: "c part, renamed" } : p)));
+    // C saved alone, as a stop link's Turn off is, and saved this time.
+    refuseC = false;
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "The a part didn’t save: a is no longer allowed.Your changes are still here.",
+      );
+    });
+    // Saved, C is no longer marked.
+    expect(input("C")).toHaveAccessibleName("C");
+  });
+
   it("keeps saying a save that threw didn't save, whatever parts come and go", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const cancel = vi
