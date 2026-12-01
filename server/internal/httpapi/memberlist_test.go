@@ -185,6 +185,37 @@ func TestListMembersPages(t *testing.T) {
 		t.Errorf("with members added after the first page: %q, want %q", got, added)
 	}
 
+	// Members who share a name are ordered by ID, so a page that ends
+	// among them neither repeats nor skips one, plain and searched.
+	for range 7 {
+		h.seedAccount("contoso", "Kim Lee", "", "")
+	}
+	ids := func(query string, limit int) []string {
+		t.Helper()
+		var out []string
+		cursor := ""
+		for page := 0; page < 20; page++ {
+			got := o.memberList(t, query+"&limit="+strconv.Itoa(limit)+cursor)
+			for _, m := range got.Members {
+				if m.Account.DisplayName == "Kim Lee" {
+					out = append(out, m.Account.Id.String())
+				}
+			}
+			if got.NextCursor == nil {
+				return out
+			}
+			cursor = "&cursor=" + *got.NextCursor
+		}
+		t.Fatalf("%q: still a next page after 20", query)
+		return nil
+	}
+	for _, query := range []string{"", "q=" + url.QueryEscape("kim lee"), "q=ki"} {
+		got := ids(query, 3)
+		if unique := slices.Compact(slices.Sorted(slices.Values(got))); len(got) != 7 || len(unique) != 7 {
+			t.Errorf("%q, 3 at a time: %d Kim Lees, %d of them different; want 7", query, len(got), len(unique))
+		}
+	}
+
 	// A cursor is only for the list that gave it out.
 	plain := o.memberList(t, "limit=5")
 	searched := o.memberList(t, "q=person&limit=5")

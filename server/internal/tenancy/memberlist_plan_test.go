@@ -155,13 +155,13 @@ func TestMemberListPlansReadOnlyTheOrganization(t *testing.T) {
 				if q.Empty() && which == "the count" {
 					most = 0
 				}
-				if n := ran.read("accounts", "accounts_"); n > most {
+				if n := ran.read("accounts"); n > most {
 					t.Errorf("%s, %s, reads %d Accounts, more than %d:\n%s", tc.what, which, n, most, p)
 				}
 				// Nor more memberships, where the Organization is a few of
 				// them. Where it's half, as Contoso is, the planner may scan
 				// them all, which is no more than the deployment's.
-				if n := ran.read("organization_members", "organization_members_"); tc.org == "tiny" && n > members[tc.org] {
+				if n := ran.read("organization_members"); tc.org == "tiny" && n > members[tc.org] {
 					t.Errorf("%s, %s, reads %d memberships, more than the Organization's %d:\n%s", tc.what, which, n, members[tc.org], p)
 				}
 			}
@@ -173,15 +173,17 @@ func TestMemberListPlansReadOnlyTheOrganization(t *testing.T) {
 	}
 }
 
-// read is how many rows the scans of relation, and of its indexes, whose
-// names start with indexPrefix, under n read, in all their loops.
-func (n planNode) read(relation, indexPrefix string) int {
+// read is how many rows the scans of relation under n read, in all their
+// loops: what each returned, and removed by its filter or recheck. A
+// bitmap index scan has no relation of its own; the heap scan over it
+// reads its rows, so they're counted once.
+func (n planNode) read(relation string) int {
 	read := 0.0
-	if n.Relation == relation || strings.HasPrefix(n.Index, indexPrefix) {
+	if n.Relation == relation {
 		read = (n.Rows + n.FilterRemoved + n.RecheckGone) * n.Loops
 	}
 	for _, c := range n.Plans {
-		read += float64(c.read(relation, indexPrefix))
+		read += float64(c.read(relation))
 	}
 	return int(read)
 }

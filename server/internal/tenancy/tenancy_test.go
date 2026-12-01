@@ -198,3 +198,25 @@ func TestCurrentAdminActionsSucceed(t *testing.T) {
 		}
 	}
 }
+
+// TestMemberListIsForOrganizationAdmins keeps the member directory for
+// Organization admins in the service, whatever the router checks first
+// (ADR-0012): a member who isn't one is refused, before the filter is
+// read, so a bad one tells them nothing.
+func TestMemberListIsForOrganizationAdmins(t *testing.T) {
+	f := newFixture(t)
+	for _, filter := range []tenancy.MemberFilter{
+		{Limit: tenancy.DefaultMemberLimit},
+		{Query: "a", Limit: tenancy.DefaultMemberLimit},
+		{Limit: tenancy.DefaultMemberLimit, CountOnly: true},
+		{Limit: 0, After: "not a cursor"},
+	} {
+		if _, err := f.svc.ListMembers(t.Context(), f.membership(t, f.c), filter); !errors.Is(err, tenancy.ErrForbidden) {
+			t.Errorf("a member listed members with %+v: %v, want ErrForbidden", filter, err)
+		}
+	}
+	list, err := f.svc.ListMembers(t.Context(), f.membership(t, f.b), tenancy.MemberFilter{Limit: tenancy.DefaultMemberLimit})
+	if err != nil || list.Total != 3 || len(list.Members) != 3 {
+		t.Errorf("an Organization admin listed %+v, %v; want A, B and C", list, err)
+	}
+}
