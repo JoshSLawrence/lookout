@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -109,10 +110,20 @@ func decodeTeamCursor(s string, list uint64) (teamCursor, error) {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list ||
-		c.Tier < search.TierExact || c.Tier > tierLettersOnly {
+		c.Tier < search.TierExact || c.Tier > tierLettersOnly || !cursorText(c.Name) {
 		return teamCursor{}, ErrInvalidTeamCursor
 	}
 	return c, nil
+}
+
+// maxCursorName is the longest name a cursor may hold, in bytes: well
+// over a Team name's 100 characters, lower-cased.
+const maxCursorName = 1000
+
+// cursorText reports whether s is text a cursor gave out may hold: UTF-8,
+// with no NUL, which PostgreSQL's text can't store, and not too long.
+func cursorText(s string) bool {
+	return len(s) <= maxCursorName && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // teamListRow is one row of the page query.

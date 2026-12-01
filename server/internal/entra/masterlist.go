@@ -346,10 +346,21 @@ func decodeListCursor(s string) (listCursor, error) {
 		return listCursor{}, ErrInvalidCursor
 	}
 	var c listCursor
-	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() {
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() ||
+		!cursorText(c.Name) {
 		return listCursor{}, ErrInvalidCursor
 	}
 	return c, nil
+}
+
+// maxCursorName is the longest sort name a cursor may hold, in bytes: well
+// over an app registration's display name, lower-cased.
+const maxCursorName = 1000
+
+// cursorText reports whether s is text a cursor gave out may hold: UTF-8,
+// with no NUL, which PostgreSQL's text can't store, and not too long.
+func cursorText(s string) bool {
+	return len(s) <= maxCursorName && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // listQuery is the page or count query for o, with its arguments.

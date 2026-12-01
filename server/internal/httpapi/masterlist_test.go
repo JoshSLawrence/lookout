@@ -245,6 +245,19 @@ func TestMasterListSortsAndPages(t *testing.T) {
 	}
 	wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=nextExpiry&cursor="+*page.NextCursor),
 		http.StatusBadRequest, "invalid_cursor")
+	// A cursor whose name Lookout couldn't have given out is a 400, never
+	// a 500: sent as anyone may, past the contract test, as one too long
+	// is longer than the API's cursors.
+	crafter := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	b := crafter.signedIn("member")
+	for what, name := range craftedNames {
+		res := crafter.get(b.Client, "/api/v1/orgs/contoso/app-registrations?limit=2&cursor="+withCursorName(t, *page.NextCursor, name))
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("a cursor whose name has %s: status %d, want 400", what, res.StatusCode)
+			continue
+		}
+		wantError(t, res, http.StatusBadRequest, "invalid_cursor")
+	}
 
 	// Later pages are read as of the first page's time, so a client secret
 	// expiring between pages doesn't reorder them. A week on, Build

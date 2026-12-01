@@ -1,6 +1,9 @@
 package httpapi_test
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -561,6 +564,69 @@ func TestListTeamsPages(t *testing.T) {
 		"cursor=12345",
 	} {
 		wantError(t, h.get(o.dana.Client, "/api/v1/orgs/contoso/teams?"+query), http.StatusBadRequest, "invalid_cursor")
+	}
+}
+
+// withCursorName returns cursor, a cursor Lookout gave out, with the name
+// in it ("n") changed to name, encoded as Lookout encodes it: what someone
+// crafting a cursor could send.
+func withCursorName(t *testing.T, cursor, name string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Numbers as written, so the list's 64-bit hash keeps every digit.
+	var fields map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["n"]; !ok {
+		t.Fatalf("cursor %s has no name", raw)
+	}
+	fields["n"] = name
+	raw, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// craftedNames are names no cursor Lookout gives out holds: one with a
+// NUL, which PostgreSQL's text can't store, and one far too long.
+var craftedNames = map[string]string{
+	"a NUL":         "team\u0000 01",
+	"2,000 letters": strings.Repeat("a", 2000),
+}
+
+// TestListTeamsCraftedCursor refuses a cursor whose name Lookout couldn't
+// have given out, with a 400, never a 500.
+func TestListTeamsCraftedCursor(t *testing.T) {
+	parallel(t)
+	o := newTeamOrg(t)
+	h := o.h
+	for n := 1; n <= 3; n++ {
+		h.createTeam(o.avery, "contoso", fmt.Sprintf("Team %02d", n))
+	}
+	// One too long is longer than the API's cursors, which only the
+	// contract test, not the server, refuses: as anyone may send.
+	crafter := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	b := crafter.signedIn("member")
+	page := decode[api.TeamList](t, crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1"))
+	if page.NextCursor == nil {
+		t.Fatal("no next page")
+	}
+	// The same cursor, its name unchanged, is fine.
+	wantStatus(t, crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1&cursor="+withCursorName(t, *page.NextCursor, "team 01")), http.StatusOK)
+	for what, name := range craftedNames {
+		res := crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1&cursor="+withCursorName(t, *page.NextCursor, name))
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("a cursor whose name has %s: status %d, want 400", what, res.StatusCode)
+			continue
+		}
+		wantError(t, res, http.StatusBadRequest, "invalid_cursor")
 	}
 }
 
