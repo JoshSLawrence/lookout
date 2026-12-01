@@ -282,29 +282,6 @@ test("a page that fails says so in the shell, where a tab that fails keeps its p
   await expect(page.getByText("Lookout couldn’t show this page.")).toHaveCount(0);
 });
 
-// A pending Claim request, as the API lists it. The sidebar shows only the
-// count.
-const pendingClaimRequest = {
-  id: "5e5e5e5e-0000-4000-8000-000000000001",
-  appRegistration: {
-    id: "c1c1c1c1-0000-4000-8000-000000000001",
-    displayName: "Contoso Orders",
-    appId: "e1e1e1e1-0000-4000-8000-000000000001",
-    entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
-  },
-  team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
-  requestedBy: { id: "d0d0d0d0-0000-4000-8000-000000000001", displayName: "Dana Invitee" },
-  justification: "Payments runs it.",
-  status: "pending",
-  createdAt: "2026-11-15T12:00:00Z",
-  decidedAt: null,
-  decidedBy: null,
-  reason: null,
-  automatic: false,
-  canDecide: true,
-  canCancel: false,
-};
-
 /** The axe violations inside selector, as each rule and its targets. */
 async function partAxeViolations(page: Page, selector: string) {
   // Nothing at all is animated here, so not even a skeleton is still showing.
@@ -333,8 +310,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await signIn(page, /Avery Operator/);
       await createOrganization(page, org);
       // A pending Claim request to decide, so Requests shows its count.
-      await page.route("**/api/v1/orgs/*/claim-requests?status=pending*", (route) =>
-        route.fulfill({ json: { claimRequests: [pendingClaimRequest] } }),
+      await page.route("**/api/v1/orgs/*/requests/counts", (route) =>
+        route.fulfill({ json: { toDecide: 1, yours: 0, teams: 0, decided: 0 } }),
       );
       await page.reload();
 
