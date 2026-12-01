@@ -383,21 +383,27 @@ test("a Team role change and an Organization role change ask first, and say they
     expect(sent).toHaveLength(1);
     sent.length = 0;
 
+    // On a phone, the row keeps only its ⋯, which has the role change too,
+    // and the role goes under the name.
     await page.setViewportSize(phone);
-    await promote.click();
+    const more = page.getByRole("button", { name: "More actions for Dana Invitee" });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Make Organization admin…" }).click();
     await expectFitsAPhone(dialog);
     await dialog.getByRole("button", { name: "Make Dana Invitee an Organization admin" }).click();
     await expect(dialog).toBeHidden();
     await expect(toasts).toContainText("Made Dana Invitee an Organization admin.");
-    await expect(orgRole).toHaveText("Organization admin");
+    await expect(page.getByRole("row", { name: /Dana Invitee/ })).toContainText(
+      "Organization admin · Last sign-in",
+    );
     await settle(page);
     expect(sent).toHaveLength(1);
   });
 
   await test.step("making her a member again asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
-    const demote = page.getByRole("button", { name: "Make member: Dana Invitee" });
-    await demote.click();
+    await page.getByRole("button", { name: "More actions for Dana Invitee" }).click();
+    await page.getByRole("menuitem", { name: "Make member…" }).click();
     const dialog = page.getByRole("dialog", { name: "Make Dana Invitee a member?" });
     await expectFitsAPhone(dialog);
     await page.setViewportSize(desktop);
