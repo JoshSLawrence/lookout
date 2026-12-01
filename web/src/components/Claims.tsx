@@ -373,18 +373,24 @@ export interface AppRef {
 /** How many names the Request of several lists. */
 const REQUEST_NAMES_SHOWN = 20;
 
-/** How many Requests an Account may send an hour, as the API allows (claims.RequestsPerWindow). */
+/**
+ * How many Requests an Account may send an hour, as the API allows
+ * (tenancy.RequestsPerWindow): claim requests and Membership requests
+ * together.
+ */
 export const REQUESTS_PER_HOUR = 10;
 
 /**
  * A request's refusals that mean the row can't be requested any more, as
  * it changed meanwhile: passed over, and counted, rather than stopping the
- * rest. The Team having one pending already is passed over too.
+ * rest. not_found is the app registration gone from Lookout, such as with
+ * its Entra tenant. The Team having one pending already is passed over too.
  */
 const CHANGED_MEANWHILE = new Set([
   "already_claimed",
   "deleted_in_entra",
   "connection_app_registration",
+  "not_found",
 ]);
 
 /** What the Request of several has done, over every attempt since it opened. */
@@ -393,7 +399,7 @@ interface Tally {
   made: number;
   /** The Team had one pending already. */
   pending: number;
-  /** Claimed or deleted meanwhile, or a connection's now. */
+  /** Claimed or deleted meanwhile, gone from Lookout, or a connection's now. */
   gone: number;
 }
 
@@ -408,7 +414,8 @@ const noTally: Tally = { made: 0, pending: 0, gone: 0 };
  * emailed about each and decide each, and each counts against the 10
  * Requests an Account may send an hour, which it says before anything is
  * sent. Lookout can't tell how many of those are left, so it sends at most
- * 10 at a time ("Send the first 10"). A row the Team has pending already,
+ * 10 at a time ("Send the first 10"): it goes down the rows until it has
+ * sent 10, and rows passed over don't count towards them. A row the Team has pending already,
  * or that was claimed or deleted meanwhile, is passed over and counted; any
  * other refusal, such as the hour's limit, stops it, naming the row and
  * saying how many were sent, and leaves the rest to send again. Bulk
@@ -433,13 +440,18 @@ export function RequestAppsDialog({
   const [tally, setTally] = useState<Tally>(noTally);
   const left = apps.filter((a) => !sent.has(a.id));
   const one = apps.length === 1 ? apps[0] : undefined;
-  const batch = one ? left : left.slice(0, REQUESTS_PER_HOUR);
+  // The most it sends at once; rows passed over don't count.
+  const cap = one ? left.length : REQUESTS_PER_HOUR;
+  const toSend = Math.min(left.length, cap);
   const request = useMutation({
     mutationFn: async (t: TeamRef) => {
       const done = new Set(sent);
       const now = { ...tally };
       let made = 0;
-      for (const a of batch) {
+      let tried = 0;
+      for (const a of left) {
+        if (made >= cap) break;
+        tried++;
         try {
           await createClaimRequest(orgSlug, a.id, t.id, justification);
           made++;
@@ -453,7 +465,7 @@ export function RequestAppsDialog({
             setTally(now);
             if (one) throw err;
             throw new Error(
-              `Sent ${String(made)} of these ${String(batch.length)} requests, then Lookout stopped at ${a.displayName}: ${err instanceof Error ? err.message : String(err)}`,
+              `Sent ${String(made)} of these ${String(toSend)} requests, then Lookout stopped at ${a.displayName}: ${err instanceof Error ? err.message : String(err)}`,
               { cause: err },
             );
           }
@@ -462,7 +474,7 @@ export function RequestAppsDialog({
       }
       setSent(done);
       setTally(now);
-      return { total: now, rest: left.length - batch.length, team: t };
+      return { total: now, rest: left.length - tried, team: t };
     },
     onSuccess: async ({ total, rest, team: t }) => {
       await reload();

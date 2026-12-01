@@ -1521,6 +1521,38 @@ describe("requesting a bulk Claim's rows skipped for ownership", () => {
     ).toBeVisible();
   });
 
+  it("reopened with the first 10 pending, passes over them and sends the rest", async () => {
+    const rows = notOwners(12);
+    const pending = new Set(rows.slice(0, 10).map((r) => r.objectId));
+    const { dialog, requested } = await openRequest(rows, (_, id) =>
+      pending.has(id) ? refuse("claim_request_pending", "Already pending.") : undefined,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send the first 10" }));
+    expect(
+      await screen.findByText("Requested 2 app registrations for the Payments Team."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/The Team already had pending requests for 10 of them\./),
+    ).toBeVisible();
+    expect(screen.queryByText(/left: request/)).not.toBeInTheDocument();
+    expect(requested).toEqual(rows.map((r) => r.objectId));
+  });
+
+  it("passes over a row gone from Lookout since, as deleted meanwhile", async () => {
+    const rows = notOwners(3);
+    const { dialog, requested } = await openRequest(rows, (call) =>
+      call === 2
+        ? refuse("not_found", "This Organization has no app registration with this ID.", 404)
+        : undefined,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send 3 requests" }));
+    expect(
+      await screen.findByText("Requested 2 app registrations for the Payments Team."),
+    ).toBeVisible();
+    expect(screen.getByText(/1 was claimed or deleted meanwhile\./)).toBeVisible();
+    expect(requested).toHaveLength(3);
+  });
+
   it("sends the first 10 of more, saying why, and how many are left", async () => {
     const rows = notOwners(12);
     const { dialog, requested } = await openRequest(rows, () => undefined);
