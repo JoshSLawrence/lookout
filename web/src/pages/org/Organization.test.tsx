@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { CSRF_HEADER, type Invitation } from "../../api/client";
+import { CSRF_HEADER, type Invitation, type Member } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -290,45 +290,368 @@ describe("the Members page", () => {
     });
   });
 
-  it("narrows the members to those whose name, email or username matches the search", async () => {
+  /** Avery, then Member 01 to Member n-1, each a plain member. */
+  const numbered = (n: number): Member[] => [
+    ...members.members.slice(0, 1),
+    ...Array.from({ length: n - 1 }, (_, i) => ({
+      account: {
+        id: `b0b0b0b0-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        displayName: `Member ${String(i + 1).padStart(2, "0")}`,
+        email: `member${String(i + 1).padStart(2, "0")}@contoso.example`,
+        username: null,
+      },
+      role: "member" as const,
+      joinedAt: "2026-11-02T09:00:00Z",
+      lastSignInAt: "2026-11-14T08:30:00Z",
+    })),
+  ];
+
+  function useMembers(
+    list: Member[],
+    asked: URLSearchParams[] = [],
+    close?: (q: string) => Member[],
+  ) {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
+      handlers.members({ members: list, ...(close ? { close } : {}) }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+      handlers.invitations(invitations),
+    );
+  }
+
+  it("restores the search from the URL, asks the API for it, and marks what matched", async () => {
+    const asked: URLSearchParams[] = [];
+    useMembers(members.members, asked);
+    renderApp("/o/contoso/members?q=FABRIKAM");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 of 2 members · “FABRIKAM”$/);
+    });
+    expect(screen.getByRole("searchbox", { name: "Search members" })).toHaveValue("FABRIKAM");
+    const table = screen.getByRole("table", { name: "Members" });
+    expect(within(table).getAllByRole("row").slice(1)).toEqual([
+      within(table).getByRole("row", { name: /Dana Invitee/ }),
+    ]);
+    // Marked where it matched, in the email under the name.
+    expect(within(table).getByText("fabrikam").tagName).toBe("MARK");
+    expect(
+      asked.some(
+        (p) => p.get("q") === "FABRIKAM" && p.get("limit") === "25" && !p.has("countOnly"),
+      ),
+    ).toBe(true);
+    // The tab counts the whole directory, not the search.
+    expect(screen.getByRole("tab", { name: "Members, 2" })).toBeInTheDocument();
+  });
+
+  it("opens with one request, of 25 members by name", async () => {
+    const asked: URLSearchParams[] = [];
+    useMembers(members.members, asked);
+    renderApp("/o/contoso/members");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 members$/);
+    });
+    expect(screen.getByRole("tab", { name: "Members, 2" })).toBeInTheDocument();
+    expect(asked.map((p) => p.toString())).toEqual(["limit=25"]);
+  });
+
+  it("puts the search in the URL, and offers Clear search when nothing matches", async () => {
+    const asked: URLSearchParams[] = [];
+    useMembers(members.members, asked);
+    renderApp("/o/contoso/members");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 members$/);
+    });
+    const search = screen.getByRole("searchbox", { name: "Search members" });
+    await userEvent.type(search, "nobody");
+    expect(await screen.findByText("No member matches “nobody”")).toBeInTheDocument();
+    expect(
+      screen.getByText("The search looks at names, email addresses and usernames."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^0 of 2 members · “nobody”$/);
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("nobody");
+    expect(asked.at(-1)?.get("q")).toBe("nobody");
+
+    await userEvent.click(screen.getByText("Clear search", { selector: "button" }));
+    // Its button goes with the message, so focus goes back to the box.
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 members$/);
+    });
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+    expect(within(screen.getByRole("table", { name: "Members" })).getAllByRole("row")).toHaveLength(
+      3,
+    );
+  });
+
+  it("narrows the members on screen at once while the server searches, by name, email or username", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      http.get("*/api/v1/orgs/:orgSlug/members", async ({ request }) => {
+        if (new URL(request.url).searchParams.has("q")) await answered;
+      }),
       handlers.members(members),
       handlers.invitations(invitations),
     );
     renderApp("/o/contoso/members");
     const table = await screen.findByRole("table", { name: "Members" });
-    expect(await screen.findByRole("status")).toHaveTextContent(/^2 members$/);
-    const search = screen.getByRole("searchbox", { name: "Search members" });
+    await within(table).findByRole("row", { name: /Avery Operator/ });
 
-    // By email, ignoring case.
-    await userEvent.type(search, "FABRIKAM");
-    expect(
-      within(table)
-        .getAllByRole("row")
-        .slice(1)
-        .map((r) => r.textContent),
-    ).toEqual([expect.stringContaining("Dana Invitee")]);
-    expect(screen.getByRole("status")).toHaveTextContent(/^1 of 2 members · “FABRIKAM”$/);
+    // By email, ignoring case, before the server answers.
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search members" }), "FABRIKAM");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Searching 2 members…$/);
+    expect(within(table).queryByRole("row", { name: /Avery Operator/ })).toBeNull();
+    expect(within(table).getByRole("row", { name: /Dana Invitee/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Searching" })).toBeInTheDocument();
+    // Marked as typed.
+    expect(within(table).getByText("fabrikam").tagName).toBe("MARK");
 
-    // By name.
-    await userEvent.clear(search);
-    await userEvent.type(search, "avery op");
-    expect(within(table).getByRole("row", { name: /Avery Operator/ })).toBeInTheDocument();
-    expect(within(table).queryByRole("row", { name: /Dana Invitee/ })).not.toBeInTheDocument();
+    answer();
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 of 2 members · “FABRIKAM”$/);
+    });
+    expect(screen.queryByRole("img", { name: "Searching" })).toBeNull();
+  });
 
-    await userEvent.clear(search);
-    await userEvent.type(search, "nobody");
-    expect(screen.getByRole("status")).toHaveTextContent(/^0 of 2 members · “nobody”$/);
-    expect(screen.getByText("No members match")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(search).toHaveValue("");
-    // Its button goes with the message, so focus goes back to the box.
-    expect(search).toHaveFocus();
-    expect(within(screen.getByRole("table", { name: "Members" })).getAllByRole("row")).toHaveLength(
-      3,
+  it("narrows the rows as they are now, after a role change put one in place", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const list: Member[] = members.members.map((m) => ({ ...m }));
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      http.get("*/api/v1/orgs/:orgSlug/members", async ({ request }) => {
+        if (new URL(request.url).searchParams.has("q")) await answered;
+      }),
+      handlers.members({ members: list }),
+      handlers.invitations(invitations),
+      http.put("*/api/v1/orgs/:orgSlug/members/:accountId/role", async ({ request, params }) => {
+        const body = (await request.json()) as { role: "admin" | "member" };
+        const at = list.findIndex((m) => m.account.id === params.accountId);
+        const changed = { ...list[at], role: body.role } as Member;
+        list[at] = changed;
+        return HttpResponse.json(changed);
+      }),
     );
+    renderApp("/o/contoso/members");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Organization admin: Dana Invitee" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Make Dana Invitee an Organization admin",
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Make member: Dana Invitee" })).toHaveFocus();
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search members" }), "dana");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Searching 2 members…$/);
+    const dana = screen.getByRole("row", { name: /Dana Invitee/ });
+    expect(within(dana).getByText("Organization admin")).toBeInTheDocument();
+    expect(
+      within(dana).getByRole("button", { name: "Make member: Dana Invitee" }),
+    ).toBeInTheDocument();
+    answer();
+  });
+
+  it("shows 25 members, and Show more the rest, with focus on the first new one", async () => {
+    const asked: URLSearchParams[] = [];
+    useMembers(numbered(30), asked);
+    renderApp("/o/contoso/members");
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^30 members$/);
+    });
+    expect(screen.getByRole("tab", { name: "Members, 30" })).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Members" });
+    expect(within(table).getAllByRole("link")).toHaveLength(25);
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 25 of 30");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show 5 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("link")).toHaveLength(30);
+    });
+    expect(screen.getByRole("link", { name: "Member 25" })).toHaveFocus();
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing all 30");
+    expect(screen.getByText("5 more members shown. Showing 30 of 30.")).toBeInTheDocument();
+    expect(asked.some((p) => p.get("cursor") === "at25")).toBe(true);
+  });
+
+  it("shows the closest members when nothing matches, said to be close and not marked", async () => {
+    const dana = members.members[1];
+    if (!dana) throw new Error("No Dana");
+    useMembers(members.members, [], () => [dana]);
+    // "dana" is in a close match's name, and still isn't marked: the row
+    // isn't what was typed.
+    renderApp(`/o/contoso/members?q=${encodeURIComponent("dana qzx")}`);
+    expect(
+      await screen.findByText("Nothing matches “dana qzx” exactly. These are close."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^0 of 2 members · “dana qzx” · showing the closest$/,
+    );
+    expect(screen.getByRole("link", { name: "Dana Invitee" }).querySelector("mark")).toBeNull();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+
+  it("puts a member's role and last sign-in under their name, and the role change in ⋯, under 640px", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe() {
+          this.callback(
+            [{ contentRect: { width: 358 } } as ResizeObserverEntry],
+            this as unknown as ResizeObserver,
+          );
+        }
+        disconnect() {
+          // Nothing to stop.
+        }
+      },
+    );
+    try {
+      useMembers(members.members);
+      renderApp("/o/contoso/members");
+      const table = await screen.findByRole("table", { name: "Members" });
+      await waitFor(() => {
+        expect(within(table).queryByRole("columnheader", { name: "Role" })).toBeNull();
+      });
+      expect(within(table).queryByRole("columnheader", { name: "Last sign-in" })).toBeNull();
+      const dana = screen.getByRole("row", { name: /Dana Invitee/ });
+      expect(dana).toHaveTextContent(
+        /^Dana Inviteedana@fabrikam\.exampleMember · Last sign-in .*2026/,
+      );
+      expect(within(dana).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
+      // The row keeps only its ⋯, which has the role change too.
+      expect(
+        within(dana).queryByRole("button", { name: "Make Organization admin: Dana Invitee" }),
+      ).toBeNull();
+      const menu = within(dana).getByRole("button", { name: "More actions for Dana Invitee" });
+      await userEvent.click(menu);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Make Organization admin…" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Make Dana Invitee an Organization admin?",
+      });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toBeInTheDocument();
+      // Focus goes back to the ⋯ it came from.
+      await waitFor(() => {
+        expect(menu).toHaveFocus();
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("puts a role change in its row at once, with more than one page shown, loading none again", async () => {
+    const asked: URLSearchParams[] = [];
+    const list = numbered(30);
+    useMembers(list, asked);
+    server.use(
+      http.put("*/api/v1/orgs/:orgSlug/members/:accountId/role", async ({ request, params }) => {
+        const body = (await request.json()) as { role: "admin" | "member" };
+        const at = list.findIndex((m) => m.account.id === params.accountId);
+        const changed = { ...list[at], role: body.role } as Member;
+        list[at] = changed;
+        return HttpResponse.json(changed);
+      }),
+    );
+    renderApp("/o/contoso/members");
+    await userEvent.click(await screen.findByRole("button", { name: "Show 5 more" }));
+    const button = await screen.findByRole("button", {
+      name: "Make Organization admin: Member 28",
+    });
+    const before = asked.length;
+    await userEvent.click(button);
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Make Member 28 an Organization admin",
+      }),
+    );
+    // Focus goes back to the row's button, which now does the opposite.
+    expect(await screen.findByRole("button", { name: "Make member: Member 28" })).toHaveFocus();
+    expect(
+      within(screen.getByRole("row", { name: /Member 28/ })).getByText("Organization admin"),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Checked with its first page, not every page loaded again.
+    expect(asked.slice(before).map((p) => p.get("cursor"))).toEqual([null]);
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^30 members$/);
+    expect(
+      within(screen.getByRole("region", { name: "Notifications" })).queryByText(
+        "This list has changed since it loaded.",
+      ),
+    ).toBeNull();
+  });
+
+  it("takes a removed member out at once, with more than one page shown, and counts them gone", async () => {
+    const asked: URLSearchParams[] = [];
+    const list = numbered(30);
+    useMembers(list, asked);
+    server.use(
+      handlers.removeMember((_, p) => {
+        list.splice(
+          list.findIndex((m) => m.account.id === p.accountId),
+          1,
+        );
+      }),
+    );
+    renderApp("/o/contoso/members");
+    await userEvent.click(await screen.findByRole("button", { name: "Show 5 more" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Member 03" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const before = asked.length;
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Member 03" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Member 03" })).toBeNull();
+    });
+    expect(
+      within(screen.getByRole("table", { name: "Members" })).getAllByRole("link"),
+    ).toHaveLength(29);
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^29 members$/);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(asked.slice(before).map((p) => p.get("cursor"))).toEqual([null]);
+    expect(
+      within(screen.getByRole("region", { name: "Notifications" })).queryByText(
+        "This list has changed since it loaded.",
+      ),
+    ).toBeNull();
+  });
+
+  it("shows a member as their own page loaded them, on Back to the list", async () => {
+    const list = numbered(30);
+    useMembers(list);
+    const member28 = list[28];
+    if (!member28) throw new Error("No Member 28");
+    // Someone made Member 28 an Organization admin elsewhere; their page
+    // loads them so. The list's own check wouldn't find it, as they're
+    // past its first page.
+    server.use(handlers.member({ member: { ...member28, role: "admin" }, teams: [] }));
+    renderApp("/o/contoso/members");
+    await userEvent.click(await screen.findByRole("button", { name: "Show 5 more" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Member 28" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Member 28" })).toBeInTheDocument();
+    act(() => {
+      window.history.back();
+    });
+    const row = await screen.findByRole("row", { name: /Member 28/ });
+    expect(within(row).getByText("Organization admin")).toBeInTheDocument();
   });
 
   it("resends and revokes open Invitations from the Invitations tab", async () => {
@@ -381,11 +704,15 @@ describe("the Members page", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      http.get("*/api/v1/orgs/contoso/members", () =>
-        HttpResponse.json({
-          members: accepted ? members.members : members.members.slice(0, 1),
-        }),
-      ),
+      http.get("*/api/v1/orgs/contoso/members", () => {
+        const list = accepted ? members.members : members.members.slice(0, 1);
+        return HttpResponse.json({
+          members: list,
+          total: list.length,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }),
       handlers.invitations(invitations),
     );
     renderApp("/o/contoso/members?tab=invitations");

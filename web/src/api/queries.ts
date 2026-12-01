@@ -14,6 +14,8 @@ import {
   type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
   type DigestAudience,
+  type Member,
+  type MemberList,
   type Note,
   type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
@@ -41,7 +43,7 @@ import {
   type TeamRole,
   type Violation,
 } from "./client";
-import { patchPagedLists, type PagedRows } from "../usePagedList";
+import { patchPagedLists, removeFromPagedLists, type PagedRows } from "../usePagedList";
 import { defaultRows } from "../useRowsAtATime";
 
 /**
@@ -198,15 +200,81 @@ export const orgQuery = (orgSlug: string) =>
       ),
   });
 
-export const membersQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "members"],
-    queryFn: async () =>
+/** The Members page's search, as GET .../members takes it. */
+export interface MemberFilters {
+  q?: string;
+}
+
+/**
+ * The member directory, limit at a time, for Organization admins
+ * (ADR-0012): the members that match, by name, or best match first with a
+ * search, and how many match; or, when nothing matches, the closest
+ * (closeMatches).
+ */
+export const memberListQuery = (orgSlug: string, filters: MemberFilters, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "members", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<MemberList> =>
       unwrap(
         "Loading members",
-        await api.GET("/api/v1/orgs/{orgSlug}/members", { params: { path: { orgSlug } } }),
-      ).members,
+        await api.GET("/api/v1/orgs/{orgSlug}/members", {
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many members match the search: the count alone, with no rows or close matches. */
+export const memberCountQuery = (orgSlug: string, filters: MemberFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "members", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting members",
+        await api.GET("/api/v1/orgs/{orgSlug}/members", {
+          params: { path: { orgSlug }, query: { ...filters, countOnly: true } },
+        }),
+      ).total,
+  });
+
+/** How patchPagedLists finds a member in the member directory's pages. */
+const memberRows: PagedRows<MemberList, Member> = {
+  items: (page) => page.members,
+  withItems: (page, members) => ({ ...page, members }),
+  id: (member) => member.account.id,
+};
+
+/**
+ * Puts a member, as the API answered it, in place in every cached page of
+ * the member directory that has them (patchPagedLists): after a change made
+ * from the list, such as a role change, which is the person's own (own),
+ * and whenever the member's own page loads them afresh, so a change made
+ * there is in the list Back returns to (lists-at-scale.md §4.5).
+ */
+export function patchListedMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  member: Member,
+  { own }: { own: boolean },
+) {
+  patchPagedLists(queryClient, ["orgs", orgSlug, "members", "list"], member, memberRows, { own });
+}
+
+/**
+ * Takes a member the person removed from the Organization out of every
+ * cached page of the member directory at once (removeFromPagedLists), so
+ * they go though more than one page is shown.
+ */
+export function removeListedMember(queryClient: QueryClient, orgSlug: string, accountId: string) {
+  removeFromPagedLists(queryClient, ["orgs", orgSlug, "members", "list"], accountId, {
+    ...memberRows,
+    total: (page) => page.total,
+  });
+}
 
 /** The fewest characters a member search takes, not counting spaces at either end. */
 export const memberSearchMinLength = 2;

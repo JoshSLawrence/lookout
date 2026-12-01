@@ -56,14 +56,6 @@ INSERT INTO organization_members (organization_id, account_id, role)
 VALUES ($1, $2, $3)
 ON CONFLICT (organization_id, account_id) DO NOTHING;
 
--- name: ListMembers :many
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
-    organization_members.role, organization_members.joined_at
-FROM organization_members
-JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = $1
-ORDER BY accounts.display_name, accounts.id;
-
 -- name: GetMember :one
 SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
     organization_members.role, organization_members.joined_at

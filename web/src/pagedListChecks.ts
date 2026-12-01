@@ -618,3 +618,64 @@ export function patchPagedLists<TPage, TItem>(
     if (own) runnerOf(queryClient, query).ownCount += 1;
   }
 }
+
+/**
+ * Takes the row with rowId out of every cached page of the paged lists
+ * under queryKey, keeping when they were loaded: after the person removed
+ * it from a list, such as a member from the Organization, so it goes at
+ * once, though more than one page is shown (lists-at-scale.md §4.5). It's
+ * the person's own change, which a check then counts quietly: what the
+ * last check found keeps the row, or, before any check, the first page as
+ * it was, so the server's first page, which no longer has it, is that one
+ * less the row, and the rows after moved up by one. The invalidation that
+ * follows refetches a list that shows a page and holds at most one more,
+ * and checks any other.
+ */
+export function removeFromPagedLists<TPage, TItem>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  rowId: string,
+  {
+    items,
+    withItems,
+    id,
+    total,
+  }: PagedRows<TPage, TItem> & {
+    /** How many rows there are in all, from the first page. */
+    total: (page: TPage) => number;
+  },
+) {
+  /** The page without the row, or the page itself if it hasn't it. */
+  const without = (page: TPage) => {
+    const rows = items(page);
+    return rows.some((r) => id(r) === rowId)
+      ? withItems(
+          page,
+          rows.filter((r) => id(r) !== rowId),
+        )
+      : page;
+  };
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    const data = query.state.data as Partial<InfiniteData<TPage>> | undefined;
+    if (!Array.isArray(data?.pages) || !Array.isArray(data.pageParams)) continue;
+    const was = data.pages;
+    const pages = was.map(without);
+    const first = was[0];
+    if (first === undefined || pages.every((page, i) => page === was[i])) continue;
+    const state = rowsState(query);
+    queryClient.setQueryData(
+      query.queryKey,
+      { pages, pageParams: data.pageParams },
+      { updatedAt: query.state.dataUpdatedAt },
+    );
+    const next = rowsState(query);
+    setRows(query, {
+      ...next,
+      // What a check compares the server's first page with: with the row,
+      // so the row it no longer has is the person's own change.
+      checked: state.checked ?? { first, total: total(first), changed: false },
+      own: new Set([...next.own, rowId]),
+    });
+    runnerOf(queryClient, query).ownCount += 1;
+  }
+}

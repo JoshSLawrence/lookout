@@ -37,18 +37,38 @@ func (s *Server) GetOrganization(ctx context.Context, _ api.GetOrganizationReque
 }
 
 // ListMembers implements GET /api/v1/orgs/{orgSlug}/members.
-func (s *Server) ListMembers(ctx context.Context, _ api.ListMembersRequestObject) (api.ListMembersResponseObject, error) {
+func (s *Server) ListMembers(ctx context.Context, req api.ListMembersRequestObject) (api.ListMembersResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.Members(ctx, m)
+	p := req.Params
+	f := tenancy.MemberFilter{Limit: tenancy.DefaultMemberLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListMembers(ctx, m, f)
+	if errors.Is(err, tenancy.ErrInvalidMemberFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.MemberList{Members: make([]api.Member, len(rows))}
-	for i, r := range rows {
-		out.Members[i] = memberJSON(dbq.GetMemberRow(r))
+	out := api.MemberList{Members: make([]api.Member, len(list.Members)), Total: list.Total, CloseMatches: list.CloseMatches}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Members {
+		out.Members[i] = memberJSON(r)
 	}
 	return api.ListMembers200JSONResponse(out), nil
 }

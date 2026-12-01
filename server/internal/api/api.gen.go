@@ -3150,7 +3150,15 @@ type MemberDetail struct {
 
 // MemberList defines model for MemberList.
 type MemberList struct {
-	Members []Member `json:"members"`
+	// CloseMatches Whether `members` are the members nearest to `q`, as none matches it. They aren't counted or paged.
+	CloseMatches bool     `json:"closeMatches"`
+	Members      []Member `json:"members"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many members match `q`, on all pages together. 0 with close matches.
+	Total int `json:"total"`
 }
 
 // MemberSearchResults defines model for MemberSearchResults.
@@ -5849,6 +5857,24 @@ type SearchMembersParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListMembersParams defines parameters for ListMembers.
+type ListMembersParams struct {
+	// Q Only members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// CountOnly Only count the members that match: `total` alone, with `members`
+	// empty, no close matches and no next page. `limit` and `cursor`
+	// are still checked, so a bad one is a 400, and are then ignored.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same
+	// `q`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many members to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // RemoveMemberParams defines parameters for RemoveMember.
 type RemoveMemberParams struct {
 	// ReplacementOwner A replacement Team owner, as `<teamId>:<accountId>`: the
@@ -6375,7 +6401,7 @@ type ServerInterface interface {
 	SearchMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params SearchMembersParams)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
-	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListMembersParams)
 	// RemoveMember Remove an Organization member
 	// (DELETE /api/v1/orgs/{orgSlug}/members/{accountId})
 	RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId, params RemoveMemberParams)
@@ -10034,8 +10060,63 @@ func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMembersParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListMembers(w, r, orgSlug)
+		siw.Handler.ListMembers(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -19579,6 +19660,7 @@ func (response SearchMembers429JSONResponse) VisitSearchMembersResponse(w http.R
 
 type ListMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListMembersParams
 }
 
 type ListMembersResponseObject interface {
@@ -27493,10 +27575,11 @@ func (sh *strictHandler) SearchMembers(w http.ResponseWriter, r *http.Request, o
 }
 
 // ListMembers operation middleware
-func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListMembersParams) {
 	var request ListMembersRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListMembers(ctx, request.(ListMembersRequestObject))

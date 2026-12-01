@@ -54,6 +54,7 @@ export {
   markChangedElsewhere,
   pagedListCheckDeadlineMs,
   patchPagedLists,
+  removeFromPagedLists,
   type PagedRows,
 } from "./pagedListChecks";
 

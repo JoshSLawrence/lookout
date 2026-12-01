@@ -1245,25 +1245,27 @@ function copies(page: Page) {
 }
 
 /**
- * Gives the Members list 20 more members, copies of Avery named Member copy
- * 01 to 20, so its page is taller than the window. It isn't a paged list:
- * it loads with one request. Its answers wait while held.
+ * Gives a Team's Members tab 20 more members, copies of its first named
+ * Member copy 01 to 20, so its page is taller than the window. It isn't a
+ * paged list: it loads with one request. Its answers wait while held.
  */
-async function moreMembers(page: Page, api: string) {
+async function moreTeamMembers(page: Page, api: string) {
   let held: Promise<void> | undefined;
   await page.route(
-    (url) => url.pathname === `${api}/members`,
+    (url) => new RegExp(`^${api}/teams/[^/]+/members$`).test(url.pathname),
     async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
       await held;
       const response = await route.fetch();
       const body = (await response.json()) as {
-        members: { account: { id: string; displayName: string } }[];
+        members: { account: { id: string; displayName: string }; role: string }[];
       };
       const first = body.members[0];
       if (first) {
         body.members.push(
           ...Array.from({ length: 20 }, (_, i) => ({
             ...first,
+            role: "member",
             account: {
               ...first.account,
               id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
@@ -1289,14 +1291,19 @@ async function moreMembers(page: Page, api: string) {
   };
 }
 
-/** The Members list's rows that moreMembers made. */
+/** The Team's Members tab's rows that moreTeamMembers made. */
 function memberCopies(page: Page) {
-  return page.getByRole("main").getByRole("link", { name: /^Member copy/ });
+  return page
+    .getByRole("table", { name: "Members of Payments" })
+    .getByText(/^Member copy/, { exact: false });
 }
 
-/** The Members list's placeholder rows, while it loads. */
+/** The Team's Members tab's placeholder rows, while it loads. */
 function membersLoading(page: Page) {
-  return page.getByRole("table", { name: "Members" }).locator("tbody tr[aria-hidden]").first();
+  return page
+    .getByRole("table", { name: "Members of Payments" })
+    .locator("tbody tr[aria-hidden]")
+    .first();
 }
 
 /** Waits for the page to lay out what it has drawn. */
@@ -1486,17 +1493,19 @@ test.describe("how a page was left comes back with its entry", () => {
 
   // A list that isn't paged loads again with one request, so the window
   // follows its page as it grows. A paged one opens at the top instead
-  // (above). Members is one until it pages (lists-at-scale.md slice 5).
-  test("the Members list, once it has gone from the cache: where it was, once it has loaded", async ({
+  // (above). A Team's Members tab is one until it pages (lists-at-scale.md
+  // slice 6), as the Members page was until slice 5.
+  test("a Team's Members tab, once it has gone from the cache: where it was, once it has loaded", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(p.team);
+    const answers = await moreTeamMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 500 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments", exact: true }).click();
     await expect(memberCopies(page)).toHaveCount(20);
     const y = await scrollWindow(page);
     expect(y).toBeGreaterThan(0);
@@ -1515,16 +1524,17 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Members list, once it has gone from the cache: moving the window stops it following", async ({
+  test("a Team's Members tab, once it has gone from the cache: moving the window stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(p.team);
+    const answers = await moreTeamMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments", exact: true }).click();
     await expect(memberCopies(page)).toHaveCount(20);
     const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();
@@ -1547,16 +1557,17 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Members list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+  test("a Team's Members tab, once it has gone from the cache: a move as the page grows still stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(p.team);
+    const answers = await moreTeamMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments", exact: true }).click();
     await expect(memberCopies(page)).toHaveCount(20);
     const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();

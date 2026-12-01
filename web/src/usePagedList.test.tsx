@@ -29,6 +29,7 @@ import {
   pagedListCheckDeadlineMs,
   pagedListGcMs,
   patchPagedLists,
+  removeFromPagedLists,
   usePagedList,
   type PagedRows,
 } from "./usePagedList";
@@ -1452,6 +1453,75 @@ describe("Coming back to a list", () => {
       expect(notice()).toBeInTheDocument();
     });
     expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^54 items$/);
+  });
+
+  it.each([
+    { what: "on the first page", item: "Item 10" },
+    { what: "past the first page", item: "Item 30" },
+  ])(
+    "takes out at once a row the person removed $what, and counts it quietly",
+    async ({ item }) => {
+      const { queryClient } = renderList();
+      await screen.findByRole("link", { name: "Item 01" });
+      footNear();
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+      await waitFor(() => {
+        expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+      });
+      await settle();
+      const before = asked.length;
+      act(() => {
+        taken.add(item);
+        removeFromPagedLists(queryClient, ["items"], item, {
+          ...itemRows,
+          total: (page) => page.total,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["items"] });
+      });
+      // Gone at once, with the rows after it moved up.
+      expect(screen.queryByRole("link", { name: item })).toBeNull();
+      expect(rows()).toHaveLength(49);
+      // One check, not every page again, and its count is the server's.
+      await waitFor(() => {
+        expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+      });
+      await settle();
+      expect(notice()).toBeNull();
+      expect(asked.length - before).toBeLessThanOrEqual(2);
+      expect(asked.slice(before)[0]).toEqual({ filter: "Item", cursor: "", limit: 25 });
+    },
+  );
+
+  it("still notices another's change beside a row the person removed", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    // Someone else took two out meanwhile: more than the one removed.
+    taken.add("Item 41");
+    taken.add("Item 42");
+    act(() => {
+      taken.add("Item 10");
+      removeFromPagedLists(queryClient, ["items"], "Item 10", {
+        ...itemRows,
+        total: (page) => page.total,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^57 items$/);
   });
 
   it("notices others' changes beyond what the person's own could have made (P3)", async () => {

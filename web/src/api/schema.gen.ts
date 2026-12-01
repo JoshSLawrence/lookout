@@ -343,6 +343,19 @@ export interface paths {
          * List Organization members
          * @description Organization admins only (ADR-0012). Other members find people with
          *     GET /api/v1/orgs/{orgSlug}/member-search instead.
+         *
+         *     A page of the Organization's members, each with their role and last
+         *     sign-in. By display name, ignoring case and accents; with `q`, best
+         *     match first: the display name is `q`, then starts with it, then has
+         *     a word that starts with it (after a space, `-`, `_`, `.` or `/`),
+         *     then contains it elsewhere, then the members that match only in
+         *     their email or username, or word by word, each by display name.
+         *     `total` counts every member that matches, on every page, and
+         *     `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the members
+         *     nearest to it are listed instead, up to 20, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listMembers"];
         put?: never;
@@ -3535,6 +3548,12 @@ export interface components {
         };
         MemberList: {
             members: components["schemas"]["Member"][];
+            /** @description How many members match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `members` are the members nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         MemberSearchResults: {
             /** @description The matching Organization members' Accounts, best match first. */
@@ -7025,7 +7044,23 @@ export interface operations {
     };
     listMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the members that match: `total` alone, with `members`
+                 *     empty, no close matches and no next page. `limit` and `cursor`
+                 *     are still checked, so a bad one is a 400, and are then ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many members to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -7035,7 +7070,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every member, with their role and last sign-in. */
+            /** @description One page of the members that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;
