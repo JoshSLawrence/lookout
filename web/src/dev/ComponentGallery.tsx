@@ -94,6 +94,7 @@ import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { ListFoots } from "./ListFootDemos";
 import { Highlights, SearchBoxes } from "./SearchDemos";
+import { Selections } from "./SelectionDemos";
 import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
@@ -136,6 +137,7 @@ export function ComponentGallery() {
       <Pills />
       <Tables />
       <ListFoots />
+      <Selections />
       <SearchBoxes />
       <Highlights />
       <Fields />

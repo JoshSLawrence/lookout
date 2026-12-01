@@ -20,7 +20,8 @@ export const defaultRows: RowsAtATime = rowsChoices[0];
  * A kind of table, not one object's: every Team's Activity shares one
  * choice. Slice by slice, more lists join (lists-at-scale.md §10).
  */
-export type RowsTable = "app-registrations" | "audit" | "members" | "team-members" | "teams";
+export type RowsTable =
+  "app-registrations" | "audit" | "bulk-action-items" | "members" | "team-members" | "teams";
 
 export function rowsStorageKey(table: RowsTable): string {
   return `lookout-rows:${table}`;

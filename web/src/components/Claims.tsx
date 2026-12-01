@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, type AppRegistration, type ClaimRequest } from "../api/client";
@@ -6,13 +6,11 @@ import {
   cancelClaimRequest,
   claimAppRegistration,
   createClaimRequest,
-  myOrgTeamsQuery,
-  orgQuery,
   patchListedAppRegistration,
   releaseAppRegistration,
-  teamSearchQuery,
 } from "../api/queries";
 import { canBeClaimed } from "../labels";
+import { useManageableTeams } from "../useManageableTeams";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   ActionGroup,
@@ -41,31 +39,6 @@ export const JUSTIFICATION_MAX_LENGTH = 2000;
 export interface BindingToDelete {
   id: string;
   name: string;
-}
-
-/**
- * Which Teams the signed-in Account can claim, request and release for: an
- * Organization admin, every Team; anyone else, the Teams they own. first
- * is the one to offer first, by name, if there's any.
- */
-function useManageableTeams(orgSlug: string): {
-  first: TeamRef | undefined;
-  canManage: (teamId: string) => boolean;
-} {
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
-  // An admin's first Team is the Organization's: the same search the
-  // claim dialog shows first.
-  const all = useQuery({ ...teamSearchQuery(orgSlug, ""), enabled: isAdmin });
-  const mine = useQuery({
-    ...myOrgTeamsQuery(orgSlug),
-    enabled: org.data !== undefined && !isAdmin,
-  });
-  const owned = (mine.data?.teams ?? []).filter((t) => t.canManage);
-  return {
-    first: isAdmin ? all.data?.teams[0] : owned[0],
-    canManage: (teamId) => isAdmin || owned.some((t) => t.id === teamId),
-  };
 }
 
 /**

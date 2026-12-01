@@ -1,0 +1,376 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { SearchX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import type {
+  AppRegistrationFilters,
+  BulkAction,
+  BulkActionItem,
+  BulkActionItemState,
+  BulkSelection,
+} from "../../api/client";
+import {
+  bulkActionItems,
+  bulkActionItemsQuery,
+  bulkActionQuery,
+  myBulkActionsQuery,
+  stopBulkAction,
+} from "../../api/queries";
+import { bulkActionTitles, pollEvery } from "../../bulkActions";
+import { BulkConfirmDialog } from "../../components/BulkActions";
+import {
+  Button,
+  Cell,
+  EmptyState,
+  ErrorAlert,
+  ListFoot,
+  ListStatus,
+  Loading,
+  PageHeader,
+  Pill,
+  SkeletonRows,
+  Table,
+  Time,
+  cx,
+  dataLinkStyles,
+  pageWidth,
+  type PillTone,
+} from "../../components/ui";
+import { usePagedList } from "../../usePagedList";
+import { useReplaceSearch } from "../../useUrlSearch";
+import { useWidth } from "../../useWidth";
+import { FiltersSaid } from "./AppRegistrationsPage";
+import { outcomeFilters, validateBulkActionSearch, type OutcomeFilter } from "./bulkActionSearch";
+import { ToggleChip } from "./TeamsPage";
+import { useOrgSlug } from "./useOrgSlug";
+
+/** Each row's outcome, as a Pill: its word, and its tone (§9.3). */
+const outcomePills: Record<BulkActionItemState, { label: string; tone: PillTone; dot: boolean }> = {
+  done: { label: "Done", tone: "success", dot: true },
+  skipped: { label: "Skipped", tone: "neutral", dot: false },
+  failed: { label: "Failed", tone: "danger", dot: true },
+  waiting: { label: "Waiting", tone: "info", dot: true },
+  running: { label: "Running", tone: "info", dot: true },
+  not_started: { label: "Not started", tone: "outline", dot: false },
+};
+
+/** The bulk action's own state, as its header's Pill. */
+const statusPills: Record<BulkAction["status"], { label: string; tone: PillTone; dot: boolean }> = {
+  prepared: { label: "Prepared", tone: "outline", dot: false },
+  running: { label: "Running", tone: "info", dot: true },
+  finished: { label: "Finished", tone: "success", dot: false },
+  stopped: { label: "Stopped", tone: "neutral", dot: false },
+};
+
+/** The crumb: the action, as the page's title. */
+export function BulkActionCrumb(): string {
+  const { orgSlug = "", bulkActionId = "" } = useParams({ strict: false });
+  const b = useQuery({ ...bulkActionQuery(orgSlug, bulkActionId), enabled: false });
+  return b.data ? bulkActionTitles[b.data.action] : "Bulk action";
+}
+
+/**
+ * A bulk action's result page (bulk-actions.md §9.3): what it did, every
+ * row with what was done or why not, a page at a time, filtered by
+ * outcome. It's reached from its line above the list, and from the audit
+ * log. While it runs it can be stopped; once any failed, they can be tried
+ * again on their own.
+ */
+export function BulkActionPage() {
+  const orgSlug = useOrgSlug();
+  const { bulkActionId } = useParams({ strict: false });
+  if (bulkActionId === undefined) {
+    throw new Error("BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId");
+  }
+  const one = useQuery({
+    ...bulkActionQuery(orgSlug, bulkActionId),
+    refetchInterval: (q) => pollEvery(q.state.data),
+    retry: false,
+  });
+  if (one.isPending) return <Loading />;
+  if (one.isError) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader title="Bulk action" />
+        <ErrorAlert error={one.error} />
+      </main>
+    );
+  }
+  return <Result orgSlug={orgSlug} b={one.data} />;
+}
+
+function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const search = validateBulkActionSearch(useSearch({ strict: false }));
+  const replaceSearch = useReplaceSearch();
+  const status = statusPills[b.status];
+  const stop = useMutation({
+    mutationFn: () => stopBulkAction(orgSlug, b.id),
+    onSuccess: (res) => {
+      queryClient.setQueryData(bulkActionQuery(orgSlug, res.id).queryKey, res);
+      void queryClient.invalidateQueries({ queryKey: myBulkActionsQuery(orgSlug).queryKey });
+    },
+  });
+  // Try the failed ones again: a new bulk action of those rows only (§8.5).
+  const [retry, setRetry] = useState<BulkSelection>();
+  const failedIds = useMutation({
+    mutationFn: async () => {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const p = await bulkActionItems(orgSlug, b.id, { outcome: "failed", cursor });
+        ids.push(...p.items.map((i) => i.objectId));
+        cursor = p.nextCursor;
+      } while (cursor);
+      return ids;
+    },
+    onSuccess: (ids) => {
+      setRetry({ ids });
+    },
+  });
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const failed = b.counts.failed;
+
+  // The rows reload as they change, at most every 10 seconds, and once it ends.
+  const settled = b.counts.done + b.counts.failed + b.counts.skipped + b.counts.notStarted;
+  const last = useRef({ settled, at: 0 });
+  useEffect(() => {
+    if (last.current.settled === settled) return;
+    const now = Date.now();
+    if (b.status === "running" && now - last.current.at < 10_000) return;
+    last.current = { settled, at: now };
+    void queryClient.invalidateQueries({
+      queryKey: ["orgs", orgSlug, "bulk-actions", "items", b.id],
+    });
+  }, [settled, b.status, b.id, orgSlug, queryClient]);
+
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title={bulkActionTitles[b.action]}
+        pills={
+          <Pill tone={status.tone} dot={status.dot}>
+            {status.label}
+          </Pill>
+        }
+        description={<StartedBy orgSlug={orgSlug} b={b} />}
+        actions={
+          b.status === "running" ? (
+            <Button
+              onClick={() => {
+                stop.mutate();
+              }}
+              loading={stop.isPending}
+              loadingLabel="Stopping…"
+            >
+              Stop
+            </Button>
+          ) : failed > 0 ? (
+            <Button
+              ref={tryAgain}
+              onClick={() => {
+                failedIds.mutate();
+              }}
+              loading={failedIds.isPending}
+              loadingLabel="Loading the failed ones…"
+            >
+              Try the {failed.toLocaleString()} failed again
+            </Button>
+          ) : undefined
+        }
+      />
+      <ErrorAlert error={stop.error ?? failedIds.error} />
+      {retry && (
+        <BulkConfirmDialog
+          orgSlug={orgSlug}
+          action={b.action}
+          selection={retry}
+          onClose={() => {
+            setRetry(undefined);
+          }}
+          onStarted={(started) => {
+            void navigate({
+              to: "/o/$orgSlug/bulk-actions/$bulkActionId",
+              params: { orgSlug, bulkActionId: started.id },
+            });
+          }}
+        />
+      )}
+      <div role="group" aria-label="Which rows" className="flex flex-wrap gap-1.5">
+        <ToggleChip
+          pressed={search.outcome === undefined}
+          count={b.counts.total}
+          label="All"
+          onClick={() => {
+            void replaceSearch({});
+          }}
+        />
+        {outcomeFilters.map((o) => (
+          <ToggleChip
+            key={o}
+            pressed={search.outcome === o}
+            count={countOf(b, o)}
+            label={outcomePills[o].label}
+            onClick={() => {
+              void replaceSearch({ outcome: o });
+            }}
+          />
+        ))}
+      </div>
+      <Rows orgSlug={orgSlug} b={b} outcome={search.outcome} className="mt-4" />
+    </main>
+  );
+}
+
+/** How many rows have outcome, by the bulk action's own counts. */
+function countOf(b: BulkAction, outcome: OutcomeFilter | undefined): number {
+  return outcome === undefined ? b.counts.total : b.counts[outcome];
+}
+
+/**
+ * Who started it, when, and from which list: "Started by Avery Operator,
+ * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged".
+ */
+function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const query: AppRegistrationFilters = b.selection.query ?? {};
+  const at = b.startedAt ?? b.preparedAt;
+  return (
+    <>
+      {b.startedAt ? "Started" : "Prepared"} by {b.preparedByName ?? "someone no longer here"},{" "}
+      <Time at={at} />
+      {" · from "}
+      <Link
+        to="/o/$orgSlug/app-registrations"
+        params={{ orgSlug }}
+        search={query}
+        className={dataLinkStyles}
+      >
+        App registrations
+      </Link>
+      <FiltersSaid orgSlug={orgSlug} filters={query} />
+      {b.selection.kind === "ids" &&
+        b.selection.ids !== undefined &&
+        ` · ${b.selection.ids.toLocaleString()} ticked`}
+    </>
+  );
+}
+
+/** The rows, a page at a time, in the list's order, with the lists' foot. */
+function Rows({
+  orgSlug,
+  b,
+  outcome,
+  className,
+}: {
+  orgSlug: string;
+  b: BulkAction;
+  outcome: OutcomeFilter | undefined;
+  className?: string;
+}) {
+  const total = countOf(b, outcome);
+  const paged = usePagedList(
+    "bulk-action-items",
+    (rows) => bulkActionItemsQuery(orgSlug, b.id, outcome, rows),
+    {
+      items: (p) => p.items,
+      total: () => total,
+      describe: (added, shown, all) =>
+        `${added.toLocaleString()} more ${added === 1 ? "row" : "rows"} shown. Showing ${shown.toLocaleString()} of ${(all ?? shown).toLocaleString()}.`,
+      id: (i) => i.objectId,
+    },
+  );
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const narrow = width > 0 && width < 640;
+  const items = paged.items ?? [];
+  const head = narrow ? ["App registration"] : ["App registration", "Outcome", "What happened"];
+  return (
+    <div ref={root} className={className}>
+      <ErrorAlert error={paged.query.error} />
+      <ListStatus
+        count={b.counts.total}
+        noun="app registration"
+        qualifiers={[
+          b.counts.done > 0 && `${b.counts.done.toLocaleString()} done`,
+          b.counts.skipped > 0 && `${b.counts.skipped.toLocaleString()} skipped`,
+          b.counts.failed > 0 && `${b.counts.failed.toLocaleString()} failed`,
+          b.counts.waiting + b.counts.running > 0 &&
+            `${(b.counts.waiting + b.counts.running).toLocaleString()} still to do`,
+          b.counts.notStarted > 0 && `${b.counts.notStarted.toLocaleString()} not started`,
+        ]}
+      />
+      {paged.query.isPending && (
+        <Table head={head} label="Each row of the bulk action">
+          <SkeletonRows columns={head.length} />
+        </Table>
+      )}
+      {paged.query.data && items.length === 0 && (
+        <EmptyState icon={SearchX} title="No rows here">
+          None of its rows is {outcome && outcomePills[outcome].label.toLowerCase()}.
+        </EmptyState>
+      )}
+      {items.length > 0 && (
+        <Table head={head} label="Each row of the bulk action">
+          {items.map((i) => (
+            <ItemRow key={i.position} orgSlug={orgSlug} item={i} narrow={narrow} />
+          ))}
+        </Table>
+      )}
+      <ListFoot foot={paged.foot} />
+    </div>
+  );
+}
+
+/** One row: its name, a link to its page, its outcome, and what was done or why not. */
+function ItemRow({
+  orgSlug,
+  item,
+  narrow,
+}: {
+  orgSlug: string;
+  item: BulkActionItem;
+  narrow: boolean;
+}) {
+  const pill = outcomePills[item.state];
+  const outcome = (
+    <Pill tone={pill.tone} dot={pill.dot}>
+      {pill.label}
+    </Pill>
+  );
+  const why = item.message && (
+    <span className={cx("text-[12.5px]", item.state === "failed" ? "text-danger" : "text-fg-2")}>
+      {item.message}
+    </span>
+  );
+  const name = (
+    <Link
+      to="/o/$orgSlug/app-registrations/$appRegistrationId"
+      params={{ orgSlug, appRegistrationId: item.objectId }}
+      className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
+    >
+      {item.name}
+    </Link>
+  );
+  if (narrow) {
+    return (
+      <tr>
+        <Cell>
+          {name}
+          <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            {outcome}
+            {why}
+          </span>
+        </Cell>
+      </tr>
+    );
+  }
+  return (
+    <tr>
+      <Cell className="w-[30%] align-top">{name}</Cell>
+      <Cell className="align-top whitespace-nowrap">{outcome}</Cell>
+      <Cell className="align-top">{why}</Cell>
+    </tr>
+  );
+}

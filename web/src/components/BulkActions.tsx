@@ -1,0 +1,552 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { LoaderCircle } from "lucide-react";
+import { Popover } from "radix-ui";
+import { use, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+
+import type { BulkAction, BulkActionName, BulkActionSkip, BulkSelection } from "../api/client";
+import {
+  bulkActionItems,
+  bulkActionQuery,
+  myBulkActionsQuery,
+  prepareBulkAction,
+  startBulkAction,
+  stopBulkAction,
+} from "../api/queries";
+import {
+  aboutHowLong,
+  bulkActionTitles,
+  bulkLine,
+  progressAnnouncement,
+  pollEvery,
+  progressOf,
+  samePhrase,
+  type BulkLine as Line,
+} from "../bulkActions";
+import { counted } from "../labels";
+import {
+  Button,
+  Callout,
+  Dialog,
+  DialogClose,
+  ErrorAlert,
+  Input,
+  PopoverContainer,
+  Skeleton,
+  cx,
+  moreStyles,
+} from "./ui";
+import { controlMotion } from "./ui/styles";
+
+/**
+ * A bulk action's confirm dialog (bulk-actions.md §7): opened, it prepares
+ * the action, and the server's counts come back in about a second, with
+ * skeleton lines meanwhile. Then it says what will happen, with the
+ * numbers, about how long a run of more than a minute takes, the rows that
+ * are skipped by reason, each count opening their names, and, from two
+ * rows, the phrase to type, last. The verb can't be pressed until the
+ * phrase is typed, and Enter in it presses the verb once it is. If nothing
+ * can be done, there's no verb: the reasons, and Close.
+ */
+export function BulkConfirmDialog({
+  orgSlug,
+  action,
+  selection,
+  onClose,
+  onStarted,
+  afterStart,
+}: {
+  orgSlug: string;
+  action: BulkActionName;
+  /** The rows, as the list's selection gives them. */
+  selection: BulkSelection;
+  /** It's closing: the page stops rendering it. It's rendered only while it's open, so each opening starts afresh. */
+  onClose: () => void;
+  /** It has started: the list clears its selection and shows its line. */
+  onStarted: (b: BulkAction) => void;
+  /** Where focus goes once it has started, as what opened it has gone: the table's heading. */
+  afterStart?: () => HTMLElement | null | undefined;
+}) {
+  const queryClient = useQueryClient();
+  const prepare = useMutation({
+    mutationFn: () => prepareBulkAction(orgSlug, action, selection),
+  });
+  const [typed, setTyped] = useState("");
+  const started = useRef(false);
+  const asked = useRef(false);
+  const b = prepare.data;
+  const start = useMutation({
+    mutationFn: (id: string) => startBulkAction(orgSlug, id, b?.confirmPhrase && typed),
+    onSuccess: (res) => {
+      started.current = true;
+      queryClient.setQueryData(myBulkActionsQuery(orgSlug).queryKey, (old) => [
+        res,
+        ...(old ?? []).filter((x) => x.id !== res.id),
+      ]);
+      queryClient.setQueryData(bulkActionQuery(orgSlug, res.id).queryKey, res);
+      onClose();
+      onStarted(res);
+    },
+  });
+  // Opened, it prepares, once: the list may have changed since the last time.
+  const { mutate: prepareNow } = prepare;
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    prepareNow();
+  }, [prepareNow]);
+
+  const phraseRef = useRef<HTMLInputElement>(null);
+  const phraseLabelId = useId();
+  const phrase = b?.confirmPhrase;
+  // Focus goes to the phrase once it's there, as the dialog's first field.
+  useEffect(() => {
+    if (phrase !== undefined) phraseRef.current?.focus();
+  }, [phrase]);
+
+  const title = bulkActionTitles[action];
+  const toDo = b ? b.counts.waiting : 0;
+  const nothing = b !== undefined && toDo === 0;
+  const matches = phrase === undefined || samePhrase(typed, phrase);
+  const go = () => {
+    if (!b || !matches || start.isPending) return;
+    start.mutate(b.id);
+  };
+  const verb = b
+    ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+    : "Delete client secrets";
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      onCloseAutoFocus={(e) => {
+        // Once it starts, the bar has gone: focus goes to the table's heading.
+        if (!started.current) return;
+        const heading = afterStart?.();
+        if (heading?.isConnected) {
+          e.preventDefault();
+          heading.focus({ preventScroll: true });
+        }
+      }}
+      title={
+        nothing
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be cleaned up`
+          : title
+      }
+      form={nothing ? undefined : { label: title, onSubmit: go }}
+      footer={
+        nothing || prepare.isError ? (
+          <DialogClose>
+            <Button>Close</Button>
+          </DialogClose>
+        ) : (
+          <>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              variant="danger-solid"
+              disabled={b === undefined}
+              aria-disabled={b !== undefined && !matches ? true : undefined}
+              aria-describedby={phrase === undefined ? undefined : phraseLabelId}
+              loading={start.isPending}
+              loadingLabel="Starting…"
+            >
+              {verb}
+            </Button>
+          </>
+        )
+      }
+    >
+      {prepare.isPending && (
+        <div aria-busy="true" className="flex flex-col gap-3 pt-1 pb-2">
+          <p className="sr-only">Counting what Lookout can clean up…</p>
+          <Skeleton className="h-2.5 w-[92%]" />
+          <Skeleton className="h-2.5 w-[78%]" />
+          <Skeleton className="h-2.5 w-[40%]" />
+        </div>
+      )}
+      <ErrorAlert error={prepare.error} />
+      {b && (
+        <div className="flex flex-col gap-3.5 text-fg-2">
+          {!nothing && (
+            <p>
+              {consequence(b)}
+              {aboutHowLong(b.estimatedSeconds) &&
+                ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
+            </p>
+          )}
+          <Skipped orgSlug={orgSlug} b={b} />
+          {phrase !== undefined && !nothing && (
+            <label className="flex flex-col gap-1 text-xs font-medium text-fg">
+              <span id={phraseLabelId}>
+                Type <b className="font-semibold">{phrase}</b> to confirm
+              </span>
+              <Input
+                ref={phraseRef}
+                value={typed}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  setTyped(e.target.value);
+                }}
+              />
+            </label>
+          )}
+          <ErrorAlert error={start.error} />
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** The paragraph of consequence, with the numbers (§7.2). */
+function consequence(b: BulkAction): string {
+  const secrets = b.clientSecretsToDelete;
+  const what = counted(secrets, "expired client secret");
+  const from = counted(b.counts.waiting, "app registration");
+  return `Lookout deletes ${what} from ${from} in Entra. ${
+    secrets === 1
+      ? "It can’t sign in any more, so nothing that works today stops working."
+      : "None of them can sign in any more, so nothing that works today stops working."
+  } This can’t be undone.`;
+}
+
+/**
+ * The rows that are skipped, by reason, the most first: a neutral block,
+ * "290 of the 886 selected are skipped", then a line for each reason with
+ * its count, which opens their names.
+ */
+function Skipped({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const n = b.counts.skipped;
+  if (n === 0) return null;
+  return (
+    <div className="rounded-md bg-neutral-soft px-3 py-2.5 text-[13px] text-neutral-soft-fg">
+      <p className="font-semibold">
+        {n.toLocaleString()} of the {b.counts.total.toLocaleString()} selected{" "}
+        {n === 1 ? "is" : "are"} skipped
+      </p>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {b.skipped.map((s) => (
+          <li key={`${s.reason} ${s.message}`} className="flex gap-2">
+            <SkippedNames orgSlug={orgSlug} b={b} skip={s} />
+            <span className="min-w-0">{s.message}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** How many names a count opens. */
+const NAMES_SHOWN = 20;
+
+/**
+ * A count of skipped rows, as a "more here" link that opens their names:
+ * the first 20, then how many more (ui-review-at-scale.md §6.3).
+ */
+function SkippedNames({
+  orgSlug,
+  b,
+  skip,
+}: {
+  orgSlug: string;
+  b: BulkAction;
+  skip: BulkActionSkip;
+}) {
+  const [open, setOpen] = useState(false);
+  const container = use(PopoverContainer);
+  const names = useQuery({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "skipped", b.id, skip.reason, skip.message],
+    enabled: open,
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: async () => {
+      // The same reason can say different things, such as which Team
+      // claims it: keep those that say this.
+      const found: string[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 20 && found.length < NAMES_SHOWN; page++) {
+        const p = await bulkActionItems(orgSlug, b.id, {
+          outcome: "skipped",
+          reason: skip.reason,
+          cursor,
+        });
+        for (const it of p.items) {
+          if ((it.message ?? "") === skip.message && found.length < NAMES_SHOWN)
+            found.push(it.name);
+        }
+        if (!p.nextCursor) break;
+        cursor = p.nextCursor;
+      }
+      return found;
+    },
+  });
+  const more = skip.count - (names.data?.length ?? 0);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`${counted(skip.count, "app registration")}: ${skip.message} Show their names`}
+          className={cx(
+            "min-w-7 shrink-0 cursor-pointer text-right font-semibold tabular-nums",
+            moreStyles,
+            controlMotion,
+          )}
+        >
+          {skip.count.toLocaleString()}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal container={container ?? undefined}>
+        <Popover.Content
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label={`The ${counted(skip.count, "app registration")} skipped: ${skip.message}`}
+          className="z-50 max-h-72 max-w-80 overflow-y-auto rounded-md border border-border bg-surface p-2.5 text-[13px] text-fg shadow-md data-[state=open]:animate-fade-in"
+        >
+          {names.isPending ? (
+            <p className="flex items-center gap-1.5 text-fg-2">
+              <LoaderCircle aria-hidden size={14} className="animate-spin" />
+              Loading their names…
+            </p>
+          ) : names.isError ? (
+            <p className="text-danger">{names.error.message}</p>
+          ) : (
+            <>
+              <ul className="flex flex-col gap-1 [overflow-wrap:anywhere]">
+                {names.data.map((name, i) => (
+                  <li key={i}>{name}</li>
+                ))}
+              </ul>
+              {more > 0 && <p className="mt-1.5 text-fg-2">and {more.toLocaleString()} more</p>}
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+// --- The line above the table (§9.1, §9.2) --------------------------------
+
+/** Where the bulk actions a person dismissed are kept, in this browser. */
+const dismissedKey = "lookout-bulk-dismissed";
+const dismissedInMemory = new Set<string>();
+const dismissedListeners = new Set<() => void>();
+let dismissedSnapshot: ReadonlySet<string> | undefined;
+
+function readDismissed(): ReadonlySet<string> {
+  if (dismissedSnapshot) return dismissedSnapshot;
+  const out = new Set(dismissedInMemory);
+  try {
+    const raw = localStorage.getItem(dismissedKey);
+    const ids: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") out.add(id);
+  } catch {
+    // Storage may be unavailable: what's dismissed is then remembered only until a reload.
+  }
+  dismissedSnapshot = out;
+  return out;
+}
+
+function dismiss(id: string) {
+  dismissedInMemory.add(id);
+  const ids = [...readDismissed(), id].slice(-50);
+  try {
+    localStorage.setItem(dismissedKey, JSON.stringify(ids));
+  } catch {
+    // As above.
+  }
+  dismissedSnapshot = new Set(ids);
+  for (const l of dismissedListeners) l();
+}
+
+function subscribeDismissed(l: () => void) {
+  dismissedListeners.add(l);
+  return () => {
+    dismissedListeners.delete(l);
+  };
+}
+
+/** How long an ended bulk action's line stays, undismissed, on coming back to a list. */
+const endedLineMs = 24 * 60 * 60_000;
+
+/** Whether an ended bulk action's line is still shown: within a day of ending, and not dismissed. */
+function stillShown(b: BulkAction, dismissed: ReadonlySet<string>, now: number): boolean {
+  if (b.status === "prepared" || dismissed.has(b.id)) return false;
+  if (b.status === "running") return true;
+  const ended = b.endedAt ?? b.stoppedAt;
+  return ended !== undefined && now - new Date(ended).getTime() < endedLineMs;
+}
+
+/**
+ * The lines above a list of app registrations of the person's own bulk
+ * actions on them: one counting each as it runs, which becomes its result
+ * once it ends, until it's dismissed (§9.1, §9.2). They're there on coming
+ * back, and after a reload.
+ */
+export function BulkLines({ orgSlug }: { orgSlug: string }) {
+  const mine = useQuery(myBulkActionsQuery(orgSlug));
+  const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
+  const [now] = useState(() => Date.now());
+  const shown = (mine.data ?? []).filter(
+    (b) => b.action.startsWith("app_registrations.") && stillShown(b, dismissed, now),
+  );
+  if (shown.length === 0) return null;
+  return (
+    <div className="mb-3 flex flex-col gap-2">
+      {shown.map((b) => (
+        <BulkLiveLine key={b.id} orgSlug={orgSlug} initial={b} />
+      ))}
+    </div>
+  );
+}
+
+/** One bulk action's line, reading it as it runs, and reloading the lists as its rows change. */
+function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkAction }) {
+  const queryClient = useQueryClient();
+  const one = useQuery({
+    ...bulkActionQuery(orgSlug, initial.id),
+    initialData: initial,
+    refetchInterval: (q) => pollEvery(q.state.data),
+  });
+  const b = one.data;
+  const stop = useMutation({
+    mutationFn: () => stopBulkAction(orgSlug, b.id),
+    onSuccess: (res) => {
+      queryClient.setQueryData(bulkActionQuery(orgSlug, res.id).queryKey, res);
+      void queryClient.invalidateQueries({ queryKey: myBulkActionsQuery(orgSlug).queryKey });
+    },
+  });
+  // The table reloads as rows change, at most every 10 seconds, and once
+  // it ends: the person's own change.
+  const settled = b.counts.done + b.counts.failed + b.counts.skipped;
+  const ended = b.status !== "running";
+  const last = useRef({ settled, ended, at: 0 });
+  useEffect(() => {
+    const was = last.current;
+    if (was.settled === settled && was.ended === ended) return;
+    const now = Date.now();
+    if (!ended && now - was.at < 10_000) return;
+    last.current = { settled, ended, at: now };
+    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+    if (ended)
+      void queryClient.invalidateQueries({ queryKey: myBulkActionsQuery(orgSlug).queryKey });
+  }, [settled, ended, orgSlug, queryClient]);
+  const { done, of } = progressOf(b);
+  return (
+    <BulkLineView
+      orgSlug={orgSlug}
+      b={b}
+      progress={of === 0 ? 0 : done / of}
+      line={bulkLine(b)}
+      announcement={progressAnnouncement(b)}
+      onStop={() => {
+        stop.mutate();
+      }}
+      stopping={stop.isPending}
+      error={stop.error}
+      onDismiss={() => {
+        dismiss(b.id);
+      }}
+    />
+  );
+}
+
+/** A link or text button in a line, in the line's own colour. */
+const lineLink =
+  "cursor-pointer font-medium underline decoration-1 underline-offset-2 hover:decoration-2";
+
+/**
+ * A bulk action's line, as it's drawn: an info Callout with a spinner while
+ * it runs, with See each result and Stop; then its result, with Dismiss.
+ * Its words are in a hidden status line, which says the count as it moves
+ * by a tenth; the result is an alert only if something failed (§11.1).
+ */
+export function BulkLineView({
+  orgSlug,
+  b,
+  line,
+  announcement,
+  onStop,
+  stopping = false,
+  error = null,
+  onDismiss,
+  progress,
+}: {
+  orgSlug: string;
+  b: Pick<BulkAction, "id">;
+  line: Line;
+  announcement: string;
+  onStop: () => void;
+  stopping?: boolean;
+  error?: Error | null;
+  onDismiss: () => void;
+  /** How far it is, 0 to 1, for the bar under a running line. */
+  progress?: number;
+}) {
+  const see = (
+    <Link
+      to="/o/$orgSlug/bulk-actions/$bulkActionId"
+      params={{ orgSlug, bulkActionId: b.id }}
+      search={line.failed ? { outcome: "failed" } : {}}
+      className={lineLink}
+    >
+      {line.see}
+    </Link>
+  );
+  return (
+    <div>
+      <Callout
+        tone={line.tone}
+        role="none"
+        // Its words, links and the bar under them take the line's width.
+        className="*:last:flex-1"
+        icon={
+          line.running ? (
+            <LoaderCircle
+              aria-hidden
+              size={16}
+              className="mt-px shrink-0 animate-spin motion-reduce:animate-none"
+            />
+          ) : undefined
+        }
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <p className="min-w-0 flex-[1_1_260px]">
+            <b className="font-semibold">{line.lead}</b>
+            {line.rest && ` ${line.rest}`}
+          </p>
+          {see}
+          {line.running ? (
+            <Button size="sm" onClick={onStop} loading={stopping} loadingLabel="Stopping…">
+              Stop
+            </Button>
+          ) : (
+            <button type="button" onClick={onDismiss} className={lineLink}>
+              Dismiss
+            </button>
+          )}
+          {line.running && progress !== undefined && (
+            <span aria-hidden className="h-1 basis-full overflow-hidden rounded-full bg-current/20">
+              <span
+                className="block h-full rounded-full bg-current"
+                style={{ width: `${String(Math.round(progress * 100))}%` }}
+              />
+            </span>
+          )}
+        </div>
+      </Callout>
+      <p role={line.failed ? "alert" : "status"} className="sr-only">
+        {announcement}
+      </p>
+      <ErrorAlert error={error} />
+    </div>
+  );
+}

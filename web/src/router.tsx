@@ -36,6 +36,8 @@ import { HomePage } from "./pages/HomePage";
 import { NotFoundPage, UnmatchedNotFoundPage } from "./pages/NotFoundPage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
+import { BulkActionCrumb, BulkActionPage } from "./pages/org/BulkActionPage";
+import { validateBulkActionSearch, type BulkActionSearch } from "./pages/org/bulkActionSearch";
 import { BindingPage } from "./pages/org/BindingPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantPage } from "./pages/org/EntraTenantPage";
@@ -217,6 +219,17 @@ const rotationBindingRoute = createRoute({
   path: "/app-registrations/$appRegistrationId/bindings/$bindingId",
   staticData: { crumb: RotationBindingCrumb, crumbParent: appRegistrationRoute },
   component: BindingPage,
+});
+
+// A bulk action's result page (bulk-actions.md §9.3): its rows, filtered by
+// outcome in the URL. Its crumb is the list it came from.
+const bulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: appRegistrationsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
 });
 
 // The member directory and the Invitations, for Organization admins, in
@@ -557,6 +570,7 @@ export const routeTree = rootRoute.addChildren([
       appRegistrationsRoute,
       appRegistrationRoute,
       rotationBindingRoute,
+      bulkActionRoute,
       membersRoute,
       memberRoute,
       teamsRoute,

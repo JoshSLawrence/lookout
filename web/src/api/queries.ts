@@ -10,6 +10,11 @@ import {
   type AppRegistrationFilters,
   type AppRegistrationPage,
   type AuditPage,
+  type BulkAction,
+  type BulkActionItemPage,
+  type BulkActionItemState,
+  type BulkActionName,
+  type BulkSelection,
   type AuditQuery,
   type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
@@ -2431,3 +2436,124 @@ export const platformAuditQuery = (limit = defaultRows) =>
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+// --- Bulk actions (bulk-actions.md §8.2) ---------------------------------
+
+/**
+ * A bulk action: its status and counts, which its progress line reads.
+ * The line asks again every 2 seconds for its first minute, then every 10
+ * (§9.1): the caller sets refetchInterval.
+ */
+export const bulkActionQuery = (orgSlug: string, bulkActionId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "one", bulkActionId],
+    queryFn: async (): Promise<BulkAction> =>
+      unwrap(
+        "Loading the bulk action",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", {
+          params: { path: { orgSlug, bulkActionId } },
+        }),
+      ),
+  });
+
+/**
+ * The signed-in Account's own bulk actions, newest first, so a list can
+ * show the progress line of one that runs, or the result of one that has
+ * ended, after a reload (§9.1).
+ */
+export const myBulkActionsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "mine"],
+    queryFn: async (): Promise<BulkAction[]> =>
+      unwrap(
+        "Loading your bulk actions",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions", {
+          params: { path: { orgSlug } },
+        }),
+      ).bulkActions,
+  });
+
+/** A bulk action's rows, a page at a time, in the list's order: those in outcome, if it's set. */
+export const bulkActionItemsQuery = (
+  orgSlug: string,
+  bulkActionId: string,
+  outcome: BulkActionItemState | undefined,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "items", bulkActionId, outcome ?? "all", limit],
+    queryFn: async ({ pageParam }): Promise<BulkActionItemPage> =>
+      unwrap(
+        "Loading the bulk action's rows",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", {
+          params: {
+            path: { orgSlug, bulkActionId },
+            query: {
+              limit,
+              ...(outcome ? { outcome } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/** A page of a bulk action's rows in outcome, with reason, after cursor. */
+export async function bulkActionItems(
+  orgSlug: string,
+  bulkActionId: string,
+  filter: { outcome?: BulkActionItemState; reason?: string; cursor?: string; limit?: number },
+) {
+  return unwrap(
+    "Loading the bulk action's rows",
+    await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", {
+      params: {
+        path: { orgSlug, bulkActionId },
+        query: {
+          limit: filter.limit ?? 100,
+          ...(filter.outcome ? { outcome: filter.outcome } : {}),
+          ...(filter.reason ? { reason: filter.reason } : {}),
+          ...(filter.cursor ? { cursor: filter.cursor } : {}),
+        },
+      },
+    }),
+  );
+}
+
+/** Prepares a bulk action: the server works out and checks its rows. Nothing happens yet. */
+export async function prepareBulkAction(
+  orgSlug: string,
+  action: BulkActionName,
+  selection: BulkSelection,
+) {
+  return unwrap(
+    "Preparing the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions", {
+      params: { path: { orgSlug } },
+      body: { action, selection },
+    }),
+  );
+}
+
+/** Starts a prepared bulk action, with the phrase the person typed, if it asked for one. */
+export async function startBulkAction(orgSlug: string, bulkActionId: string, confirm?: string) {
+  return unwrap(
+    "Starting the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", {
+      params: { path: { orgSlug, bulkActionId } },
+      body: confirm === undefined ? {} : { confirm },
+    }),
+  );
+}
+
+/** Stops a running bulk action: rows not yet started aren't, and those done stay done. */
+export async function stopBulkAction(orgSlug: string, bulkActionId: string) {
+  return unwrap(
+    "Stopping the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", {
+      params: { path: { orgSlug, bulkActionId } },
+    }),
+  );
+}

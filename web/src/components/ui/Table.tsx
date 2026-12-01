@@ -39,9 +39,12 @@ const kindStyles = {
  */
 const Stacked = createContext(false);
 
-/** A Table's body rows: a line between rows, and a tint on the one under the pointer. */
+/**
+ * A Table's body rows: a line between rows, and a tint on the one under the
+ * pointer. A selected row is --surface-2, under the pointer or not.
+ */
 const bodyStyles =
-  "[&>tr:hover>td]:bg-surface-2/60 [&>tr+tr>td]:border-t [&>tr+tr>td]:border-border";
+  "[&>tr:hover>td]:bg-surface-2/60 [&>tr+tr>td]:border-t [&>tr+tr>td]:border-border [&>tr[data-selected]>td]:bg-surface-2";
 
 /**
  * A stacked Table's body: under 640px of the Table's own width, each row a
@@ -53,7 +56,101 @@ const stackedBodyStyles = cx(
   "@max-[40rem]:block @max-[40rem]:[&>tr]:block @max-[40rem]:[&>tr]:px-3 @max-[40rem]:[&>tr]:py-2.5",
   "@max-[40rem]:[&>tr+tr]:border-t @max-[40rem]:[&>tr+tr]:border-border @max-[40rem]:[&>tr:hover]:bg-surface-2/60",
   "@max-[40rem]:[&>tr>td]:block @max-[40rem]:[&>tr>td]:min-w-0 @max-[40rem]:[&>tr>td]:p-0",
+  "[&>tr[data-selected]>td]:bg-surface-2 @max-[40rem]:[&>tr[data-selected]]:bg-surface-2",
 );
+
+/** The heading's box of a Table with selection (bulk-actions.md §5). */
+export interface TableSelection {
+  /** Whether no row shown is ticked, some are, or all. */
+  head: "none" | "some" | "all";
+  /** Its accessible name: "Select all 25 shown". */
+  label: string;
+  /** Ticks every row shown, or, when all are, unticks them. */
+  onToggle: () => void;
+}
+
+/** The box column's width and its cells' padding: the whole cell is the box's target. */
+const boxColumn = "w-10 min-w-10 p-0";
+
+/**
+ * A checkbox that fills its cell, so the target is 40px wide and as tall
+ * as the row (WCAG 2.5.8). Shift and a click, or Shift and Space, report
+ * shift. indeterminate shows a dash, read as mixed.
+ */
+function Box({
+  checked,
+  indeterminate = false,
+  label,
+  onChange,
+  top = false,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  label: string;
+  onChange: (on: boolean, shift: boolean) => void;
+  top?: boolean;
+}) {
+  const shift = useRef(false);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <label
+      className={cx(
+        "grid min-h-10 w-10 cursor-pointer justify-items-center",
+        top ? "items-start pt-3" : "items-center",
+      )}
+    >
+      <input
+        ref={ref}
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        onKeyDown={(e) => {
+          shift.current = e.shiftKey;
+        }}
+        onKeyUp={() => {
+          shift.current = false;
+        }}
+        onClick={(e) => {
+          onChange(e.currentTarget.checked, e.shiftKey || shift.current);
+        }}
+        // The click reports the change, with Shift; this keeps React's checked in step.
+        onChange={() => undefined}
+        className="m-0 size-4 cursor-pointer accent-accent"
+      />
+    </label>
+  );
+}
+
+/**
+ * A row's box, the first cell of a Table with selection, named for its
+ * row ("Select Payroll API"). top puts it at the top of a row that's a
+ * block of lines, as on a phone, beside the name (§11.2).
+ */
+export function SelectCell({
+  checked,
+  label,
+  onChange,
+  top = false,
+}: {
+  checked: boolean;
+  label: string;
+  /** on is the box's new state; shift, whether Shift was held, to tick the rows between. */
+  onChange: (on: boolean, shift: boolean) => void;
+  top?: boolean;
+}) {
+  const stacked = useContext(Stacked);
+  return (
+    <td
+      role={stacked ? "cell" : undefined}
+      className={cx(boxColumn, top ? "align-top" : "align-middle")}
+    >
+      <Box checked={checked} label={label} onChange={onChange} top={top} />
+    </td>
+  );
+}
 
 /** Whether the element's content is larger than it, so that it scrolls. */
 function useScrolls(ref: RefObject<HTMLElement | null>): boolean {
@@ -104,10 +201,17 @@ export function Table({
   maxHeight,
   foot,
   stack = false,
+  selection,
   className,
   children,
 }: {
   head: Column[];
+  /**
+   * Gives the table a first column of boxes, its heading the box that
+   * ticks the rows shown (bulk-actions.md §5). Each row then starts with a
+   * SelectCell, and a selected row has data-selected.
+   */
+  selection?: TableSelection;
   /**
    * The table's accessible name, and its region's once it scrolls. Without
    * it, the region takes the name of the heading the table sits under.
@@ -167,6 +271,25 @@ export function Table({
           className={stack ? "@max-[40rem]:sr-only" : undefined}
         >
           <tr role={stack ? "row" : undefined}>
+            {selection && (
+              <th
+                role={stack ? "columnheader" : undefined}
+                scope="col"
+                className={cx(
+                  "sticky top-0 z-[1] border-b border-border bg-surface-2 align-middle",
+                  boxColumn,
+                )}
+              >
+                <Box
+                  checked={selection.head === "all"}
+                  indeterminate={selection.head === "some"}
+                  label={selection.label}
+                  onChange={() => {
+                    selection.onToggle();
+                  }}
+                />
+              </th>
+            )}
             {head.map((column, i) => {
               const c = typeof column === "string" ? { label: column } : column;
               return (

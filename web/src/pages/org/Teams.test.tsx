@@ -1245,7 +1245,8 @@ describe("Teams", () => {
     await userEvent.keyboard("{Enter}");
     expect(apps).toHaveAttribute("aria-selected", "true");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);
+      // The list's own status line, before the selection's, which is empty.
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^0 app registrations$/);
     });
     expectMasterListLink();
   });
@@ -1257,7 +1258,9 @@ describe("Teams", () => {
     const href = new URL(link.getAttribute("href") ?? "", window.location.origin);
     expect(href.pathname).toBe("/o/contoso/app-registrations");
     expect([...href.searchParams]).toEqual([["teamId", payments.id]]);
-    expect(within(panel).getByRole("status")).not.toContainElement(link);
+    for (const status of within(panel).getAllByRole("status")) {
+      expect(status).not.toContainElement(link);
+    }
   }
 
   it("links to the master list though the Team's app registrations fail to load", async () => {
@@ -1280,7 +1283,10 @@ describe("Teams", () => {
     renderApp(`/o/contoso/teams/${payments.id}?tab=app-registrations`);
     const panel = await screen.findByRole("tabpanel", { name: /^App registrations/ });
     expect(await within(panel).findByText("You can’t list them.")).toBeVisible();
-    expect(within(panel).getByRole("status")).toBeEmptyDOMElement();
+    // The list's own status line, and the selection's: both empty.
+    for (const status of within(panel).getAllByRole("status")) {
+      expect(status).toBeEmptyDOMElement();
+    }
     expectMasterListLink();
   });
 
