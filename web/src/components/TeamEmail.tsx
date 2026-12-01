@@ -1,12 +1,4 @@
-import {
-  type Mutation,
-  type MutationKey,
-  type QueryClient,
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock, Plus } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -26,7 +18,6 @@ import {
   addTeamExtraAddress,
   myTeamEmailQuery,
   removeTeamExtraAddress,
-  setTeamExtraAddress,
   teamEmailQuery,
 } from "../api/queries";
 import {
@@ -42,7 +33,14 @@ import {
   teamEmailGroupLabel,
   teamRoleLabel,
 } from "../labels";
-import { teamEmailKey, teamEmailPartName, teamReceivesOf } from "../notificationSettings";
+import {
+  extraAddressKey,
+  extraAddressPartName,
+  extraAddressReceivesOf,
+  teamEmailKey,
+  teamEmailPartName,
+  teamReceivesOf,
+} from "../notificationSettings";
 import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
   Button,
@@ -317,82 +315,6 @@ function listOf(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
-/** One change to one group, and all three as they are with it. */
-interface Change {
-  group: TeamEmailGroup;
-  receives: TeamEmailReceives;
-}
-
-/**
- * The groups of the newest save under exactly this key that's still out,
- * in the order they were pressed: what the user chose last. A load while
- * it's out still has what was there before, so the page shows this, and
- * builds the next save on it, rather than what's cached.
- */
-function usePendingReceives(mutationKey: MutationKey): TeamEmailReceives | undefined {
-  return useMutationState({
-    filters: { mutationKey, exact: true, status: "pending" },
-    select: (m) => (m.state.variables as Change | undefined)?.receives,
-  }).at(-1);
-}
-
-/** The same as usePendingReceives, read when a switch is pressed. */
-function pendingReceives(
-  queryClient: QueryClient,
-  mutationKey: MutationKey,
-): TeamEmailReceives | undefined {
-  const newest = queryClient
-    .getMutationCache()
-    .findAll({ mutationKey, exact: true, status: "pending" })
-    .at(-1);
-  return (newest?.state.variables as Change | undefined)?.receives;
-}
-
-/**
- * The saves under exactly this key that were out before change, oldest
- * first, for onMutate, where change is the save being made: they finish
- * first, one at a time.
- */
-function savesAhead(
-  queryClient: QueryClient,
-  mutationKey: MutationKey,
-  change: Change,
-): readonly Mutation[] {
-  const pending = queryClient
-    .getMutationCache()
-    .findAll({ mutationKey, exact: true, status: "pending" });
-  const at = pending.findIndex((m) => m.state.variables === change);
-  return at === -1 ? pending : pending.slice(0, at);
-}
-
-/**
- * What a refused save puts back: what the newest of the saves ahead of it
- * that succeeded saved, since what it read from the cache before may be
- * older, put there by a load while they were out; otherwise what the
- * page showed before it.
- */
-function rollbackTo(
-  ahead: readonly Mutation[],
-  before: TeamEmailReceives | undefined,
-): TeamEmailReceives | undefined {
-  const saved = ahead.filter((m) => m.state.status === "success").at(-1);
-  return (saved?.state.variables as Change | undefined)?.receives ?? before;
-}
-
-/**
- * Runs reload once no mutation under key is out, for a mutation's
- * onSettled: a load while another is out would bring back what that one
- * replaced. It checks a turn later, once this one has finished, since two
- * that finish in the same turn each still count the other in onSettled.
- * If both see none out, it loads twice, which is harmless. Not awaited: a
- * slow load mustn't hold back the toast or the error.
- */
-function whenNoneOut(queryClient: QueryClient, mutationKey: MutationKey, reload: () => unknown) {
-  setTimeout(() => {
-    if (queryClient.isMutating({ mutationKey }) === 0) void reload();
-  });
-}
-
 function TeamEmailRow({
   orgSlug,
   form,
@@ -584,19 +506,23 @@ function TeamEmailRow({
  * "Who gets this Team's email", on the Team's Notifications tab, for its
  * Team members and Organization admins. A Team member sees how many get
  * each group; Team owners and Organization admins also see each member's
- * choices, read-only, since only the member can change them.
+ * choices, read-only, since only the member can change them, and the
+ * Team's extra addresses, whose switches are settings of the tab's form.
  */
 export function TeamEmailCard({
   orgSlug,
   teamId,
   teamName,
   myId,
+  form,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   /** The signed-in Account's id, to mark their own row. */
   myId: string | undefined;
+  /** The Notifications tab's settings form, which saves the extra addresses' switches. */
+  form: SettingsFormState;
 }) {
   const email = useQuery(teamEmailQuery(orgSlug, teamId));
   const e = email.data;
@@ -648,6 +574,7 @@ export function TeamEmailCard({
           addresses={e.extraAddresses}
           limit={e.extraAddressLimit ?? 20}
           allowed={e.allowedDomains ?? { anyDomain: false, domains: [] }}
+          form={form}
         />
       )}
     </Card>
@@ -799,8 +726,10 @@ export function AddressText({ address }: { address: string }) {
 /**
  * A Team's extra addresses, for its Team owners and Organization admins:
  * mailboxes with no Lookout Account that get the groups of the Team's
- * email switched on for them. Each switch saves at once. Nobody else sees
- * them, which the server enforces.
+ * email switched on for them. The switches are settings of the tab's form,
+ * saved with its one Save, a request for each address that changed; Add
+ * and Remove happen in their dialogs, at once. Nobody else sees them,
+ * which the server enforces.
  */
 function ExtraAddresses({
   orgSlug,
@@ -809,6 +738,7 @@ function ExtraAddresses({
   addresses,
   limit,
   allowed,
+  form,
 }: {
   orgSlug: string;
   teamId: string;
@@ -817,6 +747,7 @@ function ExtraAddresses({
   limit: number;
   /** The domains they may be in. */
   allowed: ExtraAddressAllowedDomains;
+  form: SettingsFormState;
 }) {
   return (
     <section
@@ -871,6 +802,7 @@ function ExtraAddresses({
                 teamId={teamId}
                 teamName={teamName}
                 address={a}
+                form={form}
               />
             ))}
           </ul>
@@ -921,27 +853,11 @@ function ExtraAddressStatus({ address }: { address: TeamExtraAddress }) {
 }
 
 /**
- * The start of the key of every save, addition and removal of a Team's
- * extra addresses, so each can tell whether another is still out.
- */
-const extraAddressesKey = (orgSlug: string, teamId: string) => [
-  "orgs",
-  orgSlug,
-  "teams",
-  teamId,
-  "email",
-  "addresses",
-];
-
-/**
- * Reloads the Team once the last change to its extra addresses is in, for
- * what a change also changes, such as the Team digest's count of
- * recipients. For a change's onSettled.
+ * Reloads the Team once an address is added or removed, for what that also
+ * changes, such as the Team digest's count of recipients.
  */
 function refreshAfterExtraAddress(queryClient: QueryClient, orgSlug: string, teamId: string) {
-  whenNoneOut(queryClient, extraAddressesKey(orgSlug, teamId), () =>
-    queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
-  );
+  void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
 }
 
 /**
@@ -955,88 +871,25 @@ function withAdded(list: TeamExtraAddress[], added: TeamExtraAddress): TeamExtra
   return at === -1 ? [...rest, added] : [...rest.slice(0, at), added, ...rest.slice(at)];
 }
 
-/** One change to one group of an extra address, and all three as they are with it. */
-interface ExtraChange {
-  group: TeamEmailGroup;
-  receives: TeamEmailReceives;
-}
-
 function ExtraAddressRow({
   orgSlug,
   teamId,
   teamName,
   address,
+  form,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   address: TeamExtraAddress;
+  form: SettingsFormState;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
-  const mutationKey = [...extraAddressesKey(orgSlug, teamId), address.id];
-  /** What the page shows this address gets. */
-  const receives = usePendingReceives(mutationKey) ?? address.receives;
-  /**
-   * What the page shows this address gets now, which a change is made
-   * from: the row's props can be a render behind.
-   */
-  const current = () =>
-    pendingReceives(queryClient, mutationKey) ??
-    queryClient.getQueryData<TeamEmail>(emailKey)?.extraAddresses?.find((x) => x.id === address.id)
-      ?.receives ??
-    address.receives;
-  /** Puts receives in the cached list for this address, as the page shows it. */
-  const show = (receives: TeamEmailReceives) => {
-    queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-      old?.extraAddresses
-        ? {
-            ...old,
-            extraAddresses: old.extraAddresses.map((x) =>
-              x.id === address.id ? { ...x, receives } : x,
-            ),
-          }
-        : old,
-    );
-  };
-  const refresh = () => {
-    refreshAfterExtraAddress(queryClient, orgSlug, teamId);
-  };
-  const save = useMutation({
-    mutationKey,
-    // One save at a time for each address, in the order they were made.
-    scope: { id: `team-extra-address-${address.id}` },
-    mutationFn: ({ receives }: ExtraChange) =>
-      setTeamExtraAddress(orgSlug, teamId, address.id, receives),
-    onMutate: async (change) => {
-      const ahead = savesAhead(queryClient, mutationKey, change);
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      const before = queryClient
-        .getQueryData<TeamEmail>(emailKey)
-        ?.extraAddresses?.find((x) => x.id === address.id)?.receives;
-      show(change.receives);
-      return { before, ahead };
-    },
-    onError: (_error, _change, context) => {
-      const back = context && rollbackTo(context.ahead, context.before);
-      if (back) show(back);
-    },
-    onSuccess: async (_saved, { group, receives }) => {
-      // A load still in flight may have read the address before this was
-      // saved, so it's dropped, and the newest save puts what it saved in
-      // the cache, over what a load or a rollback left there.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
-      toast.show({
-        title: `${teamEmailGroupLabel[group]} to ${address.address} turned ${receives[group] ? "on" : "off"}.`,
-        tone: "success",
-      });
-    },
-    onSettled: refresh,
-  });
+  /** What the page shows this address gets: what's saved, with any change over it. */
+  const receives = extraAddressReceivesOf(form.values, address.id);
   const remove = useMutation({
-    mutationKey: [...mutationKey, "remove"],
     mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
     onSuccess: async () => {
       // A load still in flight may have read it before it was removed.
@@ -1046,17 +899,21 @@ function ExtraAddressRow({
         description: `It gets nothing more from the ${teamName} Team.`,
         tone: "success",
       });
-      // Gone at once, though the reload may wait for another change.
+      // Gone at once, with any unsaved change to it, as its part goes.
       queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
         old?.extraAddresses
           ? { ...old, extraAddresses: old.extraAddresses.filter((x) => x.id !== address.id) }
           : old,
       );
     },
-    onSettled: refresh,
+    onSettled: () => {
+      refreshAfterExtraAddress(queryClient, orgSlug, teamId);
+    },
   });
   const blocked = address.blocked !== undefined;
   const label = address.address;
+  // Why its last Save didn't save it, under it, as the bar says too.
+  const failed = form.errorOf(extraAddressPartName(label)) ?? remove.error;
   return (
     <li aria-label={label} className="border-t border-border first:border-t-0">
       <div className={extraRowGrid}>
@@ -1079,9 +936,10 @@ function ExtraAddressRow({
               label={`${teamEmailGroupLabel[g]} to ${label}`}
               labelHidden
               checked={receives[g]}
+              changed={form.isChanged(extraAddressKey(address.id, g))}
               disabled={blocked || remove.isPending}
               onCheckedChange={(on) => {
-                save.mutate({ group: g, receives: { ...current(), [g]: on } });
+                form.set(extraAddressKey(address.id, g), on);
               }}
             />
           </div>
@@ -1101,9 +959,9 @@ function ExtraAddressRow({
           />
         </div>
       </div>
-      {(save.error ?? remove.error) && (
+      {failed && (
         <div className="-mt-1 pb-3">
-          <ErrorAlert error={save.error ?? remove.error} />
+          <ErrorAlert error={failed} />
         </div>
       )}
     </li>
@@ -1139,7 +997,6 @@ function AddExtraAddress({
   const [receives, setReceives] = useState<TeamEmailReceives>(newAddressReceives);
   const [problem, setProblem] = useState<string | undefined>();
   const add = useMutation({
-    mutationKey: [...extraAddressesKey(orgSlug, teamId), "add"],
     mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
     onSuccess: async (added) => {
       const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
@@ -1153,7 +1010,8 @@ function AddExtraAddress({
         tone: "success",
       });
       setOpen(false);
-      // Shown at once, though the reload may wait for another change.
+      // Shown at once, before the reload, with any unsaved change to the
+      // others kept, as the form's changes are laid over what's saved.
       queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
         old?.extraAddresses
           ? { ...old, extraAddresses: withAdded(old.extraAddresses, added.extraAddress) }

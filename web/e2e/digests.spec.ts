@@ -83,20 +83,25 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   await page.getByRole("tab", { name: "Notifications" }).click();
-  const digest = page.getByRole("form", { name: "Team digest" });
+  // The tab's one settings form, which has the Team digest's settings.
+  const tab = page.getByRole("form", { name: `Notifications of ${team}` });
+  const digest = tab.getByRole("region", { name: "Team digest" });
   await expect(digest).toContainText("Europe/London");
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("weekly");
   await expect(digest.getByRole("combobox", { name: "Day" })).toHaveValue("monday");
 
-  // Avery owns it, so she makes it daily at 06:30.
-  await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
-  await digest.getByLabel("Time of day").fill("06:30");
-  await digest.getByRole("button", { name: "Save" }).click();
-  // The draft already says daily, and the weekly default already has a next
-  // digest due, so neither shows the save landed. Save disables once the
-  // saved settings match the draft. Leaving the page before then would
-  // abort the request, and its audit entry with it.
-  await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
+  // Avery owns it, so she makes it daily at 06:30, with the tab's one Save.
+  await digest.getByRole("combobox", { name: /^How often/ }).selectOption("daily");
+  await digest.getByLabel(/^Time of day/).fill("06:30");
+  await tab
+    .getByRole("region", { name: "Unsaved changes" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  // The fields already say daily, and the weekly default already has a
+  // next digest due, so neither shows the save landed: the bar does.
+  // Leaving the page before then would abort the request, and its audit
+  // entry with it.
+  await expect(tab.locator(':scope > p[role="status"]')).toHaveText("Saved 2 changes.");
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("daily");
   await expect(digest).toContainText("The next one is due");
 
@@ -189,7 +194,11 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
     "aria-selected",
     "true",
   );
-  await expect(page.getByRole("form", { name: "Team digest" })).toBeVisible();
+  await expect(
+    page.getByRole("form", { name: `Notifications of ${team}` }).getByRole("region", {
+      name: "Team digest",
+    }),
+  ).toBeVisible();
   await page.goto(`/o/${org.slug}/notifications`);
   await expect(page.getByRole("heading", { name: "Notifications", level: 1 })).toBeVisible();
 

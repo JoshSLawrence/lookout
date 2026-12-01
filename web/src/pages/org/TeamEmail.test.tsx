@@ -78,7 +78,9 @@ function useTeam(team: Team, org = contoso, email?: TeamEmail) {
 
 async function openNotificationsTab() {
   await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
-  await screen.findByRole("form", { name: "Team digest" });
+  // The tab's settings form, which has the Team digest.
+  const form = await screen.findByRole("form", { name: "Notifications of Payments" });
+  await within(form).findByRole("region", { name: "Team digest" });
 }
 
 describe("Who gets this Team’s email", () => {

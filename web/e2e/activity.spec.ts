@@ -186,14 +186,19 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
   // Avery makes the Team digest daily at 06:30, then at 07:45: two
   // audited changes of the same action.
   await page.getByRole("tab", { name: "Notifications" }).click();
-  const digest = page.getByRole("form", { name: "Team digest" });
-  const setDigest = async (time: string) => {
-    await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
-    await digest.getByLabel("Time of day").fill(time);
-    await digest.getByRole("button", { name: "Save" }).click();
-    await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
+  // The tab's one settings form, which has the Team digest's settings.
+  const tab = page.getByRole("form", { name: `Notifications of ${team}` });
+  const digest = tab.getByRole("region", { name: "Team digest" });
+  const setDigest = async (time: string, saved: string) => {
+    await digest.getByRole("combobox", { name: /^How often/ }).selectOption("daily");
+    await digest.getByLabel(/^Time of day/).fill(time);
+    await tab
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(tab.locator(':scope > p[role="status"]')).toHaveText(saved);
   };
-  await setDigest("06:30");
+  await setDigest("06:30", "Saved 2 changes.");
   // When the first was recorded, by the server's clock.
   const teamId = teamURL.pathname.split("/").at(-1) ?? "";
   const res = await page.request.get(
@@ -202,7 +207,7 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
   expect(res.ok()).toBe(true);
   const first = ((await res.json()) as { entries: { at: string }[] }).entries[0]?.at ?? "";
   expect(first).not.toBe("");
-  await setDigest("07:45");
+  await setDigest("07:45", "Saved 1 change.");
 
   // A link to the Activity, filtered to that action and a period that
   // starts just after the first change, as a digest's count links: the
