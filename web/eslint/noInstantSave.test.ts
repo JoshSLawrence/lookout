@@ -55,7 +55,9 @@ export function Fixture({ slug }: { slug: string }) {
 `;
 }
 
-describe(rule, () => {
+// The first lint builds the app's TypeScript program from cold, which takes
+// seconds, more on a slow CI runner than Vitest's 5-second default allows.
+describe(rule, { timeout: 30_000 }, () => {
   const failing: [string, string, string][] = [
     [
       "a Switch whose onCheckedChange calls a mutation",
@@ -123,6 +125,26 @@ describe(rule, () => {
       "",
       `<VaultPicker onUriChange={(uri) => { save.mutate(uri !== ""); }} />`,
     ],
+    [
+      "a mutate destructured from its mutation",
+      `const { mutate } = useMutation({ mutationFn: async (on: boolean) => on });`,
+      `<Switch label="On" checked onCheckedChange={(on) => { mutate(on); }} />`,
+    ],
+    [
+      "a mutate destructured under another name",
+      `const { mutate: send } = useMutation({ mutationFn: async (on: boolean) => on });`,
+      `<Switch label="On" checked onCheckedChange={(on) => { send(on); }} />`,
+    ],
+    [
+      "a mutate destructured under another name, as the handler itself",
+      `const { mutate: send } = useMutation({ mutationFn: async (on: boolean) => on });`,
+      `<Switch label="On" checked onCheckedChange={send} />`,
+    ],
+    [
+      "a saveOnly destructured from its settings form",
+      `const { saveOnly } = useSettingsForm({ saved: { on: false }, parts: [] });`,
+      `<Switch label="On" checked onCheckedChange={(on) => { void saveOnly({ on }); }} />`,
+    ],
   ];
 
   it.each(failing)("fails on %s", async (_, body, jsx) => {
@@ -166,6 +188,11 @@ describe(rule, () => {
       "a mutation's state read in a handler",
       `const [busy, setBusy] = useState(false);`,
       `<Switch label="On" checked onCheckedChange={() => { setBusy(save.isPending || busy); }} />`,
+    ],
+    [
+      "something read from a save, which saves nothing",
+      `const editing = { save };`,
+      `<Input onChange={() => { editing.save.reset(); }} />`,
     ],
   ];
 

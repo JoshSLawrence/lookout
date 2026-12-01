@@ -7,17 +7,28 @@
 //
 // A handler sends a request if it, or a function of the same file that it
 // calls or is, does any of these:
-// - uses a mutation's mutate or mutateAsync;
-// - saves a settings form (save, saveOnly or saveOnlyAfterSave), or
-//   submits a form (requestSubmit);
+// - calls or passes on a mutation's mutate or mutateAsync, also once
+//   destructured (const { mutate: send } = useMutation(…));
+// - calls or passes on a settings form's save, saveOnly or
+//   saveOnlyAfterSave, also once destructured, or submits a form
+//   (requestSubmit); reading from one, as in editing.save.reset(), isn't
+//   saving;
 // - calls fetch;
 // - calls something from src/api/ that returns a promise, such as
 //   api.PUT(…) or setDefaultOrganization(…). With no type information it
 //   counts every call into src/api/.
 //
-// It reads the code as written, so it doesn't catch everything: a function
-// from another file that sends a request itself, or a handler that's a
-// property of an object. noInstantSave.test.ts checks what it catches.
+// It reads the code as written, so it doesn't catch everything:
+// - a function from another file that sends a request itself, or a handler
+//   that's a property of an object;
+// - a change through a prop of another name, such as onToggle or onRole, or
+//   a Switch's onClick;
+// - a save on leaving a field (onBlur), in a useEffect, after a delay
+//   (setTimeout), or through window.fetch.
+// And it can flag a handler that doesn't save as it's changed: one that
+// only hands on a callback that saves later, such as a dialog's, or a
+// typeahead that searches through src/api/ as it's typed.
+// noInstantSave.test.ts checks what it catches.
 
 /** A change handler's prop: on…Change or onInput, but not onOpenChange. */
 const changeHandler = /^on(?:[A-Z][A-Za-z]*)?(?:Change|Input)$/;
@@ -99,6 +110,40 @@ export const noInstantSave = {
       return undefined;
     }
 
+    /**
+     * The saving member an identifier was destructured from, renamed or not,
+     * as mutate in const { mutate: send } = useMutation(…); else undefined.
+     */
+    function destructuredFrom(identifier) {
+      const def = variableOf(identifier)?.defs[0];
+      if (def?.type !== "Variable") return undefined;
+      let value = def.name;
+      if (value.parent?.type === "AssignmentPattern" && value.parent.left === value) {
+        value = value.parent;
+      }
+      const property = value.parent;
+      if (
+        property?.type !== "Property" ||
+        property.value !== value ||
+        property.computed ||
+        property.parent?.type !== "ObjectPattern"
+      ) {
+        return undefined;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : property.key.value;
+      return typeof key === "string" && savingMembers.has(key) ? key : undefined;
+    }
+
+    /** Why an identifier that's called or passed on saves, if it does. */
+    function savingName(identifier) {
+      if (identifier?.type !== "Identifier") return undefined;
+      const member = destructuredFrom(identifier);
+      if (!member) return undefined;
+      return member === identifier.name
+        ? `uses ${member}`
+        : `uses ${member}, as ${identifier.name}`;
+    }
+
     /** The identifier a callee starts from: api in api.PUT, or the callee itself. */
     function rootOf(callee) {
       let node = callee;
@@ -118,12 +163,16 @@ export const noInstantSave = {
         node.type === "MemberExpression" &&
         !node.computed &&
         node.property.type === "Identifier" &&
-        savingMembers.has(node.property.name)
+        savingMembers.has(node.property.name) &&
+        // Called or passed on, not read from, as in editing.save.reset().
+        !(node.parent?.type === "MemberExpression" && node.parent.object === node)
       ) {
         return `uses ${node.property.name}`;
       }
       if (node.type !== "CallExpression") return undefined;
       const callee = node.callee;
+      const destructured = savingName(callee) ?? node.arguments.map(savingName).find(Boolean);
+      if (destructured) return destructured;
       if (callee.type === "Identifier" && callee.name === "fetch" && !variableOf(callee)?.defs[0]) {
         return "calls fetch";
       }
@@ -162,7 +211,8 @@ export const noInstantSave = {
         }
         return undefined;
       };
-      return look(handler.type === "Identifier" ? functionOf(handler) : handler);
+      if (handler.type === "Identifier") return savingName(handler) ?? look(functionOf(handler));
+      return look(handler);
     }
 
     return {
