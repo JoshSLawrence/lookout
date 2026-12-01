@@ -2028,10 +2028,15 @@ type AppRegistrationListQuerySort string
 type AppRegistrationPage struct {
 	AppRegistrations []AppRegistration `json:"appRegistrations"`
 
+	// CloseMatches True when nothing matches `name`, and `appRegistrations` are
+	// instead the app registrations nearest to it, nearest first: not
+	// counted, and never paged.
+	CloseMatches *bool `json:"closeMatches,omitempty"`
+
 	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
 	NextCursor *string `json:"nextCursor"`
 
-	// Total How many app registrations match the filters, on all pages together.
+	// Total How many app registrations match the filters, on all pages together. 0 with close matches.
 	Total int `json:"total"`
 }
 
@@ -6111,7 +6116,9 @@ type ListAppRegistrationsParams struct {
 	// EntraTenantId Only app registrations in this Entra tenant.
 	EntraTenantId *openapi_types.UUID `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
 
-	// Name Only app registrations whose display name contains this, ignoring case.
+	// Name A search: only app registrations whose display name or
+	// application (client) ID has every word of this, in any order,
+	// ignoring case and accents. Only spaces is no search.
 	Name *string `form:"name,omitempty" json:"name,omitempty"`
 
 	// TeamId Only app registrations this Team claims.
@@ -6221,7 +6228,8 @@ type ListAppRegistrationsParams struct {
 	// Sort What to sort by: display name ignoring case, when the next
 	// client secret expires (app registrations with none still to
 	// expire come last either way), or how many client secrets each
-	// has.
+	// has. Left out, it's by name, or best match first with `name`
+	// unless `order` is `desc`: a sort chosen wins over the ranking.
 	Sort *ListAppRegistrationsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
 
 	// Order Ascending or descending.
@@ -6503,10 +6511,9 @@ type ListTeamsParams struct {
 	// Q Only Teams whose name has every word of this, in any order, ignoring case and accents. Only spaces is no search.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// Match `contains`, the default, is the search above. `fuzzy`, for a
-	// picker: after every Team that matches, the Teams whose name has
-	// the letters of `q`, spaces left out, in that order, by name; and
-	// never close matches.
+	// Match Accepted and ignored: `contains` and `fuzzy` are both the
+	// search above, close matches included. `fuzzy` was a picker's,
+	// which also matched the letters of `q` in order.
 	Match *ListTeamsParamsMatch `form:"match,omitempty" json:"match,omitempty"`
 
 	// Mine Only Teams the signed-in Account is on.
@@ -6518,7 +6525,7 @@ type ListTeamsParams struct {
 	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
 
 	// Cursor The `nextCursor` of the previous page, requested with the same
-	// `q`, `match` and `mine`. Leave it out for the first page.
+	// `q` and `mine`. Leave it out for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
 	// Limit How many Teams to return, 1 to 100.

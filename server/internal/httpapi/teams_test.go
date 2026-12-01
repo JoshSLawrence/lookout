@@ -274,11 +274,10 @@ func TestListTeamsFilters(t *testing.T) {
 	}
 }
 
-// TestListTeamsFuzzy matches a Team picker's search with match=fuzzy: the
-// name contains it, or has its letters in order, the best matches first.
-// match=contains, the default, is the one search, ranked the same way, but
-// without the letters in order.
-func TestListTeamsFuzzy(t *testing.T) {
+// TestListTeamsRanked ranks a search of Teams by the one search's tiers,
+// and ignores match=fuzzy, which was a Team picker's letters in order
+// before Team search moved onto the one search (lists-at-scale.md §9).
+func TestListTeamsRanked(t *testing.T) {
 	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
@@ -307,53 +306,42 @@ func TestListTeamsFuzzy(t *testing.T) {
 		return out
 	}
 	q := func(s string) string { return "q=" + url.QueryEscape(s) }
-	// Without match=fuzzy, the same ranking, of the Teams whose name
-	// contains it.
+	// The tiers: the name is q; starts with it; has a word that starts
+	// with it, after a space, -, _, . or /; contains it elsewhere. Each by
+	// name. (The names differ by their letters, so no collation orders
+	// them differently.)
 	ranked := []string{"Pay", "Payments", "Payroll", "Core_pay", "Data.Pay", "Partner Payments", "web/pay-ops", "Prepay"}
 	for _, tc := range []struct {
 		query string
 		want  []string
 		total int
 	}{
-		// The tiers: the name is q; starts with it; has a word that
-		// starts with it, after a space, -, _, . or /; contains it
-		// elsewhere; then, for a picker, only has its letters in order.
-		// Each by name. (The
-		// names differ by their letters, so no collation orders them
-		// differently.)
-		{q("pay") + "&match=fuzzy", []string{
-			"Pay",
-			"Payments", "Payroll",
-			"Core_pay", "Data.Pay", "Partner Payments", "web/pay-ops",
-			"Prepay",
-			"Pa_y", "Platform Analytics",
-		}, 10},
+		{q("pay"), ranked, 8},
+		// match=fuzzy, and match=contains, change nothing.
+		{q("pay") + "&match=fuzzy", ranked, 8},
+		{q("pay") + "&match=contains", ranked, 8},
 		// Case and outer spaces don't count.
-		{q("  PAY ") + "&match=fuzzy&limit=3", []string{"Pay", "Payments", "Payroll"}, 10},
-		// The letters in order, anywhere in the name.
-		{q("pmts") + "&match=fuzzy", []string{"Partner Payments", "Payments", "Platform Analytics"}, 3},
-		// Spaces in q are left out of its letters.
-		{q("plat eu") + "&match=fuzzy", []string{"Platform EU"}, 1},
+		{q("  PAY ") + "&match=fuzzy&limit=3", []string{"Pay", "Payments", "Payroll"}, 8},
+		// Letters in order no longer match.
+		{q("pmts") + "&match=fuzzy", []string{}, 0},
+		// Words in any order.
+		{q("eu plat") + "&match=fuzzy", []string{"Platform EU"}, 1},
 		// A word starts after -, so "ops" is tier 2 in web/pay-ops, and
 		// "Ops 100%" starts with it.
-		{q("ops") + "&match=fuzzy", []string{"Ops 100%", "web/pay-ops"}, 2},
-		// %, _ and \ match themselves, in what's contained and in the letters.
-		{q("%") + "&match=fuzzy", []string{"Ops 100%"}, 1},
-		{q("o%") + "&match=fuzzy", []string{"Ops 100%"}, 1},
-		{q("a_y") + "&match=fuzzy", []string{"Pa_y"}, 1},
-		{q("p_") + "&match=fuzzy", []string{"Pa_y"}, 1},
-		{q(`\`) + "&match=fuzzy", []string{`Back\slash`}, 1},
-		{q(`k\s`) + "&match=fuzzy", []string{`Back\slash`}, 1},
+		{q("ops"), []string{"Ops 100%", "web/pay-ops"}, 2},
+		// %, _ and \ match themselves.
+		{q("%"), []string{"Ops 100%"}, 1},
+		{q("0%"), []string{"Ops 100%"}, 1},
+		{q("o%"), []string{}, 0},
+		{q("a_y"), []string{"Pa_y"}, 1},
+		{q("p_"), []string{}, 0},
+		{q(`\`), []string{`Back\slash`}, 1},
+		{q(`k\s`), []string{`Back\slash`}, 1},
 		{q("zebra") + "&match=fuzzy", []string{}, 0},
 		// The limit cuts the list short; total still counts every match.
-		{q("pay") + "&match=fuzzy&limit=2", []string{"Pay", "Payments"}, 10},
+		{q("pay") + "&match=fuzzy&limit=2", []string{"Pay", "Payments"}, 8},
 		// An empty q lists every Team by name.
 		{"match=fuzzy&limit=3", []string{`Back\slash`, "Core_pay", "Data.Pay"}, 14},
-		// match=contains, and no match at all, are the one search: ranked,
-		// without the letters in order.
-		{q("pay") + "&match=contains", ranked, 8},
-		{q("pay"), ranked, 8},
-		{q("pmts"), []string{}, 0},
 		// mine still keeps only the Account's own Teams.
 		{q("pay") + "&match=fuzzy&mine=true", []string{}, 0},
 	} {
@@ -558,7 +546,6 @@ func TestListTeamsPages(t *testing.T) {
 	for _, query := range []string{
 		"q=team&cursor=" + *plain.NextCursor,
 		"mine=true&cursor=" + *plain.NextCursor,
-		"match=fuzzy&cursor=" + *plain.NextCursor,
 		"cursor=" + *searched.NextCursor,
 		"q=teams&cursor=" + *searched.NextCursor,
 		// Changed, and an audit log's.
@@ -567,6 +554,10 @@ func TestListTeamsPages(t *testing.T) {
 		"cursor=12345",
 	} {
 		wantError(t, h.get(o.dana.Client, "/api/v1/orgs/contoso/teams?"+query), http.StatusBadRequest, "invalid_cursor")
+	}
+	// match=fuzzy is ignored, so it's the same list, and its cursor reads on.
+	if got := list("match=fuzzy&limit=5&cursor=" + *plain.NextCursor); len(got.Teams) != 5 || got.Teams[0].Name != list("limit=10").Teams[5].Name {
+		t.Errorf("match=fuzzy with the plain list's cursor: %+v, want its second page", got.Teams)
 	}
 }
 
@@ -693,10 +684,9 @@ func TestListTeamsSearch(t *testing.T) {
 		// Close matches keep the toggle: Dana is on no Team.
 		{o.dana, q("paymens") + "&mine=true", []string{}, 0, false},
 		{o.avery, q("paymens") + "&mine=true", []string{"Payments Platform"}, 0, true},
-		// A picker's search never has them: "paymentz" is close, but its
-		// letters aren't in the name.
+		// A picker's search has them too: match=fuzzy is ignored.
 		{o.dana, q("paymentz"), []string{"Payments Platform"}, 0, true},
-		{o.dana, q("paymentz") + "&match=fuzzy", []string{}, 0, false},
+		{o.dana, q("paymentz") + "&match=fuzzy", []string{"Payments Platform"}, 0, true},
 	} {
 		got := list(tc.who, tc.query)
 		if !slices.Equal(names(got), tc.want) || got.Total != tc.total || got.CloseMatches != tc.closeMatches || got.NextCursor != nil {

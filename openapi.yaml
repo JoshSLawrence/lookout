@@ -946,10 +946,9 @@ paths:
         - name: match
           in: query
           description: |
-            `contains`, the default, is the search above. `fuzzy`, for a
-            picker: after every Team that matches, the Teams whose name has
-            the letters of `q`, spaces left out, in that order, by name; and
-            never close matches.
+            Accepted and ignored: `contains` and `fuzzy` are both the
+            search above, close matches included. `fuzzy` was a picker's,
+            which also matched the letters of `q` in order.
           schema:
             type: string
             enum: [contains, fuzzy]
@@ -973,7 +972,7 @@ paths:
           in: query
           description: |
             The `nextCursor` of the previous page, requested with the same
-            `q`, `match` and `mine`. Leave it out for the first page.
+            `q` and `mine`. Leave it out for the first page.
           schema:
             type: string
             pattern: "^[A-Za-z0-9_-]+$"
@@ -3777,6 +3776,16 @@ paths:
         `deletedInEntraAt` set. Filters combine: an app registration is
         listed only if it matches every filter given. It's sorted by
         `sort` and `order`, with ties broken by `id`, one page at a time.
+        With `name` and no `sort` or `order`, best match first: the display
+        name is `name`, then starts with it, then has a word that starts
+        with it (after a space, `-`, `_`, `.` or `/`), then contains it
+        elsewhere, then the app registrations that match only by their
+        application (client) ID, or word by word; each by display name.
+
+        When nothing matches a `name` of 4 characters or more, the app
+        registrations nearest to it that the other filters keep are listed
+        instead, up to 20 or `limit`, whichever is less, nearest first, with
+        `closeMatches` true, `total` 0 and no next page.
       tags:
         - app-registrations
       parameters:
@@ -3789,7 +3798,10 @@ paths:
             format: uuid
         - name: name
           in: query
-          description: Only app registrations whose display name contains this, ignoring case.
+          description: |
+            A search: only app registrations whose display name or
+            application (client) ID has every word of this, in any order,
+            ignoring case and accents. Only spaces is no search.
           schema:
             type: string
             maxLength: 200
@@ -3979,14 +3991,14 @@ paths:
             What to sort by: display name ignoring case, when the next
             client secret expires (app registrations with none still to
             expire come last either way), or how many client secrets each
-            has.
+            has. Left out, it's by name, or best match first with `name`
+            unless `order` is `desc`: a sort chosen wins over the ranking.
           schema:
             type: string
             enum:
               - name
               - nextExpiry
               - clientSecretCount
-            default: name
         - name: order
           in: query
           description: Ascending or descending.
@@ -10737,7 +10749,13 @@ components:
         total:
           type: integer
           minimum: 0
-          description: How many app registrations match the filters, on all pages together.
+          description: How many app registrations match the filters, on all pages together. 0 with close matches.
+        closeMatches:
+          type: boolean
+          description: |
+            True when nothing matches `name`, and `appRegistrations` are
+            instead the app registrations nearest to it, nearest first: not
+            counted, and never paged.
     AppRegistrationSummary:
       type: object
       additionalProperties: false

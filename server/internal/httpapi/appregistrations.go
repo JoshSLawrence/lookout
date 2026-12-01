@@ -79,7 +79,7 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
+	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total, CloseMatches: &page.CloseMatches}
 	apps := make([]*api.AppRegistration, len(page.Items))
 	for i, a := range page.Items {
 		out.AppRegistrations[i] = appRegistrationJSON(a, counts[a.ID])
