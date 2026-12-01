@@ -9,7 +9,7 @@ VALUES (@id, @organization_id, @account_id, @action, @selection, @expired_before
 -- One of the Organization's bulk actions, with who prepared it and who
 -- stopped it, by name.
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -27,7 +27,7 @@ FOR UPDATE;
 -- The Organization's bulk actions, newest first: account_id's, unless it's
 -- NULL, and those with status, unless it's NULL.
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -48,13 +48,15 @@ WHERE bulk_action_id = @bulk_action_id
 GROUP BY state;
 
 -- name: CountBulkActionSkips :many
--- A bulk action's skipped rows, by reason and what the reason says, the
--- most first.
-SELECT reason::text AS reason, coalesce(message, '')::text AS message, count(*)::integer AS rows
+-- A bulk action's skipped rows, by reason and what the reason says, and
+-- whether they were skipped as it ran, which finished them, rather than as
+-- it was prepared, the most first.
+SELECT reason::text AS reason, coalesce(message, '')::text AS message, (finished_at IS NOT NULL)::boolean AS as_it_ran,
+    count(*)::integer AS rows
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND state = 'skipped'
-GROUP BY reason, message
-ORDER BY count(*) DESC, reason, message;
+GROUP BY reason, message, finished_at IS NOT NULL
+ORDER BY count(*) DESC, reason, message, finished_at IS NOT NULL;
 
 -- name: CountBulkActionTenantWrites :many
 -- The writes to Entra a bulk action's waiting rows are expected to take,
@@ -71,8 +73,22 @@ FROM bulk_actions
 WHERE organization_id = @organization_id AND account_id = @account_id AND status = 'running';
 
 -- name: StartBulkAction :exec
-UPDATE bulk_actions SET status = 'running', started_at = now()
+-- Starts a prepared bulk action, for team_id's Team, named team_name, if
+-- its action is for one (a Claim's).
+UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name)
 WHERE id = @id AND status = 'prepared';
+
+-- name: SetBulkActionOwnersReadAt :exec
+-- Records, for a Team owner's Claim as it's prepared, when Lookout's last
+-- sync read the Entra owners its waiting rows were checked against: the
+-- oldest of their Entra tenants'.
+UPDATE bulk_actions b SET owners_read_at = (
+    SELECT min(t.owners_refreshed_at)
+    FROM bulk_action_items i
+    JOIN entra_tenants t ON t.tenant_id = i.entra_tenant_id AND t.organization_id = b.organization_id
+    WHERE i.bulk_action_id = b.id AND i.state = 'waiting'
+)
+WHERE b.id = @id;
 
 -- name: StopBulkAction :exec
 UPDATE bulk_actions SET status = 'stopped', stopped_at = now(), stopped_by = @stopped_by
@@ -113,8 +129,8 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
--- runs as, its action and status.
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at
+-- runs as, its action and status, and the Team a Claim claims for.
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name
 FROM bulk_actions
 WHERE id = @id;
 

@@ -160,13 +160,25 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 	if err != nil {
 		return nil, err
 	}
-	confirm := ""
+	o := bulk.StartOptions{TeamID: req.Body.TeamId}
 	if req.Body.Confirm != nil {
-		confirm = *req.Body.Confirm
+		o.Confirm = *req.Body.Confirm
 	}
-	b, started, err := s.Bulk.Start(ctx, m, req.BulkActionId, confirm)
+	b, started, err := s.Bulk.Start(ctx, m, req.BulkActionId, o)
 	if confirmation, ok := errors.AsType[*bulk.ConfirmationError](err); ok {
 		return apiError{status: http.StatusUnprocessableEntity, code: "confirmation_mismatch", message: confirmation.Error()}, nil
+	}
+	if forbidden, ok := errors.AsType[*bulk.TeamForbiddenError](err); ok {
+		return apiError{status: http.StatusForbidden, code: "forbidden", message: forbidden.Error()}, nil
+	}
+	switch {
+	case errors.Is(err, bulk.ErrTeamRequired):
+		return badRequest("teamId is required: a Claim claims for one Team. Choose the Team in the dialog."), nil
+	case errors.Is(err, bulk.ErrTeamNotWanted):
+		return badRequest("teamId is only for app_registrations.claim. Leave it out."), nil
+	case errors.Is(err, tenancy.ErrTeamNotFound):
+		return apiError{status: http.StatusNotFound, code: "team_not_found",
+			message: "This Organization has no such Team. It may have been deleted: choose another."}, nil
 	}
 	if err != nil {
 		return bulkFailure(err)
@@ -242,8 +254,9 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 		Selection:        api.BulkActionSelectionSummary{Kind: api.BulkActionSelectionSummaryKind(b.Selection.Kind)},
 	}
 	for i, k := range b.Skipped {
-		out.Skipped[i] = api.BulkActionSkip{Reason: k.Reason, Message: k.Message, Count: k.Count}
+		out.Skipped[i] = api.BulkActionSkip{Reason: k.Reason, Message: k.Message, Count: k.Count, AsItRan: k.AsItRan}
 	}
+	out.TeamId, out.TeamName, out.OwnersReadAt = b.TeamID, b.TeamName, b.OwnersReadAt
 	if b.ConfirmPhrase != "" {
 		out.ConfirmPhrase = &b.ConfirmPhrase
 	}

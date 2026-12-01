@@ -127,6 +127,9 @@ type fakeTenant struct {
 	// added and removed count the addPassword and removePassword calls it
 	// answered; failAdd and failRemove are how many more of them fail.
 	added, removed, failAdd, failRemove int
+	// ownerReads counts the reads of one app registration's Entra owners
+	// (Owners) it answered, as a single claim's live check makes.
+	ownerReads int
 	// addErr and removeErr are what those failures are, or nil for Graph
 	// being unavailable.
 	addErr, removeErr error
@@ -606,6 +609,7 @@ func (f *fakeTenantGraph) Owners(ctx context.Context, objectID uuid.UUID) ([]uui
 		return nil, err
 	}
 	defer f.g.mu.Unlock()
+	t.ownerReads++
 	a, ok := t.apps[objectID]
 	if !ok || a.deleted {
 		return nil, ErrNotFound
@@ -1258,6 +1262,14 @@ func (g *FakeGraph) PasswordsAdded(tenantID uuid.UUID) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.mustTenant(tenantID).added
+}
+
+// OwnerReads counts the reads of one app registration's Entra owners a
+// tenant has answered, as a single claim's live ownership check makes.
+func (g *FakeGraph) OwnerReads(tenantID uuid.UUID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).ownerReads
 }
 
 // PasswordsRemoved counts the removePassword calls a tenant has answered.

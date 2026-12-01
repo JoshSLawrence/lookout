@@ -2,6 +2,7 @@ package bulk
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"time"
@@ -95,9 +96,55 @@ FROM (
     WHERE NOT (m.id = ANY (@except_ids::uuid[]))
 ) c`
 
+// claimItems stores a Claim's rows: every app registration the selection
+// holds (%s, entra.MatchingSQL), in the list's order, each checked as the
+// person from the database, as package claims' Claim checks it and in its
+// order, with the reasons of §6.3:
+//
+//   - a connection's, which no Team claims;
+//   - a Team claims it already;
+//   - deleted in Entra;
+//   - for a Team owner who isn't an Organization admin, its Entra tenant's
+//     mirrored owners aren't fresh (entra.MirroredOwnersFresh: the last sync
+//     failed, or none read its owners since owners_fresh_since), or the
+//     person's home Entra identity isn't among them (ADR-0004's amendment).
+//
+// Which Team it claims for is chosen as it starts, and checked then and as
+// each row is claimed. It writes nothing to Entra, so its rows write 0. The
+// job checks all of it again, as the person, as it claims each row, and
+// says the same words when a row is skipped then (claimSkips, claimedBy).
+const claimItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, entra_tenant_id, state, reason, message)
+SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, c.display_name, c.entra_tenant_id,
+    CASE WHEN c.reason IS NULL THEN 'waiting' ELSE 'skipped' END,
+    c.reason,
+    CASE c.reason
+        WHEN 'already_claimed' THEN format(@claimed_by::text, c.team_name)
+        ELSE @skips::jsonb ->> c.reason
+    END
+FROM (
+    SELECT m.position, m.id, m.display_name, m.entra_tenant_id, m.team_name,
+        CASE
+            WHEN m.is_entra_connection OR m.is_mail_connection OR m.is_key_vault_connection THEN 'connection_app_registration'
+            WHEN m.team_id IS NOT NULL THEN 'already_claimed'
+            WHEN m.deleted_in_entra_at IS NOT NULL THEN 'deleted_in_entra'
+            WHEN @is_admin::boolean THEN NULL
+            WHEN t.last_sync_error IS NOT NULL OR t.owners_refreshed_at IS NULL
+                OR t.owners_refreshed_at < @owners_fresh_since::timestamptz THEN 'owners_out_of_date'
+            WHEN NOT coalesce(me.entra_tenant_id = m.entra_tenant_id AND me.entra_object_id = ANY (m.owner_object_ids), false)
+                THEN 'not_entra_owner'
+        END AS reason
+    FROM (%s) m
+    JOIN entra_tenants t ON t.tenant_id = m.entra_tenant_id
+    LEFT JOIN accounts me ON me.id = @account_id::uuid
+    WHERE NOT (m.id = ANY (@except_ids::uuid[]))
+) c`
+
+// itemsSQL is what stores action's rows.
+var itemsSQL = map[Action]string{CleanUpExpired: cleanUpExpiredItems, Claim: claimItems}
+
 // insertItems stores the rows of bulk action id, as Prepare says, in one
 // statement, and returns how many.
-func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Membership, sel Selection, now, expiredBefore time.Time) (int64, error) {
+func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, action Action, m tenancy.Membership, sel Selection, now, expiredBefore time.Time) (int64, error) {
 	f, sort, desc := entra.Filter{AppRegistrationIDs: sel.IDs}, entra.SortName, false
 	if sel.Query != nil {
 		f, sort, desc = sel.Query.Filter, sel.Query.Sort, sel.Query.Descending
@@ -111,16 +158,25 @@ func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Members
 	if except == nil {
 		except = []uuid.UUID{}
 	}
-	for k, v := range map[string]any{
-		"bulk_action_id": id, "is_admin": m.IsAdmin(), "account_id": m.AccountID, "except_ids": except,
-		"expired_before": expiredBefore,
-	} {
+	own := map[string]any{"bulk_action_id": id, "is_admin": m.IsAdmin(), "account_id": m.AccountID, "except_ids": except}
+	switch action {
+	case CleanUpExpired:
+		own["expired_before"] = expiredBefore
+	case Claim:
+		own["owners_fresh_since"] = now.Add(-entra.MirroredOwnersMaxAge)
+		skips, err := json.Marshal(claimSkips)
+		if err != nil {
+			return 0, fmt.Errorf("prepare the rows: %w", err)
+		}
+		own["skips"], own["claimed_by"] = string(skips), claimedBy
+	}
+	for k, v := range own {
 		if _, clash := args[k]; clash {
 			return 0, fmt.Errorf("prepare the rows: the list's query already has an argument %q", k)
 		}
 		args[k] = v
 	}
-	tag, err := tx.Exec(ctx, fmt.Sprintf(cleanUpExpiredItems, matching), args)
+	tag, err := tx.Exec(ctx, fmt.Sprintf(itemsSQL[action], matching), args)
 	if err != nil {
 		return 0, fmt.Errorf("prepare the rows: %w", err)
 	}

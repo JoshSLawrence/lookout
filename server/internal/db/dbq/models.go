@@ -157,6 +157,9 @@ type BulkAction struct {
 	StoppedAt      *time.Time
 	StoppedBy      *uuid.UUID
 	EndedAt        *time.Time
+	TeamID         *uuid.UUID
+	TeamName       *string
+	OwnersReadAt   *time.Time
 }
 
 type BulkActionItem struct {

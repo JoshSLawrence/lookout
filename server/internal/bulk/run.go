@@ -22,7 +22,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -101,6 +103,7 @@ type Runner struct {
 	pool    *pgxpool.Pool
 	q       *dbq.Queries
 	rotator *bindings.Rotator
+	claims  *claims.Service
 	log     *slog.Logger
 	// Now is the clock; tests replace it.
 	Now func() time.Time
@@ -118,13 +121,13 @@ type Runner struct {
 }
 
 // NewRunner returns a Runner that cleans up Expired client secrets with
-// rotator.
-func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, log *slog.Logger) *Runner {
+// rotator, and claims app registrations with claimer.
+func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, claimer *claims.Service, log *slog.Logger) *Runner {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Runner{
-		pool: pool, q: dbq.New(pool), rotator: rotator, log: log, Now: time.Now,
+		pool: pool, q: dbq.New(pool), rotator: rotator, claims: claimer, log: log, Now: time.Now,
 		Window: Window, Parallel: Parallel, Lease: Lease,
 	}
 }
@@ -285,7 +288,7 @@ func (r *Runner) take(ctx context.Context, id uuid.UUID, mu *sync.Mutex, spent m
 			} else if err != nil {
 				return fmt.Errorf("take the next row: %w", err)
 			}
-			if next.EntraTenantID != nil {
+			if next.EntraTenantID != nil && Action(action.Action).writesToEntra() {
 				writes := max(int(next.Writes)-int(next.Settled), 1)
 				wait, err := takeBudget(ctx, sq, *next.EntraTenantID, writes, r.budgetAt())
 				if err != nil {
@@ -356,6 +359,8 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 	switch Action(action.Action) {
 	case CleanUpExpired:
 		out = r.cleanUpExpired(rowCtx, log, action, it)
+	case Claim:
+		out = r.claim(rowCtx, log, action, it)
 	default:
 		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
 	}
@@ -504,7 +509,7 @@ func (r *Runner) end(ctx context.Context, id uuid.UUID) (bool, error) {
 			return nil
 		}
 		s := Service{q: q}
-		b, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status})
+		b, err := s.read(ctx, q, row.OrganizationID, id)
 		if err != nil {
 			return err
 		}
@@ -544,17 +549,11 @@ func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action db
 		if cur, err := r.q.GetBulkActionToRun(ctx, action.ID); err == nil && Status(cur.Status) != StatusRunning {
 			return notStarted
 		}
-		if action.AccountID == nil {
-			return outcome{state: StateFailed, message: "The Account that started this bulk action no longer exists, so Lookout left it."}
+		m, failed := r.member(ctx, log, action, it)
+		if failed != nil {
+			return *failed
 		}
-		mem, err := r.q.GetMembership(ctx, dbq.GetMembershipParams{ID: action.OrganizationID, AccountID: *action.AccountID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return outcome{state: StateFailed, message: "The person who started this bulk action is no longer a member of the Organization, so Lookout left it."}
-		} else if err != nil {
-			return r.unexpected(ctx, log, it, fmt.Errorf("read the person's membership: %w", err))
-		}
-		m := tenancy.Membership{AccountID: *action.AccountID, OrgID: action.OrganizationID, Slug: mem.Slug, Name: mem.Name, Role: tenancy.Role(mem.Role)}
-		_, err = r.rotator.RequestExpiredForBulk(ctx, m, it.ObjectID, action.ID, it.KeyIds)
+		_, err := r.rotator.RequestExpiredForBulk(ctx, m, it.ObjectID, action.ID, it.KeyIds)
 		switch {
 		case errors.Is(err, bindings.ErrBulkActionStopped):
 			return notStarted
@@ -576,6 +575,110 @@ func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action db
 		return r.unexpected(ctx, log, it, err)
 	}
 	return r.settled(ctx, log, action.ID, it)
+}
+
+// member is the person who started the bulk action, as their membership is
+// now, or, if there's none, the row's outcome.
+func (r *Runner) member(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) (tenancy.Membership, *outcome) {
+	if action.AccountID == nil {
+		return tenancy.Membership{}, &outcome{state: StateFailed, message: "The Account that started this bulk action no longer exists, so Lookout left it."}
+	}
+	mem, err := r.q.GetMembership(ctx, dbq.GetMembershipParams{ID: action.OrganizationID, AccountID: *action.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tenancy.Membership{}, &outcome{state: StateFailed,
+			message: "The person who started this bulk action is no longer a member of the Organization, so Lookout left it."}
+	} else if err != nil {
+		out := r.unexpected(ctx, log, it, fmt.Errorf("read the person's membership: %w", err))
+		return tenancy.Membership{}, &out
+	}
+	return tenancy.Membership{AccountID: *action.AccountID, OrgID: action.OrganizationID, Slug: mem.Slug, Name: mem.Name, Role: tenancy.Role(mem.Role)}, nil
+}
+
+// What a Claim's row says when it's skipped, as it's prepared (claimItems)
+// or as it's claimed: the same words, by reason, but for already_claimed,
+// which names the Team (claimedBy).
+var claimSkips = map[string]string{
+	"connection_app_registration": "A connection's app registration can't be claimed.",
+	"deleted_in_entra":            "Deleted in Entra.",
+	"owners_out_of_date":          "Lookout's copy of its Entra owners is out of date. Try again after the next sync.",
+	"not_entra_owner":             "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+}
+
+// claimedBy is what a Claim's row says when Team already claims it, as a
+// format with one %s, for Go's fmt and Postgres's format alike.
+const claimedBy = "Already claimed by %s."
+
+// claim claims one app registration for the Claim's Team, as the person, now
+// (claims.Service.ClaimForBulk): the same checks as one Claim, but a Team
+// owner's Entra ownership is checked against Lookout's mirror, while it's
+// fresh, and Entra isn't called. It claims only while its bulk action runs,
+// checked under the bulk action's lock, and records on its row that it
+// claimed, in the claim's transaction: so a row taken again, after a crash,
+// knows it claimed, and a Stop that came first leaves it not started. A row
+// it can't claim for one of §6.3's reasons is skipped, with that reason, as
+// it would have been as it was prepared; one it may no longer claim at all,
+// as the person lost their Team owner role or the Team is gone, fails, with
+// why.
+func (r *Runner) claim(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
+	team := "its"
+	if action.TeamName != nil {
+		team = "the " + *action.TeamName
+	}
+	claimed := outcome{state: StateDone, message: fmt.Sprintf("Claimed for %s Team.", team)}
+	if it.AskedAt != nil {
+		// It claimed in a take whose outcome wasn't recorded, as when its job
+		// died.
+		return claimed
+	}
+	if cur, err := r.q.GetBulkActionToRun(ctx, action.ID); err == nil && Status(cur.Status) != StatusRunning {
+		return notStarted
+	}
+	if action.TeamID == nil {
+		return outcome{state: StateFailed, message: fmt.Sprintf("%s Team was deleted, so Lookout left it.", capitalize(team))}
+	}
+	if r.claims == nil {
+		return r.unexpected(ctx, log, it, errors.New("the worker was started without claims (worker.WithClaims), so it can't claim"))
+	}
+	m, failed := r.member(ctx, log, action, it)
+	if failed != nil {
+		return *failed
+	}
+	_, err := r.claims.ClaimForBulk(ctx, m, it.ObjectID, *action.TeamID, action.ID)
+	skipped := func(reason string) outcome {
+		return outcome{state: StateSkipped, reason: reason, message: claimSkips[reason]}
+	}
+	switch claimedByOther := (*claims.ClaimedByError)(nil); {
+	case err == nil:
+		return claimed
+	case errors.Is(err, claims.ErrBulkActionStopped):
+		return notStarted
+	case errors.As(err, &claimedByOther):
+		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
+	case errors.Is(err, claims.ErrConnectionApp):
+		return skipped("connection_app_registration")
+	case errors.Is(err, entra.ErrDeletedInEntra):
+		return skipped("deleted_in_entra")
+	case errors.As(err, new(*entra.MirrorStaleError)):
+		return skipped("owners_out_of_date")
+	case errors.As(err, new(*claims.NotEntraOwnerError)):
+		return skipped("not_entra_owner")
+	case errors.Is(err, tenancy.ErrTeamNotFound):
+		return outcome{state: StateFailed, message: fmt.Sprintf("%s Team was deleted, so Lookout left it.", capitalize(team))}
+	case errors.Is(err, tenancy.ErrForbidden):
+		return outcome{state: StateFailed, message: fmt.Sprintf(
+			"The person who started this bulk action is no longer a Team owner of %s Team or an Organization admin, so Lookout left it.", team)}
+	case errors.Is(err, tenancy.ErrNotFound):
+		return outcome{state: StateFailed, message: "Lookout no longer has this app registration: its Entra tenant may have been removed."}
+	}
+	return r.unexpected(ctx, log, it, err)
+}
+
+// capitalize is s with its first letter a capital.
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // settled is the row's outcome from what's recorded of its client secrets.

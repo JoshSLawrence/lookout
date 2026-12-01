@@ -2479,6 +2479,17 @@ export interface paths {
          *     Lookout write to it. Others are skipped, and `skipped` counts them
          *     by reason.
          *
+         *     `app_registrations.claim` claims each app registration for one Team,
+         *     chosen as it starts, as its own Claim does: not a connection's, one
+         *     a Team claims already, or one deleted in Entra. An Organization
+         *     admin's claims check nobody's Entra ownership. A Team owner's are
+         *     checked against the Entra owners Lookout has mirrored, with no call
+         *     to Entra (ADR-0004), and only while the mirror is fresh: its Entra
+         *     tenant's last sync succeeded and read its owners within the last 17
+         *     minutes. Rows the person isn't an Entra owner of, and every row of
+         *     an Entra tenant whose mirror isn't fresh, are skipped, and
+         *     `ownersReadAt` says when the owners it went by were read.
+         *
          *     A prepared bulk action can be started for 15 minutes, by the
          *     Account that prepared it; then it's deleted.
          */
@@ -2555,6 +2566,12 @@ export interface paths {
          *     the words and the number do. A wrong or missing one answers 422
          *     `confirmation_mismatch` and starts nothing. One that acts on a single
          *     row has no phrase, and needs none.
+         *
+         *     `teamId` is the Team an `app_registrations.claim` claims for, which
+         *     it needs (400 without it), and no other action takes (400). It must
+         *     be a Team the person may claim for, as a Team owner of it or an
+         *     Organization admin: 403 otherwise, and 404 for a Team the
+         *     Organization doesn't have. Each row checks again as it's claimed.
          *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409
@@ -6451,10 +6468,11 @@ export interface components {
         /**
          * @description What a bulk action does, named for its list:
          *     `app_registrations.clean_up_expired` deletes each app registration's
-         *     Expired client secrets.
+         *     Expired client secrets; `app_registrations.claim` claims each app
+         *     registration for a Team.
          * @enum {string}
          */
-        BulkActionName: "app_registrations.clean_up_expired";
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim";
         /**
          * @description `prepared`, until it's started; then `running`, until it has no rows
          *     left to do, when it's `finished`; or `stopped`.
@@ -6486,6 +6504,11 @@ export interface components {
         StartBulkActionRequest: {
             /** @description The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row. */
             confirm?: string;
+            /**
+             * Format: uuid
+             * @description The Team an `app_registrations.claim` claims for. Only for that action, which needs it.
+             */
+            teamId?: string;
         };
         /** @description How many rows are in each state, and in all. */
         BulkActionCounts: {
@@ -6499,13 +6522,20 @@ export interface components {
         };
         BulkActionSkip: {
             /**
-             * @description Why, as a code: `nothing_expired`, `exempt`, `not_claimed`,
-             *     `forbidden`, `no_write_access`, `not_owner`, `deleted_in_entra`
-             *     or `connection_app_registration` as it was prepared, or as it
-             *     ran, `nothing_to_clean_up`, or `asked_again` when someone asked for
-             *     each of its client secrets again, whose request does them.
+             * @description Why, as a code. For a cleanup: `nothing_expired`, `exempt`,
+             *     `not_claimed`, `forbidden`, `no_write_access`, `not_owner`,
+             *     `deleted_in_entra` or `connection_app_registration` as it was
+             *     prepared, or as it ran, `nothing_to_clean_up`, or `asked_again`
+             *     when someone asked for each of its client secrets again, whose
+             *     request does them. For a Claim, as it was prepared or as it ran:
+             *     `connection_app_registration`, `already_claimed`,
+             *     `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
+             *     when Lookout's copy of its Entra tenant's owners isn't fresh, or
+             *     `not_entra_owner`.
              */
             reason: string;
+            /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
+            asItRan: boolean;
             /** @description Why, for the person, saying what to do where there's something to do. */
             message: string;
             count: number;
@@ -6559,6 +6589,21 @@ export interface components {
              *     tenant: 0 for an action that doesn't call Entra.
              */
             estimatedSeconds: number;
+            /**
+             * Format: uuid
+             * @description The Team a Claim claims for, once it has started. Absent once that Team is deleted.
+             */
+            teamId?: string;
+            /** @description The name of the Team a Claim claims for, once it has started, which stays once the Team is deleted. */
+            teamName?: string;
+            /**
+             * Format: date-time
+             * @description For a Team owner's Claim, when Lookout's last sync read the Entra
+             *     owners its rows to do were checked against as it was prepared: the
+             *     oldest of their Entra tenants'. Absent for an Organization admin's,
+             *     which checks nobody's Entra ownership, and for other actions.
+             */
+            ownersReadAt?: string;
         };
         /** @description What it was prepared from, for its result page's line. */
         BulkActionSelectionSummary: {

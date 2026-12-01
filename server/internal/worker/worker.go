@@ -82,6 +82,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
@@ -141,6 +142,13 @@ type Option func(*options)
 
 type options struct {
 	softStopTimeout time.Duration
+	claims          *claims.Service
+}
+
+// WithClaims lets bulk actions claim app registrations with c. Without it, a
+// bulk Claim's rows fail, saying the worker can't claim.
+func WithClaims(c *claims.Service) Option {
+	return func(o *options) { o.claims = c }
 }
 
 // WithSoftStopTimeout gives running jobs d, rather than SoftStopTimeout, to
@@ -293,7 +301,7 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		if err := river.AddWorkerSafely(workers, &bindings.CleanUpExpiredWorker{Rotator: rotator}); err != nil {
 			return nil, fmt.Errorf("register the cleanup worker for expired client secrets: %w", err)
 		}
-		if err := river.AddWorkerSafely(workers, &bulk.RunWorker{Runner: bulk.NewRunner(pool, rotator, log)}); err != nil {
+		if err := river.AddWorkerSafely(workers, &bulk.RunWorker{Runner: bulk.NewRunner(pool, rotator, o.claims, log)}); err != nil {
 			return nil, fmt.Errorf("register the bulk action worker: %w", err)
 		}
 		if err := river.AddWorkerSafely(workers, &bulk.SweepWorker{Queries: dbq.New(pool), Log: log}); err != nil {
