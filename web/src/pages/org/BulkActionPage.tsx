@@ -205,11 +205,6 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
           orgSlug={orgSlug}
           action={b.action}
           selection={retry}
-          team={
-            b.teamId !== undefined && b.teamName !== undefined
-              ? { id: b.teamId, name: b.teamName }
-              : undefined
-          }
           onClose={() => {
             setRetry(undefined);
           }}

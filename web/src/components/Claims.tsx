@@ -373,15 +373,46 @@ export interface AppRef {
 /** How many names the Request of several lists. */
 const REQUEST_NAMES_SHOWN = 20;
 
+/** How many Requests an Account may send an hour, as the API allows (claims.RequestsPerWindow). */
+export const REQUESTS_PER_HOUR = 10;
+
+/**
+ * A request's refusals that mean the row can't be requested any more, as
+ * it changed meanwhile: passed over, and counted, rather than stopping the
+ * rest. The Team having one pending already is passed over too.
+ */
+const CHANGED_MEANWHILE = new Set([
+  "already_claimed",
+  "deleted_in_entra",
+  "connection_app_registration",
+]);
+
+/** What the Request of several has done, over every attempt since it opened. */
+interface Tally {
+  /** Sent. */
+  made: number;
+  /** The Team had one pending already. */
+  pending: number;
+  /** Claimed or deleted meanwhile, or a connection's now. */
+  gone: number;
+}
+
+const noTally: Tally = { made: 0, pending: 0, gone: 0 };
+
 /**
  * The Request dialog, for one app registration or several, such as a bulk
  * Claim's rows skipped as the person isn't one of their Entra owners
  * (bulk-actions.md §9.2, "Request those 3…"). One Team and one
  * justification for all of them. Each is a claim request of its own, sent
- * one after another, as Request does one: the Organization admins decide
- * each, and each counts against the Requests an Account may submit an
- * hour. One the Team has pending already is passed over; any other refusal
- * stops it, saying how many were sent, and leaves the rest to send again.
+ * one after another, as Request does one: the Organization admins are
+ * emailed about each and decide each, and each counts against the 10
+ * Requests an Account may send an hour, which it says before anything is
+ * sent. Lookout can't tell how many of those are left, so it sends at most
+ * 10 at a time ("Send the first 10"). A row the Team has pending already,
+ * or that was claimed or deleted meanwhile, is passed over and counted; any
+ * other refusal, such as the hour's limit, stops it, naming the row and
+ * saying how many were sent, and leaves the rest to send again. Bulk
+ * Request (slice 5) replaces this.
  */
 export function RequestAppsDialog({
   orgSlug,
@@ -396,45 +427,61 @@ export function RequestAppsDialog({
   const toast = useToast();
   const reload = useReloadClaims(orgSlug);
   const [justification, setJustification] = useState("");
-  // Those sent, or passed over as already requested, so a refusal partway
-  // leaves only the rest to send.
+  // Those sent, or passed over, so a refusal partway leaves only the rest
+  // to send; and what came of them, over every attempt.
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  const [tally, setTally] = useState<Tally>(noTally);
   const left = apps.filter((a) => !sent.has(a.id));
   const one = apps.length === 1 ? apps[0] : undefined;
+  const batch = one ? left : left.slice(0, REQUESTS_PER_HOUR);
   const request = useMutation({
     mutationFn: async (t: TeamRef) => {
-      let made = 0;
-      let pending = 0;
       const done = new Set(sent);
-      for (const a of left) {
+      const now = { ...tally };
+      let made = 0;
+      for (const a of batch) {
         try {
           await createClaimRequest(orgSlug, a.id, t.id, justification);
           made++;
+          now.made++;
         } catch (err) {
-          if (!(err instanceof ApiError && err.code === "claim_request_pending")) {
+          const code = err instanceof ApiError ? err.code : undefined;
+          if (code === "claim_request_pending") now.pending++;
+          else if (code !== undefined && CHANGED_MEANWHILE.has(code)) now.gone++;
+          else {
             setSent(done);
-            if (one || done.size === sent.size) throw err;
+            setTally(now);
+            if (one) throw err;
             throw new Error(
-              `Sent ${String(made)} of these ${String(left.length)} requests, then Lookout stopped: ${err instanceof Error ? err.message : String(err)}`,
+              `Sent ${String(made)} of these ${String(batch.length)} requests, then Lookout stopped at ${a.displayName}: ${err instanceof Error ? err.message : String(err)}`,
               { cause: err },
             );
           }
-          pending++;
         }
         done.add(a.id);
       }
       setSent(done);
-      return { made, pending, team: t };
+      setTally(now);
+      return { total: now, rest: left.length - batch.length, team: t };
     },
-    onSuccess: async ({ made, pending, team: t }) => {
+    onSuccess: async ({ total, rest, team: t }) => {
       await reload();
+      const n = (k: number) => k.toLocaleString();
       toast.show({
         title: one
           ? `Requested ${one.displayName} for the ${t.name} Team.`
-          : `Requested ${counted(made, "app registration")} for the ${t.name} Team.`,
+          : `Requested ${counted(total.made, "app registration")} for the ${t.name} Team.`,
         description: [
-          pending > 0 &&
-            `The Team already had ${pending === 1 ? "a pending request for 1" : `pending requests for ${String(pending)}`} of them.`,
+          total.pending > 0 &&
+            `The Team already had ${total.pending === 1 ? "a pending request for 1" : `pending requests for ${n(total.pending)}`} of them.`,
+          total.gone > 0 &&
+            (total.gone === 1
+              ? "1 was claimed or deleted meanwhile."
+              : `${n(total.gone)} were claimed or deleted meanwhile.`),
+          rest > 0 &&
+            (rest === 1
+              ? "1 is left: request it again in an hour."
+              : `${n(rest)} are left: request them again in an hour.`),
           one
             ? "Organization admins will approve or deny it, and the Team’s owners will be emailed."
             : "Organization admins will approve or deny each one, and the Team’s owners will be emailed.",
@@ -444,6 +491,7 @@ export function RequestAppsDialog({
       });
       setJustification("");
       setSent(new Set());
+      setTally(noTally);
       onOpenChange(false);
     },
   });
@@ -455,16 +503,23 @@ export function RequestAppsDialog({
           request.reset();
           setJustification("");
           setSent(new Set());
+          setTally(noTally);
         }
         onOpenChange(o);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={one ? "Request the app registration" : "Request the app registrations"}
-      subject={one ? one.displayName : counted(left.length, "app registration")}
+      title={
+        one ? "Request the app registration" : `Request ${counted(left.length, "app registration")}`
+      }
+      subject={one?.displayName}
       description={
         one
           ? "If you aren’t one of its Entra owners, ask the Organization admins to let your Team claim it."
-          : "If you aren’t one of their Entra owners, ask the Organization admins to let your Team claim them. Each is a request of its own, which they decide one by one."
+          : `If you aren’t one of their Entra owners, ask the Organization admins to let your Team claim them. Each is a request of its own, emailed to the Organization admins. You can send ${String(REQUESTS_PER_HOUR)} an hour${
+              left.length > REQUESTS_PER_HOUR
+                ? `, and Lookout can’t tell how many of those you’ve sent already, so this sends the first ${String(REQUESTS_PER_HOUR)}.`
+                : "."
+            }`
       }
       footer={
         <>
@@ -479,7 +534,11 @@ export function RequestAppsDialog({
             loading={request.isPending}
             loadingLabel="Sending…"
           >
-            {one ? "Send request" : `Send ${counted(left.length, "request")}`}
+            {one
+              ? "Send request"
+              : left.length > REQUESTS_PER_HOUR
+                ? `Send the first ${String(REQUESTS_PER_HOUR)}`
+                : `Send ${counted(left.length, "request")}`}
           </Button>
         </>
       }

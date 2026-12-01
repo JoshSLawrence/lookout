@@ -212,12 +212,23 @@ test("the owner's workflow: select all, claim them for a Team, then clean up fro
     "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.",
   );
   await expect(claim).toContainText("5 of the 30 selected are skipped");
-  await expect(claim.getByRole("combobox", { name: "Team" })).toHaveValue("Payments");
-  const phrase = claim.getByRole("textbox", { name: /Type claim 25 app registrations to confirm/ });
-  const verb = claim.getByRole("button", { name: "Claim 25 app registrations" });
+  // No Team is chosen for them: the phrase names the one chosen.
+  const team = claim.getByRole("combobox", { name: "Team" });
+  await expect(team).toBeFocused();
+  await expect(team).toHaveValue("");
+  await expect(claim.getByRole("button", { name: "Claim 25 app registrations" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await team.fill("Payments");
+  await claim.getByRole("option", { name: "Payments" }).click();
+  const phrase = claim.getByRole("textbox", {
+    name: "Type claim 25 app registrations for Payments to confirm",
+  });
+  const verb = claim.getByRole("button", { name: "Claim 25 app registrations for Payments" });
   await expect(verb).toHaveAttribute("aria-disabled", "true");
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
-  await phrase.fill("claim 25 app registrations");
+  await phrase.fill("claim 25 app registrations for Payments");
   await verb.click();
   await expect(claim).toBeHidden();
 

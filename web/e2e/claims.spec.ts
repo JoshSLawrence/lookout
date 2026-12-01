@@ -286,10 +286,13 @@ test("a Team owner claims in bulk the rows the last sync has them owning, and re
     await expect(claim).toContainText(
       "You aren't one of its Entra owners, as of the last sync. Request it instead.",
     );
-    await expect(claim.getByRole("combobox", { name: "Team" })).toHaveValue(team);
-    // One row: nothing to type, as for one Claim.
+    // She chooses the Team; one row asks for nothing typed, as one Claim.
+    const teamInput = claim.getByRole("combobox", { name: "Team" });
+    await expect(teamInput).toHaveValue("");
+    await teamInput.fill(team);
+    await claim.getByRole("option", { name: team }).click();
     await expect(claim.getByRole("textbox", { name: /to confirm/ })).toHaveCount(0);
-    await claim.getByRole("button", { name: "Claim 1 app registration" }).click();
+    await claim.getByRole("button", { name: `Claim 1 app registration for ${team}` }).click();
     await expect(claim).toBeHidden();
 
     await expect(

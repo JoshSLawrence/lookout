@@ -26,7 +26,6 @@ import {
   type BulkLine as Line,
 } from "../bulkActions";
 import { counted } from "../labels";
-import { useManageableTeams } from "../useManageableTeams";
 import { RequestAppsDialog, type AppRef } from "./Claims";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
@@ -52,13 +51,13 @@ import { controlMotion } from "./ui/styles";
  * rows, the phrase to type, last. The verb can't be pressed until the
  * phrase is typed, and Enter in it presses the verb once it is. If nothing
  * can be done, there's no verb: the reasons, and Close. A Claim asks for
- * the Team too, first of the fields, offering the person's first.
+ * the Team too, first of the fields, with none chosen, and its phrase
+ * names the Team: "claim 25 app registrations for Payments".
  */
 export function BulkConfirmDialog({
   orgSlug,
   action,
   selection,
-  team: initialTeam,
   onClose,
   onStarted,
   afterStart,
@@ -67,8 +66,6 @@ export function BulkConfirmDialog({
   action: BulkActionName;
   /** The rows, as the list's selection gives them. */
   selection: BulkSelection;
-  /** For a Claim, the Team to offer first, such as the one the failed rows were for. */
-  team?: TeamRef;
   /** It's closing: the page stops rendering it. It's rendered only while it's open, so each opening starts afresh. */
   onClose: () => void;
   /** It has started: the list clears its selection and shows its line. */
@@ -82,17 +79,20 @@ export function BulkConfirmDialog({
   });
   const [typed, setTyped] = useState("");
   const isClaim = action === "app_registrations.claim";
-  // The Team to claim for: the one given, or the person's first, until
-  // they choose (null until then; undefined once its name is changed).
-  const manageable = useManageableTeams(orgSlug, isClaim);
-  const [picked, setPicked] = useState<TeamRef | undefined | null>(initialTeam ?? null);
-  const team = picked === null ? manageable.first : picked;
+  // The Team to claim for: none until the person chooses one, as the
+  // phrase names it.
+  const [team, setTeam] = useState<TeamRef>();
   const started = useRef(false);
   const asked = useRef(false);
   const b = prepare.data;
   const start = useMutation({
     mutationFn: (id: string) =>
-      startBulkAction(orgSlug, id, b?.confirmPhrase && typed, isClaim ? team?.id : undefined),
+      startBulkAction(
+        orgSlug,
+        id,
+        b?.confirmPhrase === undefined ? undefined : typed,
+        isClaim ? team?.id : undefined,
+      ),
     onSuccess: (res) => {
       started.current = true;
       queryClient.setQueryData(myBulkActionsQuery(orgSlug).queryKey, (old) => [
@@ -114,7 +114,13 @@ export function BulkConfirmDialog({
 
   const phraseRef = useRef<HTMLInputElement>(null);
   const phraseLabelId = useId();
-  const phrase = b?.confirmPhrase;
+  // A Claim's phrase names the Team, so there's none to type until one is
+  // chosen (asksPhrase), and it follows the Team.
+  const asksPhrase = b?.confirmPhrase !== undefined;
+  const phrase =
+    isClaim && b?.confirmPhrase !== undefined
+      ? team && `${b.confirmPhrase} for ${team.name}`
+      : b?.confirmPhrase;
   // Focus goes to the dialog's first field once the counts are there: the
   // phrase, or a Claim's Team.
   const teamRef = useRef<HTMLDivElement>(null);
@@ -131,7 +137,7 @@ export function BulkConfirmDialog({
       ? `Claim ${counted(toDo, "app registration")}`
       : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
-  const matches = phrase === undefined || samePhrase(typed, phrase);
+  const matches = !asksPhrase || (phrase !== undefined && samePhrase(typed, phrase));
   const ready = matches && (!isClaim || team !== undefined);
   const go = () => {
     if (!b || !ready || start.isPending) return;
@@ -139,7 +145,7 @@ export function BulkConfirmDialog({
   };
   const verb = isClaim
     ? b
-      ? `Claim ${counted(toDo, "app registration")}`
+      ? `Claim ${counted(toDo, "app registration")}${team ? ` for ${team.name}` : ""}`
       : "Claim app registrations"
     : b
       ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
@@ -180,7 +186,7 @@ export function BulkConfirmDialog({
               variant={isClaim ? "primary" : "danger-solid"}
               disabled={b === undefined}
               aria-disabled={b !== undefined && !ready ? true : undefined}
-              aria-describedby={phrase === undefined ? undefined : phraseLabelId}
+              aria-describedby={asksPhrase || (isClaim && !team) ? phraseLabelId : undefined}
               loading={start.isPending}
               loadingLabel="Starting…"
             >
@@ -217,11 +223,18 @@ export function BulkConfirmDialog({
                 label="Team"
                 manageable
                 value={team}
-                onChange={setPicked}
+                onChange={setTeam}
               />
             </div>
           )}
           <Skipped orgSlug={orgSlug} b={b} />
+          {isClaim && !nothing && team === undefined && (
+            <p id={phraseLabelId} className="text-xs font-medium text-fg">
+              {asksPhrase
+                ? "Choose the Team first: the phrase to type names it."
+                : "Choose the Team to claim for."}
+            </p>
+          )}
           {phrase !== undefined && !nothing && (
             <label className="flex flex-col gap-1 text-xs font-medium text-fg">
               <span id={phraseLabelId}>
