@@ -602,7 +602,7 @@ func TestBulkCancel(t *testing.T) {
 	}
 }
 
-// TestBulkDecideMigrationGoesDownAndUp covers migration 00075 going down
+// TestBulkDecideMigrationGoesDownAndUp covers migration 00076 going down
 // and up again on a database with a bulk Approve, Deny and Cancel, and a
 // bulk Request: going down deletes the actions on requests, which earlier
 // versions don't know, keeps the bulk Request, and keeps every decision
@@ -628,10 +628,10 @@ func TestBulkDecideMigrationGoesDownAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := migrationBefore(t, 75)
+	prev := migrationBefore(t, 76)
 	for _, step := range []func() error{
 		func() error { _, err := p.DownTo(t.Context(), prev); return err },
-		func() error { _, err := p.UpTo(t.Context(), 75); return err },
+		func() error { _, err := p.UpTo(t.Context(), 76); return err },
 		func() error { _, err := p.DownTo(t.Context(), prev); return err },
 		func() error { _, err := p.Up(t.Context()); return err },
 	} {
