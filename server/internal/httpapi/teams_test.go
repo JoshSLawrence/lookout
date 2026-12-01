@@ -465,6 +465,9 @@ func TestListTeamsValidation(t *testing.T) {
 	} {
 		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
 	}
+	// countOnly still checks limit and cursor, and then ignores them.
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?countOnly=true&limit=101"), http.StatusBadRequest, "bad_request")
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?countOnly=true&cursor=12345"), http.StatusBadRequest, "invalid_cursor")
 	// A cursor of characters no cursor has is refused as any other that
 	// Lookout didn't give out.
 	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?cursor="+url.QueryEscape("a b!")), http.StatusBadRequest, "invalid_cursor")
