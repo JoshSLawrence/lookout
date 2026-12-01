@@ -1268,6 +1268,26 @@ func startOwnBulkAction(tg target) opRequest {
 	return tg.at(http.MethodPost, "/bulk-actions/"+tg.o.prepareBulkAs(b).Id.String()+"/start", api.StartBulkActionRequest{})
 }
 
+// startOwnBulkClaim starts, for the Team, a fresh bulk Claim of the
+// persona's own, of one fresh app registration the Team owner is an Entra
+// owner of, so it needs no phrase. Starting it needs a Team the persona may
+// claim for. The persona's earlier ones are ended first, as for
+// startOwnBulkAction.
+func startOwnBulkClaim(tg target) opRequest {
+	b, ok := tg.o.members[tg.as]
+	if !ok {
+		b = tg.o.s.browserFor(tg.o.memberID)
+	}
+	h := tg.o.s.h
+	h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE account_id = $1 AND status = 'running'`, b.accountID)
+	res := h.call(b, http.MethodPost, tg.o.path("/bulk-actions"), api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.Claim), Selection: api.BulkSelection{Ids: &[]uuid.UUID{tg.o.freshApp().Id}},
+	})
+	wantStatus(h.t, res, http.StatusCreated)
+	a := decode[api.BulkAction](h.t, res)
+	return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+"/start", api.StartBulkActionRequest{TeamId: &tg.o.team.Id})
+}
+
 // stopTeamOwnersBulkAction stops a fresh bulk action the Team owner
 // prepared, running: as it would be once started, without the job.
 func stopTeamOwnersBulkAction(tg target) opRequest {

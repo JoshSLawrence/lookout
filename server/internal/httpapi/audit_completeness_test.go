@@ -247,6 +247,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions": writesNothing(
 		"prepares a bulk action, storing its rows: nothing happens, and nothing is audited, until it starts"),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own)":                      writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Claim, for the Team)":  writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop (the Team owner's, running)": writes(actsAsMember, audit.BulkActionStopped),
 
 	// Approving claims the app registration for the request's Team.

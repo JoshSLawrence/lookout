@@ -346,6 +346,10 @@ var roleMatrix = []matrixRow{
 		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "someone else's", build: othersBulkAction("/start"),
 		expect: inOrg(notFound, notFound, notFound, forbidden)},
+	// A bulk Claim claims for a Team the person may claim for, as one Claim
+	// does: its Team owners, by the mirror, and Organization admins.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Claim, for the Team", build: startOwnBulkClaim,
+		expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
 		expect: inOrg(notFound, notFound, allowed, allowed)},
 

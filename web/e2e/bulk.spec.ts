@@ -25,9 +25,10 @@ const COPIES = 5;
 /**
  * Signs in as an Organization admin of a new Organization with a Team,
  * Payments, and five synced copies of fake Contoso, whose Payroll APIs
- * Payments has claimed. Set up through the API.
+ * Payments has claimed, unless claimPayrolls is false. Set up through the
+ * API.
  */
-async function setUp(page: Page) {
+async function setUp(page: Page, { claimPayrolls = true } = {}) {
   const org = unique("E2E Bulk");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
@@ -56,7 +57,7 @@ async function setUp(page: Page) {
   await expect.poll(async () => (await list()).total, { timeout: 60_000 }).toBe(6 * COPIES);
   const payrolls = (await list("&name=Payroll")).appRegistrations;
   expect(payrolls).toHaveLength(COPIES);
-  for (const p of payrolls) {
+  for (const p of claimPayrolls ? payrolls : []) {
     const claimed = await page.request.post(`${api}/app-registrations/${p.id}/claim`, {
       headers,
       data: { teamId },
@@ -187,6 +188,77 @@ test("select all that match, clean up their expired client secrets, and see each
   await expect(done.first()).toContainText("Contoso Payroll API");
   await expect(done.first()).toContainText("Deleted 1 client secret.");
   expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+});
+
+test("the owner's workflow: select all, claim them for a Team, then clean up from the Team's", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { o, list } = await setUp(page, { claimPayrolls: false });
+  await openList(page, o);
+  await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
+  await bar(page).getByRole("button", { name: "Select all 30 app registrations" }).click();
+
+  // Before they're claimed, Clean up expired skips them, saying to claim first.
+  await bar(page).getByRole("button", { name: "Clean up expired…" }).click();
+  const before = page.getByRole("dialog", { name: "None of the 30 selected can be cleaned up" });
+  await expect(before).toContainText("Not claimed by a Team. Claim it first.");
+  await before.getByRole("button", { name: "Close" }).click();
+
+  // An Organization admin claims them all for Payments: no ownership checked.
+  await bar(page).getByRole("button", { name: "Claim…" }).click();
+  const claim = page.getByRole("dialog", { name: "Claim 25 app registrations" });
+  await expect(claim).toContainText(
+    "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.",
+  );
+  await expect(claim).toContainText("5 of the 30 selected are skipped");
+  // No Team is chosen for them: the phrase names the one chosen.
+  const team = claim.getByRole("combobox", { name: "Team" });
+  await expect(team).toBeFocused();
+  await expect(team).toHaveValue("");
+  await expect(claim.getByRole("button", { name: "Claim 25 app registrations" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await team.fill("Payments");
+  await claim.getByRole("option", { name: "Payments" }).click();
+  const phrase = claim.getByRole("textbox", {
+    name: "Type claim 25 app registrations for Payments to confirm",
+  });
+  const verb = claim.getByRole("button", { name: "Claim 25 app registrations for Payments" });
+  await expect(verb).toHaveAttribute("aria-disabled", "true");
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+  await phrase.fill("claim 25 app registrations for Payments");
+  await verb.click();
+  await expect(claim).toBeHidden();
+
+  // The result line offers the next step.
+  await expect(
+    page.locator("b", { hasText: "Claimed 25 app registrations for the Payments Team." }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect.poll(async () => (await list("&claimed=false")).total).toBe(5);
+  await page.getByRole("link", { name: "Open the Team’s app registrations" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Payments" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "App registrations", selected: true })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /^Select Contoso / })).toHaveCount(25);
+
+  // Select all, and clean up: the Payroll APIs it claimed now are cleaned up.
+  await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
+  await bar(page)
+    .getByRole("button", { name: /^Clean up expired/ })
+    .click();
+  const cleanUp = page.getByRole("dialog", { name: "Clean up expired client secrets" });
+  await cleanUp
+    .getByRole("textbox", { name: /Type clean up 5 expired client secrets to confirm/ })
+    .fill("clean up 5 expired client secrets");
+  await cleanUp.getByRole("button", { name: "Delete 5 client secrets" }).click();
+  await expect(cleanUp).toBeHidden();
+  await expect(
+    page.locator("b", { hasText: "Cleaned up 5 expired client secrets on 5 app registrations." }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect
+    .poll(async () => (await list("&hasExpiredUnmanagedClientSecrets=true")).total)
+    .toBe(0);
 });
 
 test("a change of search clears the selection, and Back never brings one back", async ({

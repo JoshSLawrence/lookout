@@ -488,6 +488,16 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", func(*orgFixture) any {
 		return api.StartBulkActionRequest{}
+	}).with(func(from, to *orgFixture) []attack {
+		// One's own bulk Claim can't claim for another Organization's Team:
+		// to the admin who prepared it, there's no such Team; to another
+		// admin, it isn't theirs to start, and to anyone else, it isn't
+		// there.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/bulk-actions/" + from.claimBulkActionID.String() + "/start",
+			body: api.StartBulkActionRequest{TeamId: &to.teamID},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", func(to *orgFixture) any {
@@ -959,8 +969,8 @@ type orgFixture struct {
 	// registration.
 	subscriptionID uuid.UUID
 	// bulkActionID is a bulk action its admin prepared, of every app
-	// registration.
-	bulkActionID uuid.UUID
+	// registration, and claimBulkActionID a bulk Claim of them.
+	bulkActionID, claimBulkActionID uuid.UUID
 	// One of the Team's extra addresses.
 	extraAddressID uuid.UUID
 	extraAddress   string
@@ -1181,6 +1191,12 @@ func TestOrganizationIsolation(t *testing.T) {
 		})
 		wantStatus(t, res, http.StatusCreated)
 		f.bulkActionID = decode[api.BulkAction](t, res).Id
+		// And a bulk Claim of every app registration.
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/bulk-actions", api.PrepareBulkActionRequest{
+			Action: "app_registrations.claim", Selection: api.BulkSelection{Query: &api.AppRegistrationListQuery{}},
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.claimBulkActionID = decode[api.BulkAction](t, res).Id
 	}
 	// Each binding's first rotation, which emails its Team.
 	for id, err := range h.rotateAll() {

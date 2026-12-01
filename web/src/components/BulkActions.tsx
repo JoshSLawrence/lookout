@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { Popover } from "radix-ui";
-import { use, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useId, useRef, useState, useSyncExternalStore, type Ref } from "react";
 
 import type { BulkAction, BulkActionName, BulkActionSkip, BulkSelection } from "../api/client";
 import {
@@ -18,6 +18,7 @@ import {
   announcementMoment,
   bulkActionTitles,
   bulkLine,
+  claimConsequence,
   progressAnnouncement,
   pollEvery,
   progressOf,
@@ -25,6 +26,8 @@ import {
   type BulkLine as Line,
 } from "../bulkActions";
 import { counted } from "../labels";
+import { RequestAppsDialog, type AppRef } from "./Claims";
+import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   Button,
   Callout,
@@ -47,7 +50,9 @@ import { controlMotion } from "./ui/styles";
  * are skipped by reason, each count opening their names, and, from two
  * rows, the phrase to type, last. The verb can't be pressed until the
  * phrase is typed, and Enter in it presses the verb once it is. If nothing
- * can be done, there's no verb: the reasons, and Close.
+ * can be done, there's no verb: the reasons, and Close. A Claim asks for
+ * the Team too, first of the fields, with none chosen, and its phrase
+ * names the Team: "claim 25 app registrations for Payments".
  */
 export function BulkConfirmDialog({
   orgSlug,
@@ -73,11 +78,21 @@ export function BulkConfirmDialog({
     mutationFn: () => prepareBulkAction(orgSlug, action, selection),
   });
   const [typed, setTyped] = useState("");
+  const isClaim = action === "app_registrations.claim";
+  // The Team to claim for: none until the person chooses one, as the
+  // phrase names it.
+  const [team, setTeam] = useState<TeamRef>();
   const started = useRef(false);
   const asked = useRef(false);
   const b = prepare.data;
   const start = useMutation({
-    mutationFn: (id: string) => startBulkAction(orgSlug, id, b?.confirmPhrase && typed),
+    mutationFn: (id: string) =>
+      startBulkAction(
+        orgSlug,
+        id,
+        b?.confirmPhrase === undefined ? undefined : typed,
+        isClaim ? team?.id : undefined,
+      ),
     onSuccess: (res) => {
       started.current = true;
       queryClient.setQueryData(myBulkActionsQuery(orgSlug).queryKey, (old) => [
@@ -99,23 +114,42 @@ export function BulkConfirmDialog({
 
   const phraseRef = useRef<HTMLInputElement>(null);
   const phraseLabelId = useId();
-  const phrase = b?.confirmPhrase;
-  // Focus goes to the phrase once it's there, as the dialog's first field.
+  // A Claim's phrase names the Team, so there's none to type until one is
+  // chosen (asksPhrase), and it follows the Team.
+  const asksPhrase = b?.confirmPhrase !== undefined;
+  const phrase =
+    isClaim && b?.confirmPhrase !== undefined
+      ? team && `${b.confirmPhrase} for ${team.name}`
+      : b?.confirmPhrase;
+  // Focus goes to the dialog's first field once the counts are there: the
+  // phrase, or a Claim's Team.
+  const teamRef = useRef<HTMLDivElement>(null);
+  const prepared = b !== undefined;
   useEffect(() => {
-    if (phrase !== undefined) phraseRef.current?.focus();
-  }, [phrase]);
+    if (!prepared) return;
+    if (isClaim) teamRef.current?.querySelector("input")?.focus();
+    else if (phrase !== undefined) phraseRef.current?.focus();
+  }, [prepared, phrase, isClaim]);
 
-  const title = bulkActionTitles[action];
   const toDo = b ? b.counts.waiting : 0;
+  const title =
+    isClaim && b && toDo > 0
+      ? `Claim ${counted(toDo, "app registration")}`
+      : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
-  const matches = phrase === undefined || samePhrase(typed, phrase);
+  const matches = !asksPhrase || (phrase !== undefined && samePhrase(typed, phrase));
+  const ready = matches && (!isClaim || team !== undefined);
   const go = () => {
-    if (!b || !matches || start.isPending) return;
+    if (!b || !ready || start.isPending) return;
     start.mutate(b.id);
   };
-  const verb = b
-    ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
-    : "Delete client secrets";
+  const verb = isClaim
+    ? b
+      ? `Claim ${counted(toDo, "app registration")}${team ? ` for ${team.name}` : ""}`
+      : "Claim app registrations"
+    : b
+      ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+      : "Delete client secrets";
   return (
     <Dialog
       open
@@ -133,7 +167,7 @@ export function BulkConfirmDialog({
       }}
       title={
         nothing
-          ? `None of the ${b.counts.total.toLocaleString()} selected can be cleaned up`
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : "cleaned up"}`
           : title
       }
       form={nothing ? undefined : { label: title, onSubmit: go }}
@@ -149,10 +183,10 @@ export function BulkConfirmDialog({
             </DialogClose>
             <Button
               type="submit"
-              variant="danger-solid"
+              variant={isClaim ? "primary" : "danger-solid"}
               disabled={b === undefined}
-              aria-disabled={b !== undefined && !matches ? true : undefined}
-              aria-describedby={phrase === undefined ? undefined : phraseLabelId}
+              aria-disabled={b !== undefined && !ready ? true : undefined}
+              aria-describedby={asksPhrase || (isClaim && !team) ? phraseLabelId : undefined}
               loading={start.isPending}
               loadingLabel="Starting…"
             >
@@ -164,7 +198,9 @@ export function BulkConfirmDialog({
     >
       {prepare.isPending && (
         <div aria-busy="true" className="flex flex-col gap-3 pt-1 pb-2">
-          <p className="sr-only">Counting what Lookout can clean up…</p>
+          <p className="sr-only">
+            {isClaim ? "Counting what Lookout can claim…" : "Counting what Lookout can clean up…"}
+          </p>
           <Skeleton className="h-2.5 w-[92%]" />
           <Skeleton className="h-2.5 w-[78%]" />
           <Skeleton className="h-2.5 w-[40%]" />
@@ -175,12 +211,30 @@ export function BulkConfirmDialog({
         <div className="flex flex-col gap-3.5 text-fg-2">
           {!nothing && (
             <p>
-              {consequence(b)}
+              {isClaim ? claimConsequence(b) : consequence(b)}
               {aboutHowLong(b.estimatedSeconds) &&
                 ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
             </p>
           )}
+          {isClaim && !nothing && (
+            <div ref={teamRef}>
+              <TeamSearch
+                orgSlug={orgSlug}
+                label="Team"
+                manageable
+                value={team}
+                onChange={setTeam}
+              />
+            </div>
+          )}
           <Skipped orgSlug={orgSlug} b={b} />
+          {isClaim && !nothing && team === undefined && (
+            <p id={phraseLabelId} className="text-xs font-medium text-fg">
+              {asksPhrase
+                ? "Choose the Team first: the phrase to type names it."
+                : "Choose the Team to claim for."}
+            </p>
+          )}
           {phrase !== undefined && !nothing && (
             <label className="flex flex-col gap-1 text-xs font-medium text-fg">
               <span id={phraseLabelId}>
@@ -442,22 +496,73 @@ function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkActi
   }, [settled, ended, orgSlug, queryClient]);
   const { done, of } = progressOf(b);
   const announcement = useLineAnnouncement(b);
+  // "Request those 3…": the rows skipped as the person isn't one of their
+  // Entra owners, read in full, then the Request dialog for them (§9.2).
+  const [requesting, setRequesting] = useState<AppRef[]>();
+  const [team, setTeam] = useState<TeamRef | undefined>(
+    b.teamId !== undefined && b.teamName !== undefined
+      ? { id: b.teamId, name: b.teamName }
+      : undefined,
+  );
+  const requestButton = useRef<HTMLButtonElement>(null);
+  const notOwners = useMutation({
+    mutationFn: async () => {
+      const apps: AppRef[] = [];
+      let cursor: string | undefined;
+      do {
+        const p = await bulkActionItems(orgSlug, b.id, {
+          outcome: "skipped",
+          reason: "not_entra_owner",
+          cursor,
+        });
+        apps.push(...p.items.map((i) => ({ id: i.objectId, displayName: i.name })));
+        cursor = p.nextCursor;
+      } while (cursor);
+      return apps;
+    },
+    onSuccess: setRequesting,
+  });
   return (
-    <BulkLineView
-      orgSlug={orgSlug}
-      b={b}
-      progress={of === 0 ? 0 : done / of}
-      line={bulkLine(b)}
-      announcement={announcement}
-      onStop={() => {
-        stop.mutate();
-      }}
-      stopping={stop.isPending}
-      error={stop.error}
-      onDismiss={() => {
-        dismiss(b.id);
-      }}
-    />
+    <>
+      <BulkLineView
+        orgSlug={orgSlug}
+        b={b}
+        progress={of === 0 ? 0 : done / of}
+        line={bulkLine(b)}
+        announcement={announcement}
+        onStop={() => {
+          stop.mutate();
+        }}
+        stopping={stop.isPending}
+        error={stop.error ?? notOwners.error}
+        onDismiss={() => {
+          dismiss(b.id);
+        }}
+        onRequest={() => {
+          notOwners.mutate();
+        }}
+        requestLoading={notOwners.isPending}
+        requestRef={requestButton}
+      />
+      {requesting && (
+        <RequestAppsDialog
+          orgSlug={orgSlug}
+          apps={requesting}
+          open
+          onOpenChange={(o) => {
+            if (!o) setRequesting(undefined);
+          }}
+          onCloseAutoFocus={(e) => {
+            if (requestButton.current?.isConnected) {
+              e.preventDefault();
+              requestButton.current.focus({ preventScroll: true });
+            }
+          }}
+          team={team}
+          onTeamChange={setTeam}
+        />
+      )}
+    </>
   );
 }
 
@@ -498,6 +603,9 @@ export function BulkLineView({
   error = null,
   onDismiss,
   progress,
+  onRequest,
+  requestLoading = false,
+  requestRef,
 }: {
   orgSlug: string;
   b: Pick<BulkAction, "id">;
@@ -509,6 +617,11 @@ export function BulkLineView({
   onDismiss: () => void;
   /** How far it is, 0 to 1, for the bar under a running line. */
   progress?: number;
+  /** "Request those 3…", for a Claim's rows skipped as the person isn't their Entra owner. */
+  onRequest?: () => void;
+  /** Whether those rows are being read, before the Request dialog opens. */
+  requestLoading?: boolean;
+  requestRef?: Ref<HTMLButtonElement>;
 }) {
   const see = (
     <Link
@@ -542,6 +655,33 @@ export function BulkLineView({
             <b className="font-semibold">{line.lead}</b>
             {line.rest && ` ${line.rest}`}
           </p>
+          {line.requestThose !== undefined && onRequest && (
+            <button
+              ref={requestRef}
+              type="button"
+              aria-haspopup="dialog"
+              aria-busy={requestLoading || undefined}
+              disabled={requestLoading}
+              onClick={onRequest}
+              className={cx(lineLink, "disabled:cursor-progress")}
+            >
+              {requestLoading
+                ? "Loading them…"
+                : line.requestThose === 1
+                  ? "Request it…"
+                  : `Request those ${line.requestThose.toLocaleString()}…`}
+            </button>
+          )}
+          {line.openTeam !== undefined && (
+            <Link
+              to="/o/$orgSlug/teams/$teamId"
+              params={{ orgSlug, teamId: line.openTeam }}
+              search={{ tab: "app-registrations" }}
+              className={lineLink}
+            >
+              Open the Team’s app registrations
+            </Link>
+          )}
           {see}
           {line.running ? (
             <Button size="sm" onClick={onStop} loading={stopping} loadingLabel="Stopping…">

@@ -12,8 +12,11 @@
 // fails doesn't stop the others, and nothing is undone. Writes to Entra are
 // paced by a budget for each Entra tenant (budget.go).
 //
-// It has one action so far, app_registrations.clean_up_expired, which calls
-// package bindings' Clean up expired (#400).
+// It has two actions so far: app_registrations.clean_up_expired, which
+// calls package bindings' Clean up expired (#400), and
+// app_registrations.claim, which calls package claims' Claim, checking a
+// Team owner's Entra ownership against Lookout's mirror (ADR-0004's
+// amendment) and so making no call to Entra.
 package bulk
 
 import (
@@ -49,10 +52,18 @@ const (
 	// CleanUpExpired deletes each app registration's Expired client secrets,
 	// as one app registration's own Clean up expired does.
 	CleanUpExpired Action = "app_registrations.clean_up_expired"
+	// Claim claims each app registration for one Team, as one Claim does,
+	// but checks a Team owner's Entra ownership against Lookout's mirror,
+	// while it's fresh, rather than reading Entra (bulk-actions.md §8.6).
+	Claim Action = "app_registrations.claim"
 )
 
 // Valid reports whether a is an Action.
-func (a Action) Valid() bool { return a == CleanUpExpired }
+func (a Action) Valid() bool { return a == CleanUpExpired || a == Claim }
+
+// writesToEntra reports whether a's rows write to Entra, and so take from
+// their Entra tenant's bulk write budget. A Claim writes nothing to Entra.
+func (a Action) writesToEntra() bool { return a == CleanUpExpired }
 
 // Status is a bulk action's status.
 type Status string
@@ -129,7 +140,19 @@ var (
 	// ErrNoneFound: a selection by ID that names none of the Organization's
 	// rows. One that names some has the others left out.
 	ErrNoneFound = errors.New("none of the selected rows is the Organization's")
+	// ErrTeamRequired: starting a Claim without the Team to claim for.
+	ErrTeamRequired = errors.New("a Claim needs the Team to claim for")
+	// ErrTeamNotWanted: starting an action that isn't for a Team, with one.
+	ErrTeamNotWanted = errors.New("only a Claim is for a Team")
 )
+
+// TeamForbiddenError means starting a Claim for a Team the person can't
+// manage: only its Team owners and Organization admins can claim for it.
+type TeamForbiddenError struct{ Team string }
+
+func (e *TeamForbiddenError) Error() string {
+	return "Only the " + e.Team + " Team's Team owners and Organization admins can claim for it. Choose one of your own Teams."
+}
 
 // ConfirmationError means start was sent without the bulk action's phrase.
 type ConfirmationError struct {
@@ -215,10 +238,12 @@ type Counts struct {
 	Total, Skipped, Waiting, Running, Done, Failed, NotStarted int
 }
 
-// Skip is how many rows were skipped for one reason, and what it says.
+// Skip is how many rows were skipped for one reason, and what it says, as
+// it was prepared, or, with AsItRan, as it ran.
 type Skip struct {
 	Reason, Message string
 	Count           int
+	AsItRan         bool
 }
 
 // BulkAction is a bulk action as its progress line and result page read it.
@@ -244,11 +269,30 @@ type BulkAction struct {
 	// ClientSecretsDeleted how many the rows deleted, each audited.
 	ClientSecretsToDelete, ClientSecretsDeleted int
 	// ConfirmPhrase is the phrase start asks for, while it's prepared and
-	// acts on more than one row; "" if it needs none.
+	// acts on more than one row; "" if it needs none. A Claim's is followed,
+	// as start checks it, by "for" and the name of the Team it's started
+	// for: "claim 25 app registrations for Payments".
 	ConfirmPhrase string
 	// Estimate is about how long the rows still waiting take at the pace of
 	// the Entra tenants' bulk write budgets, the slowest one's.
 	Estimate time.Duration
+	// TeamID and TeamName are the Team a Claim claims for, once it has
+	// started: TeamID is nil once the Team is deleted, and TeamName stays.
+	TeamID   *uuid.UUID
+	TeamName *string
+	// OwnersReadAt is, for a Team owner's Claim, when Lookout's last sync
+	// read the Entra owners its waiting rows were checked against as it was
+	// prepared: the oldest of their Entra tenants'. nil for an Organization
+	// admin's, which checks nobody's.
+	OwnersReadAt *time.Time
+}
+
+// StartOptions is what the dialog asked for, which start takes.
+type StartOptions struct {
+	// Confirm is the phrase the person typed.
+	Confirm string
+	// TeamID is the Team a Claim claims for; nil for any other action.
+	TeamID *uuid.UUID
 }
 
 // ExpiresAt is until when a prepared bulk action can be started.
@@ -315,12 +359,17 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 		}); err != nil {
 			return fmt.Errorf("record the bulk action: %w", err)
 		}
-		n, err := insertItems(ctx, tx, id, m, sel, now, expiredBefore)
+		n, err := insertItems(ctx, tx, id, action, m, sel, now, expiredBefore)
 		if err != nil {
 			return err
 		}
 		if n == 0 && sel.Query == nil {
 			return ErrNoneFound
+		}
+		if action == Claim && !m.IsAdmin() {
+			if err := q.SetBulkActionOwnersReadAt(ctx, id); err != nil {
+				return fmt.Errorf("record when the Entra owners were read: %w", err)
+			}
 		}
 		s.log.InfoContext(ctx, "prepared a bulk action", "organization_id", m.OrgID, "bulk_action_id", id, "action", action, "rows", n)
 		return nil
@@ -386,6 +435,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, all bool, stat
 var Reasons = []string{
 	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
 	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up", bindings.BulkReasonAskedAgain,
+	"already_claimed", "not_entra_owner", "owners_out_of_date",
 }
 
 // Items returns a page of a bulk action's rows, in the list's order, after
@@ -437,12 +487,14 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 
 // Start starts a prepared bulk action, as the Account that prepared it,
 // which only it may: an Organization admin who didn't gets ErrNotPreparer,
-// and anyone else tenancy.ErrNotFound. confirm is the phrase the person
+// and anyone else tenancy.ErrNotFound. o.Confirm is the phrase the person
 // typed, which must be its ConfirmPhrase (ConfirmationError) if it acts on
-// more than one row. started is false if it had already started, when
-// nothing more is started. It queues the one job that does its rows, and
-// audits that it started.
-func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID, confirm string) (b BulkAction, started bool, err error) {
+// more than one row. A Claim needs o.TeamID (ErrTeamRequired), a Team the
+// person may claim for (tenancy.ErrTeamNotFound, *TeamForbiddenError), and
+// no other action takes one (ErrTeamNotWanted). started is false if it had
+// already started, when nothing more is started. It queues the one job that
+// does its rows, and audits that it started.
+func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID, o StartOptions) (b BulkAction, started bool, err error) {
 	err = inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		started = false
 		role, err := tenancy.LockAsMember(ctx, q, m)
@@ -467,6 +519,25 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if s.Now().After(row.PreparedAt.Add(PreparedFor)) {
 			return ErrExpired
 		}
+		var teamID *uuid.UUID
+		var teamName *string
+		switch {
+		case Action(row.Action) == Claim && o.TeamID == nil:
+			return ErrTeamRequired
+		case Action(row.Action) != Claim && o.TeamID != nil:
+			return ErrTeamNotWanted
+		case o.TeamID != nil:
+			// Under the Organization's lock LockAsMember took: each row checks
+			// again, as it's claimed.
+			access, err := tenancy.LockTeam(ctx, q, m, *o.TeamID)
+			if err != nil {
+				return err
+			}
+			if !access.CanManage() {
+				return &TeamForbiddenError{Team: access.TeamName()}
+			}
+			teamID, teamName = new(access.TeamID()), new(access.TeamName())
+		}
 		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status, PreparedAt: row.PreparedAt})
 		if err != nil {
 			return err
@@ -474,8 +545,13 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if cur.Counts.Waiting == 0 {
 			return ErrNothingToDo
 		}
-		if cur.ConfirmPhrase != "" && normalizePhrase(confirm) != normalizePhrase(cur.ConfirmPhrase) {
-			return &ConfirmationError{Phrase: cur.ConfirmPhrase}
+		phrase := cur.ConfirmPhrase
+		if phrase != "" && teamName != nil {
+			// A Claim's phrase names the Team it was started for, as sent.
+			phrase += " for " + *teamName
+		}
+		if phrase != "" && normalizePhrase(o.Confirm) != normalizePhrase(phrase) {
+			return &ConfirmationError{Phrase: phrase}
 		}
 		running, err := q.CountRunningBulkActions(ctx, dbq.CountRunningBulkActionsParams{OrganizationID: m.OrgID, AccountID: &m.AccountID})
 		if err != nil {
@@ -484,7 +560,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if int(running) >= MaxRunning {
 			return &RunningLimitError{Running: int(running)}
 		}
-		if err := q.StartBulkAction(ctx, id); err != nil {
+		if err := q.StartBulkAction(ctx, dbq.StartBulkActionParams{ID: id, TeamID: teamID, TeamName: teamName}); err != nil {
 			return fmt.Errorf("start the bulk action: %w", err)
 		}
 		if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{BulkActionID: id}, nil); err != nil {
@@ -499,6 +575,9 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		}
 		if Action(row.Action) == CleanUpExpired {
 			details["clientSecrets"] = cur.ClientSecretsToDelete
+		}
+		if teamID != nil {
+			details["teamId"], details["team"] = teamID.String(), *teamName
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: m.MemberActor(role), Action: audit.BulkActionStarted,
@@ -559,7 +638,7 @@ func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 		if err := failCleanups(ctx, q, id, nil, stoppedCleanup, StoppedOutcome); err != nil {
 			return err
 		}
-		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: string(StatusStopped), PreparedAt: row.PreparedAt})
+		cur, err := s.read(ctx, q, m.OrgID, id)
 		if err != nil {
 			return err
 		}
@@ -583,6 +662,12 @@ func countDetails(action Action, b BulkAction) map[string]any {
 	if action == CleanUpExpired {
 		d["clientSecretsDeleted"] = b.ClientSecretsDeleted
 	}
+	if b.TeamName != nil {
+		d["team"] = *b.TeamName
+	}
+	if b.TeamID != nil {
+		d["teamId"] = b.TeamID.String()
+	}
 	return d
 }
 
@@ -604,6 +689,7 @@ func (s *Service) complete(ctx context.Context, q *dbq.Queries, row dbq.GetBulkA
 		ID: row.ID, OrganizationID: row.OrganizationID, Action: Action(row.Action), Status: Status(row.Status),
 		PreparedBy: row.AccountID, PreparedByName: row.PreparedByName, PreparedAt: row.PreparedAt, StartedAt: row.StartedAt,
 		StoppedAt: row.StoppedAt, StoppedByName: row.StoppedByName, EndedAt: row.EndedAt, Skipped: []Skip{},
+		TeamID: row.TeamID, TeamName: row.TeamName, OwnersReadAt: row.OwnersReadAt,
 	}
 	if len(row.Selection) > 0 {
 		var rec selectionRecord
@@ -642,7 +728,7 @@ func (s *Service) complete(ctx context.Context, q *dbq.Queries, row dbq.GetBulkA
 			return BulkAction{}, fmt.Errorf("count the bulk action's skipped rows: %w", err)
 		}
 		for _, k := range skips {
-			b.Skipped = append(b.Skipped, Skip{Reason: k.Reason, Message: k.Message, Count: int(k.Rows)})
+			b.Skipped = append(b.Skipped, Skip{Reason: k.Reason, Message: k.Message, Count: int(k.Rows), AsItRan: k.AsItRan})
 		}
 	}
 	if b.Status == StatusPrepared && b.Counts.Waiting >= 2 {
@@ -668,6 +754,8 @@ func confirmPhrase(action Action, rows, clientSecrets int) string {
 	switch action {
 	case CleanUpExpired:
 		return "clean up " + groupDigits(clientSecrets) + " expired client secrets"
+	case Claim:
+		return "claim " + groupDigits(rows) + " app registrations"
 	}
 	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
 }

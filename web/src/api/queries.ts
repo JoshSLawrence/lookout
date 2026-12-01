@@ -2587,12 +2587,20 @@ export async function prepareBulkAction(
 }
 
 /** Starts a prepared bulk action, with the phrase the person typed, if it asked for one. */
-export async function startBulkAction(orgSlug: string, bulkActionId: string, confirm?: string) {
+export async function startBulkAction(
+  orgSlug: string,
+  bulkActionId: string,
+  confirm?: string,
+  teamId?: string,
+) {
   return unwrap(
     "Starting the bulk action",
     await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", {
       params: { path: { orgSlug, bulkActionId } },
-      body: confirm === undefined ? {} : { confirm },
+      body: {
+        ...(confirm === undefined ? {} : { confirm }),
+        ...(teamId === undefined ? {} : { teamId }),
+      },
     }),
   );
 }

@@ -1909,6 +1909,21 @@ function describeExport(d: Record<string, unknown>): string {
 function describeBulkAction(action: string, d: Record<string, unknown>): string {
   const n = (key: string) => (typeof d[key] === "number" ? d[key] : 0);
   const cleanup = text(d, "action") === "app_registrations.clean_up_expired";
+  const claim = text(d, "action") === "app_registrations.claim";
+  const forTeam = text(d, "team") ? ` for the ${text(d, "team")} Team` : "";
+  if (claim) {
+    const apps = (k: number) => counted(k, "app registration");
+    switch (action) {
+      case "bulk_action.started":
+        return `Started claiming ${apps(n("rows"))}${forTeam}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      case "bulk_action.stopped":
+        return `Stopped claiming${forTeam}: ${apps(n("done"))} claimed, ${n("notStarted").toLocaleString()} not started`;
+      default: {
+        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+        return `Claimed ${apps(n("done"))}${forTeam}${failed}`;
+      }
+    }
+  }
   const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
   const rows = (k: number) => counted(k, cleanup ? "app registration" : "row");
   switch (action) {

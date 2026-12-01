@@ -258,6 +258,7 @@ function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
     <>
       {b.startedAt ? "Started" : "Prepared"} by {b.preparedByName ?? "someone no longer here"},{" "}
       <Time at={at} />
+      {b.teamName !== undefined && ` · for the ${b.teamName} Team`}
       {" · from "}
       <Link
         to="/o/$orgSlug/app-registrations"

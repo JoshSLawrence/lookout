@@ -1,6 +1,6 @@
 # Bulk actions, and cleaning up expired client secrets
 
-**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slices 1 (§10.9), 2 (§8.9) and 3 (§9.4) are built; the rest isn't.
+**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slices 1 (§10.9), 2 (§8.9), 3 (§9.4) and 4 (§8.10) are built; the rest isn't.
 
 **Mockup:** [`bulk-actions/mock.html`](bulk-actions/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. Its first frame works: tick rows, tick the heading's box, press "Select all 886 that match", press an action, confirm it, and watch it run. It also runs the owner's workflow of §10.3: search, select all that match, claim for a Team, clean up. The rest shows the selection bar state by state, the confirm dialogs, the result page, one app registration's Client secrets tab, two more tables, 390px, and the alternatives.
 
@@ -224,7 +224,7 @@ Mockup frame 4. It's the Dialogs rule (`direction.md` §3) with one part added, 
 2. **One paragraph of consequence**, with the numbers.
 3. **Fields**, where the action needs an answer: a Team (`TeamSearch`, the Teams the person manages), a justification or a reason.
 4. **Skipped**, when any are: a neutral block, "3 of the 15 selected are skipped", then a line for each reason with its count. A count is a "more here" link that opens the names, as `ui-review-at-scale.md` §6.3 proposes for any count that stands for a list.
-5. **The phrase**: one field, last, "Type **claim 12 app registrations** to confirm" (§7.3).
+5. **The phrase**: one field, last, "Type **claim 12 app registrations for Payments** to confirm" (§7.3).
 6. **Footer:** `Cancel`, then the verb with its count: "Claim 12 app registrations" (primary), or "Delete 668 client secrets" (danger-solid). The verb can't be pressed until the phrase is typed, as Delete Team's can't until its name is.
 
 While the server works the counts out, the dialog shows its title without a count and skeleton lines, for about a second.
@@ -257,16 +257,16 @@ If nothing can be acted on, there's no verb: "None of the 15 selected can be cla
 >
 > Lookout’s last sync, 6 minutes ago, has you as an Entra owner of these 9, so they’re claimed for the Team directly. You can request the others afterwards.
 >
-> Team `Payments ▾`
+> Team `Payments ▾`, chosen: the field starts empty
 >
 > **6 of the 15 selected are skipped**
 > - 3 · You aren’t one of its Entra owners, as of the last sync. Request it instead.
 > - 2 · Already claimed by another Team
 > - 1 · A connection’s app registration can’t be claimed
 >
-> Type **claim 9 app registrations** to confirm `……`
+> Type **claim 9 app registrations for Payments** to confirm `……`
 >
-> `Cancel` · `Claim 9 app registrations`
+> `Cancel` · `Claim 9 app registrations for Payments`
 
 For an Organization admin the paragraph is "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.", and nobody's ownership is checked.
 
@@ -289,11 +289,11 @@ For an Organization admin the paragraph is "They’re claimed for the Team direc
 
 **Every bulk action asks for a phrase to be typed before its verb can be pressed, whatever the action and however many rows** (D27, changed: I had proposed it only above 1,000 rows, and the owner asked for one experience at every size).
 
-- **The phrase is the verb, the count and the noun**, in the words of the dialog's own button, so it can't be typed from habit: the count is different every time.
+- **The phrase is the verb, the count and the noun**, in the words of the dialog's own button, so it can't be typed from habit: the count is different every time. A Claim's names the Team too, as it's chosen, so the Team can't be the wrong one by habit either; no Team is chosen for the person, and until one is there's no phrase to type. The server checks it against the Team that `start` is sent.
 
 | Action | The phrase |
 |---|---|
-| Claim, Request | "claim 9 app registrations", "request 6 app registrations" |
+| Claim, Request | "claim 9 app registrations for Payments", "request 6 app registrations" |
 | Clean up expired | "clean up 668 expired client secrets" |
 | Approve, Deny, Cancel | "approve 40 requests", "deny 40 requests", "cancel 5 requests" |
 | Delete Teams | "delete 3 Teams" |
@@ -302,7 +302,7 @@ For an Organization admin the paragraph is "They’re claimed for the Team direc
 
 - **The count is what will be acted on**, the number in the title and on the verb, not the number selected.
 - **It's forgiving about how it's typed.** Capitals, extra spaces and the comma in "9,112" don't matter. The words and the number do.
-- **It's the dialog's last field**, under the skipped rows, so the person has read past them. Its label is the instruction: "Type **claim 9 app registrations** to confirm". The verb is disabled until it matches, and Enter in the field presses the verb once it does.
+- **It's the dialog's last field**, under the skipped rows, so the person has read past them. Its label is the instruction: "Type **claim 9 app registrations for Payments** to confirm". The verb is disabled until it matches, and Enter in the field presses the verb once it does.
 - **The server checks it too.** `start` takes the phrase as `confirm`, and answers 422 `confirmation_mismatch` if it isn't the one for the count it stored.
 - **It starts at two rows.** A bulk action that will act on exactly one row asks what the single action asks: nothing for Claim, Request and Clean up expired, and the Team's name for Delete.
 
@@ -371,7 +371,7 @@ All under `/api/v1/orgs/{orgSlug}`. All new, so nothing existing changes.
 - **A prepared one that isn't started is deleted after 15 minutes.** Starting it later answers 409 `bulk_action_expired`: "This was prepared more than 15 minutes ago, and the list may have changed. Close this and choose the action again."
 - **Who may read one:** the person who started it, and Organization admins. Anyone else gets 404, as for anything that isn't theirs.
 - **Preparing is one statement in the database**, however many rows: 0.15 s for 10,000 *(measured, §4.2)*. There's no "too many rows" refusal.
-- Other refusals, each saying what to do: 429 `bulk_actions_running` ("You have 3 bulk actions running. Wait for one to finish, or stop one."); 422 `confirmation_mismatch` ("That isn’t the phrase for this action. Type “claim 9 app registrations”.").
+- Other refusals, each saying what to do: 429 `bulk_actions_running` ("You have 3 bulk actions running. Wait for one to finish, or stop one."); 422 `confirmation_mismatch` ("That isn’t the phrase for this action. Type “claim 9 app registrations for Payments”.").
 
 ### 8.3 What's stored
 
@@ -474,8 +474,8 @@ A bulk action must not turn into a hundred emails.
 
   A cap would guard only against a Team owner filling To decide. One bulk Deny empties it again, and the audit log names who filled it.
 - **A bulk Approve or Deny emails each Team's owners once**: "Sam Rivera approved 40 claim requests for the Payments Team."
-- **A bulk Claim** emails a Team whose pending request it decided once, however many of theirs it decided.
-- **How.** The recorder gets the bulk action's ID with each event. Events with the same ID, kind and recipient are sent as one email when the action finishes or stops. It's the one new thing the notifier needs, and it isn't needed until slice 5.
+- **A bulk Claim** emails a Team whose pending request it decided once, however many of theirs it decided. That's the aim; the grouping below lands in slice 5, and until then a bulk Claim emails as one Claim does, once a request it decides (decided by the owner, §8.10).
+- **How.** The recorder gets the bulk action's ID with each event. Events with the same ID, kind and recipient are sent as one email when the action finishes or stops. It's the one new thing the notifier needs, and slice 5 builds it, for bulk Request and bulk Claim alike.
 - Each object still has its own audit entry.
 
 ### 8.8 Audit
@@ -503,6 +503,24 @@ Slice 2 follows §8 but for what's said here. Nothing a person sees yet: the web
 - **The job** works 4 rows at once for 2 minutes, then snoozes to the back of the `bulk` queue, or until the soonest row or spent budget is due. A row's lease is 5 minutes.
 - **The sweep** runs every 15 minutes, not daily, so a prepared one goes about 15 minutes on rather than up to a day later; it also queues a job for any running bulk action without one.
 - **Audit.** `bulk_action.started` and `bulk_action.stopped` as the person, in their Organization role; `bulk_action.finished` as the system. Their own group, Bulk actions.
+
+### 8.10 As built (slice 4)
+
+Slice 4 follows §6, §7, §8.6, §9.2 and §12 for Claim, the second action, but for what's said here.
+
+- **What's stored.** Migration `00072_bulk_claim.sql` allows `app_registrations.claim`, and adds to `bulk_actions` the Team it claims for, `team_id` and `team_name`, set as it starts, and `owners_read_at`. The Team is the Organization's own, by its composite key; deleted, `team_id` goes and the name stays, so the line still reads. Going down deletes the bulk Claims, which an earlier version doesn't know; what each claimed stays, with its audit entry.
+- **Preparing** is one `INSERT … SELECT`, as for a cleanup, checking each row as one Claim does and in its order: a connection's, `connection_app_registration`; claimed, `already_claimed` ("Already claimed by Billing."); `deleted_in_entra`. For a Team owner who isn't an Organization admin, then: the Entra tenant's mirror isn't fresh, `owners_out_of_date`, by the rule a single claim uses, now one function (`entra.MirroredOwnersFresh`: the last sync succeeded and read the owners within 17 minutes); or their home Entra identity, tenant and object ID, isn't among the mirrored owners, `not_entra_owner`. A row skipped as it's claimed says the same words, from one place (`claimSkips`). `owners_read_at` is the oldest time the waiting rows' Entra tenants' owners were read, which the dialog says; none for an Organization admin's.
+- **The Team is chosen as it starts** (§8.2): `start` takes `teamId`, which a Claim needs (400 without it) and no other action takes (400). A Team the Organization doesn't have answers 404 `team_not_found`; one the person can't claim for, 403. It's checked before `nothing_to_do`. The phrase names the Team: `confirmPhrase` is "claim 9 app registrations", and `start` asks for it followed by "for" and the name of the Team it's sent, "claim 9 app registrations for Payments", so a phrase typed for one Team doesn't start it for another (422, naming the phrase for the Team sent). A Claim takes nothing from a write budget and has no estimate.
+- **Each row** is `claims.ClaimForBulk`: Claim's checks, in the claim's own transaction under the Organization's lock, with the mirror's freshness and owners read there too, and no call to Graph, so no refresh budget. In the same transaction, under the lock Stop waits for, it checks the bulk action still runs, and marks the row as having claimed (`asked_at`): a job that dies after the claim commits leaves a row the next job finds done, not claimed twice, and Stop leaves it alone. A §6.3 reason found then skips the row, as it ran; a lost Team owner role, a Team deleted, or an app registration gone fails it, saying so ("The Payments Team was deleted, so Lookout left it.").
+- **Audit.** A claim's entry is one Claim's, with `bulkActionId`, and for a Team owner `ownerCheck: "mirrored"` and `ownersReadAt`. A single claim that fell back to the mirror records `ownersReadAt` now too. The bulk action's own entries name the Team (`teamId`, `team`).
+- **Skipped as it ran.** Each count of skipped rows now says whether they were skipped as it ran (`asItRan`, from the row's `finished_at`), as a Claim's reasons can be either; the line goes by it rather than by a list of reasons.
+- **Email.** A claim that decides other Teams' pending requests emails each Team as one Claim does, once a request. One email a Team for the whole action (§8.7) needs the notifier's grouping, which slice 5 builds; the owner decided to keep one email a request until then.
+- **The bar.** `Claim…` comes first, a secondary, before `Clean up expired…`. Its guess is the row's own Claim button's, unclaimed, not a connection's, not deleted in Entra, for someone who manages a Team; for someone who manages none it isn't there, even with all that match.
+- **The dialog.** Its title is "Claim 9 app registrations", or "Claim app registrations" while it counts, and "None of the 15 selected can be claimed". The Team is its first field, with focus once the counts are there, and starts empty (the owner's decision): until a Team is chosen the dialog says "Choose the Team first: the phrase to type names it.", or "Choose the Team to claim for." for one row, and once one is, the phrase and the verb name it, "Type **claim 9 app registrations for Payments** to confirm" and "Claim 9 app registrations for Payments". Its paragraph is §7.2's, with the time as "6 minutes ago", "a minute ago" or "less than a minute ago", and "of this one, so it’s claimed" for one row; "You can request the others afterwards." only when some were skipped for ownership. The verb is primary, and waits for the Team and the phrase.
+- **The line.** Running: "Claiming for the Payments Team." Ended: "Claimed 9 app registrations for the Payments Team." with "3 were skipped: you aren’t one of their Entra owners." (or "1 was … its …"), counting those skipped as prepared and as it ran. Other rows skipped as it ran: "2 were already claimed by the time Lookout came to them.", "1 wasn’t claimed: Lookout’s copy of its Entra owners went out of date. Try again after the next sync.", "1 more was skipped as Lookout came to it." With failures, a warning, "3 failed."; none claimed, "Nothing was claimed.", danger if any failed ("All 3 failed."). It offers `Request those 3…` ("Request it…" for one) when any were skipped for ownership, and `Open the Team’s app registrations` (the Team page's App registrations tab) when any were claimed, both when both apply, and keeps `See each result`, as the line is the way to the result page (D13). The result page's line adds "· for the Payments Team"; Try the failed again starts with no Team chosen, as any Claim does.
+- **"Request those 3…"**, until slice 5 has bulk Request, reads the rows skipped for ownership and opens the existing Request dialog, made to take several rows, titled "Request 3 app registrations": their names, the first 20, one Team, the Claim's, and one justification. It says first what it costs (the owner's decision): "Each is a request of its own, emailed to the Organization admins. You can send 10 an hour." It sends a claim request for each, one after another, as Request does one. The API doesn't say how many Requests are left this hour, so with more than 10 it sends the first 10, "Send the first 10", and says why: "…, and Lookout can’t tell how many of those you’ve sent already, so this sends the first 10." It goes down the rows until it has sent 10: rows passed over don't count, so reopened an hour later it reaches the rows after them. A row the Team already has pending, or one claimed, deleted in Entra, gone from Lookout or become a connection's meanwhile, is passed over and counted ("1 was claimed or deleted meanwhile."); any other refusal, such as the hour's limit, stops it, naming the row, "Sent 2 of these 10 requests, then Lookout stopped at billing-api: …", and leaves the rest to send. Its toast counts every attempt since the dialog opened, "Requested 3 app registrations for the Payments Team.", with any left after the first 10, "2 are left: request them again in an hour." Slice 5 makes it one bulk Request, one email and one count.
+- **Tests.** The fake Graph counts its reads of an app registration's owners (`OwnerReads`), so a test sees a bulk Claim make none and a single claim make one. The Team owner's e2e is in `claims.spec.ts`, beside the other test that registers fake Fabrikam itself, which only one Organization can have at a time; that file now runs its tests in order.
+- **Not yet:** a rotation started while a 10,000-row Claim runs (§14) isn't tested on its own: a Claim runs on the `bulk` queue as a cleanup does, which `jobtimeouts_test.go`'s shape already covers. Claim at 10,000 rows isn't measured.
 
 ## 9. Progress, and the result
 
@@ -762,7 +780,7 @@ Mockup frames 2 and 7.
 > - **The selection bar** (`SelectionBar`) takes the status line's place while anything is selected: the count, `Clear`, and one action group of small buttons, the one that deletes last, as a red ghost. The row is 40px tall with or without it, so the table doesn't move. It's `--surface` with a `--border-strong` border, sticks under the top bar, and has no primary. An action is there only if it applies to a selected row, each ends in "…", and one that applies to fewer says so ("Claim 12 of 15…"). Nothing in it is disabled.
 > - **All that match.** Once every shown row is ticked, the bar offers the rest by number: "All **25** shown are selected. Select all 886 that match". The selection is then the list's search and filters, less any row unticked after, and is worked out by the server when the action is chosen. There's no limit on how many: select all selects all.
 > - **A change of search, filter, sort or page size clears the selection**, and so does leaving. Show more keeps it. It's not in the URL and never comes back with Back (Back and Forward): it's what you were doing.
-> - **A bulk action always asks**, in a `Dialog`: its title is the verb and the number it will act on ("Claim 12 app registrations"), then one paragraph of consequence with the numbers, any fields, and the rows that are skipped, counted by reason. The verb repeats the count. Its last field is a phrase to type, the verb with the count and the noun ("claim 12 app registrations", "delete 3 Teams"), at any size from two rows, and the verb can't be pressed until it's typed; capitals, spaces and the comma in a number don't matter. One that will take more than a minute says about how long ("About 40 minutes").
+> - **A bulk action always asks**, in a `Dialog`: its title is the verb and the number it will act on ("Claim 12 app registrations"), then one paragraph of consequence with the numbers, any fields, and the rows that are skipped, counted by reason. The verb repeats the count. Its last field is a phrase to type, the verb with the count and the noun, and the Team a Claim is for ("claim 12 app registrations for Payments", "delete 3 Teams"), at any size from two rows, and the verb can't be pressed until it's typed; capitals, spaces and the comma in a number don't matter. One that will take more than a minute says about how long ("About 40 minutes").
 > - **Rows the person can't act on are skipped, with the reason**, in the dialog before and in the result after. They're never unselectable, the action is never refused for them, and they're never dropped silently.
 > - **It's one request.** The server stores the rows and the worker does each one as the person, with its own check, outcome and audit entry. A row that fails doesn't stop the rest, and nothing is undone.
 > - **Progress** is a `Callout` above the table, in a `role="status"` region, with the count, "See each result" and `Stop`. It becomes the result when the action ends, and stays until dismissed. Each row's outcome is on the action's result page.

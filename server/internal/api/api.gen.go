@@ -267,12 +267,15 @@ func (e BulkActionItemState) Valid() bool {
 
 // Defines values for BulkActionName.
 const (
+	AppRegistrationsClaim          BulkActionName = "app_registrations.claim"
 	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
 )
 
 // Valid indicates whether the value is a known member of the BulkActionName enum.
 func (e BulkActionName) Valid() bool {
 	switch e {
+	case AppRegistrationsClaim:
+		return true
 	case AppRegistrationsCleanUpExpired:
 		return true
 	default:
@@ -2225,7 +2228,8 @@ type BindingVaultId = openapi_types.UUID
 type BulkAction struct {
 	// Action What a bulk action does, named for its list:
 	// `app_registrations.clean_up_expired` deletes each app registration's
-	// Expired client secrets.
+	// Expired client secrets; `app_registrations.claim` claims each app
+	// registration for a Team.
 	Action BulkActionName `json:"action"`
 
 	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
@@ -2235,8 +2239,10 @@ type BulkAction struct {
 	ClientSecretsToDelete int `json:"clientSecretsToDelete"`
 
 	// ConfirmPhrase While it's prepared, the phrase `start` asks for, such as "clean up
-	// 668 expired client secrets". Absent when it acts on one row or
-	// none, which need none.
+	// 668 expired client secrets". A Claim's is followed by "for" and
+	// the name of the Team `start` names: "claim 25 app registrations"
+	// asks for "claim 25 app registrations for Payments". Absent when it
+	// acts on one row or none, which need none.
 	ConfirmPhrase *string `json:"confirmPhrase,omitempty"`
 
 	// Counts How many rows are in each state, and in all.
@@ -2252,9 +2258,15 @@ type BulkAction struct {
 	EstimatedSeconds int `json:"estimatedSeconds"`
 
 	// ExpiresAt Until when a prepared one can be started.
-	ExpiresAt  time.Time          `json:"expiresAt"`
-	Id         openapi_types.UUID `json:"id"`
-	PreparedAt time.Time          `json:"preparedAt"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// OwnersReadAt For a Team owner's Claim, when Lookout's last sync read the Entra
+	// owners its rows to do were checked against as it was prepared: the
+	// oldest of their Entra tenants'. Absent for an Organization admin's,
+	// which checks nobody's Entra ownership, and for other actions.
+	OwnersReadAt *time.Time `json:"ownersReadAt,omitempty"`
+	PreparedAt   time.Time  `json:"preparedAt"`
 
 	// PreparedBy The Account that prepared it, which it runs as. Absent once that Account is gone.
 	PreparedBy     *openapi_types.UUID `json:"preparedBy,omitempty"`
@@ -2272,6 +2284,12 @@ type BulkAction struct {
 	Status        BulkActionStatus `json:"status"`
 	StoppedAt     *time.Time       `json:"stoppedAt,omitempty"`
 	StoppedByName *string          `json:"stoppedByName,omitempty"`
+
+	// TeamId The Team a Claim claims for, once it has started. Absent once that Team is deleted.
+	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
+
+	// TeamName The name of the Team a Claim claims for, once it has started, which stays once the Team is deleted.
+	TeamName *string `json:"teamName,omitempty"`
 }
 
 // BulkActionCounts How many rows are in each state, and in all.
@@ -2338,7 +2356,8 @@ type BulkActionList struct {
 
 // BulkActionName What a bulk action does, named for its list:
 // `app_registrations.clean_up_expired` deletes each app registration's
-// Expired client secrets.
+// Expired client secrets; `app_registrations.claim` claims each app
+// registration for a Team.
 type BulkActionName string
 
 // BulkActionSelectionSummary What it was prepared from, for its result page's line.
@@ -2362,16 +2381,23 @@ type BulkActionSelectionSummaryKind string
 
 // BulkActionSkip defines model for BulkActionSkip.
 type BulkActionSkip struct {
-	Count int `json:"count"`
+	// AsItRan Whether these rows were skipped as it ran, rather than as it was prepared.
+	AsItRan bool `json:"asItRan"`
+	Count   int  `json:"count"`
 
 	// Message Why, for the person, saying what to do where there's something to do.
 	Message string `json:"message"`
 
-	// Reason Why, as a code: `nothing_expired`, `exempt`, `not_claimed`,
-	// `forbidden`, `no_write_access`, `not_owner`, `deleted_in_entra`
-	// or `connection_app_registration` as it was prepared, or as it
-	// ran, `nothing_to_clean_up`, or `asked_again` when someone asked for
-	// each of its client secrets again, whose request does them.
+	// Reason Why, as a code. For a cleanup: `nothing_expired`, `exempt`,
+	// `not_claimed`, `forbidden`, `no_write_access`, `not_owner`,
+	// `deleted_in_entra` or `connection_app_registration` as it was
+	// prepared, or as it ran, `nothing_to_clean_up`, or `asked_again`
+	// when someone asked for each of its client secrets again, whose
+	// request does them. For a Claim, as it was prepared or as it ran:
+	// `connection_app_registration`, `already_claimed`,
+	// `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
+	// when Lookout's copy of its Entra tenant's owners isn't fresh, or
+	// `not_entra_owner`.
 	Reason string `json:"reason"`
 }
 
@@ -4162,7 +4188,8 @@ type PlatformOperatorList struct {
 type PrepareBulkActionRequest struct {
 	// Action What a bulk action does, named for its list:
 	// `app_registrations.clean_up_expired` deletes each app registration's
-	// Expired client secrets.
+	// Expired client secrets; `app_registrations.claim` claims each app
+	// registration for a Team.
 	Action BulkActionName `json:"action"`
 
 	// Selection Which rows: `ids`, those ticked by hand, or `query`, every row of the
@@ -5063,6 +5090,9 @@ type SignInApprovalStatus string
 type StartBulkActionRequest struct {
 	// Confirm The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row.
 	Confirm *string `json:"confirm,omitempty"`
+
+	// TeamId The Team an `app_registrations.claim` claims for. Only for that action, which needs it.
+	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 }
 
 // Subscription defines model for Subscription.

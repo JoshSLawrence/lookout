@@ -162,6 +162,9 @@ type Service struct {
 	// baseURL is LOOKOUT_PUBLIC_BASE_URL, which emails link under.
 	baseURL string
 	log     *slog.Logger
+	// Now is the clock a bulk Claim checks the mirror's freshness by; tests
+	// replace it.
+	Now func() time.Time
 }
 
 var _ tenancy.TeamReleaser = (*Service)(nil)
@@ -173,7 +176,7 @@ func New(pool *pgxpool.Pool, owners OwnerChecker, recorder Recorder, publicBaseU
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{pool: pool, q: dbq.New(pool), owners: owners, recorder: recorder, baseURL: publicBaseURL, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), owners: owners, recorder: recorder, baseURL: publicBaseURL, log: log, Now: time.Now}
 }
 
 // Claimed is the outcome of a direct claim.
@@ -260,6 +263,9 @@ func (s *Service) Claim(ctx context.Context, m tenancy.Membership, appRegistrati
 		details := map[string]any{"method": string(out.Method)}
 		if owners != nil && out.Method == MethodEntraOwner {
 			details["ownerCheck"] = string(owners.Source)
+			if owners.MirroredAt != nil {
+				details["ownersReadAt"] = owners.MirroredAt.UTC().Format(time.RFC3339)
+			}
 		}
 		if err := s.insertClaim(ctx, q, m, app, access.TeamID(), access.TeamName(), out.Method, actor, details); err != nil {
 			return err
