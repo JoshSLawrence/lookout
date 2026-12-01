@@ -424,7 +424,7 @@ describe("the Members page", () => {
     const answered = new Promise<void>((resolve) => {
       answer = resolve;
     });
-    const list = members.members.map((m) => ({ ...m }));
+    const list: Member[] = members.members.map((m) => ({ ...m }));
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
