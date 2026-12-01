@@ -68,6 +68,7 @@ export type UnmappedFilter =
   | "writeAccess"
   | "claimed"
   | "management"
+  | "nameSearch"
   | "nameWildcard";
 
 /** Why each unmappable master list filter isn't part of the rule. */
@@ -104,6 +105,8 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
     "“Team: claimed by any Team” or “Unclaimed” disagreed with the “Management” filter, so the rule keeps “Management”.",
   management:
     "“Management” tells Managed from Partially managed by an app registration’s client secrets as they are right now, which a rule can’t follow. The rule chooses only by whether a Team claims it, where the filter says.",
+  nameSearch:
+    "The master list’s search becomes a pattern for the name, which matches its words only in the order typed. The pattern ignores the application (client) ID, and doesn’t ignore accents.",
   nameWildcard:
     "The master list’s search matches * as itself, but in a Subscription’s pattern * matches anything.",
 };
@@ -219,6 +222,8 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
       fits += ch;
     }
     out.appRegistrationNamePattern = `*${fits}*`;
+    // The search's rules aren't a pattern's: say so whenever one is carried over.
+    unmapped.push("nameSearch");
     if (name.includes("*")) unmapped.push("nameWildcard");
   }
   // To a Subscription, a managed app registration is one a Team claims: it

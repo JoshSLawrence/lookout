@@ -4,7 +4,11 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant, Subscription, Team } from "../../api/client";
-import { draftFromMasterList, validateSubscriptionDraft } from "../../subscriptions";
+import {
+  draftFromMasterList,
+  unmappedFilterReason,
+  validateSubscriptionDraft,
+} from "../../subscriptions";
 import { contoso, handlers, manyTeams, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -133,6 +137,7 @@ describe("turning the master list's filters into a Subscription", () => {
         "deleted_in_entra",
       ],
       unmapped: [
+        "nameSearch",
         "hasUnmanagedClientSecrets",
         "minClientSecrets",
         "maxClientSecrets",
@@ -170,13 +175,28 @@ describe("turning the master list's filters into a Subscription", () => {
     ).toEqual(draft);
   });
 
+  it("says that a search becomes a pattern, which follows other app registrations", () => {
+    // In the master list, "api payroll" finds Payroll API, and part of an
+    // application ID finds its app registration; the pattern finds neither.
+    for (const name of ["api payroll", tenant.tenantId.slice(0, 13), "pay"]) {
+      const draft = draftFromMasterList({ name });
+      expect(draft.appRegistrationNamePattern).toBe(`*${name}*`);
+      expect(draft.unmapped).toEqual(["nameSearch"]);
+    }
+    expect(unmappedFilterReason.nameSearch).toBe(
+      "The master list’s search becomes a pattern for the name, which matches its words only in the order typed. The pattern ignores the application (client) ID, and doesn’t ignore accents.",
+    );
+    // With no search, nothing to say.
+    expect(draftFromMasterList({ claimed: false }).unmapped).toBeUndefined();
+  });
+
   it("says when the name's * or a disagreeing Team filter changes the meaning", () => {
     expect(draftFromMasterList({ name: "a*b", managed: false, claimed: true })).toEqual({
       subscribe: true,
       appRegistrationNamePattern: "*a*b*",
       managed: false,
       eventKinds: ["expiry_warning", "expired"],
-      unmapped: ["nameWildcard", "claimed"],
+      unmapped: ["nameSearch", "nameWildcard", "claimed"],
     });
     // No filters: everything.
     expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
@@ -251,6 +271,9 @@ describe("turning the master list's filters into a Subscription", () => {
     const form = await screen.findByRole("form", { name: "New Subscription" });
     expect(window.location.pathname).toBe("/o/contoso/notifications");
     expect(screen.getByText(/“Expiring within” is a window from today/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/The master list’s search becomes a pattern for the name/),
+    ).toBeInTheDocument();
     expect(within(form).getByRole("checkbox", { name: "Contoso production" })).toBeChecked();
     expect(
       within(form).getByRole("textbox", { name: "App registration name pattern" }),
