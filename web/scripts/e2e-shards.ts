@@ -33,22 +33,30 @@ type FileTimes = Map<string, FileTime>;
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
  * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in. Each file is timed as the newest run that ran
- * it took, as on the slowest runner of the runs.
+ * in every shard it ran in.
  *
  * CI's runners differ: the same tests have taken 1.8 times as long on one
  * as on another, and a shard must finish within its timeout on the slow
- * one. So each run has a speed against the newest: the median, over the
- * files both ran with the same number of tests, of how long it took them
- * over how long the newest did. A file's time is the newest run's for it,
- * times the slowest run's speed, and never less than the newest's. A file
- * the newest run didn't run takes the time of the newest run that did,
- * brought to the newest's speed by that run's.
+ * one. So a file is timed at the larger of:
  *
- * By runs, not by tests: a file whose tests change, as components.spec.ts
- * gains tests with most changes to the gallery, is still timed from the
- * newest run that has them all, and a long test split into ten short ones
- * is still about as long.
+ * - the most any run took for it with as many tests as the newest run that
+ *   ran it had: a file can vary more than its run, as components.spec.ts
+ *   took 789 seconds in a run whose other files were 0.86 times as long as
+ *   the newest's, and 1,380 in the newest;
+ * - what the newest run that ran it took, brought to the newest's speed by
+ *   that run's, then timed at the slowest run's speed, and never faster
+ *   than the newest. That's what times a file whose tests changed, or
+ *   that only an older run ran, by how slow a runner can be.
+ *
+ * A run's speed against the newest is the median, over at least
+ * minSpeedFiles files both ran with the same number of tests, of how long
+ * it took them over how long the newest did; a run with fewer, or whose
+ * median isn't more than 0, has none.
+ *
+ * By runs, not by tests: a long test split into ten short ones is still
+ * about as long. A file whose tests changed on a fast newest run is still
+ * exposed: its runs with as many tests are that one, and its time rests on
+ * that run's other files, which can vary less than it does.
  *
  * Rounded, and at least 1, so a file that was timed never counts as
  * untimed.
@@ -70,22 +78,32 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
     return files;
   });
   const newest = perRun[0] ?? new Map<string, FileTime>();
-  const speeds = perRun.map((run) => runSpeed(run, newest));
+  const speeds = perRun.map((run, i) => (i === 0 ? 1 : runSpeed(run, newest)));
   const slowest = Math.max(1, ...speeds.filter((s) => s !== undefined));
   const names = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
   return Object.fromEntries(
     names.map((name) => {
       const i = perRun.findIndex((m) => m.has(name));
-      const seconds = ((perRun[i]?.get(name)?.seconds ?? 0) / (speeds[i] ?? 1)) * slowest;
+      const own = perRun[i]?.get(name) ?? { seconds: 0, tests: 0 };
+      const scaled = (own.seconds / (speeds[i] ?? 1)) * slowest;
+      const same = perRun.flatMap((m) => {
+        const file = m.get(name);
+        return file && file.tests === own.tests ? [file.seconds] : [];
+      });
+      const seconds = Math.max(scaled, ...same);
       return [name, Math.max(1, Math.round(seconds))];
     }),
   );
 }
 
+/** The fewest files a run's speed may rest on. */
+const minSpeedFiles = 5;
+
 /**
  * How long a run took against the newest: the median, over the files both
  * ran with the same number of tests, of the run's time over the newest's.
- * Undefined when they ran none the same.
+ * Undefined when they ran fewer than minSpeedFiles the same, or the median
+ * isn't more than 0.
  */
 function runSpeed(run: FileTimes, newest: FileTimes): number | undefined {
   const ratios = [...run]
@@ -96,11 +114,13 @@ function runSpeed(run: FileTimes, newest: FileTimes): number | undefined {
         : [];
     })
     .toSorted((a, b) => a - b);
-  if (ratios.length === 0) return undefined;
+  if (ratios.length < minSpeedFiles) return undefined;
   const middle = Math.floor(ratios.length / 2);
-  return ratios.length % 2 === 1
-    ? ratios[middle]
-    : ((ratios[middle - 1] ?? 0) + (ratios[middle] ?? 0)) / 2;
+  const median =
+    ratios.length % 2 === 1
+      ? (ratios[middle] ?? 0)
+      : ((ratios[middle - 1] ?? 0) + (ratios[middle] ?? 0)) / 2;
+  return median > 0 ? median : undefined;
 }
 
 /** A test in a report: what identifies it, and how it ended if it ran. */

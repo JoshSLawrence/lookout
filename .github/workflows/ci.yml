@@ -256,14 +256,13 @@ jobs:
   # (web/e2e/shard-seconds.json), each against a stack of its own, but for a
   # shard of only the component gallery's tests, which needs none. The e2e
   # job checks that they ran every test between them. Four, as each file is
-  # timed at the speed of the slowest of CI's recent runs, and runners
-  # differ by up to 1.8 times (components.spec.ts took 789 seconds on one
-  # and 1,377 on another): about 4,570 test-seconds in all, which three
-  # shards would take about 14.5 minutes each to run on a slow runner,
-  # against the 15-minute timeout. A job takes about 0.507 times its shard's
-  # test-seconds, plus 95 seconds to set up, so with four, at the most:
-  # components.spec.ts, in a shard of its own, about 13.3 minutes, and the
-  # others about 10.5. A
+  # timed as the slowest of CI's recent runs took it, and runners differ by
+  # up to 1.8 times (components.spec.ts took 789 seconds on one and 1,377 on
+  # another): about 4,670 test-seconds in all, which three shards would take
+  # about 14.7 minutes each to run on a slow runner, against the 15-minute
+  # timeout. A job takes about 0.507 times its shard's test-seconds, plus 95
+  # seconds to set up, so with four, at the most: components.spec.ts, in a
+  # shard of its own, about 13.3 minutes, and the others about 10.8. A
   # file runs whole, so more shards wouldn't make the first shorter: that's
   # splitting components.spec.ts (#433). To change how many, change only the
   # matrix: each job runs its own place of as many as there are.
