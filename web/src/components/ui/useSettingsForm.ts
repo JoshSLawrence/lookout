@@ -52,6 +52,16 @@ export interface SettingsPart<V extends SettingValues> {
    * doesn't merge.
    */
   conflict?: (error: Error) => ReactNode;
+  /**
+   * Asked once the settings are valid, before anything of the save is
+   * sent, when this part is to be: such as a dry run that finds the change
+   * would block something, then a question. The save shows as under way
+   * meanwhile, so the settings can't change under it. False sends nothing
+   * of the save, and leaves every change unsaved, and the bar as it was.
+   * If it throws, this part fails with that error and isn't sent; the
+   * others still are.
+   */
+  confirm?: (values: V) => Promise<boolean>;
 }
 
 /** A control that can't be saved as it is, for the bar's list of them. */
@@ -446,6 +456,9 @@ export function useSettingsForm<V extends SettingValues>({
   ): Promise<{ clean: boolean; done: boolean }> => {
     if (savingNow.current) return { clean: false, done: false };
     const now = latest.current;
+    // What the bar said before, which a save its part's confirm calls off
+    // puts back.
+    const prior = outcomeNow.current;
     const changed = (Object.keys(now.edits) as (keyof V & string)[]).filter(
       (k) => !alike(k, now.edits[k], now.saved[k]),
     );
@@ -556,12 +569,36 @@ export function useSettingsForm<V extends SettingValues>({
     }
 
     async function sendParts(): Promise<boolean> {
+      // Each part's confirm first, one at a time, before anything is sent:
+      // one called off sends nothing, and the bar goes back to what it said.
+      const refusedFirst = new Map<string, Error>();
+      for (const { part } of todo) {
+        if (!part.confirm) continue;
+        let go: boolean;
+        try {
+          go = await part.confirm(toSend);
+        } catch (reason) {
+          refusedFirst.set(part.name, reason instanceof Error ? reason : new Error(String(reason)));
+          continue;
+        }
+        if (!go) {
+          savingNow.current = false;
+          flushSync(() => {
+            setSaving(false);
+            setOutcome(prior);
+          });
+          restoreFocus();
+          return false;
+        }
+      }
       // No reload that started before the save may answer after it.
       const cancel = (queryKey: QueryKey | undefined) =>
         queryKey ? queryClient.cancelQueries({ queryKey, exact: true }) : Promise.resolve();
       await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
       const results = await settleAtMost(
         todo.map(({ part }) => async () => {
+          const refused = refusedFirst.get(part.name);
+          if (refused) throw refused;
           const answer = await part.save(toSend);
           // Cancel, then write: a reload that started during the save may
           // have read what was saved before.

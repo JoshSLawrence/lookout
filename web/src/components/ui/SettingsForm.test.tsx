@@ -2073,6 +2073,184 @@ describe("SettingsForm's question, giving focus back as it closes", () => {
   });
 });
 
+describe("SettingsForm, with a part that asks first (confirm)", () => {
+  /** A confirm the test answers, which records each time it's asked. */
+  function asking() {
+    const asked: Values[] = [];
+    let answer: (go: boolean | Error) => void = () => {};
+    const confirm = (values: Values) => {
+      asked.push(values);
+      return new Promise<boolean>((resolve, reject) => {
+        answer = (go) => {
+          if (go instanceof Error) reject(go);
+          else resolve(go);
+        };
+      });
+    };
+    return {
+      asked,
+      confirm,
+      answer: (go: boolean | Error) => {
+        answer(go);
+      },
+    };
+  }
+
+  /** a's part asks first; b's doesn't. */
+  function setup() {
+    const ask = asking();
+    const { sent, parts } = partsFor();
+    const [a, b, c] = parts;
+    if (!a || !b || !c) throw new Error("no parts");
+    return { ask, sent, parts: [{ ...a, confirm: ask.confirm }, b, c] };
+  }
+
+  it("asks before anything is sent, with the settings disabled, and sends every part once it says go", async () => {
+    const { ask, sent, parts } = setup();
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(ask.asked).toEqual([{ a: "2", b: "2", c: "1" }]);
+    });
+    // Nothing is sent while it asks, not even the part that doesn't ask.
+    expect(sent).toEqual([]);
+    expect(input("B")).toBeDisabled();
+    expect(theBar()).toHaveTextContent("Saving 2 changes…");
+    act(() => {
+      ask.answer(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Saved 2 changes.");
+    });
+    expect(sent.map((s) => s.part)).toEqual(["a", "b"]);
+  });
+
+  it("sends nothing when it says no, and leaves every change, and the bar, as they were", async () => {
+    const { ask, sent, parts } = setup();
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    const save = within(theBar()).getByRole("button", { name: "Save" });
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(ask.asked).toHaveLength(1);
+    });
+    act(() => {
+      ask.answer(false);
+    });
+    await waitFor(() => {
+      expect(input("B")).toBeEnabled();
+    });
+    expect(sent).toEqual([]);
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
+    expect(theBar()).not.toHaveTextContent("Saving 2 changes");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input("A")).toHaveAccessibleName("A not saved");
+    expect(input("B")).toHaveValue("2");
+    // Save had focus, and keeps it.
+    expect(within(theBar()).getByRole("button", { name: "Save" })).toHaveFocus();
+  });
+
+  it("keeps what the last Save said when it says no", async () => {
+    const ask = asking();
+    const { parts } = partsFor((key) =>
+      key === "b"
+        ? Promise.reject(new Error("b is no longer allowed. Ask an admin to allow it."))
+        : Promise.resolve(),
+    );
+    const [a, b, c] = parts;
+    if (!a || !b || !c) throw new Error("no parts");
+    renderSample({ saved, parts: [a, { ...b, confirm: ask.confirm }, c] });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    const save = within(theBar()).getByRole("button", { name: "Save" });
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(ask.asked).toHaveLength(1);
+    });
+    act(() => {
+      ask.answer(true);
+    });
+    const said = "Nothing was saved.The b part didn’t save: b is no longer allowed.";
+    expect(await screen.findByRole("alert")).toHaveTextContent(said);
+    // Save again, with nothing changed since, and its confirm says no.
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(ask.asked).toHaveLength(2);
+    });
+    act(() => {
+      ask.answer(false);
+    });
+    await waitFor(() => {
+      expect(input("B")).toBeEnabled();
+    });
+    // What the last Save said of b is still said.
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(said);
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+    expect(input("B")).toHaveAccessibleName("B not saved");
+  });
+
+  it("fails only its own part when it throws, and sends the others", async () => {
+    const { ask, sent, parts } = setup();
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(ask.asked).toHaveLength(1);
+    });
+    act(() => {
+      ask.answer(new Error("Lookout couldn’t check what it blocks. Try again."));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Saved 1 of 2 changes.The a part didn’t save: Lookout couldn’t check what it blocks. Try again.",
+    );
+    expect(sent.map((s) => s.part)).toEqual(["b"]);
+    expect(input("A")).toHaveAccessibleName("A not saved");
+    expect(input("B")).toHaveAccessibleName("B");
+  });
+
+  it("holds a way out while it asks, then asks whether to leave once it says no", async () => {
+    const { ask, parts } = setup();
+    const { router } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(ask.asked).toHaveLength(1);
+    });
+    act(() => {
+      router.history.push("/elsewhere");
+    });
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    act(() => {
+      ask.answer(false);
+    });
+    const question = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await userEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+    expect(router.state.location.pathname).toBe("/");
+    expect(input("A")).toHaveValue("2");
+  });
+
+  it("isn't asked when its part has nothing to send", async () => {
+    const { ask, sent, parts } = setup();
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
+    });
+    expect(ask.asked).toEqual([]);
+    expect(sent.map((s) => s.part)).toEqual(["b"]);
+  });
+});
+
 describe("SettingsForm's submit", () => {
   it("saves only on a submit of its own, not one carried up from a form inside it", async () => {
     const { parts, sent } = partsFor();
