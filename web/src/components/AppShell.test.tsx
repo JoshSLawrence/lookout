@@ -389,8 +389,7 @@ describe("the sidebar", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      handlers.claimRequests([]),
-      handlers.membershipRequests([]),
+      ...handlers.requests(),
     );
     renderApp("/o/contoso");
     const org = await screen.findByRole("navigation", { name: "Organization" });
@@ -506,11 +505,13 @@ describe("the sidebar", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       // A Team's claim request the Account may only see, and one to decide.
-      handlers.claimRequests([
-        claimRequest,
-        { ...claimRequest, id: "5e5e5e5e-0000-4000-8000-000000000002", canDecide: false },
-      ]),
-      handlers.membershipRequests([membershipRequest]),
+      ...handlers.requests({
+        claims: [
+          claimRequest,
+          { ...claimRequest, id: "5e5e5e5e-0000-4000-8000-000000000002", canDecide: false },
+        ],
+        memberships: [membershipRequest],
+      }),
     );
     renderApp("/o/contoso/teams");
     const requests = await screen.findByRole("link", { name: "Requests, 2 to decide" });
@@ -521,33 +522,37 @@ describe("the sidebar", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
-      handlers.claimRequests([]),
-      handlers.membershipRequests([
-        {
-          id: "6f6f6f6f-0000-4000-8000-000000000001",
-          team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
-          requestedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
-          message: "I run the payments batch.",
-          status: "pending",
-          createdAt: "2026-11-15T13:00:00Z",
-          decidedAt: null,
-          decidedBy: null,
-          reason: null,
-          automatic: false,
-          canDecide: false,
-          canCancel: true,
-        },
-      ]),
+      ...handlers.requests({
+        memberships: [
+          {
+            id: "6f6f6f6f-0000-4000-8000-000000000001",
+            team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
+            requestedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+            message: "I run the payments batch.",
+            status: "pending",
+            createdAt: "2026-11-15T13:00:00Z",
+            decidedAt: null,
+            decidedBy: null,
+            reason: null,
+            automatic: false,
+            canDecide: false,
+            canCancel: true,
+          },
+        ],
+      }),
     );
     const { queryClient } = renderApp("/o/fabrikam");
     const org = await screen.findByRole("navigation", { name: "Organization" });
     const requests = within(org).getByRole("link", { name: "Requests" });
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
-    // Its own request loaded, and there's still nothing to count.
+    // Its own request counted, and there's still nothing to decide.
     await waitFor(() => {
-      expect(
-        queryClient.getQueryData(["orgs", "fabrikam", "membership-requests", "pending"]),
-      ).toHaveLength(1);
+      expect(queryClient.getQueryData(["orgs", "fabrikam", "requests", "counts", {}])).toEqual({
+        toDecide: 0,
+        yours: 1,
+        teams: 0,
+        decided: 0,
+      });
     });
     expect(requests).not.toHaveAttribute("aria-label");
     expect(requests).toHaveTextContent(/^Requests$/);

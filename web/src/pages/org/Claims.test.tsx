@@ -125,7 +125,7 @@ function useOrg(org = fabrikam) {
     handlers.getOrganization(org),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.teams({ teams: [payments, billing] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     // The Rotation bindings tab asks for them.
     handlers.orgDefaults(builtinDefaults()),
   );

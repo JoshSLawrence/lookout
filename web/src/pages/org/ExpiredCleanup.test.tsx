@@ -151,7 +151,7 @@ async function show(over: Partial<AppRegistrationDetail> = {}, entraTenant: Entr
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [entraTenant] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),

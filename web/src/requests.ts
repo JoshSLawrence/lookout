@@ -1,9 +1,10 @@
-// The Requests view: Claim requests and Membership requests, merged from
-// their two typed lists into one, then split into the view's tabs and
-// filtered. The server says, per Request, whether the signed-in Account may
+// The Requests view: Claim requests and Membership requests, which the
+// API lists together, a tab at a time, already filtered, searched and
+// counted. The server says, per Request, whether the signed-in Account may
 // decide or cancel it; nothing here works that out from roles.
 
-import type { ClaimRequest, MembershipRequest } from "./api/client";
+import type { ClaimRequest, MembershipRequest, RequestListItem } from "./api/client";
+import { cutToMaxLength } from "./search";
 
 /** A Claim request or a Membership request. */
 export type RequestItem =
@@ -35,6 +36,8 @@ export interface RequestsSearch {
   kind?: RequestKind;
   /** Only Requests about this Team. */
   teamId?: string;
+  /** The search: who asked, the Team or the app registration. */
+  q?: string;
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -55,69 +58,35 @@ export function validateRequestsSearch(search: Record<string, unknown>): Request
   if (typeof search.teamId === "string" && uuidPattern.test(search.teamId)) {
     out.teamId = search.teamId.toLowerCase();
   }
+  // Trimmed and cut to the one search's 200 characters. A search of digits
+  // only comes back from the URL as a number.
+  if (typeof search.q === "string" || typeof search.q === "number") {
+    const q = cutToMaxLength(String(search.q)).trim();
+    if (q) out.q = q;
+  }
   return out;
 }
 
-/** Both kinds of Request in one list, unordered. */
-export function mergeRequests(
-  claimRequests: readonly ClaimRequest[],
-  membershipRequests: readonly MembershipRequest[],
-): RequestItem[] {
-  return [
-    ...claimRequests.map((request) => ({ kind: "claim" as const, request })),
-    ...membershipRequests.map((request) => ({ kind: "membership" as const, request })),
-  ];
+/** A request as the API lists it, as the view's tables take it. */
+export function requestItem(item: RequestListItem): RequestItem {
+  if (item.claimRequest) return { kind: "claim", request: item.claimRequest };
+  if (item.membershipRequest) return { kind: "membership", request: item.membershipRequest };
+  throw new Error(`A ${item.kind} request with nothing in it`);
 }
-
-const time = (at: string | null) => (at === null ? 0 : Date.parse(at));
 
 /**
- * The view's three tabs, from the pending and the decided Requests the
- * Account can see:
- *
- * - To decide: the pending ones it may approve or deny, oldest first.
- * - Yours: the pending ones it submitted, which are exactly those it may
- *   cancel, oldest first. Beside them, teams: its Teams' other pending
- *   requests, which it may only see.
- * - Decided: the rest, newest decision first.
+ * What the search looks at in a Request, as the API searches it: who
+ * asked, the Team, and a Claim request's app registration, by name or
+ * application (client) ID.
  */
-export function partitionRequests(
-  pending: readonly RequestItem[],
-  decided: readonly RequestItem[],
-) {
-  const oldestFirst = (a: RequestItem, b: RequestItem) =>
-    time(a.request.createdAt) - time(b.request.createdAt);
-  const open = pending.filter((r) => r.request.status === "pending").sort(oldestFirst);
-  return {
-    decide: open.filter((r) => r.request.canDecide),
-    yours: open.filter((r) => r.request.canCancel),
-    teams: open.filter((r) => !r.request.canDecide && !r.request.canCancel),
-    decided: [...decided]
-      .filter((r) => r.request.status !== "pending")
-      .sort((a, b) => time(b.request.decidedAt) - time(a.request.decidedAt)),
-  };
-}
-
-/** The Requests that match the kind and Team filters. */
-export function filterRequests(
-  requests: readonly RequestItem[],
-  { kind, teamId }: Pick<RequestsSearch, "kind" | "teamId">,
-): RequestItem[] {
-  return requests.filter(
-    (r) =>
-      (kind === undefined || r.kind === kind) &&
-      (teamId === undefined || r.request.team.id === teamId),
-  );
-}
-
-/** How many pending Requests the Account may decide: the sidebar's count. */
-export function toDecideCount(
-  claimRequests: readonly ClaimRequest[] | undefined,
-  membershipRequests: readonly MembershipRequest[] | undefined,
-): number {
-  const count = (rs: readonly { canDecide: boolean }[] | undefined) =>
-    (rs ?? []).filter((r) => r.canDecide).length;
-  return count(claimRequests) + count(membershipRequests);
+export function requestSearchFields(r: RequestItem): (string | null | undefined)[] {
+  return [
+    r.request.requestedBy?.displayName,
+    r.request.team.name,
+    ...(r.kind === "claim"
+      ? [r.request.appRegistration.displayName, r.request.appRegistration.appId]
+      : []),
+  ];
 }
 
 /** Who asked: their name, or "a former member" once their Account is gone. */

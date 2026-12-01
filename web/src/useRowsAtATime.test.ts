@@ -19,13 +19,17 @@ afterEach(() => {
 
 describe("useRowsAtATime", () => {
   it("keeps each kind of table's choice under its own key", () => {
-    // A Team's members (#391) and a bulk action's rows (#400) each have their own.
+    // A Team's members (#391), a bulk action's rows (#400) and Requests
+    // (#393) each have their own.
     expect(rowsStorageKey("team-members")).toBe("lookout-rows:team-members");
     expect(rowsStorageKey("bulk-action-items")).toBe("lookout-rows:bulk-action-items");
+    expect(rowsStorageKey("requests")).toBe("lookout-rows:requests");
     localStorage.setItem(rowsStorageKey("team-members"), "100");
     localStorage.setItem(rowsStorageKey("bulk-action-items"), "50");
+    localStorage.setItem(rowsStorageKey("requests"), "100");
     expect(readRowsAtATime("team-members")).toBe(100);
     expect(readRowsAtATime("bulk-action-items")).toBe(50);
+    expect(readRowsAtATime("requests")).toBe(100);
     expect(readRowsAtATime("members")).toBe(25);
     expect(readRowsAtATime("app-registrations")).toBe(25);
   });

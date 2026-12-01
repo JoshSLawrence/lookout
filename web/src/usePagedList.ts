@@ -189,6 +189,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     describe,
     noun,
     id: idOf,
+    part,
   }: {
     /** A page's rows. */
     items: (page: TPage) => TItem[];
@@ -200,6 +201,12 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     noun?: { one: string; many: string };
     /** A row's ID, so a check knows the rows the person's own changes put in place (patchPagedLists). */
     id?: (item: TItem) => string;
+    /**
+     * Which of a page's lists of one kind of table this is, where it has
+     * more than one, such as each tab of Requests: each keeps how many rows
+     * it showed apart. They share their rows at a time.
+     */
+    part?: string;
   },
 ): PagedList<TItem, TPage> {
   const queryClient = useQueryClient();
@@ -245,7 +252,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const entry = useRouterState({ select: (s) => entryKey(s.location) });
   const idle = useRouterState({ select: (s) => s.status === "idle" });
   const pathname = useMatch({ strict: false, select: (m) => m.pathname });
-  const place = `${pathname} ${table}`;
+  const place = part === undefined ? `${pathname} ${table}` : `${pathname} ${table} ${part}`;
   // As many pages as the entry showed, exactly, while the cache still
   // holds them all; else the first, and the window at the top, if this
   // list was shown there before (lists-at-scale.md §4.5).

@@ -56,6 +56,23 @@ function noContent(
 }
 
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
+
+type RequestItemFixture = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/requests",
+  "get",
+  200
+>["requests"][number];
+type ClaimRequestFixture = NonNullable<RequestItemFixture["claimRequest"]>;
+type MembershipRequestFixture = NonNullable<RequestItemFixture["membershipRequest"]>;
+
+/** What handlers.requests serves: both kinds, pending and decided, and the closest to a search. */
+interface RequestFixtures {
+  claims?: ClaimRequestFixture[];
+  claimsDecided?: ClaimRequestFixture[];
+  memberships?: MembershipRequestFixture[];
+  membershipsDecided?: MembershipRequestFixture[];
+  close?: (q: string) => RequestItemFixture[];
+}
 type MyOrganization = Me["organizations"][number];
 
 type RotationValues = ResponseBody<
@@ -1498,20 +1515,6 @@ export const handlers = {
       onRequest,
     ),
 
-  /** Answers GET claim-requests with pending for status=pending, and decided otherwise. */
-  claimRequests: (
-    pending: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests", "get", 200>["claimRequests"],
-    decided: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/claim-requests",
-      "get",
-      200
-    >["claimRequests"] = [],
-  ) =>
-    http.get(apiPath("/api/v1/orgs/{orgSlug}/claim-requests"), ({ request }) => {
-      const status = new URL(request.url).searchParams.get("status") ?? "pending";
-      return HttpResponse.json({ claimRequests: status === "pending" ? pending : decided });
-    }),
-
   approveClaimRequest: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
@@ -1571,23 +1574,146 @@ export const handlers = {
       onRequest,
     ),
 
-  /** Answers GET membership-requests with pending for status=pending, and decided otherwise. */
-  membershipRequests: (
-    pending: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/membership-requests",
-      "get",
-      200
-    >["membershipRequests"],
-    decided: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/membership-requests",
-      "get",
-      200
-    >["membershipRequests"] = [],
-  ) =>
-    http.get(apiPath("/api/v1/orgs/{orgSlug}/membership-requests"), ({ request }) => {
-      const status = new URL(request.url).searchParams.get("status") ?? "pending";
-      return HttpResponse.json({ membershipRequests: status === "pending" ? pending : decided });
-    }),
+  /**
+   * Answers GET requests and GET requests/counts from both kinds' pending
+   * and decided requests, as the API splits them into tabs: To decide, the
+   * pending ones canDecide; Yours, the pending ones canCancel; Teams, the
+   * other pending ones; Decided, the rest. Pending ones are oldest first,
+   * decided ones newest first, and kind, teamId and q filter them, q by the
+   * one search's rules (search.ts) on who asked, the Team, and the app
+   * registration's name and application ID. Each page is limit long, its
+   * cursor "atN". When nothing matches a q of 4 characters or more,
+   * close(q), if given, says which are the closest, listed with
+   * closeMatches. countOnly answers with the total alone. onRequest sees
+   * each list request, not the counts.
+   */
+  requests: (
+    source: RequestFixtures | (() => RequestFixtures) = {},
+    onRequest: (request: Request) => void = () => undefined,
+  ) => {
+    // Read afresh for each request, so a test can change what's served.
+    const fixtures = () => (typeof source === "function" ? source() : source);
+    const all = (): RequestItemFixture[] => {
+      const {
+        claims = [],
+        claimsDecided = [],
+        memberships = [],
+        membershipsDecided = [],
+      } = fixtures();
+      return [
+        ...claims.map((claimRequest) => ({ kind: "claim" as const, claimRequest })),
+        ...memberships.map((membershipRequest) => ({
+          kind: "membership" as const,
+          membershipRequest,
+        })),
+        ...claimsDecided.map((claimRequest) => ({ kind: "claim" as const, claimRequest })),
+        ...membershipsDecided.map((membershipRequest) => ({
+          kind: "membership" as const,
+          membershipRequest,
+        })),
+      ];
+    };
+    const of = (item: RequestItemFixture) => item.claimRequest ?? item.membershipRequest;
+    const onTab = (tab: string, item: RequestItemFixture) => {
+      const r = of(item);
+      if (!r) return false;
+      if (tab === "decided") return r.status !== "pending";
+      if (r.status !== "pending") return false;
+      if (tab === "decide") return r.canDecide;
+      if (tab === "yours") return r.canCancel;
+      return !r.canDecide && !r.canCancel;
+    };
+    const time = (at: string | null | undefined) => (at ? Date.parse(at) : 0);
+    const found = (tab: string, search: URLSearchParams) => {
+      const kind = search.get("kind");
+      const teamId = search.get("teamId");
+      const q = search.get("q") ?? "";
+      return all()
+        .map((item, i) => ({ item, i }))
+        .filter(({ item }) => {
+          const r = of(item);
+          if (!r || !onTab(tab, item)) return false;
+          if (kind !== null && item.kind !== kind) return false;
+          if (teamId !== null && r.team.id !== teamId) return false;
+          return (
+            words(q).length === 0 ||
+            matches(
+              [
+                r.requestedBy?.displayName,
+                r.team.name,
+                item.claimRequest?.appRegistration.displayName,
+                item.claimRequest?.appRegistration.appId,
+              ],
+              q,
+            )
+          );
+        })
+        .sort((a, b) => {
+          const ra = of(a.item);
+          const rb = of(b.item);
+          const by =
+            tab === "decided"
+              ? time(rb?.decidedAt) - time(ra?.decidedAt)
+              : time(ra?.createdAt) - time(rb?.createdAt);
+          return by || a.i - b.i;
+        })
+        .map(({ item }) => item);
+    };
+    return [
+      http.get(apiPath("/api/v1/orgs/{orgSlug}/requests/counts"), ({ request }) => {
+        const search = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          toDecide: found("decide", search).length,
+          yours: found("yours", search).length,
+          teams: found("teams", search).length,
+          decided: found("decided", search).length,
+        });
+      }),
+      http.get(apiPath("/api/v1/orgs/{orgSlug}/requests"), ({ request }) => {
+        onRequest(request);
+        const search = new URL(request.url).searchParams;
+        const tab = search.get("tab") ?? "decide";
+        const limit = Number(search.get("limit") ?? 25);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+          return HttpResponse.json(
+            {
+              code: "bad_request",
+              message: "invalid request filter: limit must be between 1 and 100.",
+            },
+            { status: 400 },
+          );
+        }
+        const rows = found(tab, search);
+        const q = search.get("q") ?? "";
+        const countOnly = search.get("countOnly") === "true";
+        const close = fixtures().close;
+        if (rows.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+          const near = close(q).slice(0, 20);
+          return HttpResponse.json({
+            requests: near,
+            total: 0,
+            nextCursor: null,
+            closeMatches: near.length > 0,
+          });
+        }
+        if (countOnly) {
+          return HttpResponse.json({
+            requests: [],
+            total: rows.length,
+            nextCursor: null,
+            closeMatches: false,
+          });
+        }
+        const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+        return HttpResponse.json({
+          requests: rows.slice(from, from + limit),
+          total: rows.length,
+          nextCursor: from + limit < rows.length ? `at${String(from + limit)}` : null,
+          closeMatches: false,
+        });
+      }),
+    ];
+  },
 
   approveMembershipRequest: (
     body: ResponseBody<
@@ -1899,8 +2025,7 @@ export const handlers = {
  */
 export const appShellDefaults = [
   handlers.getMeta(),
-  handlers.claimRequests([]),
-  handlers.membershipRequests([]),
+  ...handlers.requests(),
   handlers.entraTenants({ entraTenants: [] }),
   handlers.myBulkActions([]),
 ];

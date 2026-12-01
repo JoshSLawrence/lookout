@@ -21,7 +21,13 @@ export const defaultRows: RowsAtATime = rowsChoices[0];
  * choice. Slice by slice, more lists join (lists-at-scale.md §10).
  */
 export type RowsTable =
-  "app-registrations" | "audit" | "bulk-action-items" | "members" | "team-members" | "teams";
+  | "app-registrations"
+  | "audit"
+  | "bulk-action-items"
+  | "members"
+  | "requests"
+  | "team-members"
+  | "teams";
 
 export function rowsStorageKey(table: RowsTable): string {
   return `lookout-rows:${table}`;

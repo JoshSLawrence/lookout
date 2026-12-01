@@ -231,7 +231,15 @@ export function TeamPage() {
   }, [refused]);
   const notificationsPanel = useRef<HTMLDivElement>(null);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+  // The Team, and the Requests view's counts and lists: adding someone who
+  // asked to join approves their request, and a Team role decides who may
+  // decide them.
+  const refresh = () =>
+    Promise.all(
+      ["teams", "requests"].map((key) =>
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] }),
+      ),
+    );
   // Changing a member's Team role, or removing them, or leaving, naming a
   // replacement if they're the last Team owner. The row is put in place, or
   // taken out, at once, however many pages are shown, before the list is

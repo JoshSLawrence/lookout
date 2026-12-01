@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClaimRequest, MembershipRequest } from "./api/client";
-import {
-  filterRequests,
-  mergeRequests,
-  partitionRequests,
-  requestName,
-  toDecideCount,
-  validateRequestsSearch,
-} from "./requests";
+import { requestItem, requestName, requestSearchFields, validateRequestsSearch } from "./requests";
+import { matches } from "./search";
 
 const payments = { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" };
 const billing = { id: "7e7e7e7e-0000-4000-8000-000000000002", name: "Billing" };
@@ -55,110 +49,46 @@ function membership(id: string, over: Partial<MembershipRequest> = {}): Membersh
   };
 }
 
-const ids = (rs: { request: { id: string } }[]) => rs.map((r) => r.request.id);
+// Which requests are on which tab, filtered and searched, is the API's
+// now: httpapi's TestRequestsAreTheListsByKind holds it to the lists by
+// kind.
 
-describe("partitionRequests", () => {
-  it("puts in To decide only what the API says the Account may decide, oldest first", () => {
-    const pending = mergeRequests(
-      [
-        claim("c-decide", { canDecide: true, createdAt: "2026-11-15T13:00:00Z" }),
-        claim("c-team", { createdAt: "2026-11-15T11:00:00Z" }),
-      ],
-      [
-        membership("m-decide", { canDecide: true, createdAt: "2026-11-15T10:00:00Z" }),
-        membership("m-own", { canCancel: true, createdAt: "2026-11-15T12:00:00Z" }),
-      ],
-    );
-    const { decide, yours, teams } = partitionRequests(pending, []);
-    expect(ids(decide)).toEqual(["m-decide", "c-decide"]);
-    expect(ids(yours)).toEqual(["m-own"]);
-    expect(ids(teams)).toEqual(["c-team"]);
-  });
-
-  it("shows a plain member nothing to decide, and only their own requests under Yours", () => {
-    const { decide, yours, teams } = partitionRequests(
-      mergeRequests(
-        [claim("c-own", { canCancel: true }), claim("c-team")],
-        [membership("m-own", { canCancel: true })],
-      ),
-      [],
-    );
-    expect(decide).toEqual([]);
-    expect(ids(yours)).toEqual(["c-own", "m-own"]);
-    // A teammate's claim request is apart from them.
-    expect(ids(teams)).toEqual(["c-team"]);
-  });
-
-  it("keeps a request the Account may both decide and cancel in both tabs", () => {
-    const { decide, yours, teams } = partitionRequests(
-      mergeRequests([claim("c-admin-own", { canDecide: true, canCancel: true })], []),
-      [],
-    );
-    expect(ids(decide)).toEqual(["c-admin-own"]);
-    expect(ids(yours)).toEqual(["c-admin-own"]);
-    expect(teams).toEqual([]);
-  });
-
-  it("merges the decided ones, newest decision first", () => {
-    const { decided } = partitionRequests(
-      [],
-      mergeRequests(
-        [claim("c-old", { status: "approved", decidedAt: "2026-11-10T00:00:00Z" })],
-        [
-          membership("m-new", { status: "denied", decidedAt: "2026-11-12T00:00:00Z" }),
-          membership("m-mid", { status: "cancelled", decidedAt: "2026-11-11T00:00:00Z" }),
-        ],
-      ),
-    );
-    expect(ids(decided)).toEqual(["m-new", "m-mid", "c-old"]);
+describe("requestItem", () => {
+  it("takes a request as the API lists it, by its kind", () => {
+    const c = claim("a");
+    const m = membership("b");
+    expect(requestItem({ kind: "claim", claimRequest: c })).toEqual({ kind: "claim", request: c });
+    expect(requestItem({ kind: "membership", membershipRequest: m })).toEqual({
+      kind: "membership",
+      request: m,
+    });
   });
 });
 
-describe("filterRequests", () => {
-  const all = mergeRequests(
-    [claim("c-payments"), claim("c-billing", { team: billing })],
-    [membership("m-payments"), membership("m-billing", { team: billing })],
-  );
+describe("requestSearchFields", () => {
+  const c = requestItem({ kind: "claim", claimRequest: claim("a", { team: billing }) });
+  const m = requestItem({ kind: "membership", membershipRequest: membership("b") });
 
-  it("keeps everything without filters", () => {
-    expect(ids(filterRequests(all, {}))).toEqual([
-      "c-payments",
-      "c-billing",
-      "m-payments",
-      "m-billing",
-    ]);
-  });
-
-  it("filters by kind", () => {
-    expect(ids(filterRequests(all, { kind: "claim" }))).toEqual(["c-payments", "c-billing"]);
-    expect(ids(filterRequests(all, { kind: "membership" }))).toEqual(["m-payments", "m-billing"]);
-  });
-
-  it("filters by Team, and by kind and Team together", () => {
-    expect(ids(filterRequests(all, { teamId: billing.id }))).toEqual(["c-billing", "m-billing"]);
-    expect(ids(filterRequests(all, { kind: "membership", teamId: billing.id }))).toEqual([
-      "m-billing",
-    ]);
-  });
-});
-
-describe("toDecideCount", () => {
-  it("counts the pending requests of both kinds the Account may decide", () => {
-    expect(
-      toDecideCount(
-        [claim("a", { canDecide: true }), claim("b")],
-        [membership("c", { canDecide: true }), membership("d", { canCancel: true })],
-      ),
-    ).toBe(2);
-    expect(toDecideCount(undefined, undefined)).toBe(0);
+  it("looks at who asked, the Team, and the app registration's name and ID, as the API does", () => {
+    expect(matches(requestSearchFields(c), "avery")).toBe(true);
+    expect(matches(requestSearchFields(c), "billing")).toBe(true);
+    expect(matches(requestSearchFields(c), "export data")).toBe(true);
+    expect(matches(requestSearchFields(c), "e1e1e1e1")).toBe(true);
+    expect(matches(requestSearchFields(c), "payments")).toBe(false);
+    expect(matches(requestSearchFields(m), "alex payments")).toBe(true);
+    expect(matches(requestSearchFields(m), "export")).toBe(false);
   });
 });
 
 describe("requestName", () => {
   it("names a request as its buttons do", () => {
-    const [c, m] = mergeRequests([claim("a")], [membership("b", { requestedBy: null })]);
-    expect(c && requestName(c)).toBe("the Payments Team’s request for Data Export");
-    expect(m && requestName(m)).toBe("a former member’s request to join the Payments Team");
+    const c = requestItem({ kind: "claim", claimRequest: claim("a") });
+    const m = requestItem({
+      kind: "membership",
+      membershipRequest: membership("b", { requestedBy: null }),
+    });
+    expect(requestName(c)).toBe("the Payments Team’s request for Data Export");
+    expect(requestName(m)).toBe("a former member’s request to join the Payments Team");
   });
 });
 
@@ -177,6 +107,13 @@ describe("validateRequestsSearch", () => {
     expect(validateRequestsSearch({ tab: "all", kind: "join", teamId: "payments", x: 1 })).toEqual(
       {},
     );
+  });
+
+  it("keeps a search, trimmed and cut to 200 characters, and drops one of only spaces", () => {
+    expect(validateRequestsSearch({ q: "  payroll  " })).toEqual({ q: "payroll" });
+    expect(validateRequestsSearch({ q: 2026 })).toEqual({ q: "2026" });
+    expect(validateRequestsSearch({ q: "   " })).toEqual({});
+    expect(validateRequestsSearch({ q: "x".repeat(250) })).toEqual({ q: "x".repeat(200) });
   });
 
   it("drops To decide, the first tab, which has no parameter", () => {

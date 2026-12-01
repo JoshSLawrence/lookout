@@ -161,7 +161,7 @@ function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),

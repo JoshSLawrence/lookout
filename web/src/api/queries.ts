@@ -30,6 +30,10 @@ import {
   type MailConnection,
   type RegisterEntraTenantRequest,
   type RegisterKeyVaultRequest,
+  type RequestKind,
+  type RequestList,
+  type RequestListItem,
+  type RequestTab,
   type OrganizationDefaults,
   type OrphanHandling,
   type OrganizationDigestExtraVersion,
@@ -1770,23 +1774,6 @@ export async function createClaimRequest(
   );
 }
 
-/**
- * Claim requests: pending ones, oldest first, or decided ones, newest
- * first. Organization admins see every one; other members their own
- * Teams'.
- */
-export const claimRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "claim-requests", status],
-    queryFn: async () =>
-      unwrap(
-        "Loading claim requests",
-        await api.GET("/api/v1/orgs/{orgSlug}/claim-requests", {
-          params: { path: { orgSlug }, query: { status, limit: 100 } },
-        }),
-      ).claimRequests,
-  });
-
 /** Approves or denies a claim request, as an Organization admin, with an optional reason. */
 export async function decideClaimRequest(
   orgSlug: string,
@@ -1840,23 +1827,6 @@ export async function createMembershipRequest(orgSlug: string, teamId: string, m
 }
 
 /**
- * Membership requests: pending ones, oldest first, or decided ones, newest
- * first. Organization admins see every one; other members those to join
- * the Teams they're a Team owner of, and their own.
- */
-export const membershipRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "membership-requests", status],
-    queryFn: async () =>
-      unwrap(
-        "Loading Membership requests",
-        await api.GET("/api/v1/orgs/{orgSlug}/membership-requests", {
-          params: { path: { orgSlug }, query: { status, limit: 100 } },
-        }),
-      ).membershipRequests,
-  });
-
-/**
  * Approves or denies a Membership request, as one of the Team's owners or
  * an Organization admin, with an optional reason for the requester.
  */
@@ -1893,6 +1863,85 @@ export async function cancelMembershipRequest(orgSlug: string, membershipRequest
       params: { path: { orgSlug, membershipRequestId } },
     }),
   );
+}
+
+// --- Requests ----------------------------------------------------------------
+
+/** The Requests view's filters and search, as GET .../requests takes them. */
+export interface RequestFilters {
+  kind?: RequestKind;
+  teamId?: string;
+  q?: string;
+}
+
+/**
+ * One tab of the Requests view, limit at a time: claim requests and
+ * Membership requests together, pending ones oldest first or decided ones
+ * newest first, those the Account may see that match the filters, and how
+ * many match; or, when nothing matches the search, the closest
+ * (closeMatches).
+ */
+export const requestListQuery = (
+  orgSlug: string,
+  tab: RequestTab,
+  filters: RequestFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "list", tab, filters, limit],
+    queryFn: async ({ pageParam }): Promise<RequestList> =>
+      unwrap(
+        "Loading requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/requests", {
+          params: {
+            path: { orgSlug },
+            query: { tab, ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/**
+ * How many requests the Account may see are on each tab, for the filters
+ * and search: the tabs', the header's and the sidebar's counts, the
+ * Overview's, and, with kind membership and a Team, the Team's join line.
+ */
+export const requestCountsQuery = (orgSlug: string, filters: RequestFilters = {}) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "counts", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/requests/counts", {
+          params: { path: { orgSlug }, query: filters },
+        }),
+      ),
+  });
+
+/** A request's key in a list: its kind and ID, as the two kinds' IDs are apart. */
+export function requestKey(item: RequestListItem): string {
+  return `${item.kind}:${item.claimRequest?.id ?? item.membershipRequest?.id ?? ""}`;
+}
+
+/** How removeFromPagedLists finds a request in the Requests view's pages. */
+const requestRows: PagedRows<RequestList, RequestListItem> & {
+  total: (page: RequestList) => number;
+} = {
+  items: (page) => page.requests,
+  withItems: (page, requests) => ({ ...page, requests }),
+  id: requestKey,
+  total: (page) => page.total,
+};
+
+/**
+ * Takes a request the person decided or cancelled out of every cached page
+ * of the Requests view's lists at once (removeFromPagedLists), so it goes
+ * though more than one page is shown, before they're checked.
+ */
+export function removeListedRequest(queryClient: QueryClient, orgSlug: string, key: string) {
+  removeFromPagedLists(queryClient, ["orgs", orgSlug, "requests", "list"], key, requestRows);
 }
 
 // --- Organization defaults ---------------------------------------------------
