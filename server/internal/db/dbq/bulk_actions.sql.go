@@ -243,12 +243,20 @@ func (q *Queries) EndBulkAction(ctx context.Context, id uuid.UUID) (EndBulkActio
 }
 
 const failBulkCleanups = `-- name: FailBulkCleanups :many
-UPDATE expired_client_secret_cleanups
+WITH ending AS (
+    SELECT c.app_registration_id, c.key_id
+    FROM expired_client_secret_cleanups c
+    WHERE c.bulk_action_id = $2
+      AND ($3::uuid IS NULL OR c.app_registration_id = $3::uuid)
+      AND c.requested_at IS NOT NULL AND c.deleting_at IS NULL AND (c.lease_until IS NULL OR c.lease_until < now())
+    ORDER BY c.app_registration_id, c.key_id
+    FOR UPDATE
+)
+UPDATE expired_client_secret_cleanups c
 SET requested_at = NULL, cleanup_error = $1, failed_at = now()
-WHERE bulk_action_id = $2
-  AND ($3::uuid IS NULL OR app_registration_id = $3::uuid)
-  AND requested_at IS NOT NULL AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
-RETURNING app_registration_id, key_id
+FROM ending e
+WHERE c.app_registration_id = e.app_registration_id AND c.key_id = e.key_id
+RETURNING c.app_registration_id, c.key_id
 `
 
 type FailBulkCleanupsParams struct {
@@ -267,7 +275,9 @@ type FailBulkCleanupsRow struct {
 // still queued, that no job holds and that no job has decided to delete:
 // the bulk action stopped, or its row gave up. They stay on the app
 // registration's page, saying why. Those a job holds or has decided to
-// delete are left to settle, as each must be recorded. It returns which.
+// delete are left to settle, as each must be recorded. It locks them in one
+// order, so a Stop and a row giving up never wait on each other, and
+// returns which.
 func (q *Queries) FailBulkCleanups(ctx context.Context, arg FailBulkCleanupsParams) ([]FailBulkCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, failBulkCleanups, arg.CleanupError, arg.BulkActionID, arg.AppRegistrationID)
 	if err != nil {

@@ -446,7 +446,7 @@ func (r *Runner) giveUp(ctx context.Context, id uuid.UUID, it row, why string) e
 // What the app registration's page says of a cleanup a bulk action asked
 // for and then ended before deleting it, as its row gave up or it stopped.
 const (
-	gaveUpCleanup  = "The bulk action that asked for this cleanup hit an error Lookout didn't expect each time it tried, so it stopped. Check Lookout's logs, then ask again."
+	gaveUpCleanup  = "The bulk action that asked for this cleanup hit an error Lookout didn't expect each time it tried, so Lookout stopped trying to clean it up. Check Lookout's logs, then ask again."
 	stoppedCleanup = "The bulk action that asked for this cleanup was stopped before Lookout deleted it. Ask again if it should go."
 )
 
@@ -564,6 +564,23 @@ func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action db
 			if message, ok := bindings.ExpiredRefusal(err); ok {
 				return outcome{state: StateFailed, message: message}
 			}
+			return r.unexpected(ctx, log, it, err)
+		}
+	}
+	// Once its bulk action has stopped, what it asked for that's queued and
+	// that no job holds or has decided to delete ends, as Stop ended the
+	// rest: such as one a job held as Stop came, whose try then failed in a
+	// way that may pass and queued it again. Only what a job holds or has
+	// decided still finishes. Checked before every take, so nothing queued
+	// again after a Stop is taken.
+	cur, err := r.q.GetBulkActionToRun(ctx, action.ID)
+	if err != nil {
+		return r.unexpected(ctx, log, it, fmt.Errorf("read the bulk action: %w", err))
+	}
+	if Status(cur.Status) != StatusRunning {
+		if err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+			return failCleanups(ctx, q, action.ID, &it.ObjectID, stoppedCleanup, StoppedOutcome)
+		}); err != nil {
 			return r.unexpected(ctx, log, it, err)
 		}
 	}

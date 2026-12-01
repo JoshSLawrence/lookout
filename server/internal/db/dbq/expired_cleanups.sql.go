@@ -250,6 +250,7 @@ SELECT c.bulk_action_id
 FROM expired_client_secret_cleanups c
 WHERE c.app_registration_id = $1 AND c.key_id = $2 AND c.requested_at IS NOT NULL
   AND (c.lease_until IS NULL OR c.lease_until <= now()) AND c.deleting_at IS NULL
+FOR UPDATE
 `
 
 type GetQueuedExpiredCleanupParams struct {
@@ -260,6 +261,9 @@ type GetQueuedExpiredCleanupParams struct {
 // The bulk action that has a client secret's cleanup queued, if one has and
 // asking again would take it over: so its row can be told. A cleanup a job
 // holds, or has decided to delete, isn't taken over (RequestExpiredCleanup).
+// It locks the cleanup until the transaction ends, so a bulk action that
+// ends it meanwhile (FailBulkCleanups) either does so first, and it's no
+// longer queued here, or waits, and finds it no longer that bulk action's.
 func (q *Queries) GetQueuedExpiredCleanup(ctx context.Context, arg GetQueuedExpiredCleanupParams) (*uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, getQueuedExpiredCleanup, arg.AppRegistrationID, arg.KeyID)
 	var bulk_action_id *uuid.UUID

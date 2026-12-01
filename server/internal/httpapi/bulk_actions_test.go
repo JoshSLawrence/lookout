@@ -26,6 +26,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -1070,7 +1072,7 @@ func TestBulkFailedRowLetsGoOfItsCleanups(t *testing.T) {
 		t.Fatalf("the row: %s %q, want failed, %q", row.State, deref(row.Message), want)
 	}
 	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE bulk_action_id = $1 AND requested_at IS NULL
-		AND cleanup_error LIKE 'The bulk action that asked for this cleanup hit an error%'`, a.Id); n != 2 {
+		AND cleanup_error = 'The bulk action that asked for this cleanup hit an error Lookout didn''t expect each time it tried, so Lookout stopped trying to clean it up. Check Lookout''s logs, then ask again.'`, a.Id); n != 2 {
 		t.Errorf("%d of its cleanups ended as failed, saying why, want both, kept for the page", n)
 	}
 	undo()
@@ -1453,5 +1455,110 @@ func TestCleanupSchedulerLeavesBulkCleanups(t *testing.T) {
 	h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE id = $1`, a.Id)
 	if !slices.Contains(due(), o.hr.Id) {
 		t.Error("the cleanup scheduler leaves an ended bulk action's cleanups queued forever")
+	}
+}
+
+// TestBulkStopEndsWhatsQueuedAgain covers a cleanup a job held, having
+// decided to delete it, when Stop came: Stop leaves it to that job, whose
+// try then fails in a way that may pass and queues it again, undecided. The
+// row ends it, as Stop would have, and nothing is deleted after Stop.
+func TestBulkStopEndsWhatsQueuedAgain(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.build.Id}})
+	h.mustStartBulk(o.blake, a)
+	if _, err := h.rotator.RequestExpiredForBulk(t.Context(), membershipOf(t, h, o.blake), o.build.Id, a.Id, []uuid.UUID{o.buildKey}); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`UPDATE bulk_action_items SET state = 'running', attempts = 1, lease_until = now() + interval '5 minutes' WHERE bulk_action_id = $1`, a.Id)
+	// A job holds it, and has decided to delete it.
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() + interval '5 minutes',
+		deleting_at = now(), deleting_role = 'team_owner' WHERE key_id = $1`, o.buildKey)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusOK)
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND requested_at IS NOT NULL`, o.buildKey); n != 1 {
+		t.Fatal("Stop ended a cleanup a job held and had decided")
+	}
+	// That job's read of Entra fails, and it queues the cleanup again for
+	// another try (FailExpiredCleanup, again), and lets go of the row.
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL,
+		tries = tries + 1, cleanup_error = 'Microsoft Graph failed', failed_at = now() WHERE key_id = $1`, o.buildKey)
+	h.exec(`UPDATE bulk_action_items SET lease_until = NULL, not_before = NULL WHERE bulk_action_id = $1`, a.Id)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	h.runBulk(h.bulkRunner(), a.Id)
+	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 0 {
+		t.Errorf("%d client secrets deleted after Stop, from a cleanup queued again after it", n)
+	}
+	row := h.rowOf(o.blake, a.Id, o.build.Id)
+	if want := "Stopped before Lookout deleted its expired client secret."; row.State != api.BulkActionItemState(bulk.StateNotStarted) || deref(row.Message) != want {
+		t.Errorf("the row: %s %q, want not_started, %q", row.State, deref(row.Message), want)
+	}
+}
+
+// TestBulkTakeoverDoesntRewriteAnEndedCleanup covers a bulk action ending a
+// cleanup, as its row gives up, while another asks for the same client
+// secret: whichever goes first, the row that ended it keeps saying it
+// failed, rather than that someone asked for it again.
+func TestBulkTakeoverDoesntRewriteAnEndedCleanup(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.build.Id}})
+	h.mustStartBulk(o.blake, a)
+	if _, err := h.rotator.RequestExpiredForBulk(t.Context(), membershipOf(t, h, o.blake), o.build.Id, a.Id, []uuid.UUID{o.buildKey}); err != nil {
+		t.Fatal(err)
+	}
+	b := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.build.Id}})
+	h.mustStartBulk(o.blake, b)
+
+	// The first ends it, as its row gives up, from a worker of its own, and
+	// hasn't committed yet.
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	q := dbqOf(h).WithTx(tx)
+	why := "Lookout hit an error it didn't expect each time it tried, so it stopped. Check Lookout's logs."
+	ended, err := q.FailBulkCleanups(t.Context(), dbq.FailBulkCleanupsParams{BulkActionID: &a.Id, CleanupError: &why})
+	if err != nil || len(ended) != 1 {
+		t.Fatalf("ended %v, %v; want the one", ended, err)
+	}
+	if err := bindings.RecordBulkOutcome(t.Context(), q, o.build.Id, a.Id, o.buildKey, bindings.BulkKeyOutcome{State: bindings.BulkKeyFailed, Message: why}); err != nil {
+		t.Fatal(err)
+	}
+	// The second asks meanwhile, and waits for it.
+	asked := make(chan error, 1)
+	m := membershipOf(t, h, o.blake)
+	go func() {
+		_, err := h.rotator.RequestExpiredForBulk(context.WithoutCancel(t.Context()), m, o.build.Id, b.Id, []uuid.UUID{o.buildKey})
+		asked <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var waiting int
+		if err := other.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second ask never waited for the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-asked; err != nil {
+		t.Fatal(err)
+	}
+	var outcome string
+	if err := h.pool.QueryRow(t.Context(), `SELECT outcomes->$2->>'state' FROM bulk_action_items WHERE bulk_action_id = $1`, a.Id, o.buildKey.String()).Scan(&outcome); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != bindings.BulkKeyFailed {
+		t.Errorf("the first row says its client secret %s, want still failed: it ended it before the second asked", outcome)
 	}
 }
