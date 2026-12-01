@@ -214,7 +214,7 @@ function layoutFor(width: number): Layout {
 
 function columnsFor(layout: Layout): Column[] {
   return [
-    { label: "Expand", hidden: true, className: "w-9" },
+    { label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" },
     { label: "Name", className: "w-full" },
     ...(layout.tenant ? ["Entra tenant"] : []),
     ...(layout.team ? ["Team"] : []),
@@ -1244,7 +1244,10 @@ function Row({
           onChange={onSelect}
           top={phone}
         />
-        <Cell className={cx("w-9 pr-0", phone && "pl-0 align-top")}>
+        {/* The box column's 40px come from the name's (bulk-actions.md
+            §11.2): beside the box, the expander needs no padding of its
+            own, and the name less. */}
+        <Cell className={cx("w-6 pr-0 pl-0", phone && "align-top")}>
           <Expander
             expanded={open}
             onToggle={() => {
@@ -1259,7 +1262,7 @@ function Row({
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
+        <Cell className={cx("max-w-0 pr-1.5 pl-1.5", phone ? "min-w-34" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -1289,10 +1292,12 @@ function Row({
         </Cell>
         {layout.tenant && (
           <Cell>
-            {/* One line, at most 128px, as before: an exception to the Names
-                rule until slice 3 changes the list's rows (direction.md,
-                Names; ui-review-at-scale.md §5.1). */}
-            <Name lines={1} className="w-max max-w-32">
+            {/* One line, at most 112px: an exception to the Names rule until
+                slice 3 of ui-review-at-scale.md changes the list's rows
+                (direction.md, Names; §5.1). It was 128px until the box
+                column (bulk-actions.md §5) needed 16px of the row at
+                1280px, so a claimed row's line under its name stays one. */}
+            <Name lines={1} className="w-max max-w-28">
               <TenantName tenant={tenant} titled={false} />
             </Name>
           </Cell>

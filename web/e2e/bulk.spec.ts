@@ -244,10 +244,19 @@ for (const width of [390, 320]) {
     await openList(page, o);
     const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await pageWidth()).toBe(width);
+    // Nor does the table inside its own container.
+    const table = page.getByRole("main").locator("table").first();
+    const fits = () =>
+      table.evaluate((t) => {
+        const wrap = t.parentElement as HTMLElement;
+        return wrap.scrollWidth <= wrap.clientWidth;
+      });
+    expect(await fits()).toBe(true);
     await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
     await bar(page).getByRole("button", { name: "Select all 30 app registrations" }).click();
     await expect(bar(page)).toContainText("All 30 app registrations are selected.");
     expect(await pageWidth()).toBe(width);
+    expect(await fits()).toBe(true);
     await bar(page).getByRole("button", { name: "Clean up expired…" }).click();
     const dialog = page.getByRole("dialog", { name: "Clean up expired client secrets" });
     await expect(dialog.getByRole("textbox")).toBeVisible();

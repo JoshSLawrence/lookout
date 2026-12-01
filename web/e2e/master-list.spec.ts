@@ -282,7 +282,8 @@ test.describe("at 1280px", () => {
     // Every name stays readable: whole, or at least 4rem of it. Its pill
     // and +N fit beside it, inside the cell. A name's link is the one with
     // its title; a Partially managed row's count is a link too.
-    const names = table.locator("tbody > tr > td:nth-child(2) a[title]");
+    // The name is the third cell, after the box and the expander.
+    const names = table.locator("tbody > tr > td:nth-child(3) a[title]");
     await expect(names).toHaveCount(9);
     const unreadable = await names.evaluateAll((links) =>
       links
@@ -383,7 +384,8 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
-    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(2) .rounded-pill");
+    // The name's cell: the third, after the box and the expander.
+    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(3) .rounded-pill");
     expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
     const cutOnPhone = await rowPills.evaluateAll((els) =>
       els
