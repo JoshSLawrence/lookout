@@ -156,9 +156,31 @@ export const bulkActionTitles: Record<BulkActionName, string> = {
 /** The reasons a row is skipped as it runs, rather than as it's prepared (BulkActionSkip). */
 const skippedAsItRan = new Set(["nothing_to_clean_up", "asked_again"]);
 
+/** How many rows were skipped for reason. */
+function skippedFor(b: BulkAction, reason: string): number {
+  return b.skipped.filter((s) => s.reason === reason).reduce((n, s) => n + s.count, 0);
+}
+
 /** How many rows were skipped as it ran: each had nothing left to clean up, or was asked for again. */
 function skippedAsItRanOf(b: BulkAction): number {
   return b.skipped.filter((s) => skippedAsItRan.has(s.reason)).reduce((n, s) => n + s.count, 0);
+}
+
+/**
+ * What became of the rows skipped as it ran, each kind in a sentence of
+ * its own: those with nothing left to clean up, and those someone asked
+ * for again, whose request cleans them up (the server's words, run.go).
+ */
+function skippedAsItRanWords(b: BulkAction): string[] {
+  const nothingLeft = skippedFor(b, "nothing_to_clean_up");
+  const askedAgain = skippedFor(b, "asked_again");
+  return [
+    nothingLeft > 0 && `${nothingLeft.toLocaleString()} had nothing left to clean up.`,
+    askedAgain > 0 &&
+      (askedAgain === 1
+        ? "1 was asked for again, and is cleaned up by that request."
+        : `${askedAgain.toLocaleString()} were asked for again, and are cleaned up by that request.`),
+  ].filter((w): w is string => typeof w === "string");
 }
 
 /**
@@ -219,19 +241,24 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
     };
   }
   const failed = b.counts.failed;
-  const nothingLeft = skippedAsItRanOf(b);
+  const ranSkipped = skippedAsItRanWords(b);
   const seeFailed = `See the ${failed.toLocaleString()} that failed`;
   if (b.status === "stopped") {
-    // Only rows done are said to be done: a failure is named as one, and a
-    // row still running as Stop came is still finishing.
+    // Only rows done are said to be done: a failure is named as one, a row
+    // skipped as it ran says why, and a row still running as Stop came is
+    // still finishing. A part with nothing in it isn't said.
     const n = (k: number) => k.toLocaleString();
     const { done: doneCount, running, notStarted } = b.counts;
     const parts = [
-      `${n(doneCount)} of ${n(of)} ${doneCount === 1 ? "was" : "were"} done, and stay${doneCount === 1 ? "s" : ""} done.`,
+      doneCount === 0
+        ? of === 1
+          ? "It wasn’t done."
+          : `None of the ${n(of)} were done.`
+        : `${n(doneCount)} of ${n(of)} ${doneCount === 1 ? "was" : "were"} done, and stay${doneCount === 1 ? "s" : ""} done.`,
       failed > 0 && `${n(failed)} failed.`,
-      nothingLeft > 0 && `${n(nothingLeft)} had nothing left to clean up.`,
+      ...ranSkipped,
       running > 0 && `${n(running)} ${running === 1 ? "is" : "are"} still finishing.`,
-      `${n(notStarted)} ${notStarted === 1 ? "wasn’t" : "weren’t"} started.`,
+      notStarted > 0 && `${n(notStarted)} ${notStarted === 1 ? "wasn’t" : "weren’t"} started.`,
     ];
     return {
       tone: failed > 0 ? "warning" : "info",
@@ -244,13 +271,13 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   }
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
-    // Every row failed, or the rest had nothing left to clean up: it says which.
+    // Every row failed, or the rest were skipped as it ran: it says which.
     const rest =
-      nothingLeft === 0
+      ranSkipped.length === 0
         ? failed === 1
           ? "It failed."
           : `All ${failed.toLocaleString()} failed.`
-        : `${failed.toLocaleString()} failed, and ${nothingLeft.toLocaleString()} had nothing left to clean up.`;
+        : [`${failed.toLocaleString()} failed.`, ...ranSkipped].join(" ");
     return {
       tone: "danger",
       running: false,
@@ -261,11 +288,23 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
     };
   }
   if (b.counts.done === 0) {
+    // Every row was skipped as it ran: had nothing left, was asked for
+    // again, or some of each.
+    const nothingLeft = skippedFor(b, "nothing_to_clean_up");
+    const askedAgain = skippedFor(b, "asked_again");
+    const rest =
+      askedAgain === 0
+        ? "Each one had nothing left to clean up by the time Lookout came to it."
+        : nothingLeft === 0
+          ? askedAgain === 1
+            ? "It was asked for again, and is cleaned up by that request."
+            : "Each one was asked for again, and is cleaned up by that request."
+          : ranSkipped.join(" ");
     return {
       tone: "info",
       running: false,
       lead: "Nothing was cleaned up.",
-      rest: "Each one had nothing left to clean up by the time Lookout came to it.",
+      rest,
       see: "See each result",
       failed: false,
     };
@@ -296,13 +335,14 @@ export function progressAnnouncement(b: BulkAction, now = Date.now()): string {
 }
 
 /**
- * When the line is said again (§11.1): as its status changes, and as its
- * count passes each tenth, not every 2 seconds. Two bulk actions at the
- * same tenth of the same status are said alike.
+ * When the line is said again (§11.1): while it runs, as its count passes
+ * each tenth, not every 2 seconds; otherwise whenever its words change, as
+ * when rows still finishing after Stop fail.
  */
 export function announcementMoment(b: BulkAction): string {
+  if (b.status !== "running") return `${b.status} ${progressAnnouncement(b)}`;
   const { done, of } = progressOf(b);
-  return `${b.status} ${String(of === 0 ? 0 : Math.floor((done / of) * 10))}`;
+  return `running ${String(of === 0 ? 0 : Math.floor((done / of) * 10))}`;
 }
 
 /**
