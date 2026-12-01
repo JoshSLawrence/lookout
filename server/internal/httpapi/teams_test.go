@@ -572,6 +572,13 @@ func TestListTeamsPages(t *testing.T) {
 // crafting a cursor could send.
 func withCursorName(t *testing.T, cursor, name string) string {
 	t.Helper()
+	return withCursorField(t, cursor, "n", name, true)
+}
+
+// withCursorField returns cursor with its field key set to value; with
+// must, the cursor must have it already.
+func withCursorField(t *testing.T, cursor, key string, value any, must bool) string {
+	t.Helper()
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		t.Fatal(err)
@@ -583,10 +590,10 @@ func withCursorName(t *testing.T, cursor, name string) string {
 	if err := dec.Decode(&fields); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fields["n"]; !ok {
-		t.Fatalf("cursor %s has no name", raw)
+	if _, ok := fields[key]; must && !ok {
+		t.Fatalf("cursor %s has no %q", raw, key)
 	}
-	fields["n"] = name
+	fields[key] = value
 	raw, err = json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)

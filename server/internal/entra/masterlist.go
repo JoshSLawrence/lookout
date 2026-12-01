@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -346,8 +347,10 @@ func decodeListCursor(s string) (listCursor, error) {
 		return listCursor{}, ErrInvalidCursor
 	}
 	var c listCursor
+	// The count is sent as an integer (int4), so one out of its range would
+	// fail in PostgreSQL rather than be refused.
 	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() ||
-		!cursorText(c.Name) {
+		!cursorText(c.Name) || c.Count < 0 || c.Count > math.MaxInt32 {
 		return listCursor{}, ErrInvalidCursor
 	}
 	return c, nil
