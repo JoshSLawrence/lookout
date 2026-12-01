@@ -1028,8 +1028,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
       await page.route(
         (url) => url.pathname.endsWith(`/key-vaults/${vault.id}`),
-        (route) =>
-          route.fulfill({ json: { vault, teamBindings: [], bindings: [], bindingsTotal: 0 } }),
+        (route) => route.fulfill({ json: { vault, teamBindings: [], teamDefaults: [] } }),
       );
       await compare(page, "binding-page", path, async () => {
         await title(page, kvName)();
@@ -1339,6 +1338,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               ],
               total: 2,
               bindingsTotal: 19,
+              nextCursor: null,
             },
           }),
       );
@@ -1478,6 +1478,36 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 { teamId: vaultTeam(1, "").id, teamName: "Payments", bindings: 38 },
                 { teamId: vaultTeam(3, "").id, teamName: "Operations", bindings: 3 },
               ],
+            },
+          }),
+      );
+      // Its Rotation bindings are a list of their own: the first page of 43,
+      // and the page after it, which the foot may fetch ahead, of 25, so
+      // its button says the same whether it has.
+      await page.route(
+        (url) =>
+          url.pathname.endsWith(`/key-vaults/${vault.id}/bindings`) &&
+          url.pathname.includes("/api/") &&
+          url.searchParams.has("cursor"),
+        (route) =>
+          route.fulfill({
+            json: {
+              bindings: Array.from({ length: 25 }, (_, i) =>
+                vaultBinding(10 + i, `more-${String(i + 1)}`, "Payments"),
+              ),
+              total: 43,
+              nextCursor: "after-31",
+            },
+          }),
+      );
+      await page.route(
+        (url) =>
+          url.pathname.endsWith(`/key-vaults/${vault.id}/bindings`) &&
+          url.pathname.includes("/api/") &&
+          !url.searchParams.has("cursor"),
+        (route) =>
+          route.fulfill({
+            json: {
               bindings: [
                 vaultBinding(1, "badge-printer", "Identity", { registered: false }),
                 vaultBinding(2, "door-sync", "Identity", { registered: false }),
@@ -1499,7 +1529,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 }),
                 vaultBinding(6, "deploy-runner", "Operations", { state: "paused" }),
               ],
-              bindingsTotal: 43,
+              total: 43,
+              nextCursor: "next",
             },
           }),
       );

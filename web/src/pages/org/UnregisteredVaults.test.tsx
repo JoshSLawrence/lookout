@@ -133,6 +133,7 @@ const list = (
   vaults,
   total: vaults.length,
   bindingsTotal: vaults.reduce((n, v) => n + v.bindings, 0),
+  nextCursor: null,
   ...over,
 });
 
@@ -526,12 +527,13 @@ describe("the unregistered vaults in use", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Unregistered vaults" })).toBeNull();
     unmount();
-    open(settings(), list([vault()], { total: 252, bindingsTotal: 1254 }));
+    open(settings(), list([vault()], { total: 252, bindingsTotal: 1254, nextCursor: "next" }));
+    // The count is of them all, and the foot says how many are shown.
     expect(
-      await screen.findByText(
-        "unregistered vaults · 1,254 Rotation bindings · the 1 most used shown",
-      ),
+      await screen.findByText("unregistered vaults · 1,254 Rotation bindings"),
     ).toHaveTextContent(/^252 unregistered/);
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 1 of 252");
+    expect(screen.getByRole("button", { name: "Show 25 more" })).toBeInTheDocument();
   });
 
   it("open the Register dialog with their URI, and go back to the list once it's registered", async () => {

@@ -1,16 +1,18 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Ellipsis, MailPlus, SearchX, Send, UserMinus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import type { Invitation, Member, Role } from "../../api/client";
+import type { Invitation, InvitationList, Member, Role } from "../../api/client";
 import {
   createInvitation,
-  invitationsQuery,
+  invitationCountQuery,
+  invitationListQuery,
   meQuery,
   memberCountQuery,
   memberListQuery,
   orgQuery,
+  patchListedInvitation,
   patchListedMember,
   removeListedMember,
   removeMember,
@@ -99,17 +101,29 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
   const search = validateMembersSearch(useSearch({ strict: false }));
   const [tab, openTab] = useUrlTab(search.tab, "members");
   const replaceSearch = useReplaceSearch();
-  // Only while its tab is open: once another is, the URL is that tab's.
+  // The URL's search is the open tab's.
+  const memberQ = tab === "members" ? search.q : undefined;
+  const invitationQ = tab === "invitations" ? search.q : undefined;
+  // Each only while its tab is open: once another is, the URL is that tab's.
   const box = useSearchBox({
-    search: search.q,
+    search: memberQ,
     onSearch: (q) => {
       void replaceSearch(q === undefined ? {} : { q }, { keepScroll: true });
     },
     active: tab === "members",
   });
+  const invitationBox = useSearchBox({
+    search: invitationQ,
+    onSearch: (q) => {
+      void replaceSearch(q === undefined ? { tab: "invitations" } : { tab: "invitations", q }, {
+        keepScroll: true,
+      });
+    },
+    active: tab === "invitations",
+  });
   const paged = usePagedList(
     "members",
-    (rows) => memberListQuery(orgSlug, search.q === undefined ? {} : { q: search.q }, rows),
+    (rows) => memberListQuery(orgSlug, memberQ === undefined ? {} : { q: memberQ }, rows),
     {
       items: (p) => p.members,
       total: (p) => p.total,
@@ -125,10 +139,38 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
   // without one, so the page opens with one request.
   const whole = useQuery({
     ...memberCountQuery(orgSlug, {}),
-    enabled: search.q !== undefined || typed !== undefined,
+    enabled: memberQ !== undefined || typed !== undefined,
   });
-  const wholeCount = search.q === undefined ? paged.foot.total : whole.data;
-  const invitations = useQuery(invitationsQuery(orgSlug));
+  const wholeCount = memberQ === undefined ? paged.foot.total : whole.data;
+  // The Invitations, a paged list too, newest first (lists-at-scale.md
+  // slice 9), loaded with the page, as its tab counts those pending.
+  const invitations = usePagedList(
+    "invitations",
+    (rows) =>
+      invitationListQuery(orgSlug, invitationQ === undefined ? {} : { q: invitationQ }, rows),
+    {
+      items: (p) => p.invitations,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${counted(added, "more Invitation")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+      noun: { one: "Invitation", many: "Invitations" },
+      id: (i) => i.id,
+    },
+  );
+  const invitationTyped = trimmedSearch(cutToMaxLength(invitationBox.text));
+  // Every Invitation, which a search is of, and those pending, which the
+  // tab counts: the list's own counts without a search.
+  const allInvitations = useQuery({
+    ...invitationCountQuery(orgSlug, {}),
+    enabled: invitationQ !== undefined || invitationTyped !== undefined,
+  });
+  const firstInvitations = invitations.query.isPlaceholderData
+    ? undefined
+    : invitations.query.data?.pages[0];
+  const invitationCounts =
+    invitationQ === undefined
+      ? firstInvitations && { total: firstInvitations.total, pending: firstInvitations.pending }
+      : allInvitations.data;
   const queryClient = useQueryClient();
   const [inviting, setInviting] = useState(false);
 
@@ -141,15 +183,9 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
   useEffect(() => {
     if (shownTab.current === tab) return;
     shownTab.current = tab;
-    if (tab === "members") {
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "members", "list"] });
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "members", "count"] });
-    } else {
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab], exact: true });
-    }
+    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab, "list"] });
+    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab, "count"] });
   }, [tab, orgSlug, queryClient]);
-
-  const pending = invitations.data?.filter((i) => i.status === "pending").length;
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -187,7 +223,7 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
             content: (
               <MembersPanel
                 orgSlug={orgSlug}
-                q={search.q}
+                q={memberQ}
                 box={box}
                 typed={typed}
                 paged={paged}
@@ -198,9 +234,18 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
           {
             value: "invitations",
             label: "Invitations",
-            count: pending,
+            count: invitationCounts?.pending,
             countLabel: "pending",
-            content: <InvitationsPanel orgSlug={orgSlug} invitations={invitations} />,
+            content: (
+              <InvitationsPanel
+                orgSlug={orgSlug}
+                q={invitationQ}
+                box={invitationBox}
+                typed={invitationTyped}
+                paged={invitations}
+                wholeCount={invitationCounts?.total}
+              />
+            ),
           },
         ]}
       />
@@ -778,97 +823,269 @@ const statusTones: Record<Invitation["status"], PillTone> = {
   revoked: "danger",
 };
 
-const invitationsHead = [
-  "Email",
-  "Status",
-  "Invited by",
-  "Expires",
-  { label: "Actions", kind: "actions" as const },
-];
+function invitationColumns(compact: boolean): Column[] {
+  return compact
+    ? ["Email", { label: "Actions", kind: "actions" }]
+    : ["Email", "Status", "Invited by", "Expires", { label: "Actions", kind: "actions" }];
+}
 
-/** The Invitations tab: each Invitation, with Resend and Revoke while it's open. */
+/** The Invitation rows last drawn, kept while a new search is out, to narrow at once. */
+interface DrawnInvitations {
+  pages: unknown;
+  q: string | undefined;
+  invitations: Invitation[];
+}
+
+/**
+ * The Invitations tab: a page of Invitations at a time, newest first,
+ * searched by email address (lists-at-scale.md §5.7, slice 9), with Resend
+ * and Revoke while one is open. The API searches, ranks and pages; while it
+ * answers, the rows on screen narrow at once by the same rules.
+ */
 function InvitationsPanel({
   orgSlug,
-  invitations,
+  q,
+  box,
+  typed,
+  paged,
+  wholeCount,
 }: {
   orgSlug: string;
-  invitations: UseQueryResult<Invitation[]>;
+  /** The URL's search. */
+  q: string | undefined;
+  box: SearchBoxState;
+  /** What's typed, as it's searched for. */
+  typed: string | undefined;
+  paged: PagedList<Invitation, InvitationList>;
+  /** How many Invitations the Organization has, once known. */
+  wholeCount: number | undefined;
 }) {
   const queryClient = useQueryClient();
+  const list = paged.query;
+  const total = paged.foot.total;
+  const closeMatches = list.data?.pages[0]?.closeMatches === true;
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "invitations"] });
+  // Each answers the Invitation, which goes in its row at once, however
+  // many pages are shown, before the list and its counts are checked.
+  const changed = async (invitation: Invitation) => {
+    patchListedInvitation(queryClient, orgSlug, invitation);
+    await refresh();
+  };
   const resend = useMutation({
     mutationFn: (id: string) => resendInvitation(orgSlug, id),
-    onSuccess: refresh,
+    onSuccess: changed,
   });
   const revoke = useMutation({
     mutationFn: (id: string) => revokeInvitation(orgSlug, id),
-    onSuccess: refresh,
+    onSuccess: changed,
   });
+
+  // The rows on screen, kept as they change, for a new search to narrow.
+  const pages = list.data?.pages;
+  const [drawn, setDrawn] = useState<DrawnInvitations>();
+  if (
+    paged.items !== undefined &&
+    (drawn === undefined ||
+      drawn.pages !== pages ||
+      drawn.q !== q ||
+      drawn.invitations.length !== paged.items.length)
+  ) {
+    setDrawn({ pages, q, invitations: paged.items });
+  }
+  const searching =
+    typed !== undefined && (typed !== q || (paged.items === undefined && !list.isError));
+  const narrowed =
+    searching && drawn ? drawn.invitations.filter((i) => matches([i.email], typed)) : undefined;
+  const invitations = narrowed ?? paged.items;
+  const mark = narrowed ? typed : closeMatches ? undefined : q;
+
+  const root = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const width = useWidth(root);
+  const compact = width > 0 && width < compactBelow;
+  const columns = invitationColumns(compact);
+  const quoted = q !== undefined && `“${q}”`;
+  const closest = list.data?.pages[0]?.invitations.length ?? 0;
 
   return (
     <>
       <ErrorAlert error={resend.error ?? revoke.error} />
-      {invitations.isPending && (
-        <Table head={invitationsHead} label="Invitations">
-          <SkeletonRows columns={invitationsHead.length} />
-        </Table>
-      )}
-      <ErrorAlert error={invitations.error} />
-      {invitations.data?.length === 0 && (
-        <EmptyState icon={MailPlus} title="No Invitations yet">
-          Invite someone to let them join this Organization. They sign in with Entra and accept it
-          from their Account page.
-        </EmptyState>
-      )}
-      {invitations.data && invitations.data.length > 0 && (
-        <Table head={invitationsHead} label="Invitations">
-          {invitations.data.map((inv) => {
-            const open = inv.status === "pending" || inv.status === "expired";
-            return (
-              <tr key={inv.id}>
-                <Cell className="min-w-48 font-medium [overflow-wrap:anywhere]">{inv.email}</Cell>
-                <Cell>
-                  <Pill tone={statusTones[inv.status]} dot>
-                    {invitationStatusLabel[inv.status]}
-                  </Pill>
-                </Cell>
-                <Cell>{inv.invitedBy.displayName}</Cell>
-                <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
-                  {open ? <Time at={inv.expiresAt} /> : "—"}
-                </Cell>
-                <Cell actions>
-                  {open && (
-                    <ActionGroup>
-                      <Button
-                        size="sm"
-                        disabled={resend.isPending}
-                        aria-label={`Resend the Invitation to ${inv.email}`}
-                        onClick={() => {
-                          resend.mutate(inv.id);
-                        }}
-                      >
-                        Resend
-                      </Button>
-                      <ConfirmDialog
-                        label="Revoke"
-                        size="sm"
-                        confirmLabel={`Revoke the Invitation to ${inv.email}`}
-                        description={`Its link stops working, so ${inv.email} can’t use it to join. You can send a new Invitation later.`}
-                        disabled={revoke.isPending}
-                        onConfirm={() => {
-                          revoke.mutate(inv.id);
-                        }}
-                      />
-                    </ActionGroup>
-                  )}
-                </Cell>
-              </tr>
-            );
-          })}
-        </Table>
-      )}
+      <SearchBox
+        box={box}
+        label="Search Invitations"
+        placeholder="Search Invitations…"
+        searching={searching}
+        inputRef={searchInput}
+      />
+      <div ref={root} className="mt-4">
+        <ErrorAlert error={list.error} />
+        {searching ? (
+          <ListStatus count={wholeCount} noun="Invitation" searching />
+        ) : closeMatches ? (
+          <ListStatus
+            count={0}
+            of={wholeCount}
+            noun="Invitation"
+            qualifiers={[
+              quoted,
+              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+            ]}
+          />
+        ) : (
+          <ListStatus
+            count={total}
+            of={q === undefined ? undefined : wholeCount}
+            noun="Invitation"
+            qualifiers={[quoted]}
+            loaded={paged.status}
+          />
+        )}
+        {invitations === undefined ? (
+          !list.isError && (
+            <>
+              <p className="sr-only">Loading Invitations…</p>
+              <Table head={columns} label="Invitations">
+                <SkeletonRows columns={columns.length} />
+              </Table>
+            </>
+          )
+        ) : invitations.length === 0 ? (
+          narrowed ? undefined : q === undefined ? (
+            <EmptyState icon={MailPlus} title="No Invitations yet">
+              Invite someone to let them join this Organization. They sign in with Entra and accept
+              it from their Account page.
+            </EmptyState>
+          ) : (
+            <EmptyState
+              icon={SearchX}
+              title={`No Invitation matches “${q}”`}
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    box.clear();
+                    searchInput.current?.focus();
+                  }}
+                >
+                  Clear search
+                </Button>
+              }
+            >
+              The search looks at email addresses.
+            </EmptyState>
+          )
+        ) : (
+          <>
+            {closeMatches && !narrowed && q !== undefined && (
+              <Callout tone="info" className="mb-3">
+                <p>Nothing matches “{q}” exactly. These are close.</p>
+              </Callout>
+            )}
+            <Table head={columns} label="Invitations">
+              {invitations.map((inv) => (
+                <InvitationRow
+                  key={inv.id}
+                  invitation={inv}
+                  compact={compact}
+                  mark={mark}
+                  busy={resend.isPending || revoke.isPending}
+                  onResend={() => {
+                    resend.mutate(inv.id);
+                  }}
+                  onRevoke={() => {
+                    revoke.mutate(inv.id);
+                  }}
+                />
+              ))}
+            </Table>
+          </>
+        )}
+        {!narrowed && <ListFoot foot={paged.foot} />}
+      </div>
     </>
+  );
+}
+
+function InvitationRow({
+  invitation: inv,
+  compact,
+  mark,
+  busy,
+  onResend,
+  onRevoke,
+}: {
+  invitation: Invitation;
+  /** Whether the status, who sent it and when it expires go under the address. */
+  compact: boolean;
+  /** What to mark in the address: the search, or nothing for close matches. */
+  mark: string | undefined;
+  busy: boolean;
+  onResend: () => void;
+  onRevoke: () => void;
+}) {
+  const open = inv.status === "pending" || inv.status === "expired";
+  const status = (
+    <Pill tone={statusTones[inv.status]} dot>
+      {invitationStatusLabel[inv.status]}
+    </Pill>
+  );
+  return (
+    <tr>
+      <Cell className={cx("[overflow-wrap:anywhere]", compact ? "w-full" : "min-w-48")}>
+        <span className="font-medium">
+          <Highlight text={inv.email} query={mark ?? ""} />
+        </span>
+        {compact && (
+          <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-fg-2">
+            {status}
+            <span>
+              {"Invited by "}
+              {inv.invitedBy.displayName}
+              {open && (
+                <>
+                  {" · Expires "}
+                  <Time at={inv.expiresAt} dateOnly />
+                </>
+              )}
+            </span>
+          </span>
+        )}
+      </Cell>
+      {!compact && (
+        <>
+          <Cell>{status}</Cell>
+          <Cell>{inv.invitedBy.displayName}</Cell>
+          <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
+            {open ? <Time at={inv.expiresAt} /> : "—"}
+          </Cell>
+        </>
+      )}
+      <Cell actions>
+        {open && (
+          <ActionGroup>
+            <Button
+              size="sm"
+              disabled={busy}
+              aria-label={`Resend the Invitation to ${inv.email}`}
+              onClick={onResend}
+            >
+              Resend
+            </Button>
+            <ConfirmDialog
+              label="Revoke"
+              size="sm"
+              confirmLabel={`Revoke the Invitation to ${inv.email}`}
+              description={`Its link stops working, so ${inv.email} can’t use it to join. You can send a new Invitation later.`}
+              disabled={busy}
+              onConfirm={onRevoke}
+            />
+          </ActionGroup>
+        )}
+      </Cell>
+    </tr>
   );
 }
 

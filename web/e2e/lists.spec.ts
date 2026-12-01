@@ -7,7 +7,10 @@ import { createOrganization, csrf, inviteDana, orgTab, signIn, unique } from "./
 // with 25 rows, pages with Show more, searches on the server with the one
 // search's rules, fits a phone, and comes back exactly on Back while it's
 // cached. Teams is the first (slice 3), then Members (slice 5), then a
-// Team's Members tab (slice 6); the others join as they're built.
+// Team's Members tab (slice 6), Requests (slice 7), and the rest (slice 9):
+// the Invitations tab, the email deliveries and the unregistered vaults. A
+// Registered vault's Rotation bindings are the unit tests' and the
+// screenshot's, as an Organization this test makes has none.
 
 /** The Teams a new Organization gets: four to search for, and Team 01 to 56. */
 const named = ["Payments Platform", "Mobile Pay", "Prepayment", "Équipe Paiement"];
@@ -996,5 +999,186 @@ test.describe("Requests", () => {
       await expect.poll(() => noSidewaysScroll(page)).toBe(true);
     }
     expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+});
+
+/**
+ * Signs in as Avery, an Organization admin of a new Organization, and
+ * invites 30 people, person01@fabrikam.example to person29, and Jürgen
+ * Müller, a minute apart as the API sends them. Each Invitation's email is
+ * a delivery too, failed, as the Organization has no Mail connection.
+ */
+async function invitationsOrg(page: Page) {
+  const org = unique("E2E Invitation List");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const emails = [
+    ...Array.from(
+      { length: 29 },
+      (_, i) => `person${String(i + 1).padStart(2, "0")}@fabrikam.example`,
+    ),
+    "jürgen.müller@fabrikam.example",
+  ];
+  for (const email of emails) {
+    const res = await page.request.post(`/api/v1/orgs/${org.slug}/invitations`, {
+      headers,
+      data: { email },
+    });
+    expect(res.status()).toBe(201);
+  }
+  return org;
+}
+
+const invitationRows = (page: Page) =>
+  page.getByRole("table", { name: "Invitations" }).locator(":scope > tbody > tr");
+
+test.describe("the Invitations tab", () => {
+  test("opens with 25, newest first, counts those pending, and Show 5 more shows the rest", async ({
+    page,
+  }) => {
+    const org = await invitationsOrg(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const asked: URL[] = [];
+    page.on("request", (r) => {
+      const url = new URL(r.url());
+      if (url.pathname === `/api/v1/orgs/${org.slug}/invitations`) asked.push(url);
+    });
+    await page.goto(`/o/${org.slug}/members?tab=invitations`);
+    await expect(page.getByRole("tab", { name: "Invitations, 30 pending" })).toBeVisible();
+    await expect(invitationRows(page)).toHaveCount(25);
+    await expect(status(page)).toHaveText("30 Invitations");
+    await expect(shownLine(page)).toHaveText("Showing 25 of 30");
+    // Newest first: Jürgen was invited last.
+    await expect(invitationRows(page).first()).toContainText("jürgen.müller@fabrikam.example");
+    expect(asked[0]?.searchParams.get("limit")).toBe("25");
+
+    await page.getByRole("button", { name: "Show 5 more" }).click();
+    await expect(invitationRows(page)).toHaveCount(30);
+    await expect(shownLine(page)).toHaveText("Showing all 30");
+    // A row with no link takes focus itself.
+    await expect(invitationRows(page).nth(25)).toBeFocused();
+    await expect(invitationRows(page).last()).toContainText("person01@fabrikam.example");
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+
+  test("searches the email address on the server: marked, accents folded, and nothing, and fits a phone", async ({
+    page,
+  }) => {
+    const org = await invitationsOrg(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/o/${org.slug}/members?tab=invitations`);
+    await expect(invitationRows(page)).toHaveCount(25);
+
+    const box = page.getByRole("searchbox", { name: "Search Invitations" });
+    await box.fill("person07");
+    await expect(page).toHaveURL(/tab=invitations&q=person07$/);
+    await expect(invitationRows(page)).toHaveCount(1);
+    await expect(status(page)).toHaveText("1 of 30 Invitations · “person07”");
+    await expect(invitationRows(page).first().locator("mark")).toHaveText("person07");
+    // The tab still counts every pending one.
+    await expect(page.getByRole("tab", { name: "Invitations, 30 pending" })).toBeVisible();
+
+    // "muller" finds Müller, folded on the server.
+    await box.fill("muller");
+    await expect(invitationRows(page)).toHaveCount(1);
+    await expect(invitationRows(page).first()).toContainText("jürgen.müller@fabrikam.example");
+
+    await box.fill("qzx");
+    await expect(page.getByText("No Invitation matches “qzx”")).toBeVisible();
+    // The empty state's, which goes with the message, beside the box's ✕.
+    await page.getByText("Clear search", { exact: true }).click();
+    await expect(box).toBeFocused();
+    await expect(invitationRows(page)).toHaveCount(25);
+    await expect(page).toHaveURL(/\?tab=invitations$/);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(invitationRows(page)).toHaveCount(25);
+      // Once the table has measured its new width and stacked its columns.
+      await expect.poll(() => noSidewaysScroll(page)).toBe(true);
+      await expect(invitationRows(page).first()).toContainText("Invited by Avery Operator");
+    }
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+});
+
+test.describe("the email deliveries", () => {
+  test("open with 25, and Show 5 more shows the rest", async ({ page }) => {
+    const org = await invitationsOrg(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The worker records each Invitation's email as it gets to it.
+    await expect
+      .poll(
+        async () => {
+          const res = await page.request.get(
+            `/api/v1/orgs/${org.slug}/notification-deliveries?limit=1`,
+          );
+          return ((await res.json()) as { total: number }).total;
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(30);
+    await page.goto(`/o/${org.slug}/email/deliveries`);
+    const rows = page
+      .getByRole("table", { name: "Email deliveries" })
+      .locator(":scope > tbody > tr");
+    await expect(rows).toHaveCount(25);
+    await expect(status(page)).toHaveText("30 emails");
+    await expect(shownLine(page)).toHaveText("Showing 25 of 30");
+    await page.getByRole("button", { name: "Show 5 more" }).click();
+    await expect(rows).toHaveCount(30);
+    await expect(shownLine(page)).toHaveText("Showing all 30");
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+});
+
+test.describe("the unregistered vaults in use", () => {
+  test("open with 25, the most used first, and Show 5 more shows the rest", async ({ page }) => {
+    const org = unique("E2E Unregistered Vaults");
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // An Organization this test makes has no Rotation bindings, which need
+    // a synced Entra tenant, so its list is made: 30 vaults, as the API
+    // pages them. Paging on the server is TestUnregisteredVaults'.
+    const list = `/api/v1/orgs/${org.slug}/unregistered-vaults`;
+    const all = Array.from({ length: 30 }, (_, i) => ({
+      vaultUri: `https://kv-${String(i + 1).padStart(2, "0")}.vault.azure.net/`,
+      registeredVault: null,
+      connections: [],
+      teams: [],
+      bindings: 30 - i,
+    }));
+    await page.route(
+      (url) => url.pathname === list,
+      async (route) => {
+        const url = new URL(route.request().url());
+        const limit = Number(url.searchParams.get("limit") ?? 25);
+        const from = Number(/^e2e(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
+        const to = Math.min(all.length, from + limit);
+        await route.fulfill({
+          json: {
+            vaults: all.slice(from, to),
+            total: all.length,
+            bindingsTotal: 465,
+            nextCursor: to < all.length ? `e2e${String(to)}` : null,
+          },
+        });
+      },
+    );
+    await page.goto(`/o/${org.slug}/key-vaults`);
+    const rows = page
+      .getByRole("table", { name: "Unregistered vaults" })
+      .locator(":scope > tbody > tr");
+    await expect(rows).toHaveCount(25);
+    await expect(page.getByRole("status").filter({ hasText: /unregistered vaults/ })).toHaveText(
+      "30 unregistered vaults · 465 Rotation bindings",
+    );
+    await expect(shownLine(page)).toHaveText("Showing 25 of 30");
+    await page.getByRole("button", { name: "Show 5 more" }).click();
+    await expect(rows).toHaveCount(30);
+    await expect(rows.last()).toContainText("kv-30.vault.azure.net");
+    await page.unrouteAll({ behavior: "wait" });
   });
 });

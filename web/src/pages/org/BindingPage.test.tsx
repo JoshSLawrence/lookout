@@ -214,12 +214,9 @@ function serve(
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
-    handlers.registeredVault(
-      { vault: ofVault, teamBindings: [], teamDefaults: [], bindings: [], bindingsTotal: 0 },
-      () => {
-        vaultLoads++;
-      },
-    ),
+    handlers.registeredVault({ vault: ofVault, teamBindings: [], teamDefaults: [] }, () => {
+      vaultLoads++;
+    }),
     handlers.appRegistration(
       {
         appRegistration: app,

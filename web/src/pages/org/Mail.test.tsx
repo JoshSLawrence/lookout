@@ -553,6 +553,37 @@ describe("Email deliveries", () => {
     expect(old.textContent).toBe("erin@contoso.example");
   });
 
+  it("pages the emails, 25 at a time, newest first, counting them all", async () => {
+    const asked: URLSearchParams[] = [];
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      ...sentDelivery,
+      id: `d1d1d1d1-0000-4000-8000-${String(i + 10).padStart(12, "0")}`,
+      recipient: `person${String(i + 1).padStart(2, "0")}@contoso.example`,
+    }));
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.deliveries({ deliveries: many }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    renderApp("/o/contoso/email/deliveries");
+    expect(await screen.findByText("person01@contoso.example")).toBeInTheDocument();
+    const main = within(screen.getByRole("main"));
+    await waitFor(() => {
+      expect(main.getAllByRole("status")[0]).toHaveTextContent(/^30 emails$/);
+    });
+    const table = main.getByRole("table", { name: "Email deliveries" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(25);
+    expect(main.getByText(/^Showing/)).toHaveTextContent("Showing 25 of 30");
+    expect(asked[0]?.toString()).toBe("limit=25");
+
+    await userEvent.click(main.getByRole("button", { name: "Show 5 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row").slice(1)).toHaveLength(30);
+    });
+    expect(main.getByText(/^Showing/)).toHaveTextContent("Showing all 30");
+    expect(asked.some((p) => p.get("cursor") === "at25")).toBe(true);
+  });
+
   it("is one Administration entry, Email, whose tabs are the Mail connection and Deliveries", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

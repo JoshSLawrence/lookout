@@ -70,6 +70,8 @@ let listSize = 60;
 let edits = new Map<string, string>();
 /** Items, as they are now, that the server has taken out of the list. */
 let taken = new Set<string>();
+/** Items the server has added at the top of the list since. */
+let addedFirst: string[] = [];
 /** How many rows the list drew in its first render, each time it was mounted. */
 let drawnOnMount: (number | undefined)[] = [];
 
@@ -96,7 +98,7 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
     failCursor = undefined;
     throw new Error("Older items didn’t load.");
   }
-  const all = items(filter)
+  const all = [...addedFirst, ...items(filter)]
     .map((i) => edits.get(i) ?? i)
     .filter((i) => !taken.has(i));
   const from = cursor === "" ? 0 : Number(cursor);
@@ -350,6 +352,7 @@ beforeEach(() => {
   listSize = 60;
   edits = new Map();
   taken = new Set();
+  addedFirst = [];
   drawnOnMount = [];
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -420,6 +423,26 @@ describe("usePagedList", () => {
     // Rows at a time stays, with the way back.
     expect(screen.getByRole("combobox", { name: "Rows at a time" })).toBeInTheDocument();
     expect(asked).toHaveLength(3);
+  });
+
+  it("shows a row once when its place moves past the cursor between two pages", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    // A row comes in before the cursor, so the page after it starts with
+    // the last row already shown: Item 25, again.
+    addedFirst = ["Item 00"];
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    expect(await screen.findByRole("button", { name: "Show 24 more" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Show 24 more" }));
+    expect(rows()).toHaveLength(49);
+    expect(screen.getAllByRole("link", { name: "Item 25" })).toHaveLength(1);
+    expect(new Set(rows().map((r) => r.textContent)).size).toBe(49);
+    expect(screen.getByRole("link", { name: "Item 26" })).toHaveFocus();
+    // The count is still the first page's, until a check finds the new one.
+    expect(footStatus()).toHaveTextContent("24 more items shown. Showing 49 of 60.");
   });
 
   it("waits for a page that wasn't fetched ahead, saying it's loading", async () => {

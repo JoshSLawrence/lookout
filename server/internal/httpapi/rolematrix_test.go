@@ -263,6 +263,7 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "a new name", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "another connection", expect: adminOnly,
 		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {

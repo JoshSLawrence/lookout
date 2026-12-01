@@ -193,60 +193,6 @@ func (q *Queries) IsMemberByUPN(ctx context.Context, arg IsMemberByUPNParams) (b
 	return column_1, err
 }
 
-const listInvitations = `-- name: ListInvitations :many
-SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, inviter.display_name AS invited_by_name
-FROM invitations
-JOIN accounts inviter ON inviter.id = invitations.invited_by
-WHERE invitations.organization_id = $1
-ORDER BY invitations.created_at DESC, invitations.id
-`
-
-type ListInvitationsRow struct {
-	ID             uuid.UUID
-	OrganizationID uuid.UUID
-	Email          string
-	Status         string
-	InvitedBy      uuid.UUID
-	CreatedAt      time.Time
-	SentAt         time.Time
-	ExpiresAt      time.Time
-	RespondedAt    *time.Time
-	RespondedBy    *uuid.UUID
-	InvitedByName  string
-}
-
-func (q *Queries) ListInvitations(ctx context.Context, organizationID uuid.UUID) ([]ListInvitationsRow, error) {
-	rows, err := q.db.Query(ctx, listInvitations, organizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListInvitationsRow
-	for rows.Next() {
-		var i ListInvitationsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.OrganizationID,
-			&i.Email,
-			&i.Status,
-			&i.InvitedBy,
-			&i.CreatedAt,
-			&i.SentAt,
-			&i.ExpiresAt,
-			&i.RespondedAt,
-			&i.RespondedBy,
-			&i.InvitedByName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listInvitationsForUPN = `-- name: ListInvitationsForUPN :many
 SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, organizations.slug AS organization_slug, organizations.name AS organization_name,
     inviter.display_name AS invited_by_name

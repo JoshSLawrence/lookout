@@ -1076,7 +1076,17 @@ export interface paths {
         };
         /**
          * List the Organization's Invitations
-         * @description Organization admins only. Newest first, whatever their status.
+         * @description Organization admins only. A page of the Organization's Invitations,
+         *     whatever their status, newest first. With `q`, best match first:
+         *     the email address is `q`, then starts with it, then has a word that
+         *     starts with it (after a space, `-`, `_`, `.` or `/`), then contains
+         *     it elsewhere, then matches word by word, each newest first. `total`
+         *     counts every Invitation that matches, on every page, `pending`
+         *     those pending, whatever `q`, and `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the Invitations
+         *     nearest to it are listed instead, up to 20, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listInvitations"];
         put?: never;
@@ -1772,11 +1782,10 @@ export interface paths {
         };
         /**
          * Get a Registered vault
-         * @description Organization admins only. The Registered vault, and the Rotation
-         *     bindings that write to its vault URI: those on it, and those that still
-         *     reach it as an unregistered vault. At most 200, unregistered ones first,
-         *     then failing and Broken ones, then by app registration; `bindingsTotal`
-         *     counts them all.
+         * @description Organization admins only. The Registered vault, the Teams whose
+         *     Rotation bindings are on it, and those whose default Key Vault it
+         *     is. Its Rotation bindings are a list of their own,
+         *     GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings.
          */
         get: operations["getRegisteredVault"];
         put?: never;
@@ -2037,8 +2046,9 @@ export interface paths {
          *     to as unregistered vaults, the most used first: the connections
          *     Lookout reaches each with, the Teams whose bindings they are, and
          *     the Registered vault at that URI, if it has since been registered.
-         *     At most 200; `total` counts them all, and `bindingsTotal` the
-         *     bindings on them.
+         *     A page at a time, then by vault URI; `total` counts them all, on
+         *     every page, `bindingsTotal` the bindings on them, and `nextCursor`
+         *     gets the next page.
          */
         get: operations["listUnregisteredVaults"];
         put?: never;
@@ -2068,6 +2078,31 @@ export interface paths {
          *     starts, with whether the Team Locks it.
          */
         get: operations["listTeamKeyVaults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Rotation bindings that write to a Registered vault
+         * @description Organization admins only. A page of the Rotation bindings that write
+         *     to the Registered vault's vault URI: those on it, and those that
+         *     still reach it as an unregistered vault. Unregistered ones first,
+         *     then failing and Broken ones, then by app registration and Key Vault
+         *     secret name. `total` counts them all, on every page, and
+         *     `nextCursor` gets the next page.
+         */
+        get: operations["listRegisteredVaultBindings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3495,9 +3530,10 @@ export interface paths {
         };
         /**
          * List recent notification emails
-         * @description Organization admins only. The 100 most recent notification emails,
-         *     newest first, whether sent, failed or waiting to be retried, for
-         *     troubleshooting.
+         * @description Organization admins only. A page of the Organization's notification
+         *     emails, newest first, whether sent, failed or waiting to be retried,
+         *     for troubleshooting. Lookout keeps them for 90 days. `total` counts
+         *     them all, on every page, and `nextCursor` gets the next page.
          */
         get: operations["listNotificationDeliveries"];
         put?: never;
@@ -4021,6 +4057,14 @@ export interface components {
         };
         InvitationList: {
             invitations: components["schemas"]["Invitation"][];
+            /** @description How many Invitations match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description How many of the Organization's Invitations are pending, and not expired, whatever `q`. */
+            pending: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `invitations` are the Invitations nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         CreateInvitationRequest: {
             /**
@@ -5300,10 +5344,12 @@ export interface components {
         };
         UnregisteredVaultList: {
             vaults: components["schemas"]["UnregisteredVault"][];
-            /** @description How many unregistered vaults are in use, those not listed included. */
+            /** @description How many unregistered vaults are in use, on all pages together. */
             total: number;
             /** @description How many Rotation bindings are on them. */
             bindingsTotal: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         RegisteredVaultTeamBindings: {
             /** Format: uuid */
@@ -5352,10 +5398,13 @@ export interface components {
             teamDefaults: components["schemas"]["RegisteredVaultTeamDefault"][];
             /** @description The Rotation bindings on it, counted per Team, most first. */
             teamBindings: components["schemas"]["RegisteredVaultTeamBindings"][];
-            /** @description The Rotation bindings that write to its vault URI. */
+        };
+        RegisteredVaultBindingList: {
             bindings: components["schemas"]["RegisteredVaultBinding"][];
-            /** @description How many write to its vault URI, those not listed included. */
-            bindingsTotal: number;
+            /** @description How many Rotation bindings write to its vault URI, on all pages together. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         RegisteredVaultTeamDefault: {
             /** Format: uuid */
@@ -5851,7 +5900,7 @@ export interface components {
             /**
              * @description Its pending claim requests that the signed-in Account may see:
              *     every one for an Organization admin, otherwise those of the
-             *     Teams the Account is on and its own. Oldest first.
+             *     Teams the Account is on and its own. Oldest first, at most 500.
              */
             claimRequests: components["schemas"]["ClaimRequest"][];
             /** @description Its Rotation bindings, oldest first. */
@@ -7003,6 +7052,10 @@ export interface components {
         };
         NotificationDeliveryList: {
             deliveries: components["schemas"]["NotificationDelivery"][];
+            /** @description How many deliveries the Organization has, on all pages together. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         /**
          * @description A notification event a Subscription can choose: about a managed
@@ -8598,7 +8651,24 @@ export interface operations {
     };
     listInvitations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Invitations whose email address has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the Invitations that match: `total` and `pending`,
+                 *     with `invitations` empty, no close matches and no next page.
+                 *     `limit` and `cursor` are still checked, so a bad one is a 400,
+                 *     and are then ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Invitations to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -8608,7 +8678,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Invitations. */
+            /** @description One page of the Invitations that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9587,7 +9657,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Registered vault and its Rotation bindings. */
+            /** @description The Registered vault. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9952,7 +10022,12 @@ export interface operations {
     };
     listUnregisteredVaults: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many unregistered vaults to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -9962,7 +10037,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The unregistered vaults in use. */
+            /** @description One page of the unregistered vaults in use. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9997,6 +10072,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeamKeyVaultList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRegisteredVaultBindings: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The `nextCursor` of the previous page, for the same Registered
+                 *     vault. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Rotation bindings to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the Rotation bindings that write to its vault URI. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVaultBindingList"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -11765,7 +11877,12 @@ export interface operations {
     };
     listNotificationDeliveries: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest. */
+                cursor?: string;
+                /** @description How many deliveries to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -11775,7 +11892,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The deliveries. */
+            /** @description One page of the deliveries. */
             200: {
                 headers: {
                     [name: string]: unknown;

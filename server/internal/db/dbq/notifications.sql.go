@@ -42,6 +42,17 @@ func (q *Queries) ClaimDelivery(ctx context.Context, id uuid.UUID) (Notification
 	return i, err
 }
 
+const countDeliveries = `-- name: CountDeliveries :one
+SELECT count(*)::integer FROM notification_deliveries WHERE organization_id = $1
+`
+
+func (q *Queries) CountDeliveries(ctx context.Context, organizationID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countDeliveries, organizationID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRecentEvents = `-- name: CountRecentEvents :one
 SELECT count(*) FROM notification_events
 WHERE organization_id = $1 AND kind = $2
@@ -317,6 +328,159 @@ func (q *Queries) IsTeamOwnerAddress(ctx context.Context, arg IsTeamOwnerAddress
 	return column_1, err
 }
 
+const listDeliveries = `-- name: ListDeliveries :many
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_deliveries.reason, notification_deliveries.reason_team, notification_events.kind AS event_kind
+FROM notification_deliveries
+JOIN notification_events ON notification_events.id = notification_deliveries.event_id
+WHERE notification_deliveries.organization_id = $1
+ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id DESC
+LIMIT $2::integer
+`
+
+type ListDeliveriesParams struct {
+	OrganizationID uuid.UUID
+	PageSize       int32
+}
+
+type ListDeliveriesRow struct {
+	ID             uuid.UUID
+	EventID        uuid.UUID
+	OrganizationID uuid.UUID
+	Recipient      string
+	RecipientKey   string
+	Status         string
+	ClaimedAt      *time.Time
+	Subject        string
+	Attempts       int32
+	LastError      *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	SentAt         *time.Time
+	Reason         *string
+	ReasonTeam     *string
+	EventKind      string
+}
+
+// The first page of the Organization's deliveries, newest first, by
+// notification_deliveries_organization_id_idx.
+func (q *Queries) ListDeliveries(ctx context.Context, arg ListDeliveriesParams) ([]ListDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, listDeliveries, arg.OrganizationID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeliveriesRow
+	for rows.Next() {
+		var i ListDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.OrganizationID,
+			&i.Recipient,
+			&i.RecipientKey,
+			&i.Status,
+			&i.ClaimedAt,
+			&i.Subject,
+			&i.Attempts,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SentAt,
+			&i.Reason,
+			&i.ReasonTeam,
+			&i.EventKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeliveriesAfter = `-- name: ListDeliveriesAfter :many
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_deliveries.reason, notification_deliveries.reason_team, notification_events.kind AS event_kind
+FROM notification_deliveries
+JOIN notification_events ON notification_events.id = notification_deliveries.event_id
+WHERE notification_deliveries.organization_id = $1
+  AND (notification_deliveries.created_at, notification_deliveries.id) < ($2::timestamptz, $3::uuid)
+ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id DESC
+LIMIT $4::integer
+`
+
+type ListDeliveriesAfterParams struct {
+	OrganizationID uuid.UUID
+	AfterAt        time.Time
+	AfterID        uuid.UUID
+	PageSize       int32
+}
+
+type ListDeliveriesAfterRow struct {
+	ID             uuid.UUID
+	EventID        uuid.UUID
+	OrganizationID uuid.UUID
+	Recipient      string
+	RecipientKey   string
+	Status         string
+	ClaimedAt      *time.Time
+	Subject        string
+	Attempts       int32
+	LastError      *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	SentAt         *time.Time
+	Reason         *string
+	ReasonTeam     *string
+	EventKind      string
+}
+
+// A later page of the Organization's deliveries: those older than the last
+// of the page before, newest first. It's apart from ListDeliveries so that
+// a generic plan still starts the index at the cursor.
+func (q *Queries) ListDeliveriesAfter(ctx context.Context, arg ListDeliveriesAfterParams) ([]ListDeliveriesAfterRow, error) {
+	rows, err := q.db.Query(ctx, listDeliveriesAfter,
+		arg.OrganizationID,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeliveriesAfterRow
+	for rows.Next() {
+		var i ListDeliveriesAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.OrganizationID,
+			&i.Recipient,
+			&i.RecipientKey,
+			&i.Status,
+			&i.ClaimedAt,
+			&i.Subject,
+			&i.Attempts,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SentAt,
+			&i.Reason,
+			&i.ReasonTeam,
+			&i.EventKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHeldNotificationEvents = `-- name: ListHeldNotificationEvents :many
 SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held FROM notification_events
 WHERE organization_id = $1 AND bulk_action_id = $2 AND held
@@ -436,77 +600,6 @@ func (q *Queries) ListPendingDeliveries(ctx context.Context, eventID uuid.UUID) 
 			&i.SentAt,
 			&i.Reason,
 			&i.ReasonTeam,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRecentDeliveries = `-- name: ListRecentDeliveries :many
-SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_deliveries.reason, notification_deliveries.reason_team, notification_events.kind AS event_kind
-FROM notification_deliveries
-JOIN notification_events ON notification_events.id = notification_deliveries.event_id
-WHERE notification_deliveries.organization_id = $1
-ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id
-LIMIT $2::integer
-`
-
-type ListRecentDeliveriesParams struct {
-	OrganizationID uuid.UUID
-	MaxRows        int32
-}
-
-type ListRecentDeliveriesRow struct {
-	ID             uuid.UUID
-	EventID        uuid.UUID
-	OrganizationID uuid.UUID
-	Recipient      string
-	RecipientKey   string
-	Status         string
-	ClaimedAt      *time.Time
-	Subject        string
-	Attempts       int32
-	LastError      *string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	SentAt         *time.Time
-	Reason         *string
-	ReasonTeam     *string
-	EventKind      string
-}
-
-// The Organization's most recent deliveries, newest first.
-func (q *Queries) ListRecentDeliveries(ctx context.Context, arg ListRecentDeliveriesParams) ([]ListRecentDeliveriesRow, error) {
-	rows, err := q.db.Query(ctx, listRecentDeliveries, arg.OrganizationID, arg.MaxRows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRecentDeliveriesRow
-	for rows.Next() {
-		var i ListRecentDeliveriesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.EventID,
-			&i.OrganizationID,
-			&i.Recipient,
-			&i.RecipientKey,
-			&i.Status,
-			&i.ClaimedAt,
-			&i.Subject,
-			&i.Attempts,
-			&i.LastError,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.SentAt,
-			&i.Reason,
-			&i.ReasonTeam,
-			&i.EventKind,
 		); err != nil {
 			return nil, err
 		}

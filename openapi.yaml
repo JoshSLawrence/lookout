@@ -1920,14 +1920,58 @@ paths:
     get:
       operationId: listInvitations
       summary: List the Organization's Invitations
-      description: Organization admins only. Newest first, whatever their status.
+      description: |
+        Organization admins only. A page of the Organization's Invitations,
+        whatever their status, newest first. With `q`, best match first:
+        the email address is `q`, then starts with it, then has a word that
+        starts with it (after a space, `-`, `_`, `.` or `/`), then contains
+        it elsewhere, then matches word by word, each newest first. `total`
+        counts every Invitation that matches, on every page, `pending`
+        those pending, whatever `q`, and `nextCursor` gets the next page.
+
+        When nothing matches a `q` of 4 characters or more, the Invitations
+        nearest to it are listed instead, up to 20, nearest first, with
+        `closeMatches` true, `total` 0 and no next page.
       tags:
         - invitations
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only Invitations whose email address has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+          schema:
+            type: string
+            maxLength: 200
+        - name: countOnly
+          in: query
+          description: |
+            Only count the Invitations that match: `total` and `pending`,
+            with `invitations` empty, no close matches and no next page.
+            `limit` and `cursor` are still checked, so a bad one is a 400,
+            and are then ignored.
+          schema:
+            type: boolean
+            default: false
+        - name: cursor
+          in: query
+          description: |
+            The `nextCursor` of the previous page, requested with the same
+            `q`. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 1024
+        - name: limit
+          in: query
+          description: How many Invitations to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
       responses:
         "200":
-          description: The Invitations.
+          description: One page of the Invitations that match `q`, or the closest to it.
           content:
             application/json:
               schema:
@@ -3149,11 +3193,10 @@ paths:
       operationId: getRegisteredVault
       summary: Get a Registered vault
       description: |
-        Organization admins only. The Registered vault, and the Rotation
-        bindings that write to its vault URI: those on it, and those that still
-        reach it as an unregistered vault. At most 200, unregistered ones first,
-        then failing and Broken ones, then by app registration; `bindingsTotal`
-        counts them all.
+        Organization admins only. The Registered vault, the Teams whose
+        Rotation bindings are on it, and those whose default Key Vault it
+        is. Its Rotation bindings are a list of their own,
+        GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings.
       tags:
         - key-vaults
       parameters:
@@ -3161,7 +3204,7 @@ paths:
         - $ref: "#/components/parameters/RegisteredVaultId"
       responses:
         "200":
-          description: The Registered vault and its Rotation bindings.
+          description: The Registered vault.
           content:
             application/json:
               schema:
@@ -3664,15 +3707,31 @@ paths:
         to as unregistered vaults, the most used first: the connections
         Lookout reaches each with, the Teams whose bindings they are, and
         the Registered vault at that URI, if it has since been registered.
-        At most 200; `total` counts them all, and `bindingsTotal` the
-        bindings on them.
+        A page at a time, then by vault URI; `total` counts them all, on
+        every page, `bindingsTotal` the bindings on them, and `nextCursor`
+        gets the next page.
       tags:
         - key-vaults
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 4096
+        - name: limit
+          in: query
+          description: How many unregistered vaults to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
       responses:
         "200":
-          description: The unregistered vaults in use.
+          description: One page of the unregistered vaults in use.
           content:
             application/json:
               schema:
@@ -3710,6 +3769,54 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TeamKeyVaultList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings:
+    get:
+      operationId: listRegisteredVaultBindings
+      summary: List the Rotation bindings that write to a Registered vault
+      description: |
+        Organization admins only. A page of the Rotation bindings that write
+        to the Registered vault's vault URI: those on it, and those that
+        still reach it as an unregistered vault. Unregistered ones first,
+        then failing and Broken ones, then by app registration and Key Vault
+        secret name. `total` counts them all, on every page, and
+        `nextCursor` gets the next page.
+      tags:
+        - key-vaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/RegisteredVaultId"
+        - name: cursor
+          in: query
+          description: |
+            The `nextCursor` of the previous page, for the same Registered
+            vault. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 8192
+        - name: limit
+          in: query
+          description: How many Rotation bindings to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: One page of the Rotation bindings that write to its vault URI.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisteredVaultBindingList"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -6275,16 +6382,32 @@ paths:
       operationId: listNotificationDeliveries
       summary: List recent notification emails
       description: |
-        Organization admins only. The 100 most recent notification emails,
-        newest first, whether sent, failed or waiting to be retried, for
-        troubleshooting.
+        Organization admins only. A page of the Organization's notification
+        emails, newest first, whether sent, failed or waiting to be retried,
+        for troubleshooting. Lookout keeps them for 90 days. `total` counts
+        them all, on every page, and `nextCursor` gets the next page.
       tags:
         - mail
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page. Leave it out for the newest.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 1024
+        - name: limit
+          in: query
+          description: How many deliveries to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
       responses:
         "200":
-          description: The deliveries.
+          description: One page of the deliveries.
           content:
             application/json:
               schema:
@@ -7651,11 +7774,30 @@ components:
       additionalProperties: false
       required:
         - invitations
+        - total
+        - pending
+        - nextCursor
+        - closeMatches
       properties:
         invitations:
           type: array
           items:
             $ref: "#/components/schemas/Invitation"
+        total:
+          type: integer
+          minimum: 0
+          description: How many Invitations match `q`, on all pages together. 0 with close matches.
+        pending:
+          type: integer
+          minimum: 0
+          description: How many of the Organization's Invitations are pending, and not expired, whatever `q`.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
+        closeMatches:
+          type: boolean
+          description: Whether `invitations` are the Invitations nearest to `q`, as none matches it. They aren't counted or paged.
     CreateInvitationRequest:
       type: object
       additionalProperties: false
@@ -10090,20 +10232,24 @@ components:
         - vaults
         - total
         - bindingsTotal
+        - nextCursor
       properties:
         vaults:
           type: array
-          maxItems: 200
           items:
             $ref: "#/components/schemas/UnregisteredVault"
         total:
           type: integer
           minimum: 0
-          description: How many unregistered vaults are in use, those not listed included.
+          description: How many unregistered vaults are in use, on all pages together.
         bindingsTotal:
           type: integer
           minimum: 0
           description: How many Rotation bindings are on them.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
     RegisteredVaultTeamBindings:
       type: object
       additionalProperties: false
@@ -10206,8 +10352,6 @@ components:
         - vault
         - teamBindings
         - teamDefaults
-        - bindings
-        - bindingsTotal
       properties:
         vault:
           $ref: "#/components/schemas/RegisteredVault"
@@ -10221,16 +10365,26 @@ components:
           description: The Rotation bindings on it, counted per Team, most first.
           items:
             $ref: "#/components/schemas/RegisteredVaultTeamBindings"
+    RegisteredVaultBindingList:
+      type: object
+      additionalProperties: false
+      required:
+        - bindings
+        - total
+        - nextCursor
+      properties:
         bindings:
           type: array
-          maxItems: 200
-          description: The Rotation bindings that write to its vault URI.
           items:
             $ref: "#/components/schemas/RegisteredVaultBinding"
-        bindingsTotal:
+        total:
           type: integer
           minimum: 0
-          description: How many write to its vault URI, those not listed included.
+          description: How many Rotation bindings write to its vault URI, on all pages together.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
     RegisteredVaultTeamDefault:
       type: object
       additionalProperties: false
@@ -11113,10 +11267,11 @@ components:
           description: Whether the signed-in Account may edit the Notes on it and its client secrets.
         claimRequests:
           type: array
+          maxItems: 500
           description: |
             Its pending claim requests that the signed-in Account may see:
             every one for an Organization admin, otherwise those of the
-            Teams the Account is on and its own. Oldest first.
+            Teams the Account is on and its own. Oldest first, at most 500.
           items:
             $ref: "#/components/schemas/ClaimRequest"
         bindings:
@@ -12592,6 +12747,7 @@ components:
       properties:
         bulkActions:
           type: array
+          maxItems: 100
           items:
             $ref: "#/components/schemas/BulkAction"
     BulkActionItem:
@@ -13290,11 +13446,21 @@ components:
       additionalProperties: false
       required:
         - deliveries
+        - total
+        - nextCursor
       properties:
         deliveries:
           type: array
           items:
             $ref: "#/components/schemas/NotificationDelivery"
+        total:
+          type: integer
+          minimum: 0
+          description: How many deliveries the Organization has, on all pages together.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
     SubscriptionEventKind:
       type: string
       description: |
@@ -13467,5 +13633,6 @@ components:
       properties:
         subscriptions:
           type: array
+          maxItems: 50
           items:
             $ref: "#/components/schemas/Subscription"

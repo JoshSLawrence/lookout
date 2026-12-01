@@ -140,14 +140,30 @@ UPDATE notification_deliveries SET
     last_error = sqlc.arg(last_error)::text, updated_at = now()
 WHERE id = $1;
 
--- name: ListRecentDeliveries :many
--- The Organization's most recent deliveries, newest first.
+-- name: ListDeliveries :many
+-- The first page of the Organization's deliveries, newest first, by
+-- notification_deliveries_organization_id_idx.
 SELECT notification_deliveries.*, notification_events.kind AS event_kind
 FROM notification_deliveries
 JOIN notification_events ON notification_events.id = notification_deliveries.event_id
 WHERE notification_deliveries.organization_id = $1
-ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id
-LIMIT sqlc.arg(max_rows)::integer;
+ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id DESC
+LIMIT sqlc.arg(page_size)::integer;
+
+-- name: ListDeliveriesAfter :many
+-- A later page of the Organization's deliveries: those older than the last
+-- of the page before, newest first. It's apart from ListDeliveries so that
+-- a generic plan still starts the index at the cursor.
+SELECT notification_deliveries.*, notification_events.kind AS event_kind
+FROM notification_deliveries
+JOIN notification_events ON notification_events.id = notification_deliveries.event_id
+WHERE notification_deliveries.organization_id = $1
+  AND (notification_deliveries.created_at, notification_deliveries.id) < (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::uuid)
+ORDER BY notification_deliveries.created_at DESC, notification_deliveries.id DESC
+LIMIT sqlc.arg(page_size)::integer;
+
+-- name: CountDeliveries :one
+SELECT count(*)::integer FROM notification_deliveries WHERE organization_id = $1;
 
 -- name: GetEventDelivery :one
 -- The delivery of an event that went to one person, such as a test email.

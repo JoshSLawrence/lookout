@@ -67,6 +67,15 @@ func (o *bindingsOrg) vaultDetail(id uuid.UUID) api.RegisteredVaultDetail {
 	return decode[api.RegisteredVaultDetail](o.h.t, res)
 }
 
+// vaultBindings is a page of the Rotation bindings that write to a
+// Registered vault, as Avery, an Organization admin, asks for it.
+func (o *bindingsOrg) vaultBindings(id uuid.UUID, query string) api.RegisteredVaultBindingList {
+	o.h.t.Helper()
+	res := o.h.get(o.avery.Client, keyVaultPath(id)+"/bindings?"+query)
+	wantStatus(o.h.t, res, http.StatusOK)
+	return decode[api.RegisteredVaultBindingList](o.h.t, res)
+}
+
 func (o *bindingsOrg) tenantName(id uuid.UUID) string {
 	o.h.t.Helper()
 	var name string
@@ -1254,9 +1263,13 @@ func TestRegisteredVaultDetail(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	unregistered := decode[api.RotationBinding](t, res)
 	v := o.paymentsVault(selectedTeams(o.payments.Id, o.ops.Id))
-	empty := o.vaultDetail(o.registerVault("Empty", "https://contoso-empty.vault.azure.net/", o.contoso))
-	if empty.BindingsTotal != 0 || len(empty.Bindings) != 0 || len(empty.TeamBindings) != 0 || empty.Vault.LastWrittenAt != nil {
+	emptyID := o.registerVault("Empty", "https://contoso-empty.vault.azure.net/", o.contoso)
+	empty := o.vaultDetail(emptyID)
+	if len(empty.TeamBindings) != 0 || empty.Vault.LastWrittenAt != nil {
 		t.Errorf("with no bindings: %+v", empty)
+	}
+	if got := o.vaultBindings(emptyID, ""); got.Total != 0 || len(got.Bindings) != 0 || got.NextCursor != nil {
+		t.Errorf("with no bindings, lists %+v", got)
 	}
 	b := o.onVault(v)
 	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.ops.Id), http.StatusOK)
@@ -1276,17 +1289,18 @@ func TestRegisteredVaultDetail(t *testing.T) {
 	}), http.StatusCreated)
 
 	d := o.vaultDetail(v.Id)
-	if d.Vault.BindingCount != 2 || d.Vault.FailingBindingCount != 1 || d.Vault.UnregisteredBindingCount != 1 || d.BindingsTotal != 3 || d.Vault.LastWrittenAt != nil {
-		t.Errorf("counted %+v of %d", d.Vault, d.BindingsTotal)
+	listed := o.vaultBindings(v.Id, "")
+	if d.Vault.BindingCount != 2 || d.Vault.FailingBindingCount != 1 || d.Vault.UnregisteredBindingCount != 1 || listed.Total != 3 || d.Vault.LastWrittenAt != nil {
+		t.Errorf("counted %+v of %d", d.Vault, listed.Total)
 	}
 	var order []uuid.UUID
-	for _, b := range d.Bindings {
+	for _, b := range listed.Bindings {
 		order = append(order, b.Id)
 	}
-	if !slices.Equal(order, []uuid.UUID{unregistered.Id, failing.Id, b.Id}) {
-		t.Errorf("order is %v", order)
+	if !slices.Equal(order, []uuid.UUID{unregistered.Id, failing.Id, b.Id}) || listed.NextCursor != nil {
+		t.Errorf("order is %v, next %v", order, listed.NextCursor)
 	}
-	first, second := d.Bindings[0], d.Bindings[1]
+	first, second := listed.Bindings[0], listed.Bindings[1]
 	if first.Registered || *first.TeamName != "Payments" || first.AppRegistrationName != o.build.DisplayName || first.State != api.Active {
 		t.Errorf("unregistered is %+v", first)
 	}
@@ -1309,13 +1323,58 @@ func TestRegisteredVaultDetail(t *testing.T) {
 		t.Errorf("%d failing", got.FailingBindingCount)
 	}
 
-	// No more than MaxBindings are listed, the unregistered first.
+	// 25 a page unless asked, the unregistered first, and every one is
+	// reached once, in order, page by page.
 	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id)
 		SELECT organization_id, app_registration_id, vault_uri, 'more-' || n, $2 FROM rotation_bindings, generate_series(1, 250) n WHERE id = $1`, b.Id, v.Id)
-	d = o.vaultDetail(v.Id)
-	if len(d.Bindings) != keyvaults.MaxBindings || d.BindingsTotal != 253 || d.Vault.BindingCount != 252 || d.Bindings[0].Id != unregistered.Id {
-		t.Errorf("listed %d of %d, %d on it", len(d.Bindings), d.BindingsTotal, d.Vault.BindingCount)
+	first25 := o.vaultBindings(v.Id, "")
+	if len(first25.Bindings) != keyvaults.DefaultLimit || first25.Total != 253 || first25.NextCursor == nil || first25.Bindings[0].Id != unregistered.Id {
+		t.Errorf("listed %d of %d, first %s", len(first25.Bindings), first25.Total, first25.Bindings[0].Id)
 	}
+	var all []api.RegisteredVaultBinding
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("more pages than bindings")
+		}
+		page := o.vaultBindings(v.Id, "limit=30"+cursor)
+		if page.Total != 253 {
+			t.Errorf("page %d counts %d", pages, page.Total)
+		}
+		all = append(all, page.Bindings...)
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = "&cursor=" + *page.NextCursor
+	}
+	seen := map[uuid.UUID]bool{}
+	for i, got := range all {
+		if seen[got.Id] {
+			t.Errorf("%s listed twice", got.KeyVaultSecretName)
+		}
+		seen[got.Id] = true
+		if i > 0 && bindingOrder(all[i-1]) > bindingOrder(got) {
+			t.Errorf("%s comes after %s", got.KeyVaultSecretName, all[i-1].KeyVaultSecretName)
+		}
+	}
+	if len(all) != 253 || all[0].Id != unregistered.Id {
+		t.Errorf("reached %d of 253, the first %s", len(all), all[0].KeyVaultSecretName)
+	}
+}
+
+// bindingOrder is where a Registered vault lists a Rotation binding, as
+// text that sorts as they do: unregistered first, then failing and broken,
+// then by app registration and Key Vault secret name. The names here are
+// ASCII, so they sort the same in Go as in the database.
+func bindingOrder(b api.RegisteredVaultBinding) string {
+	rank := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+	healthy := b.State != api.Failing && b.State != api.Broken
+	return rank(b.Registered) + rank(healthy) + strings.ToLower(b.AppRegistrationName) + "\x00" + b.KeyVaultSecretName
 }
 
 // TestRegisteredVaultBindingSchedules covers when a vault's page says each
@@ -1351,9 +1410,8 @@ func TestRegisteredVaultBindingSchedules(t *testing.T) {
 		rotation_attempt_end = now() + interval '180 days', rotation_created_at = now(), rotation_writes_at = now() + interval '10 minutes' WHERE id = $1`, waiting.Id)
 	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, waiting.Id)+"/write-now", nil), http.StatusAccepted)
 
-	d := o.vaultDetail(v.Id)
 	got := map[uuid.UUID]api.RegisteredVaultBinding{}
-	for _, b := range d.Bindings {
+	for _, b := range o.vaultBindings(v.Id, "").Bindings {
 		got[b.Id] = b
 	}
 	if len(got) != 3 {

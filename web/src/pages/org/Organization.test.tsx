@@ -699,6 +699,116 @@ describe("the Members page", () => {
     });
   });
 
+  /** n pending Invitations, to person01@contoso.example and on, newest first. */
+  const pendingInvitations = (n: number): Invitation[] =>
+    Array.from({ length: n }, (_, i) =>
+      invitation(i + 10, `person${String(i + 1).padStart(2, "0")}@contoso.example`, "pending"),
+    );
+
+  it("pages the Invitations, 25 at a time, with the tab's count of those pending from the API", async () => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations(
+        {
+          invitations: [
+            ...pendingInvitations(30),
+            invitation(3, "dana@fabrikam.example", "accepted"),
+          ],
+        },
+        (r) => asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp("/o/contoso/members?tab=invitations");
+    expect(await screen.findByRole("tab", { name: "Invitations, 30 pending" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^31 Invitations$/);
+    });
+    const table = screen.getByRole("table", { name: "Invitations" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(25);
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 25 of 31");
+    // One request opens the tab: its rows, its total and those pending.
+    expect(asked.map((p) => p.toString())).toEqual(["limit=25"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show 6 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row").slice(1)).toHaveLength(31);
+    });
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing all 31");
+    expect(screen.getByText("6 more Invitations shown. Showing 31 of 31.")).toBeInTheDocument();
+    expect(asked.some((p) => p.get("cursor") === "at25")).toBe(true);
+  });
+
+  it("searches the Invitations by email address, in the URL, and offers Clear search when nothing matches", async () => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations(invitations, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    renderApp("/o/contoso/members?tab=invitations");
+    const search = await screen.findByRole("searchbox", { name: "Search Invitations" });
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^3 Invitations$/);
+    });
+    await userEvent.type(search, "FABRIKAM");
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(
+        /^1 of 3 Invitations · “FABRIKAM”$/,
+      );
+    });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("tab")).toBe("invitations");
+    expect(params.get("q")).toBe("FABRIKAM");
+    expect(asked.some((p) => p.get("q") === "FABRIKAM" && p.get("limit") === "25")).toBe(true);
+    const table = screen.getByRole("table", { name: "Invitations" });
+    expect(within(table).getAllByRole("row").slice(1)).toEqual([
+      within(table).getByRole("row", { name: /dana@fabrikam\.example/ }),
+    ]);
+    expect(within(table).getByText("fabrikam").tagName).toBe("MARK");
+    // The tab still counts every pending Invitation, not the search's.
+    expect(screen.getByRole("tab", { name: "Invitations, 2 pending" })).toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "nobody");
+    expect(await screen.findByText("No Invitation matches “nobody”")).toBeInTheDocument();
+    expect(screen.getByText("The search looks at email addresses.")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Clear search", { selector: "button" }));
+    expect(search).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^3 Invitations$/);
+    });
+    expect(window.location.search).toBe("?tab=invitations");
+  });
+
+  it("shows the closest Invitations when nothing matches, said to be close and not marked", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations({
+        ...invitations,
+        close: () => [invitation(2, "casey@contoso.example", "pending")],
+      }),
+    );
+    renderApp(`/o/contoso/members?tab=invitations&q=${encodeURIComponent("cassey")}`);
+    expect(
+      await screen.findByText("Nothing matches “cassey” exactly. These are close."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(
+      /^0 of 3 Invitations · “cassey” · showing the closest$/,
+    );
+    const casey = screen.getByRole("row", { name: /casey@contoso\.example/ });
+    expect(casey.querySelector("mark")).toBeNull();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+
   it("reloads a tab's list when the tab is opened again", async () => {
     let accepted = false;
     server.use(
@@ -734,6 +844,10 @@ describe("the Members page", () => {
       http.get("*/api/v1/orgs/contoso/invitations", () =>
         HttpResponse.json({
           invitations: sent ? [invitation(4, "erin@contoso.example", "pending")] : [],
+          total: sent ? 1 : 0,
+          pending: sent ? 1 : 0,
+          nextCursor: null,
+          closeMatches: false,
         }),
       ),
       handlers.createInvitation(invitation(4, "erin@contoso.example", "pending"), () => {
