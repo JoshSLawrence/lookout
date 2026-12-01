@@ -59,20 +59,26 @@ shard_seconds() {
 
 log_step "ci:shard-seconds"
 shard_seconds 10 20 >/dev/null
-expect "a file's estimate is the most it took in any of the runs" 20 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
+expect "a file is timed as the newest run, the highest ID, took it" 20 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
 expect "a file's seconds are rounded" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 expect "a file no run ran keeps its estimate" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$root/web/e2e/shard-seconds.json")" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$work/out.json")"
 expect "a file that isn't in web/e2e is left out" undefined "$(node -e 'console.log(require(process.argv[1])["a.spec.ts"])' "$work/out.json")"
-# Run 9 has a test more in mail.spec.ts, and took 4.5s a test, where the
-# others took 1.5s. Named first, it's the newest, so its two tests count:
-# 9s. Named last, run 20's one test counts, at the most a test took: 4.5s,
-# rounded to 5. So the order they're named in decides, not their IDs.
+# The task sorts the runs, newest first, by ID: so whatever order they're
+# named in, run 20 is the newest, and mail.spec.ts takes its one test's
+# 1.5s, rounded, not run 9's two tests' 9s.
 shard_seconds 9 10 20 >/dev/null
-expect "a file is timed for as many tests as the run named first has" 9 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "the newest run is the highest ID, named last" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+cp "$work/out.json" "$work/out-9-10-20.json"
 shard_seconds 20 10 9 >/dev/null
-expect "at the most any run took a test, whatever the runs' IDs' order" 5 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "or named first" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+if cmp -s "$work/out-9-10-20.json" "$work/out.json"; then
+  log_ok "the order the runs are named in doesn't change the estimates"
+else
+  log_error "naming the runs 9 10 20 and 20 10 9 gave different estimates: $(diff "$work/out-9-10-20.json" "$work/out.json" || true)"
+  failures=$((failures + 1))
+fi
 expect_match "a run that can't be downloaded fails, and says why" "kept for a day" "$(shard_seconds 10 404 || true)"
 expect_match "something that isn't a run ID fails, and says why" "isn't a run ID" "$(shard_seconds abc || true)"
 
