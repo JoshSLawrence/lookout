@@ -252,13 +252,14 @@ test("a page that fails says so in the shell, where a tab that fails keeps its p
   const org = unique("E2E Error");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
-  // The list's path, whatever its query.
+  // Each list's path, whatever its query: both page, with ?limit=.
   await page.route(
     (url) => /^\/api\/v1\/orgs\/[^/]+\/members$/.test(url.pathname),
     (route) => route.fulfill({ json: { members: [{ account: null }], message: rawError } }),
   );
-  await page.route("**/api/v1/orgs/*/notification-deliveries", (route) =>
-    route.fulfill({ json: { deliveries: [null], message: rawError } }),
+  await page.route(
+    (url) => /^\/api\/v1\/orgs\/[^/]+\/notification-deliveries$/.test(url.pathname),
+    (route) => route.fulfill({ json: { deliveries: [null], message: rawError } }),
   );
 
   for (const [tab, path, title] of [
