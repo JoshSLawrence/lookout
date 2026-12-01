@@ -10,6 +10,7 @@ import type {
   ClientSecret,
   EntraTenant,
 } from "../../api/client";
+import { bulkActionQuery } from "../../api/queries";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -546,9 +547,7 @@ describe("the line above the table", () => {
     });
     expect(await screen.findByText("Stopped.")).toBeVisible();
     // The line, and its words in the hidden status line.
-    expect(
-      screen.getAllByText(/412 of 596 were done, and stay done\. 0 weren’t started\./)[0],
-    ).toBeVisible();
+    expect(screen.getAllByText(/^412 of 596 were done, and stay done\.$/)[0]).toBeVisible();
   });
 
   it("says how it ended, as an alert when some failed, until it's dismissed", async () => {
@@ -717,7 +716,7 @@ describe("the result page, from one bulk action to another", () => {
         ),
       ),
     );
-    showResult(
+    const { queryClient } = showResult(
       bulkId,
       (id) => (id === otherId ? other : running),
       () => ({ items: [item(billing, 1, "done")] }),
@@ -726,6 +725,9 @@ describe("the result page, from one bulk action to another", () => {
     expect(
       await screen.findByText("Lookout couldn't stop it. Reload, and try again."),
     ).toBeVisible();
+    // The other one is cached, as Try again leaves the one it starts, so
+    // its page draws at once, with no loading between to start afresh.
+    queryClient.setQueryData(bulkActionQuery("contoso", otherId).queryKey, other);
     window.history.pushState(null, "", `/o/contoso/bulk-actions/${otherId}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
     expect(await screen.findByText("Finished")).toBeVisible();
@@ -913,9 +915,33 @@ describe("reading a bulk action as it runs", () => {
       const ended = gets;
       await vi.advanceTimersByTimeAsync(30_000);
       expect(gets).toBe(ended);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-      // And left while it runs: nothing more is asked.
-      current = running;
+  it("stops reading the result page's bulk action once the page is left while it runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = bulk(
+        { id: pollId, status: "running", startedAt: new Date().toISOString() },
+        { waiting: 184, done: 412 },
+      );
+      let gets = 0;
+      const { unmount } = showResult(
+        pollId,
+        () => {
+          gets++;
+          return running;
+        },
+        () => ({ items: [item(billing, 1, "done")] }),
+      );
+      expect(await screen.findByText("Running")).toBeVisible();
+      // It's still being read when it's left.
+      const before = gets;
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(gets).toBeGreaterThan(before);
       unmount();
       const left = gets;
       await vi.advanceTimersByTimeAsync(30_000);
@@ -923,5 +949,42 @@ describe("reading a bulk action as it runs", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the result page's empty rows", () => {
+  it("says none was done once it has ended, and none done yet while it runs", async () => {
+    const id = "b0b0b0b0-0000-4000-8000-000000000005";
+    const ended = bulk(
+      {
+        id,
+        status: "finished",
+        startedAt: "2026-11-29T14:05:00Z",
+        endedAt: "2026-11-29T14:07:00Z",
+      },
+      { total: 2, skipped: 2, waiting: 0, done: 0 },
+    );
+    showResult(
+      id,
+      () => ended,
+      () => ({ items: [] }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Done, 0" }));
+    expect(await screen.findByText("None of its rows was done.")).toBeVisible();
+  });
+
+  it("says none is done yet while it runs", async () => {
+    const id = "b0b0b0b0-0000-4000-8000-000000000006";
+    const running = bulk(
+      { id, status: "running", startedAt: new Date().toISOString() },
+      { total: 2, skipped: 0, waiting: 2, done: 0 },
+    );
+    showResult(
+      id,
+      () => running,
+      () => ({ items: [] }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Done, 0" }));
+    expect(await screen.findByText("None of its rows is done yet.")).toBeVisible();
   });
 });

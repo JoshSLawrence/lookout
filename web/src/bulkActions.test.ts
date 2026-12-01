@@ -290,7 +290,7 @@ describe("a bulk action's line", () => {
       failed: true,
     });
     expect(`${failedThenStopped.lead} ${failedThenStopped.rest}`).toBe(
-      "Stopped. 0 of 5 were done, and stay done. 3 failed. 2 weren’t started.",
+      "Stopped. None of the 5 were done. 3 failed. 2 weren’t started.",
     );
     // A row running as Stop came is still finishing; one that had nothing
     // left to clean up says so, rather than done.
@@ -329,8 +329,110 @@ describe("a bulk action's line", () => {
     );
     expect(mixed).toMatchObject({ tone: "danger", see: "See the 3 that failed", failed: true });
     expect(`${mixed.lead} ${mixed.rest}`).toBe(
-      "Nothing was cleaned up. 3 failed, and 2 had nothing left to clean up.",
+      "Nothing was cleaned up. 3 failed. 2 had nothing left to clean up.",
     );
+  });
+
+  it("says a row asked for again is cleaned up by that request, not that it had nothing left", () => {
+    const asked = (count: number) => ({
+      reason: "asked_again",
+      message: "Asked for again.",
+      count,
+    });
+    const nothing = (count: number) => ({
+      reason: "nothing_to_clean_up",
+      message: "Nothing left.",
+      count,
+    });
+    const said = (l: ReturnType<typeof bulkLine>) => `${l.lead} ${l.rest}`;
+    // Ended, none done, none failed: each kind as it was.
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "finished", skipped: [asked(3)] },
+            { total: 3, skipped: 3, waiting: 0, done: 0 },
+          ),
+        ),
+      ),
+    ).toBe(
+      "Nothing was cleaned up. Each one was asked for again, and is cleaned up by that request.",
+    );
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "finished", skipped: [asked(1)] },
+            { total: 1, skipped: 1, waiting: 0, done: 0 },
+          ),
+        ),
+      ),
+    ).toBe("Nothing was cleaned up. It was asked for again, and is cleaned up by that request.");
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "finished", skipped: [nothing(2), asked(1)] },
+            { total: 3, skipped: 3, waiting: 0, done: 0 },
+          ),
+        ),
+      ),
+    ).toBe(
+      "Nothing was cleaned up. 2 had nothing left to clean up. 1 was asked for again, and is cleaned up by that request.",
+    );
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "finished", skipped: [nothing(4)] },
+            { total: 4, skipped: 4, waiting: 0, done: 0 },
+          ),
+        ),
+      ),
+    ).toBe(
+      "Nothing was cleaned up. Each one had nothing left to clean up by the time Lookout came to it.",
+    );
+    // Some failed, and others were asked for again.
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "finished", skipped: [asked(2)] },
+            { total: 5, skipped: 2, waiting: 0, done: 0, failed: 3 },
+          ),
+        ),
+      ),
+    ).toBe(
+      "Nothing was cleaned up. 3 failed. 2 were asked for again, and are cleaned up by that request.",
+    );
+    // Stopped, with both kinds, and none left not started: no "0 weren’t started".
+    expect(
+      said(
+        bulkLine(
+          action(
+            { status: "stopped", skipped: [nothing(1), asked(2)] },
+            { total: 10, skipped: 3, waiting: 0, done: 7, notStarted: 0 },
+          ),
+        ),
+      ),
+    ).toBe(
+      "Stopped. 7 of 10 were done, and stay done. 1 had nothing left to clean up. 2 were asked for again, and are cleaned up by that request.",
+    );
+  });
+
+  it("says a stopped one again whenever its words change, as when its last rows fail", () => {
+    // 596 rows, stopped with 100 done and 2 still finishing; then both fail.
+    const finishing = action(
+      { status: "stopped", skipped: [] },
+      { total: 596, skipped: 0, waiting: 0, done: 100, running: 2, notStarted: 494 },
+    );
+    const failedAfter = action(
+      { status: "stopped", skipped: [] },
+      { total: 596, skipped: 0, waiting: 0, done: 100, running: 0, failed: 2, notStarted: 494 },
+    );
+    expect(progressAnnouncement(finishing)).toContain("2 are still finishing.");
+    expect(progressAnnouncement(failedAfter)).toContain("2 failed.");
+    expect(announcementMoment(failedAfter)).not.toBe(announcementMoment(finishing));
   });
 
   it("says the true count to a screen reader, again only as it passes a tenth", () => {
