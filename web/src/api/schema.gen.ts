@@ -7265,6 +7265,11 @@ export interface operations {
                 /** @description Only Teams the signed-in Account is on. */
                 mine?: boolean;
                 /**
+                 * @description Only count the Teams that match: `total` alone, with `teams`
+                 *     empty, no close matches and no next page.
+                 */
+                countOnly?: boolean;
+                /**
                  * @description The `nextCursor` of the previous page, requested with the same
                  *     `q`, `match` and `mine`. Leave it out for the first page.
                  */

@@ -5892,6 +5892,10 @@ type ListTeamsParams struct {
 	// Mine Only Teams the signed-in Account is on.
 	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
 
+	// CountOnly Only count the Teams that match: `total` alone, with `teams`
+	// empty, no close matches and no next page.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
 	// Cursor The `nextCursor` of the previous page, requested with the same
 	// `q`, `match` and `mine`. Leave it out for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -10960,6 +10964,19 @@ func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mine"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
 		}
 		return
 	}

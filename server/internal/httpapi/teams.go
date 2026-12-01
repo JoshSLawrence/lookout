@@ -43,6 +43,9 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if p.Cursor != nil {
 		f.After = *p.Cursor
 	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
 	if p.Match != nil {
 		if !p.Match.Valid() {
 			return badRequest("match must be contains or fuzzy."), nil

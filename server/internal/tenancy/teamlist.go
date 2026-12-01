@@ -59,6 +59,9 @@ type TeamFilter struct {
 	// After is the Next of the page before, for the same filter, or ""
 	// for the first page.
 	After string
+	// CountOnly asks for the total alone: no Teams, no close matches and
+	// no next page, as a toggle's count needs.
+	CountOnly bool
 }
 
 // TeamList is one page of Teams.
@@ -167,6 +170,10 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		lq := buildTeamList(m, q, f)
 		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
 			return fmt.Errorf("count Teams: %w", err)
+		}
+		if f.CountOnly {
+			out.Teams = []Team{}
+			return nil
 		}
 		var rows []teamListRow
 		switch {

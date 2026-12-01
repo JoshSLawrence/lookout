@@ -695,6 +695,24 @@ func TestListTeamsSearch(t *testing.T) {
 				tc.want, tc.total, tc.closeMatches)
 		}
 	}
+	// countOnly counts, and lists nothing: neither the Teams that match nor
+	// close ones.
+	for _, tc := range []struct {
+		query string
+		total int
+	}{
+		{"countOnly=true", 28},
+		{q("pay") + "&countOnly=true", 2},
+		{q("paymens") + "&countOnly=true", 0},
+		{q("billing") + "&countOnly=true&limit=5", 24},
+	} {
+		got := list(o.dana, tc.query)
+		if len(got.Teams) != 0 || got.Teams == nil || got.Total != tc.total || got.CloseMatches || got.NextCursor != nil {
+			t.Errorf("%q: %d Teams (total %d, closeMatches %v, next %v), want none, total %d, no close matches, no next",
+				tc.query, len(got.Teams), got.Total, got.CloseMatches, got.NextCursor, tc.total)
+		}
+	}
+
 	// At most 20 close matches, nearest first, whatever the limit.
 	got := list(o.dana, q("billinng")+"&limit=5")
 	if len(got.Teams) != 20 || !got.CloseMatches || got.Total != 0 || got.NextCursor != nil {

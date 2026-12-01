@@ -899,6 +899,14 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: countOnly
+          in: query
+          description: |
+            Only count the Teams that match: `total` alone, with `teams`
+            empty, no close matches and no next page.
+          schema:
+            type: boolean
+            default: false
         - name: cursor
           in: query
           description: |
