@@ -1831,7 +1831,7 @@ test.describe("Email › Extra addresses", () => {
     await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
     // The bar keeps how many the save blocked, as the API counted them.
     await expect(x.status).toHaveText(
-      "Saved 2 changes. 1 extra address now gets nothing until their domains are allowed again.",
+      "Saved 2 changes. 1 extra address now gets nothing until its domain is allowed again.",
     );
     await expect(x.bar).toContainText("1 extra address now gets nothing");
     expect(settingsPuts.map((b) => b.dryRun)).toEqual([true, true, false]);

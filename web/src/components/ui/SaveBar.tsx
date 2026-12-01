@@ -124,7 +124,8 @@ export function SaveBar({
                   type="submit"
                   variant="primary"
                   loading={saving}
-                  loadingLabel="Saving…"
+                  // Nothing is sent while it checks, so it doesn't say it's saving.
+                  loadingLabel={checking ? "Checking…" : "Saving…"}
                   keepFocus
                   aria-describedby={messageId}
                 >

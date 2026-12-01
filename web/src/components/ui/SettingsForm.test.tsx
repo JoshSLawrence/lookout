@@ -2121,6 +2121,11 @@ describe("SettingsForm, with a part that asks first (confirm)", () => {
     // Nothing is sent yet: it's checking, not saving.
     expect(theBar()).toHaveTextContent("Checking 2 changes…");
     expect(screen.getByRole("status")).toHaveTextContent("Checking 2 changes…");
+    // Save, which keeps focus, says so too: nothing is being saved yet.
+    const busySave = within(theBar()).getByRole("button", { name: "Checking…" });
+    expect(busySave).toHaveFocus();
+    expect(busySave).toHaveAttribute("aria-busy", "true");
+    expect(within(theBar()).queryByRole("button", { name: "Saving…" })).toBeNull();
     act(() => {
       ask.answer(true);
     });
@@ -2160,6 +2165,7 @@ describe("SettingsForm, with a part that asks first (confirm)", () => {
       expect(theBar()).toHaveTextContent("Saving 1 change…");
     });
     expect(screen.getByRole("status")).toHaveTextContent("Saving 1 change…");
+    expect(within(theBar()).getByRole("button", { name: "Saving…" })).toHaveFocus();
     act(() => {
       release();
     });

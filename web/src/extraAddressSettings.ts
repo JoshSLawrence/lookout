@@ -134,7 +134,9 @@ export function narrowingTitle(saved: ExtraAddressSettings, values: SettingValue
  */
 export function savedBlockedNote(n: number): string | null {
   if (n <= 0) return null;
-  return `${extraAddresses(n)} now ${n === 1 ? "gets" : "get"} nothing until their domains are allowed again.`;
+  return n === 1
+    ? "1 extra address now gets nothing until its domain is allowed again."
+    : `${extraAddresses(n)} now get nothing until their domains are allowed again.`;
 }
 
 /** "1 extra address", "3 extra addresses". */

@@ -85,7 +85,7 @@ describe("The helpers' words and comparisons", () => {
   it("says how many extra addresses a save blocked, if any", () => {
     expect(savedBlockedNote(0)).toBeNull();
     expect(savedBlockedNote(1)).toBe(
-      "1 extra address now gets nothing until their domains are allowed again.",
+      "1 extra address now gets nothing until its domain is allowed again.",
     );
     expect(savedBlockedNote(3)).toBe(
       "3 extra addresses now get nothing until their domains are allowed again.",
