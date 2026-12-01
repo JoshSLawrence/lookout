@@ -284,15 +284,76 @@ describe("The Teams list", () => {
     expect(screen.queryByRole("button", { name: "Search all Teams" })).toBeNull();
   });
 
-  it("doesn't offer to search all Teams when none of them matches either", async () => {
+  it("doesn't offer to search all Teams when none of them matches, and it's too short to be close", async () => {
     useTeams([billing, payments, payroll]);
-    renderApp("/o/contoso/teams?mine=true&q=zebra");
-    expect(await screen.findByText("No Team matches “zebra”")).toBeInTheDocument();
+    renderApp("/o/contoso/teams?mine=true&q=zeb");
+    expect(await screen.findByText("No Team matches “zeb”")).toBeInTheDocument();
     // Once All Teams is counted, with the search: none.
     await waitFor(() => {
       expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?0$/);
     });
     expect(screen.queryByRole("button", { name: "Search all Teams" })).toBeNull();
+    expect(screen.getByText("Clear search", { selector: "button" })).toBeInTheDocument();
+  });
+
+  it("offers to search all Teams for a typo of a Team you aren't on, which it finds as close", async () => {
+    // Avery is on Payments only; Billing is the close match for the typo.
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams: [billing, payments, payroll], close: () => [billing] }),
+    );
+    renderApp("/o/contoso/teams?mine=true&q=bilingg");
+    expect(await screen.findByText("No Team matches “bilingg”")).toBeInTheDocument();
+    // All Teams counts none exactly: close matches aren't counted.
+    await waitFor(() => {
+      expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?0$/);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Search all Teams" }));
+    expect(
+      await screen.findByText("Nothing matches “bilingg” exactly. These are close."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers to search all Teams when they couldn't be counted", async () => {
+    useTeams([billing, payments, payroll]);
+    server.use(
+      // All Teams' count, as Your Teams is open, fails.
+      http.get("*/api/v1/orgs/:orgSlug/teams", ({ request }) => {
+        const p = new URL(request.url).searchParams;
+        if (p.get("countOnly") === "true" && p.get("mine") === "false") {
+          return HttpResponse.json(
+            { code: "internal", message: "Something went wrong." },
+            { status: 500 },
+          );
+        }
+      }),
+    );
+    renderApp("/o/contoso/teams?mine=true&q=zeb");
+    expect(await screen.findByText("No Team matches “zeb”")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Search all Teams" })).toBeInTheDocument();
+  });
+
+  it("shows the empty state's actions together, once All Teams is counted", async () => {
+    let count: () => void = () => undefined;
+    const counted = new Promise<void>((resolve) => {
+      count = resolve;
+    });
+    useTeams([billing, payments, payroll]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams", async ({ request }) => {
+        const p = new URL(request.url).searchParams;
+        if (p.get("countOnly") === "true" && p.get("mine") === "false") await counted;
+      }),
+    );
+    renderApp("/o/contoso/teams?mine=true&q=rol");
+    expect(await screen.findByText("No Team matches “rol”")).toBeInTheDocument();
+    // Not Clear search alone, which Search all Teams would then move.
+    expect(screen.queryByText("Clear search", { selector: "button" })).toBeNull();
+    count();
+    expect(await screen.findByRole("button", { name: "Search all Teams" })).toBeInTheDocument();
     expect(screen.getByText("Clear search", { selector: "button" })).toBeInTheDocument();
   });
 

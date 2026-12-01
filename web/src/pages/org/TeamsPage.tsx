@@ -36,7 +36,7 @@ import {
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
 import { counted, teamRoleLabel } from "../../labels";
-import { cutToMaxLength, matches } from "../../search";
+import { closeMatchesAllowed, cutToMaxLength, matches } from "../../search";
 import { usePagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
@@ -224,6 +224,8 @@ export function TeamsPage() {
               q={search.q}
               mine={mine}
               allMatch={counts.all}
+              // On Your Teams, All Teams' count is the other side's.
+              allCountFailed={mine && other.isError}
               onClearSearch={() => {
                 // Its button goes with the message: focus goes back to the box, as from the ✕.
                 box.clear();
@@ -306,6 +308,7 @@ function NoTeams({
   q,
   mine,
   allMatch,
+  allCountFailed,
   onClearSearch,
   onSearchAll,
   onShowAll,
@@ -314,6 +317,8 @@ function NoTeams({
   mine: boolean;
   /** How many of All Teams match the search, once counted. */
   allMatch: number | undefined;
+  /** Whether counting them failed. */
+  allCountFailed: boolean;
   /** Clears the search, keeping the toggle as it is. */
   onClearSearch: () => void;
   /** Keeps the search, of All Teams. */
@@ -321,22 +326,31 @@ function NoTeams({
   onShowAll: () => void;
 }) {
   if (q !== undefined) {
+    // On Your Teams, Search all Teams, where All Teams could show something:
+    // a match, or close matches, which a count doesn't count; or where it
+    // couldn't be counted. Never only to show another empty list.
+    const closeAllowed = closeMatchesAllowed(q);
+    const searchAll =
+      mine && (closeAllowed || allCountFailed || (allMatch !== undefined && allMatch > 0));
+    // Until that's known, no actions, so Clear search doesn't move when it comes.
+    const settled = !mine || closeAllowed || allCountFailed || allMatch !== undefined;
     return (
       <EmptyState
         icon={SearchX}
         title={`No Team matches “${q}”`}
         action={
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button variant="primary" size="sm" onClick={onClearSearch}>
-              Clear search
-            </Button>
-            {/* Only where it finds some: else it's one empty list for another. */}
-            {mine && allMatch !== undefined && allMatch > 0 && (
-              <Button size="sm" onClick={onSearchAll}>
-                Search all Teams
+          settled ? (
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="primary" size="sm" onClick={onClearSearch}>
+                Clear search
               </Button>
-            )}
-          </div>
+              {searchAll && (
+                <Button size="sm" onClick={onSearchAll}>
+                  Search all Teams
+                </Button>
+              )}
+            </div>
+          ) : undefined
         }
       >
         {mine ? "The search looks at the names of your Teams." : "The search looks at Team names."}
