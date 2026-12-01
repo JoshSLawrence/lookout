@@ -1032,7 +1032,9 @@ function Filters({
           label="Search app registrations"
           placeholder="Search app registrations…"
           inputRef={searchInput}
-          className="min-w-0 flex-[1_1_200px] sm:max-w-[280px]"
+          // The full width on a phone, with the filters under it; beside
+          // them above, at most SearchBox's 320px.
+          className="min-w-0 sm:flex-[1_1_200px]"
         />
         <ChipSelect
           label="Entra tenant"
