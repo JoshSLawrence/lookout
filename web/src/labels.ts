@@ -1901,6 +1901,13 @@ function describeExport(d: Record<string, unknown>): string {
   return `Exported the audit log as ${format}${filtered ? ", filtered" : ""}: ${entries}`;
 }
 
+/** How a bulk action on requests' entries say what it does. */
+const requestDecisions: Record<string, { ing: string; ed: string; Ed: string } | undefined> = {
+  "requests.approve": { ing: "approving", ed: "approved", Ed: "Approved" },
+  "requests.deny": { ing: "denying", ed: "denied", Ed: "Denied" },
+  "requests.cancel": { ing: "cancelling", ed: "cancelled", Ed: "Cancelled" },
+};
+
 /**
  * A bulk action's own entry: what it does, as the result line will say it
  * (bulk-actions.md §9), and how many rows. Each object it changed has an
@@ -1912,6 +1919,20 @@ function describeBulkAction(action: string, d: Record<string, unknown>): string 
   const claim = text(d, "action") === "app_registrations.claim";
   const request = text(d, "action") === "app_registrations.request";
   const forTeam = text(d, "team") ? ` for the ${text(d, "team")} Team` : "";
+  const decision = requestDecisions[text(d, "action")];
+  if (decision) {
+    const requests = (k: number) => counted(k, "request");
+    switch (action) {
+      case "bulk_action.started":
+        return `Started ${decision.ing} ${requests(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      case "bulk_action.stopped":
+        return `Stopped ${decision.ing} requests: ${requests(n("done"))} ${decision.ed}, ${n("notStarted").toLocaleString()} not started`;
+      default: {
+        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+        return `${decision.Ed} ${requests(n("done"))}${failed}`;
+      }
+    }
+  }
   if (request) {
     const apps = (k: number) => counted(k, "app registration");
     switch (action) {

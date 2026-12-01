@@ -173,6 +173,25 @@ const lines: { label: string; b: BulkAction }[] = [
       { total: 12, skipped: 3, done: 9 },
     ),
   },
+  {
+    label: "A bulk Approve, done, two decided by the time Lookout came to them",
+    b: sample(
+      {
+        action: "requests.approve",
+        status: "finished",
+        selection: { kind: "query", requestQuery: { tab: "decide" }, except: 0 },
+        skipped: [
+          {
+            reason: "not_pending",
+            asItRan: true,
+            message: "Already denied by Sam Rivera.",
+            count: 2,
+          },
+        ],
+      },
+      { total: 40, skipped: 2, done: 38 },
+    ),
+  },
 ];
 
 export function Selections() {

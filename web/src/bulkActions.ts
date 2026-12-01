@@ -6,6 +6,7 @@ import type {
 } from "./api/client";
 import { cleanableExpired } from "./expiredCleanup";
 import { canBeClaimed, counted, isConnection } from "./labels";
+import type { RequestItem, RequestsSearch } from "./requests";
 
 // The words and the arithmetic of bulk actions (bulk-actions.md §4, §7, §9),
 // apart from the components that show them, so each is tested on its own.
@@ -185,12 +186,213 @@ export const cleanUpExpired: AppRegistrationBulkAction = {
     cleanableExpired(app, []).length > 0,
 };
 
+/** The bulk actions of the Requests view (§2, slice 6): Approve and Deny on To decide, Cancel on Yours. */
+export interface RequestBulkAction {
+  action: BulkActionName;
+  /** The bar's button, before its "…". */
+  label: string;
+  /** The button when it applies to only some of those selected: "Approve 12 of 15". */
+  some: (applies: number, selected: number) => string;
+  /** Whether it turns something down or withdraws it, when it's a red ghost, last. */
+  danger: boolean;
+  /** Whether the server says the person may, now, as the row's own buttons go by: the browser's guess. */
+  applies: (r: RequestItem) => boolean;
+}
+
+const someOf = (verb: string) => (applies: number, selected: number) =>
+  `${verb} ${applies.toLocaleString()} of ${selected.toLocaleString()}`;
+
+/** Approve, in bulk: the rows the row's own Approve is on. */
+export const approveRequests: RequestBulkAction = {
+  action: "requests.approve",
+  label: "Approve",
+  some: someOf("Approve"),
+  danger: false,
+  applies: (r) => r.request.canDecide,
+};
+
+/** Deny, in bulk: a red ghost, as the row's own Deny is, after Approve. */
+export const denyRequests: RequestBulkAction = {
+  action: "requests.deny",
+  label: "Deny",
+  some: someOf("Deny"),
+  danger: true,
+  applies: (r) => r.request.canDecide,
+};
+
+/** Cancel, in bulk: the person's own, which the row's own Cancel is on. */
+export const cancelRequests: RequestBulkAction = {
+  action: "requests.cancel",
+  label: "Cancel",
+  some: someOf("Cancel"),
+  danger: true,
+  applies: (r) => r.request.canCancel,
+};
+
+/** Whether the action is one of the Requests view's, on requests. */
+export function onRequests(action: BulkActionName): boolean {
+  return action.startsWith("requests.");
+}
+
+/** What a bulk action's rows are: "request", or "app registration". */
+export function rowNoun(action: BulkActionName): string {
+  return onRequests(action) ? "request" : "app registration";
+}
+
+/**
+ * What "all that match" names on a tab of the Requests view, as its
+ * status line names it (§4.1): the search, in quotes, when it's the only
+ * filter; "these filters" when there are others; nothing when there's
+ * none.
+ */
+export function requestsMatchWhat(search: RequestsSearch): string {
+  const filtered = search.kind !== undefined || search.teamId !== undefined;
+  if (search.q !== undefined && !filtered) return `that match “${search.q}”`;
+  return filtered || search.q !== undefined ? "that match these filters" : "";
+}
+
+/**
+ * Where a bulk action's result page is: under Requests for an action on
+ * requests, whose crumb is the Requests view, and otherwise under the
+ * Organization, whose crumb is App registrations (§9.3).
+ */
+export function bulkActionPath(action: BulkActionName) {
+  return onRequests(action)
+    ? ("/o/$orgSlug/requests/bulk-actions/$bulkActionId" as const)
+    : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
+}
+
 /** What a bulk action does, as the title of its dialog, its result page and its line. */
 export const bulkActionTitles: Record<BulkActionName, string> = {
   "app_registrations.clean_up_expired": "Clean up expired client secrets",
   "app_registrations.claim": "Claim app registrations",
   "app_registrations.request": "Request app registrations",
+  "requests.approve": "Approve requests",
+  "requests.deny": "Deny requests",
+  "requests.cancel": "Cancel requests",
 };
+
+/** The verb of a bulk action on requests, in each of its forms. */
+const decisionWords: Partial<Record<BulkActionName, { verb: string; ing: string; ed: string }>> = {
+  "requests.approve": { verb: "Approve", ing: "Approving", ed: "approved" },
+  "requests.deny": { verb: "Deny", ing: "Denying", ed: "denied" },
+  "requests.cancel": { verb: "Cancel", ing: "Cancelling", ed: "cancelled" },
+};
+
+/** A bulk action on requests' verb, "Approve", "Deny" or "Cancel". */
+export function decisionVerb(action: BulkActionName): string {
+  return decisionWords[action]?.verb ?? "";
+}
+
+/** A bulk action on requests' past tense, as "None of the 7 selected can be approved" has it. */
+export function decisionPast(action: BulkActionName): string {
+  return decisionWords[action]?.ed ?? "";
+}
+
+/**
+ * An Approve's or a Deny's paragraph of consequence (§7.2): what becomes
+ * of the requests of each kind, and who's emailed, once it's done. The
+ * Teams' owners get one email for each Team, about their own claim
+ * requests; each person who asked to join, one about theirs.
+ */
+export function decideConsequence(b: BulkAction): string {
+  const claim = b.waitingRequests?.claim ?? 0;
+  const membership = b.waitingRequests?.membership ?? 0;
+  const parts: string[] = [];
+  if (b.action === "requests.approve") {
+    if (claim === 1) {
+      parts.push(
+        "Its Team claims the app registration it asked for, and other Teams’ pending requests for it are denied.",
+      );
+    } else if (claim > 1) {
+      parts.push(
+        "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied.",
+      );
+    }
+    if (membership === 1) parts.push("The person who asked to join becomes a Team member.");
+    else if (membership > 1) parts.push("Each person who asked to join becomes a Team member.");
+  }
+  if (claim > 0 && membership > 0) {
+    parts.push(
+      "The Teams’ owners are emailed once for each Team, and each person who asked to join is emailed, once it’s done.",
+    );
+  } else if (claim > 0) {
+    parts.push("The Teams’ owners are emailed once for each Team, once it’s done.");
+  } else if (membership === 1) {
+    parts.push("The person who asked to join is emailed, once it’s done.");
+  } else if (membership > 1) {
+    parts.push("Each person who asked to join is emailed, once it’s done.");
+  }
+  return parts.join(" ");
+}
+
+/** A Cancel's paragraph of consequence: no one decides them any more, and no one is emailed. */
+export function cancelConsequence(b: BulkAction): string {
+  return b.counts.waiting === 1
+    ? "No one will decide it any more, and no one is emailed. You can ask again later."
+    : "No one will decide them any more, and no one is emailed. You can ask again later.";
+}
+
+/**
+ * What an Approve's, a Deny's or a Cancel's line says of the rows skipped
+ * as it ran, each kind in a sentence: those decided or cancelled by then,
+ * and any other.
+ */
+function decisionSkippedWords(b: BulkAction): string[] {
+  const n = (k: number) => k.toLocaleString();
+  const decided = skippedFor(b, "not_pending", true);
+  const other = skippedAsItRanOf(b) - decided;
+  return [
+    decided > 0 &&
+      (decided === 1
+        ? "1 was already decided or cancelled by the time Lookout came to it."
+        : `${n(decided)} were already decided or cancelled by the time Lookout came to them.`),
+    other > 0 &&
+      (other === 1
+        ? "1 more was skipped as Lookout came to it."
+        : `${n(other)} more were skipped as Lookout came to them.`),
+  ].filter((w): w is string => typeof w === "string");
+}
+
+/**
+ * How an Approve, a Deny or a Cancel ended: "Approved 38 requests.", with
+ * what was skipped as it ran; with failures, a warning; nothing done,
+ * danger if any failed.
+ */
+function decisionEnding(b: BulkAction): BulkLine {
+  const failed = b.counts.failed;
+  const n = (k: number) => k.toLocaleString();
+  const skipped = decisionSkippedWords(b);
+  const seeFailed = `See the ${n(failed)} that failed`;
+  const ed = decisionPast(b.action);
+  if (b.counts.done === 0) {
+    const rest =
+      failed === 0
+        ? skipped.join(" ")
+        : skipped.length === 0
+          ? failed === 1
+            ? "It failed."
+            : `All ${n(failed)} failed.`
+          : [`${n(failed)} failed.`, ...skipped].join(" ");
+    return {
+      tone: failed > 0 ? "danger" : "info",
+      running: false,
+      lead: `Nothing was ${ed}.`,
+      rest,
+      see: failed > 0 ? seeFailed : "See each result",
+      failed: failed > 0,
+    };
+  }
+  const verb = ed.charAt(0).toUpperCase() + ed.slice(1);
+  return {
+    tone: failed > 0 ? "warning" : "success",
+    running: false,
+    lead: `${verb} ${counted(b.counts.done, "request")}.`,
+    rest: [failed > 0 && `${n(failed)} failed.`, ...skipped].filter(Boolean).join(" "),
+    see: failed > 0 ? seeFailed : "See each result",
+    failed: failed > 0,
+  };
+}
 
 /** How many rows were skipped for reason, as it was prepared or as it ran, or, given asItRan, only so. */
 function skippedFor(b: BulkAction, reason: string, asItRan?: boolean): number {
@@ -213,6 +415,7 @@ function skippedAsItRanOf(b: BulkAction): number {
 function skippedAsItRanWords(b: BulkAction): string[] {
   if (b.action === "app_registrations.claim") return claimSkippedWords(b);
   if (b.action === "app_registrations.request") return requestSkippedWords(b);
+  if (onRequests(b.action)) return decisionSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
   const askedAgain = skippedFor(b, "asked_again");
   return [
@@ -386,7 +589,7 @@ export interface BulkLine {
 /** What a bulk action's line says: running, or how it ended (§9.1, §9.2). */
 export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   const { done, of } = progressOf(b);
-  const apps = (n: number) => counted(n, "app registration");
+  const apps = (n: number) => counted(n, rowNoun(b.action));
   if (b.status === "running" || b.status === "prepared") {
     const left = timeLeft(b, now);
     return {
@@ -430,6 +633,7 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   }
   if (b.action === "app_registrations.claim") return claimEnding(b);
   if (b.action === "app_registrations.request") return requestEnding(b);
+  if (onRequests(b.action)) return decisionEnding(b);
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
     // Every row failed, or the rest were skipped as it ran: it says which.
@@ -583,6 +787,10 @@ function ing(b: BulkAction): string {
       return `Claiming for ${theTeam(b)}`;
     case "app_registrations.request":
       return `Requesting for ${theTeam(b)}`;
+    case "requests.approve":
+    case "requests.deny":
+    case "requests.cancel":
+      return `${decisionWords[b.action]?.ing ?? ""} requests`;
   }
 }
 

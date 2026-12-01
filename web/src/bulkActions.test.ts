@@ -18,7 +18,14 @@ import {
   request,
   requestConsequence,
   syncAgo,
+  approveRequests,
+  cancelConsequence,
+  cancelRequests,
+  decideConsequence,
+  denyRequests,
+  requestsMatchWhat,
 } from "./bulkActions";
+import type { RequestItem } from "./requests";
 
 /** A bulk action of 886 rows, 290 skipped as it was prepared, 596 to do. */
 function action(
@@ -747,5 +754,132 @@ describe("a bulk Request's words", () => {
       "Nothing was requested.",
       "All 3 failed.",
     ]);
+  });
+});
+
+describe("a bulk Approve's, Deny's and Cancel's words", () => {
+  const decided = (
+    over: Partial<BulkAction> = {},
+    counts: Partial<BulkAction["counts"]> = {},
+    skipped: BulkAction["skipped"] = [],
+  ) =>
+    action(
+      {
+        action: "requests.approve",
+        status: "finished",
+        endedAt: "2026-11-29T14:06:00Z",
+        selection: { kind: "query", requestQuery: { tab: "decide" }, except: 0 },
+        clientSecretsToDelete: 0,
+        clientSecretsDeleted: 0,
+        waitingRequests: { claim: 0, membership: 0 },
+        skipped,
+        ...over,
+      },
+      { total: 40, skipped: 0, waiting: 0, done: 40, failed: 0, ...counts },
+    );
+  const prepared = (action: BulkAction["action"], claim: number, membership: number) =>
+    decided(
+      { action, status: "prepared", waitingRequests: { claim, membership } },
+      { waiting: claim + membership, done: 0, total: claim + membership },
+    );
+
+  it("guesses each applies as the row's own buttons do", () => {
+    const item = (canDecide: boolean, canCancel: boolean) =>
+      ({ kind: "claim", request: { canDecide, canCancel } }) as unknown as RequestItem;
+    expect(approveRequests.applies(item(true, false))).toBe(true);
+    expect(approveRequests.applies(item(false, true))).toBe(false);
+    expect(denyRequests.applies(item(true, false))).toBe(true);
+    expect(cancelRequests.applies(item(false, true))).toBe(true);
+    expect(cancelRequests.applies(item(true, false))).toBe(false);
+    expect([approveRequests.danger, denyRequests.danger, cancelRequests.danger]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(approveRequests.some(12, 15)).toBe("Approve 12 of 15");
+  });
+
+  it("names what all that match are, as the tab's status line does", () => {
+    expect(requestsMatchWhat({})).toBe("");
+    expect(requestsMatchWhat({ q: "payroll" })).toBe("that match “payroll”");
+    expect(requestsMatchWhat({ kind: "claim" })).toBe("that match these filters");
+    expect(requestsMatchWhat({ q: "payroll", teamId: "t" })).toBe("that match these filters");
+  });
+
+  it("says what an Approve does to each kind, and that each Team is emailed once", () => {
+    expect(decideConsequence(prepared("requests.approve", 40, 0))).toBe(
+      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+    );
+    expect(decideConsequence(prepared("requests.approve", 1, 0))).toBe(
+      "Its Team claims the app registration it asked for, and other Teams’ pending requests for it are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+    );
+    expect(decideConsequence(prepared("requests.approve", 0, 3))).toBe(
+      "Each person who asked to join becomes a Team member. Each person who asked to join is emailed, once it’s done.",
+    );
+    expect(decideConsequence(prepared("requests.approve", 2, 1))).toBe(
+      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The person who asked to join becomes a Team member. The Teams’ owners are emailed once for each Team, and each person who asked to join is emailed, once it’s done.",
+    );
+  });
+
+  it("says a Deny only emails, and a Cancel emails no one", () => {
+    expect(decideConsequence(prepared("requests.deny", 40, 0))).toBe(
+      "The Teams’ owners are emailed once for each Team, once it’s done.",
+    );
+    expect(decideConsequence(prepared("requests.deny", 0, 1))).toBe(
+      "The person who asked to join is emailed, once it’s done.",
+    );
+    expect(cancelConsequence(prepared("requests.cancel", 4, 1))).toBe(
+      "No one will decide them any more, and no one is emailed. You can ask again later.",
+    );
+    expect(cancelConsequence(prepared("requests.cancel", 1, 0))).toBe(
+      "No one will decide it any more, and no one is emailed. You can ask again later.",
+    );
+  });
+
+  it("says it's approving while it runs, counting requests, then what it did", () => {
+    const running = bulkLine(
+      decided({ status: "running", endedAt: undefined }, { waiting: 30, done: 10 }),
+      Date.parse("2026-11-29T14:05:15Z"),
+    );
+    expect(running.lead).toBe("Approving requests.");
+    expect(running.rest).toBe("10 of 40 requests done.");
+    expect(bulkLine(decided()).lead).toBe("Approved 40 requests.");
+    expect(bulkLine(decided({ action: "requests.deny" })).lead).toBe("Denied 40 requests.");
+    expect(bulkLine(decided({ action: "requests.cancel" }, { total: 1, done: 1 })).lead).toBe(
+      "Cancelled 1 request.",
+    );
+  });
+
+  it("says which were decided by the time it came to them, and what failed", () => {
+    const line = bulkLine(
+      decided({}, { done: 36, failed: 1, skipped: 3 }, [
+        {
+          reason: "not_pending",
+          message: "Already denied by Sam Rivera.",
+          count: 2,
+          asItRan: true,
+        },
+        {
+          reason: "already_claimed",
+          message: "Already claimed by Billing.",
+          count: 1,
+          asItRan: true,
+        },
+      ]),
+    );
+    expect(line.tone).toBe("warning");
+    expect(line.lead).toBe("Approved 36 requests.");
+    expect(line.rest).toBe(
+      "1 failed. 2 were already decided or cancelled by the time Lookout came to them. 1 more was skipped as Lookout came to it.",
+    );
+    expect(line.see).toBe("See the 1 that failed");
+    const none = bulkLine(
+      decided({ action: "requests.deny" }, { total: 2, done: 0, skipped: 2 }, [
+        { reason: "not_pending", message: "Already approved.", count: 2, asItRan: true },
+      ]),
+    );
+    expect(none.tone).toBe("info");
+    expect(none.lead).toBe("Nothing was denied.");
+    expect(none.rest).toBe("2 were already decided or cancelled by the time Lookout came to them.");
   });
 });

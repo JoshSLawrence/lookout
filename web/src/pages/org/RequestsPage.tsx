@@ -1,9 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Check, CheckCheck, Inbox, SearchX, Send, X } from "lucide-react";
 import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import type { RequestList, RequestListItem } from "../../api/client";
+import type { BulkActionName, BulkSelection, RequestList, RequestListItem } from "../../api/client";
 import {
   cancelClaimRequest,
   cancelMembershipRequest,
@@ -16,6 +16,14 @@ import {
   teamQuery,
   type RequestFilters,
 } from "../../api/queries";
+import {
+  approveRequests,
+  cancelRequests,
+  denyRequests,
+  requestsMatchWhat,
+  selectionWords,
+} from "../../bulkActions";
+import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
   ActionGroup,
@@ -36,6 +44,8 @@ import {
   SearchBox,
   Section,
   Pill,
+  SelectCell,
+  SelectionBar,
   SkeletonRows,
   Table,
   Tabs,
@@ -50,6 +60,8 @@ import {
   useToast,
   type Column,
   type PillTone,
+  type SelectionAction,
+  type TableSelection,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
 import { claimRequestStatusLabel, counted } from "../../labels";
@@ -74,6 +86,7 @@ import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
+import { useSelection, type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -278,6 +291,7 @@ export function RequestsPage() {
         }}
       />
       <ErrorAlert error={counts.error} />
+      <BulkLines orgSlug={orgSlug} of="requests" />
       <Tabs
         label="Requests"
         value={tab}
@@ -413,38 +427,129 @@ function RequestsPanel({
   const closest = list.data?.pages[0]?.requests.length ?? 0;
   const filtered = search.kind !== undefined || search.teamId !== undefined;
   const items = shown.items;
+  const root = useRef<HTMLDivElement>(null);
+
+  // Selection (bulk-actions.md §4, §5, slice 6), on To decide and Yours:
+  // any change to the tab's query, its page size included, starts afresh.
+  const selectable = tab === "decide" || tab === "yours";
+  const selection = useSelection({
+    key: hashKey(requestListQuery(orgSlug, tab, filters, paged.foot.rows).queryKey),
+    rows: selectable ? items?.map(requestKey) : [],
+    total,
+  });
+  const [acting, setActing] = useState<{ action: BulkActionName; selection: BulkSelection }>();
+  const words =
+    !selectable || selection.empty || total === undefined
+      ? undefined
+      : selectionWords({
+          selection: selection.state,
+          selected: selection.selected,
+          total,
+          shown: items?.length ?? 0,
+          allShownTicked: selection.head === "all",
+          what: requestsMatchWhat(search),
+          plural: "requests",
+        });
+  // An action is there only if it applies to a selected row; with all
+  // that match, every row on the tab is one the person may decide, or
+  // cancel, as the tab is those (§3).
+  const actions = (tab === "decide" ? [approveRequests, denyRequests] : [cancelRequests]).flatMap(
+    (a): SelectionAction[] => {
+      let label = a.label;
+      if (selection.state.kind === "ids") {
+        const ticked = (items ?? []).filter((r) => selection.isSelected(requestKey(r)));
+        const applies = ticked.filter((r) => a.applies(requestItem(r))).length;
+        if (applies === 0) return [];
+        if (applies < ticked.length) label = a.some(applies, ticked.length);
+      }
+      return [
+        {
+          label: `${label}…`,
+          danger: a.danger,
+          onClick: () => {
+            // A request's key is its kind and ID; the API takes the ID.
+            const id = (key: string) => key.slice(key.indexOf(":") + 1);
+            setActing({
+              action: a.action,
+              selection:
+                selection.state.kind === "ids"
+                  ? { ids: [...selection.state.ids].map(id) }
+                  : {
+                      requestQuery: { tab, ...filters },
+                      except: [...selection.state.except].map(id),
+                    },
+            });
+          },
+        },
+      ];
+    },
+  );
+  const status = (covered: boolean) =>
+    shown.searching ? (
+      <ListStatus count={searchingCount} noun="request" searching covered={covered} className="" />
+    ) : shown.closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="request"
+        qualifiers={[
+          ...qualifiers,
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      />
+    ) : (
+      <ListStatus
+        count={total}
+        of={q === undefined ? undefined : wholeCount}
+        noun="request"
+        qualifiers={[...qualifiers, quoted]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      />
+    );
+  const head = selectable
+    ? [{ label: "Select", hidden: true, className: "w-10" }, ...wideColumns[tab]]
+    : wideColumns[tab];
 
   return (
-    <>
+    <div ref={root}>
       <ErrorAlert error={list.error} />
-      {shown.searching ? (
-        <ListStatus count={searchingCount} noun="request" searching />
-      ) : shown.closeMatches ? (
-        <ListStatus
-          count={0}
-          of={wholeCount}
-          noun="request"
-          qualifiers={[
-            ...qualifiers,
-            quoted,
-            closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-          ]}
+      {selectable ? (
+        <SelectionBar
+          status={status}
+          words={words}
+          label="Actions for the selected requests"
+          actions={actions}
+          onSelectAll={selection.selectAllMatching}
+          onClear={selection.clear}
         />
       ) : (
-        <ListStatus
-          count={total}
-          of={q === undefined ? undefined : wholeCount}
-          noun="request"
-          qualifiers={[...qualifiers, quoted]}
-          loaded={paged.status}
+        <div className="mb-2.5">{status(false)}</div>
+      )}
+      {acting && (
+        <BulkConfirmDialog
+          orgSlug={orgSlug}
+          action={acting.action}
+          selection={acting.selection}
+          onClose={() => {
+            setActing(undefined);
+          }}
+          onStarted={() => {
+            selection.clear();
+          }}
+          afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
         />
       )}
       {items === undefined ? (
         !list.isError && (
           <>
             <p className="sr-only">Loading requests…</p>
-            <Table head={wideColumns[tab]}>
-              <SkeletonRows columns={wideColumns[tab].length} />
+            <Table head={head}>
+              <SkeletonRows columns={head.length} />
             </Table>
           </>
         )
@@ -498,6 +603,7 @@ function RequestsPanel({
             requests={items}
             mark={shown.mark}
             onDecide={onDecide}
+            selection={selectable ? selection : undefined}
           />
         </>
       )}
@@ -513,7 +619,7 @@ function RequestsPanel({
           onDecide={onDecide}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -683,6 +789,7 @@ function RequestsTable({
   requests,
   mark,
   onDecide,
+  selection,
 }: {
   orgSlug: string;
   variant: Variant;
@@ -691,6 +798,8 @@ function RequestsTable({
   mark: string | undefined;
   /** Opens the dialog that approves or denies it. */
   onDecide: (item: RequestItem, decision: Decision) => void;
+  /** The tab's selection, on To decide and Yours: each row then starts with its box (bulk-actions.md §5). */
+  selection?: Selection;
 }) {
   const toast = useToast();
   const reload = useReloadRequests(orgSlug);
@@ -765,7 +874,19 @@ function RequestsTable({
   return (
     <div ref={root}>
       <ErrorAlert error={cancel.error} />
-      <Table head={head} label={tableLabels[variant]} className={cx(cancel.error && "mt-3")}>
+      <Table
+        head={head}
+        label={tableLabels[variant]}
+        className={cx(cancel.error && "mt-3")}
+        selection={
+          selection &&
+          ({
+            head: selection.head,
+            label: `Select all ${requests.length.toLocaleString()} shown`,
+            onToggle: selection.toggleShown,
+          } satisfies TableSelection)
+        }
+      >
         {requests.map((listed) => {
           const item = requestItem(listed);
           return variant === "decided" ? (
@@ -784,8 +905,15 @@ function RequestsTable({
               variant={variant}
               narrow={narrow}
               mark={mark}
-              columns={head.length}
+              columns={head.length + (selection ? 1 : 0)}
               actions={actions(item)}
+              selected={selection?.isSelected(requestKey(listed))}
+              onSelect={
+                selection &&
+                ((on, shift) => {
+                  selection.toggle(requestKey(listed), on, shift);
+                })
+              }
             />
           );
         })}
@@ -876,6 +1004,8 @@ function PendingRow({
   mark,
   columns,
   actions,
+  selected = false,
+  onSelect,
 }: {
   orgSlug: string;
   item: RequestItem;
@@ -885,6 +1015,10 @@ function PendingRow({
   /** How many columns the table has, for the expanded row to span. */
   columns: number;
   actions: ReactNode;
+  /** Whether it's ticked, in a table with selection. */
+  selected?: boolean;
+  /** Ticks or unticks it, in a table with selection; shift, with Shift held, the rows between. */
+  onSelect?: (on: boolean, shift: boolean) => void;
 }) {
   // Kept with the history entry, so Back opens it again.
   const [open, setOpen] = useEntryOpen(`request ${item.request.id}`);
@@ -897,7 +1031,15 @@ function PendingRow({
   );
   return (
     <Fragment>
-      <tr>
+      <tr data-selected={selected || undefined}>
+        {onSelect && (
+          <SelectCell
+            checked={selected}
+            label={`Select ${requestName(item)}`}
+            onChange={onSelect}
+            top={narrow}
+          />
+        )}
         <Cell className={cx("w-9 pr-0", narrow && "align-top")}>
           <Expander
             expanded={open}

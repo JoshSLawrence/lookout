@@ -2697,13 +2697,18 @@ export async function prepareBulkAction(
   );
 }
 
-/** Starts a prepared bulk action, with the phrase the person typed, if it asked for one. */
+/**
+ * Starts a prepared bulk action, with the phrase the person typed, if it
+ * asked for one, and what its dialog asked for: a Claim's or a Request's
+ * Team, a Request's justification, an Approve's or a Deny's reason.
+ */
 export async function startBulkAction(
   orgSlug: string,
   bulkActionId: string,
   confirm?: string,
   teamId?: string,
   justification?: string,
+  reason?: string,
 ) {
   return unwrap(
     "Starting the bulk action",
@@ -2713,6 +2718,7 @@ export async function startBulkAction(
         ...(confirm === undefined ? {} : { confirm }),
         ...(teamId === undefined ? {} : { teamId }),
         ...(justification === undefined ? {} : { justification }),
+        ...(reason === undefined ? {} : { reason }),
       },
     }),
   );
