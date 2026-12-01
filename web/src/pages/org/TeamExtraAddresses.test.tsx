@@ -303,6 +303,9 @@ describe("A Team's extra addresses", () => {
     ]);
     // The bar says it: there's no toast.
     expect(screen.queryByText(/turned on\./)).toBeNull();
+    // Save has gone with the bar's buttons: focus is back on the switch
+    // that last had it.
+    expect(switchTo(card, "Team digest", oncall.address)).toHaveFocus();
     await loaded(1);
     expect(switchTo(card, "Needs attention", stakeholders.address)).toHaveAccessibleName(
       "Needs attention to it-stakeholders@contoso.example",
@@ -324,6 +327,8 @@ describe("A Team's extra addresses", () => {
     await userEvent.click(within(theBar()).getByRole("button", { name: "Discard" }));
     expect(bar()).toBeNull();
     expect(formStatus()).toHaveTextContent("Discarded 2 changes.");
+    // Discard has gone with the bar: focus is back on the switch that last had it.
+    expect(switchTo(card, "Team digest", oncall.address)).toHaveFocus();
     expect(switchTo(card, "Routine updates", stakeholders.address)).not.toBeChecked();
     expect(switchTo(card, "Team digest", oncall.address)).not.toBeChecked();
     expect(sent).toEqual([]);
