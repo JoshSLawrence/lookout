@@ -419,6 +419,49 @@ describe("the Members page", () => {
     expect(screen.queryByRole("img", { name: "Searching" })).toBeNull();
   });
 
+  it("narrows the rows as they are now, after a role change put one in place", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const list = members.members.map((m) => ({ ...m }));
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      http.get("*/api/v1/orgs/:orgSlug/members", async ({ request }) => {
+        if (new URL(request.url).searchParams.has("q")) await answered;
+      }),
+      handlers.members({ members: list }),
+      handlers.invitations(invitations),
+      http.put("*/api/v1/orgs/:orgSlug/members/:accountId/role", async ({ request, params }) => {
+        const body = (await request.json()) as { role: "admin" | "member" };
+        const at = list.findIndex((m) => m.account.id === params.accountId);
+        const changed = { ...list[at], role: body.role } as Member;
+        list[at] = changed;
+        return HttpResponse.json(changed);
+      }),
+    );
+    renderApp("/o/contoso/members");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Organization admin: Dana Invitee" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Make Dana Invitee an Organization admin",
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Make member: Dana Invitee" })).toHaveFocus();
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search members" }), "dana");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Searching 2 members…$/);
+    const dana = screen.getByRole("row", { name: /Dana Invitee/ });
+    expect(within(dana).getByText("Organization admin")).toBeInTheDocument();
+    expect(
+      within(dana).getByRole("button", { name: "Make member: Dana Invitee" }),
+    ).toBeInTheDocument();
+    answer();
+  });
+
   it("shows 25 members, and Show more the rest, with focus on the first new one", async () => {
     const asked: URLSearchParams[] = [];
     useMembers(numbered(30), asked);

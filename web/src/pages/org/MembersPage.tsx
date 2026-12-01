@@ -250,8 +250,9 @@ function columnsFor(compact: boolean): Column[] {
 
 /** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
 interface Drawn {
-  /** Which list they're of: the search and how many. */
-  of: string;
+  /** Which list they're of: its cached pages, as the query has them, and the search. */
+  pages: unknown;
+  q: string | undefined;
   members: Member[];
 }
 
@@ -284,11 +285,19 @@ function MembersPanel({
   const total = paged.foot.total;
   const closeMatches = list.data?.pages[0]?.closeMatches === true;
 
-  // The rows on screen, kept as they change, for a new search to narrow.
-  const shownKey = `${q ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.account.id ?? ""} ${paged.items?.at(-1)?.account.id ?? ""}`;
+  // The rows on screen, kept as they change, for a new search to narrow:
+  // whenever the cached pages do, as when a role change puts a row in
+  // place, so the narrowed rows are never older than those drawn.
+  const pages = list.data?.pages;
   const [drawn, setDrawn] = useState<Drawn>();
-  if (paged.items !== undefined && drawn?.of !== shownKey) {
-    setDrawn({ of: shownKey, members: paged.items });
+  if (
+    paged.items !== undefined &&
+    (drawn === undefined ||
+      drawn.pages !== pages ||
+      drawn.q !== q ||
+      drawn.members.length !== paged.items.length)
+  ) {
+    setDrawn({ pages, q, members: paged.items });
   }
   // A search is out: typed, and not yet in the URL, or in it and not yet answered.
   const searching =
