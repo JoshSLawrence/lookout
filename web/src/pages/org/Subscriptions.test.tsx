@@ -293,7 +293,7 @@ describe("choosing Teams for a Subscription", () => {
     server.use(
       handlers.teams({ teams }),
       handlers.teamsById(teams),
-      handlers.claimRequests([]),
+      ...handlers.requests(),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       handlers.mySubscriptions({ subscriptions: [] }),
       handlers.createMySubscription(subscription(), (r) => {
@@ -349,7 +349,7 @@ describe("choosing Teams for a Subscription", () => {
     useOrg();
     server.use(
       handlers.teamsById([]),
-      handlers.claimRequests([]),
+      ...handlers.requests(),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       handlers.mySubscriptions({ subscriptions: [] }),
     );

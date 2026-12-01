@@ -368,6 +368,8 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests",
 		expect: inOrg(allowed, alreadyTeamMember, alreadyTeamMember, adminCanJoinDirectly)},
 	{op: "GET /api/v1/orgs/{orgSlug}/membership-requests", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/requests", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/requests/counts", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "a member's",
 		expect: inOrg(membershipRequestNotFound, membershipRequestNotFound, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "own, where the persona may ask",

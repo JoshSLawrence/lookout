@@ -80,7 +80,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   const asked: string[] = [];
   dana.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    // Not membership-requests, which every member's sidebar counts.
+    // Not requests, which every member's sidebar counts.
     const [collection] = pathname.slice(`/api/v1/orgs/${org.slug}/`.length).split("/");
     if (
       pathname.startsWith(`/api/v1/orgs/${org.slug}/`) &&

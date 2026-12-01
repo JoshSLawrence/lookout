@@ -191,7 +191,7 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(defaults),
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),

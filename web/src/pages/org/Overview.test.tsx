@@ -163,8 +163,7 @@ function serve({
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(org),
     handlers.teams({ teams }, (r) => teamsAsked.push(new URL(r.url).searchParams)),
-    handlers.claimRequests(claims),
-    handlers.membershipRequests(memberships),
+    ...handlers.requests({ claims, memberships }),
     // The top bar's sync status.
     handlers.entraTenants({ entraTenants: [] }),
   );
@@ -754,12 +753,12 @@ describe("the Overview", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("says there may be more to decide once the pending list is full", async () => {
-    // A full page of 100: Payments' and, after them, Billing's own Team owners'.
-    const memberships = Array.from({ length: 100 }, (_, i) => ({
+  it("counts everyone asking to join, past the 100 a list once stopped at", async () => {
+    // 140 asking to join Payments, and 60 Billing's own Team owners decide.
+    const memberships = Array.from({ length: 200 }, (_, i) => ({
       ...membershipRequest,
       id: `6f6f6f6f-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
-      ...(i < 40 ? {} : { team: billing, canDecide: false }),
+      ...(i < 140 ? {} : { team: billing, canDecide: false }),
     }));
     serve({ org: fabrikam, teams: [billing, payments], memberships });
     renderApp("/o/fabrikam");
@@ -767,9 +766,9 @@ describe("the Overview", () => {
     const table = await yourTeamsTable();
     expect(
       await within(row(table, "Payments")).findByRole("link", {
-        name: "40+ to decide for Payments",
+        name: "140 to decide for Payments",
       }),
-    ).toHaveTextContent(/^40\+$/);
+    ).toHaveTextContent(/^140$/);
   });
 
   it("wraps a long Team name to two lines, then cuts it, as a link to the Team's page", async () => {

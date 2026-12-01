@@ -792,3 +792,209 @@ test.describe("a Team's Members tab", () => {
     await sixty.settled();
   });
 });
+
+/** Whether a request is for one of Requests' lists, rather than its counts. */
+const isRequestList = (slug: string) => (r: Request) =>
+  new URL(r.url()).pathname === `/api/v1/orgs/${slug}/requests`;
+
+const requestRows = (page: Page, name: string) =>
+  page.getByRole("table", { name }).locator(":scope > tbody > tr");
+
+/**
+ * Signs in as Avery, an Organization admin of a new Organization with two
+ * Teams, Payments Platform and Mobile Pay, that Dana Invitee asked to join:
+ * the first is pending, and Avery denied the second.
+ */
+async function requestsOrg(page: Page, browser: Parameters<typeof inviteDana>[1]) {
+  const org = await membersOrg(page, browser);
+  const headers = await csrf(page);
+  const teams: Record<string, string> = {};
+  for (const name of ["Payments Platform", "Mobile Pay"]) {
+    const res = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
+      headers,
+      data: { name },
+    });
+    expect(res.status()).toBe(201);
+    teams[name] = ((await res.json()) as { id: string }).id;
+  }
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  const danaHeaders = await csrf(dana);
+  const asked: Record<string, string> = {};
+  for (const [name, id] of Object.entries(teams)) {
+    const res = await dana.request.post(
+      `/api/v1/orgs/${org.slug}/teams/${id}/membership-requests`,
+      {
+        headers: danaHeaders,
+        data: {},
+      },
+    );
+    expect(res.status()).toBe(201);
+    asked[name] = ((await res.json()) as { id: string }).id;
+  }
+  await danaContext.close();
+  const denied = await page.request.post(
+    `/api/v1/orgs/${org.slug}/membership-requests/${asked["Mobile Pay"] ?? ""}/deny`,
+    { headers, data: { reason: "Not this quarter." } },
+  );
+  expect(denied.status()).toBe(200);
+  // Afresh, so the sidebar counts them.
+  await page.goto(`/o/${org.slug}`);
+  return org;
+}
+
+/**
+ * Gives the Decided tab 129 more decided requests, Person 001 to Person
+ * 129, after its real one, as the API pages them, and counts them in the
+ * tab's count: an Organization this test makes can't submit 130, as each
+ * member may submit 10 an hour. A search goes to the API itself. Counting
+ * and paging on the server, past 100 of each kind, are the Go tests'
+ * (TestRequestsCountTrueAtScale); this is the page's.
+ */
+async function decidedPadded(page: Page, slug: string) {
+  const list = `/api/v1/orgs/${slug}/requests`;
+  await page.route(
+    (url) =>
+      url.pathname === list &&
+      url.searchParams.get("tab") === "decided" &&
+      !url.searchParams.has("q"),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const real = await route.fetch({ url: `${url.origin}${list}?tab=decided&limit=100` });
+      const body = (await real.json()) as {
+        requests: { kind: string; membershipRequest?: Record<string, unknown> }[];
+      };
+      const first = body.requests[0];
+      if (!first?.membershipRequest) throw new Error("No decided request to copy");
+      const all = [
+        ...body.requests,
+        ...Array.from({ length: 129 }, (_, i) => {
+          const n = String(i + 1).padStart(3, "0");
+          return {
+            ...first,
+            membershipRequest: {
+              ...first.membershipRequest,
+              id: `00000000-0000-4000-9000-000000000${n}`,
+              requestedBy: {
+                id: `00000000-0000-4000-a000-000000000${n}`,
+                displayName: `Person ${n}`,
+              },
+              decidedAt: new Date(Date.parse("2026-01-01T00:00:00Z") - i * 60_000).toISOString(),
+            },
+          };
+        }),
+      ];
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const from = Number(/^e2e(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
+      const to = Math.min(all.length, from + limit);
+      await route.fulfill({
+        json: {
+          requests: all.slice(from, to),
+          total: all.length,
+          nextCursor: to < all.length ? `e2e${String(to)}` : null,
+          closeMatches: false,
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `${list}/counts` && !url.searchParams.has("q"),
+    async (route) => {
+      const real = await route.fetch();
+      const counts = (await real.json()) as { decided: number };
+      await route.fulfill({ json: { ...counts, decided: counts.decided + 129 } });
+    },
+  );
+}
+
+test.describe("Requests", () => {
+  test("counts every tab truly, opens with 25, and reaches the last of 130 decided", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const org = await requestsOrg(page, browser);
+    await decidedPadded(page, org.slug);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    const asked: URL[] = [];
+    page.on("request", (r) => {
+      if (isRequestList(org.slug)(r)) asked.push(new URL(r.url()));
+    });
+    await orgTab(page, "Requests, 1 to decide").click();
+    await expect(page.getByRole("tab", { name: "To decide, 1", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Decided, 130", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Decided, 130", exact: true }).click();
+    const rows = requestRows(page, "Decided requests");
+    await expect(rows).toHaveCount(25);
+    await expect(status(page)).toHaveText("130 requests");
+    await expect(shownLine(page)).toHaveText("Showing 25 of 130");
+    await expect(rows.first()).toContainText(/Dana Invitee.*Mobile Pay.*Denied/);
+
+    const more = page.getByRole("button", { name: "Show 25 more" });
+    await more.scrollIntoViewIfNeeded();
+    await expect
+      .poll(
+        () =>
+          asked.filter(
+            (u) => u.searchParams.get("tab") === "decided" && u.searchParams.has("cursor"),
+          ).length,
+      )
+      .toBe(1);
+    await more.click();
+    await expect(rows).toHaveCount(50);
+
+    // Rows at a time is Requests' own, and the last request can be reached.
+    const control = page.getByRole("combobox", { name: "Rows at a time" });
+    await control.selectOption("100");
+    await expect(rows).toHaveCount(100);
+    expect(await page.evaluate(() => localStorage.getItem("lookout-rows:requests"))).toBe("100");
+    await page.getByRole("button", { name: "Show 30 more" }).click();
+    await expect(rows).toHaveCount(130);
+    await expect(rows.last()).toContainText("Person 129");
+    await expect(shownLine(page)).toHaveText("Showing all 130");
+    await control.selectOption("25");
+    await expect(rows).toHaveCount(25);
+    expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  });
+
+  test("searches who asked, the Team and the app registration on the server, on every tab, and fits a phone", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const org = await requestsOrg(page, browser);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/o/${org.slug}/requests`);
+    await expect(requestRows(page, "Requests to decide")).toHaveCount(1);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    const box = page.getByRole("searchbox", { name: "Search requests" });
+    await box.fill("mobile");
+    await expect(page).toHaveURL(/[?&]q=mobile/);
+    await expect(page.getByText("No request matches “mobile”")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "To decide, 0", exact: true })).toBeVisible();
+    // The search stays as another tab opens, and finds the decided one.
+    await page.getByRole("tab", { name: "Decided, 1", exact: true }).click();
+    await expect(page).toHaveURL(/tab=decided.*q=mobile|q=mobile.*tab=decided/);
+    const decided = requestRows(page, "Decided requests");
+    await expect(decided).toHaveCount(1);
+    await expect(status(page)).toHaveText("1 of 1 request · “mobile”");
+    await expect(decided.first().locator("mark")).toHaveText("Mobile");
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    // Words in any order, by who asked and the Team.
+    await box.fill("payments dana");
+    await page.getByRole("tab", { name: /^To decide/ }).click();
+    await expect(requestRows(page, "Requests to decide")).toHaveCount(1);
+    await expect(status(page)).toHaveText("1 of 1 request · “payments dana”");
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(requestRows(page, "Requests to decide")).toHaveCount(1);
+      // Once the table has measured its new width and stacked its columns.
+      await expect.poll(() => noSidewaysScroll(page)).toBe(true);
+    }
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+});

@@ -53,7 +53,14 @@ export function RequestToJoin({
   const canAsk = pending === null && team.myRole === null && !team.canManage;
   const row = placement === "row";
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+  // The Teams, and the Requests view's lists and counts, which have the
+  // request, or no longer do.
+  const refresh = () =>
+    Promise.all(
+      ["teams", "requests"].map((key) =>
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] }),
+      ),
+    );
   // The Teams list pages, so it isn't refetched whole: its row is put in
   // place first, from what the API answered (lists-at-scale.md §4.5).
   const patch = (myMembershipRequest: Team["myMembershipRequest"]) => {

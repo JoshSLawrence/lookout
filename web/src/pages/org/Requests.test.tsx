@@ -50,8 +50,8 @@ const membershipRequest: MembershipRequest = {
 };
 
 /**
- * Serves the four lists from what it's given, which a test can change to
- * see them reloaded, and counts each list's loads.
+ * Serves the Requests view from the four lists it's given, which a test
+ * can change to see them reloaded, and counts the loads of its lists.
  */
 function serveRequests(lists: {
   claimPending?: ClaimRequest[];
@@ -59,22 +59,19 @@ function serveRequests(lists: {
   membershipPending?: MembershipRequest[];
   membershipDecided?: MembershipRequest[];
 }) {
-  const loads = { claim: 0, membership: 0, teams: 0 };
+  const loads = { lists: 0, teams: 0 };
   server.use(
-    http.get("*/api/v1/orgs/:orgSlug/claim-requests", ({ request }) => {
-      const pending = new URL(request.url).searchParams.get("status") === "pending";
-      if (pending) loads.claim++;
-      return HttpResponse.json({
-        claimRequests: (pending ? lists.claimPending : lists.claimDecided) ?? [],
-      });
-    }),
-    http.get("*/api/v1/orgs/:orgSlug/membership-requests", ({ request }) => {
-      const pending = new URL(request.url).searchParams.get("status") === "pending";
-      if (pending) loads.membership++;
-      return HttpResponse.json({
-        membershipRequests: (pending ? lists.membershipPending : lists.membershipDecided) ?? [],
-      });
-    }),
+    ...handlers.requests(
+      () => ({
+        claims: lists.claimPending,
+        claimsDecided: lists.claimDecided,
+        memberships: lists.membershipPending,
+        membershipsDecided: lists.membershipDecided,
+      }),
+      () => {
+        loads.lists++;
+      },
+    ),
   );
   return loads;
 }
@@ -204,8 +201,7 @@ describe("the Requests view", () => {
       expect(dialog).not.toBeInTheDocument();
     });
     expect(await screen.findByText("Nothing to decide")).toBeInTheDocument();
-    expect(loads.claim).toBeGreaterThan(before.claim);
-    expect(loads.membership).toBeGreaterThan(before.membership);
+    expect(loads.lists).toBeGreaterThan(before.lists);
     expect(screen.getByRole("link", { name: "Requests" })).not.toHaveAttribute("aria-label");
   });
 
@@ -399,6 +395,18 @@ describe("the Requests view", () => {
         { ...membershipRequest, id: "6f6f6f6f-0000-4000-8000-000000000002", team: billing },
       ],
     });
+    // The filter's chip names the Team as it's called now.
+    server.use(
+      handlers.team({
+        ...payments,
+        createdAt: "2026-11-01T00:00:00Z",
+        memberCount: 1,
+        owners: [avery],
+        myRole: "owner",
+        canManage: true,
+        myMembershipRequest: null,
+      }),
+    );
     renderApp(`/o/contoso/requests?tab=decide&kind=membership&teamId=${payments.id}`);
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     await waitFor(() => {
@@ -475,5 +483,126 @@ describe("the Team page", () => {
       "href",
       `/o/contoso/requests?kind=membership&teamId=${payments.id}`,
     );
+  });
+});
+
+describe("the Requests view at scale", () => {
+  /** n Membership requests to decide, a minute apart, from Person 000. */
+  const joiners = (n: number): MembershipRequest[] =>
+    Array.from({ length: n }, (_, i) => ({
+      ...membershipRequest,
+      id: `6f6f6f6f-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+      requestedBy: {
+        id: `a1a1a1a1-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+        displayName: `Person ${String(i).padStart(3, "0")}`,
+      },
+      createdAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+    }));
+
+  it("counts every tab, the header and the sidebar truly, and shows 25 at a time", async () => {
+    useOrg();
+    const decided = Array.from({ length: 130 }, (_, i) => ({
+      ...claimRequest,
+      id: `5e5e5e5e-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+      status: "approved" as const,
+      decidedAt: new Date(Date.UTC(2026, 10, 2, 0, i)).toISOString(),
+      canDecide: false,
+    }));
+    serveRequests({ membershipPending: joiners(120), claimDecided: decided });
+    renderApp("/o/contoso/requests");
+
+    expect(await screen.findByRole("tab", { name: /^To decide, ?120$/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Decided, ?130$/ })).toBeInTheDocument();
+    expect(screen.getByText("120 to decide")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Requests, 120 to decide" })).toBeInTheDocument();
+    const panel = screen.getByRole("tabpanel", { name: /To decide/ });
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(/^120 requests$/);
+    });
+    const table = within(panel).getByRole("table", { name: "Requests to decide" });
+    // The header row, and 25, oldest first.
+    expect(within(table).getAllByRole("row")).toHaveLength(26);
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Person 000");
+    expect(within(panel).getByText(/Showing/)).toHaveTextContent("Showing 25 of 120");
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row")).toHaveLength(51);
+    });
+
+    // Decided, newest first, pages too.
+    await userEvent.click(screen.getByRole("tab", { name: /^Decided/ }));
+    const decidedPanel = await screen.findByRole("tabpanel", { name: /Decided/ });
+    const decidedTable = await within(decidedPanel).findByRole("table", {
+      name: "Decided requests",
+    });
+    expect(within(decidedTable).getAllByRole("row")).toHaveLength(26);
+    expect(within(decidedPanel).getAllByRole("status")[0]).toHaveTextContent(/^130 requests$/);
+  });
+
+  it("searches who asked, the Team and the app registration, from the URL, on every tab", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    await within(panel).findByRole("table", { name: "Requests to decide" });
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search requests" }), "export");
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("q")).toBe("export");
+    });
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(
+        /^1 of 2 requests · “export”$/,
+      );
+    });
+    const table = within(panel).getByRole("table", { name: "Requests to decide" });
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    // The match is marked where it was found.
+    expect(within(table).getByText("Export", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^To decide, ?1$/ })).toBeInTheDocument();
+
+    // The search stays as another tab opens.
+    await userEvent.click(screen.getByRole("tab", { name: /^Decided/ }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("tab")).toBe("decided");
+    });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("export");
+  });
+
+  it("says when nothing matches, and Clear search brings every request back", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests?q=qzx");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    expect(await within(panel).findByText("No request matches “qzx”")).toBeInTheDocument();
+    expect(panel).toHaveTextContent(
+      "The search looks at who asked, the Team and the app registration.",
+    );
+    await userEvent.click(within(panel).getByRole("button", { name: "Clear search" }));
+    expect(await within(panel).findByRole("table", { name: "Requests to decide" })).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search requests" })).toHaveFocus();
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  });
+
+  it("shows the closest when nothing matches a typo, and counts none", async () => {
+    useOrg();
+    server.use(
+      ...handlers.requests({
+        memberships: [membershipRequest],
+        close: () => [{ kind: "membership", membershipRequest }],
+      }),
+    );
+    renderApp("/o/contoso/requests?q=alxe%20chne");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    expect(
+      await within(panel).findByText("Nothing matches “alxe chne” exactly. These are close."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(
+        /^0 of 1 request · “alxe chne” · showing the closest$/,
+      );
+    });
+    expect(within(panel).queryByRole("mark")).toBeNull();
   });
 });

@@ -28,11 +28,10 @@ import { useId, useRef, type ReactNode } from "react";
 
 import type { Role } from "../api/client";
 import { appearanceId, showAppearance } from "../appearance";
-import { claimRequestsQuery, meQuery, membershipRequestsQuery, orgQuery } from "../api/queries";
+import { meQuery, orgQuery, requestCountsQuery } from "../api/queries";
 import { roleLabel } from "../labels";
 import { usePalette } from "../palette";
 import { palettes } from "../palettes";
-import { toDecideCount } from "../requests";
 import { themeChoices, useTheme, type ThemeChoice } from "../theme";
 import { BrandMark } from "./BrandMark";
 import { useMakeDefault } from "./MakeDefault";
@@ -184,9 +183,7 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
  * says, so the count shows only when there's something to do.
  */
 function RequestsItem({ orgSlug }: { orgSlug: string }) {
-  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const count = toDecideCount(claims.data, memberships.data);
+  const count = useQuery(requestCountsQuery(orgSlug)).data?.toDecide ?? 0;
   return (
     <NavItem
       to="/o/$orgSlug/requests"
@@ -194,14 +191,14 @@ function RequestsItem({ orgSlug }: { orgSlug: string }) {
       icon={Inbox}
       // It starts with the visible text, "Requests 1". The space between
       // them shows nowhere, but keeps them two words for checks of that.
-      aria-label={count > 0 ? `Requests, ${String(count)} to decide` : undefined}
+      aria-label={count > 0 ? `Requests, ${count.toLocaleString()} to decide` : undefined}
     >
       Requests
       {count > 0 && (
         <>
           {" "}
           <span className="ml-auto min-w-[18px] rounded-pill bg-accent px-1.5 text-center text-[11px] leading-[18px] font-semibold text-accent-fg tabular-nums">
-            {count}
+            {count.toLocaleString()}
           </span>
         </>
       )}

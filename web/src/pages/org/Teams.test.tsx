@@ -1565,8 +1565,7 @@ describe("Teams", () => {
       handlers.searchMembers(everyone),
       // What removing refreshes before it goes back to the members, and
       // what the Members page then loads.
-      handlers.claimRequests([]),
-      handlers.membershipRequests([]),
+      ...handlers.requests(),
       handlers.entraTenants({ entraTenants: [] }),
       handlers.members({ members: [orgMember(avery, "admin"), orgMember(dana, "member")] }),
       handlers.invitations({ invitations: [] }),

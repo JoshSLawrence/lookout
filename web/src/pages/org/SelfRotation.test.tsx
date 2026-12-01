@@ -116,7 +116,7 @@ function useOrg() {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(builtinDefaults()),
   );
 }

@@ -78,6 +78,11 @@ tags:
       approves or denies it. Adding the requester to the Team directly
       approves it; deleting the Team, or removing the requester from the
       Organization, cancels it.
+  - name: requests
+    description: |
+      The Requests view: claim requests and Membership requests in one
+      list, a tab at a time, and how many are on each tab. Who sees and
+      decides which is as the lists by kind say.
   - name: bindings
     description: |
       Rotation bindings: which Key Vault secret a claimed app registration's
@@ -5548,12 +5553,12 @@ paths:
             format: uuid
         - name: limit
           in: query
-          description: How many to return.
+          description: How many to return, 1 to 100. The Requests view pages with `GET /requests` instead.
           schema:
             type: integer
             minimum: 1
-            maximum: 500
-            default: 100
+            maximum: 100
+            default: 25
       responses:
         "200":
           description: The claim requests.
@@ -5715,12 +5720,12 @@ paths:
             format: uuid
         - name: limit
           in: query
-          description: How many to return.
+          description: How many to return, 1 to 100. The Requests view pages with `GET /requests` instead.
           schema:
             type: integer
             minimum: 1
-            maximum: 500
-            default: 100
+            maximum: 100
+            default: 25
       responses:
         "200":
           description: The Membership requests.
@@ -5853,6 +5858,117 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/requests:
+    get:
+      operationId: listRequests
+      summary: List requests, a tab at a time
+      description: |
+        The Requests view: claim requests and Membership requests in one
+        list, each saying its kind. Who sees which is as the lists by kind
+        say: Organization admins see every request; other members see the
+        claim requests of the Teams they're on, the Membership requests to
+        join the Teams they're a Team owner of, and their own.
+
+        `tab` chooses which:
+
+        - `decide`: the pending requests the signed-in Account may approve
+          or deny, oldest first.
+        - `yours`: the pending requests it submitted, which it may cancel,
+          oldest first.
+        - `teams`: the pending requests it sees but may neither decide nor
+          cancel, its Teams' others, oldest first.
+        - `decided`: the approved, denied and cancelled requests it sees,
+          newest decision first.
+
+        `q` narrows the tab without changing its order. `total` counts
+        every request on the tab that matches, on every page, and
+        `nextCursor` gets the next page.
+
+        When nothing matches a `q` of 4 characters or more, the requests on
+        the tab nearest to it are listed instead, up to 20, nearest first,
+        with `closeMatches` true, `total` 0 and no next page.
+      tags:
+        - requests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: tab
+          in: query
+          description: Which requests. To decide when left out.
+          schema:
+            $ref: "#/components/schemas/RequestTab"
+        - $ref: "#/components/parameters/RequestKindFilter"
+        - $ref: "#/components/parameters/RequestTeamFilter"
+        - $ref: "#/components/parameters/RequestSearch"
+        - name: countOnly
+          in: query
+          description: |
+            Only count the requests that match: `total` alone, with
+            `requests` empty, no close matches and no next page. `limit` and
+            `cursor` are still checked, so a bad one is a 400, and are then
+            ignored.
+          schema:
+            type: boolean
+            default: false
+        - name: cursor
+          in: query
+          description: |
+            The `nextCursor` of the previous page, requested for the same
+            `tab`, `kind`, `teamId` and `q`. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 1024
+        - name: limit
+          in: query
+          description: How many requests to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: One page of the tab's requests that match, or the closest to `q`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/requests/counts:
+    get:
+      operationId: countRequests
+      summary: Count requests on each tab
+      description: |
+        How many requests are on each tab of `GET /requests`, as its
+        `total` counts them, for the same `kind`, `teamId` and `q`: what
+        the signed-in Account may see, never more. With no filter,
+        `toDecide` is the sidebar's count; with `kind=membership` and a
+        `teamId`, it's how many people the Account may let join that Team.
+      tags:
+        - requests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/RequestKindFilter"
+        - $ref: "#/components/parameters/RequestTeamFilter"
+        - $ref: "#/components/parameters/RequestSearch"
+      responses:
+        "200":
+          description: How many requests are on each tab.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestCounts"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/extra-address-settings:
     get:
       operationId: getExtraAddressSettings
@@ -6476,6 +6592,26 @@ components:
       name: X-Lookout-CSRF
       description: The session's `csrfToken` from GET /api/v1/me.
   parameters:
+    RequestKindFilter:
+      name: kind
+      in: query
+      description: Only requests of this kind. Both when left out.
+      schema:
+        $ref: "#/components/schemas/RequestKind"
+    RequestTeamFilter:
+      name: teamId
+      in: query
+      description: Only claim requests for this Team, and requests to join it.
+      schema:
+        type: string
+        format: uuid
+    RequestSearch:
+      name: q
+      in: query
+      description: Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+      schema:
+        type: string
+        maxLength: 200
     OrgSlug:
       name: orgSlug
       in: path
@@ -12775,6 +12911,81 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MembershipRequest"
+    RequestTab:
+      type: string
+      enum:
+        - decide
+        - yours
+        - teams
+        - decided
+      default: decide
+    RequestKind:
+      type: string
+      enum:
+        - claim
+        - membership
+    RequestListItem:
+      type: object
+      additionalProperties: false
+      description: A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set.
+      required:
+        - kind
+      properties:
+        kind:
+          $ref: "#/components/schemas/RequestKind"
+        claimRequest:
+          $ref: "#/components/schemas/ClaimRequest"
+        membershipRequest:
+          $ref: "#/components/schemas/MembershipRequest"
+    RequestList:
+      type: object
+      additionalProperties: false
+      required:
+        - requests
+        - total
+        - nextCursor
+        - closeMatches
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequestListItem"
+        total:
+          type: integer
+          minimum: 0
+          description: How many requests on the tab match, on all pages together. 0 with close matches.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
+        closeMatches:
+          type: boolean
+          description: Whether `requests` are those nearest to `q`, as none matches it. They aren't counted or paged.
+    RequestCounts:
+      type: object
+      additionalProperties: false
+      required:
+        - toDecide
+        - yours
+        - teams
+        - decided
+      properties:
+        toDecide:
+          type: integer
+          minimum: 0
+          description: Pending requests the signed-in Account may approve or deny.
+        yours:
+          type: integer
+          minimum: 0
+          description: Pending requests it submitted.
+        teams:
+          type: integer
+          minimum: 0
+          description: Pending requests it sees but may neither decide nor cancel.
+        decided:
+          type: integer
+          minimum: 0
+          description: Approved, denied and cancelled requests it sees.
     MailConnection:
       type: object
       additionalProperties: false

@@ -1024,6 +1024,48 @@ func (e RegisteredVaultProblem) Valid() bool {
 	}
 }
 
+// Defines values for RequestKind.
+const (
+	Claim      RequestKind = "claim"
+	Membership RequestKind = "membership"
+)
+
+// Valid indicates whether the value is a known member of the RequestKind enum.
+func (e RequestKind) Valid() bool {
+	switch e {
+	case Claim:
+		return true
+	case Membership:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RequestTab.
+const (
+	RequestTabDecide  RequestTab = "decide"
+	RequestTabDecided RequestTab = "decided"
+	RequestTabTeams   RequestTab = "teams"
+	RequestTabYours   RequestTab = "yours"
+)
+
+// Valid indicates whether the value is a known member of the RequestTab enum.
+func (e RequestTab) Valid() bool {
+	switch e {
+	case RequestTabDecide:
+		return true
+	case RequestTabDecided:
+		return true
+	case RequestTabTeams:
+		return true
+	case RequestTabYours:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleAdmin  Role = "admin"
@@ -4397,6 +4439,49 @@ type RepairRotationBindingRequest struct {
 	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
 }
 
+// RequestCounts defines model for RequestCounts.
+type RequestCounts struct {
+	// Decided Approved, denied and cancelled requests it sees.
+	Decided int `json:"decided"`
+
+	// Teams Pending requests it sees but may neither decide nor cancel.
+	Teams int `json:"teams"`
+
+	// ToDecide Pending requests the signed-in Account may approve or deny.
+	ToDecide int `json:"toDecide"`
+
+	// Yours Pending requests it submitted.
+	Yours int `json:"yours"`
+}
+
+// RequestKind defines model for RequestKind.
+type RequestKind string
+
+// RequestList defines model for RequestList.
+type RequestList struct {
+	// CloseMatches Whether `requests` are those nearest to `q`, as none matches it. They aren't counted or paged.
+	CloseMatches bool `json:"closeMatches"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string           `json:"nextCursor"`
+	Requests   []RequestListItem `json:"requests"`
+
+	// Total How many requests on the tab match, on all pages together. 0 with close matches.
+	Total int `json:"total"`
+}
+
+// RequestListItem A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set.
+type RequestListItem struct {
+	ClaimRequest *ClaimRequest `json:"claimRequest,omitempty"`
+	Kind         RequestKind   `json:"kind"`
+
+	// MembershipRequest An Organization member's request to join a Team as a Team member.
+	MembershipRequest *MembershipRequest `json:"membershipRequest,omitempty"`
+}
+
+// RequestTab defines model for RequestTab.
+type RequestTab string
+
 // Role An Organization member's role.
 type Role string
 
@@ -5876,6 +5961,15 @@ type RegisteredVaultId = openapi_types.UUID
 // ReplacementOwnerId defines model for ReplacementOwnerId.
 type ReplacementOwnerId = openapi_types.UUID
 
+// RequestKindFilter defines model for RequestKindFilter.
+type RequestKindFilter = RequestKind
+
+// RequestSearch defines model for RequestSearch.
+type RequestSearch = string
+
+// RequestTeamFilter defines model for RequestTeamFilter.
+type RequestTeamFilter = openapi_types.UUID
+
 // SubscriptionId defines model for SubscriptionId.
 type SubscriptionId = openapi_types.UUID
 
@@ -6236,7 +6330,7 @@ type ListClaimRequestsParams struct {
 	// AppRegistrationId Only requests for this app registration.
 	AppRegistrationId *openapi_types.UUID `form:"appRegistrationId,omitempty" json:"appRegistrationId,omitempty"`
 
-	// Limit How many to return.
+	// Limit How many to return, 1 to 100. The Requests view pages with `GET /requests` instead.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -6315,12 +6409,52 @@ type ListMembershipRequestsParams struct {
 	// TeamId Only requests to join this Team.
 	TeamId *openapi_types.UUID `form:"teamId,omitempty" json:"teamId,omitempty"`
 
-	// Limit How many to return.
+	// Limit How many to return, 1 to 100. The Requests view pages with `GET /requests` instead.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListMembershipRequestsParamsStatus defines parameters for ListMembershipRequests.
 type ListMembershipRequestsParamsStatus string
+
+// ListRequestsParams defines parameters for ListRequests.
+type ListRequestsParams struct {
+	// Tab Which requests. To decide when left out.
+	Tab *RequestTab `form:"tab,omitempty" json:"tab,omitempty"`
+
+	// Kind Only requests of this kind. Both when left out.
+	Kind *RequestKindFilter `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// TeamId Only claim requests for this Team, and requests to join it.
+	TeamId *RequestTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// Q Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *RequestSearch `form:"q,omitempty" json:"q,omitempty"`
+
+	// CountOnly Only count the requests that match: `total` alone, with
+	// `requests` empty, no close matches and no next page. `limit` and
+	// `cursor` are still checked, so a bad one is a 400, and are then
+	// ignored.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested for the same
+	// `tab`, `kind`, `teamId` and `q`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many requests to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// CountRequestsParams defines parameters for CountRequests.
+type CountRequestsParams struct {
+	// Kind Only requests of this kind. Both when left out.
+	Kind *RequestKindFilter `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// TeamId Only claim requests for this Team, and requests to join it.
+	TeamId *RequestTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// Q Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *RequestSearch `form:"q,omitempty" json:"q,omitempty"`
+}
 
 // ListTeamsParams defines parameters for ListTeams.
 type ListTeamsParams struct {
@@ -6919,6 +7053,12 @@ type ServerInterface interface {
 	// SetOrphanHandling Change the Organization's Orphan handling
 	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
 	SetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListRequests List requests, a tab at a time
+	// (GET /api/v1/orgs/{orgSlug}/requests)
+	ListRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListRequestsParams)
+	// CountRequests Count requests on each tab
+	// (GET /api/v1/orgs/{orgSlug}/requests/counts)
+	CountRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params CountRequestsParams)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -11556,6 +11696,194 @@ func (siw *ServerInterfaceWrapper) SetOrphanHandling(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// ListRequests operation middleware
+func (siw *ServerInterfaceWrapper) ListRequests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRequestsParams
+
+	// ------------- Optional query parameter "tab" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tab", r.URL.Query(), &params.Tab, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tab"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tab", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRequests(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CountRequests operation middleware
+func (siw *ServerInterfaceWrapper) CountRequests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CountRequestsParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CountRequests(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSubscription operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSubscription(w http.ResponseWriter, r *http.Request) {
 
@@ -13241,6 +13569,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", wrapper.ApproveMembershipRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", wrapper.DenyMembershipRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", wrapper.CancelMembershipRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/requests", wrapper.ListRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/requests/counts", wrapper.CountRequests)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/extra-address-settings", wrapper.GetExtraAddressSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/extra-address-settings", wrapper.SetExtraAddressSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
@@ -22878,6 +23208,136 @@ func (response SetOrphanHandling404JSONResponse) VisitSetOrphanHandlingResponse(
 	return err
 }
 
+type ListRequestsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListRequestsParams
+}
+
+type ListRequestsResponseObject interface {
+	VisitListRequestsResponse(w http.ResponseWriter) error
+}
+
+type ListRequests200JSONResponse RequestList
+
+func (response ListRequests200JSONResponse) VisitListRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequests400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListRequests400JSONResponse) VisitListRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequests401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListRequests401JSONResponse) VisitListRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequests404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListRequests404JSONResponse) VisitListRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountRequestsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  CountRequestsParams
+}
+
+type CountRequestsResponseObject interface {
+	VisitCountRequestsResponse(w http.ResponseWriter) error
+}
+
+type CountRequests200JSONResponse RequestCounts
+
+func (response CountRequests200JSONResponse) VisitCountRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountRequests400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CountRequests400JSONResponse) VisitCountRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountRequests401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CountRequests401JSONResponse) VisitCountRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountRequests404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CountRequests404JSONResponse) VisitCountRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSubscriptionRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *PreviewSubscriptionJSONRequestBody
@@ -26442,6 +26902,12 @@ type StrictServerInterface interface {
 	// SetOrphanHandling Change the Organization's Orphan handling
 	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
 	SetOrphanHandling(ctx context.Context, request SetOrphanHandlingRequestObject) (SetOrphanHandlingResponseObject, error)
+	// ListRequests List requests, a tab at a time
+	// (GET /api/v1/orgs/{orgSlug}/requests)
+	ListRequests(ctx context.Context, request ListRequestsRequestObject) (ListRequestsResponseObject, error)
+	// CountRequests Count requests on each tab
+	// (GET /api/v1/orgs/{orgSlug}/requests/counts)
+	CountRequests(ctx context.Context, request CountRequestsRequestObject) (CountRequestsResponseObject, error)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(ctx context.Context, request PreviewSubscriptionRequestObject) (PreviewSubscriptionResponseObject, error)
@@ -29718,6 +30184,60 @@ func (sh *strictHandler) SetOrphanHandling(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrphanHandlingResponseObject); ok {
 		if err := validResponse.VisitSetOrphanHandlingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRequests operation middleware
+func (sh *strictHandler) ListRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListRequestsParams) {
+	var request ListRequestsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRequests(ctx, request.(ListRequestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRequests")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRequestsResponseObject); ok {
+		if err := validResponse.VisitListRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CountRequests operation middleware
+func (sh *strictHandler) CountRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params CountRequestsParams) {
+	var request CountRequestsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CountRequests(ctx, request.(CountRequestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CountRequests")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CountRequestsResponseObject); ok {
+		if err := validResponse.VisitCountRequestsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

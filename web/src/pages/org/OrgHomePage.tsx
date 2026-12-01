@@ -5,19 +5,16 @@ import { type ReactNode } from "react";
 
 import type {
   AppRegistrationSummary,
-  ClaimRequest,
   ConnectionAttention,
   ConnectionCounts,
-  MembershipRequest,
   Team,
 } from "../../api/client";
 import {
   appRegistrationSummaryQuery,
-  claimRequestsQuery,
   expiringWithinDays,
-  membershipRequestsQuery,
   orgQuery,
   yourTeamsQuery,
+  requestCountsQuery,
 } from "../../api/queries";
 import {
   CountValue,
@@ -50,12 +47,8 @@ import {
 } from "../../components/ui";
 import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
-import { toDecideCount } from "../../requests";
 import { formatShare, severity, severityWord, type Severity } from "../../severity";
 import { useOrgSlug } from "./useOrgSlug";
-
-// The Requests lists load at most this many of each kind at once.
-const requestsLimit = 100;
 
 type Summary = UseQueryResult<AppRegistrationSummary>;
 
@@ -622,19 +615,16 @@ function RequestsCount({
   isAdmin: boolean;
   ownsATeam: boolean | undefined;
 }) {
-  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const failed = claims.isError || memberships.isError;
-  const loaded = claims.data !== undefined && memberships.data !== undefined;
+  const counts = useQuery(requestCountsQuery(orgSlug));
+  const failed = counts.isError;
+  const loaded = counts.data !== undefined;
 
-  const toDecide = toDecideCount(claims.data, memberships.data);
+  const toDecide = counts.data?.toDecide ?? 0;
   // Whether it decides anything: an Organization admin, an owner of one of
   // its Teams (of the ten the Overview lists), or anyone the server lets
   // decide a pending Request.
   const decider = isAdmin || toDecide > 0 || ownsATeam;
-  const truncated =
-    (claims.data?.length ?? 0) >= requestsLimit || (memberships.data?.length ?? 0) >= requestsLimit;
-  const show = (n: number) => (truncated ? `${n.toLocaleString()}+` : n);
+  const show = (n: number) => n.toLocaleString();
   const link: LinkProps = { to: "/o/$orgSlug/requests", params: { orgSlug } };
 
   if (decider === true) {
@@ -648,9 +638,7 @@ function RequestsCount({
       />
     );
   }
-  const yours = (rs: readonly ClaimRequest[] | readonly MembershipRequest[] | undefined) =>
-    (rs ?? []).filter((r) => r.canCancel).length;
-  const yourCount = yours(claims.data) + yours(memberships.data);
+  const yourCount = counts.data?.yours ?? 0;
   // Until its Teams load, it's not yet known which the count is.
   if (decider === undefined && !failed) {
     return <StatCard label="Requests" detail="" count={undefined} failed={false} link={link} />;
@@ -686,7 +674,6 @@ function YourTeams({
   // admins every Team's.
   const decides = (team: Team) => isAdmin || team.myRole === "owner";
   const showToDecide = (teams.data?.teams ?? []).some(decides);
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
 
   const head: Column[] = [
     "Team",
@@ -737,13 +724,7 @@ function YourTeams({
               key={team.id}
               orgSlug={orgSlug}
               team={team}
-              toDecide={
-                !showToDecide
-                  ? undefined
-                  : decides(team)
-                    ? { requests: memberships.data, failed: memberships.isError }
-                    : null
-              }
+              toDecide={showToDecide ? decides(team) : undefined}
             />
           ))}
         </Table>
@@ -783,10 +764,10 @@ function YourTeamRow({
   orgSlug: string;
   team: Team;
   /**
-   * The pending Membership requests to count those for this Team in;
-   * null when the Account doesn't decide for it; undefined for no column.
+   * Whether the Account decides who joins this Team, when the column
+   * counts how many ask; undefined for no column.
    */
-  toDecide: { requests: MembershipRequest[] | undefined; failed: boolean } | null | undefined;
+  toDecide: boolean | undefined;
 }) {
   // The same counts, and so the same query, as the Team page's At a glance.
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
@@ -842,10 +823,10 @@ function YourTeamRow({
       </Cell>
       {toDecide !== undefined && (
         <Cell num>
-          {toDecide === null ? (
-            <span className="text-fg-3">—</span>
+          {toDecide ? (
+            <ToDecide orgSlug={orgSlug} team={team} />
           ) : (
-            <ToDecide orgSlug={orgSlug} team={team} {...toDecide} />
+            <span className="text-fg-3">—</span>
           )}
         </Cell>
       )}
@@ -854,25 +835,13 @@ function YourTeamRow({
 }
 
 /** How many people are asking to join the Team, linking to their Membership requests. */
-function ToDecide({
-  orgSlug,
-  team,
-  requests,
-  failed,
-}: {
-  orgSlug: string;
-  team: Team;
-  requests: MembershipRequest[] | undefined;
-  failed: boolean;
-}) {
-  const count = requests?.filter((r) => r.team.id === team.id && r.canDecide).length;
-  // The list stops at requestsLimit, so past it there may be more, as the
-  // Requests card says too.
-  const truncated = (requests?.length ?? 0) >= requestsLimit;
-  if (count === undefined || (count === 0 && !truncated)) {
-    return <CountValue count={count} failed={failed} />;
+function ToDecide({ orgSlug, team }: { orgSlug: string; team: Team }) {
+  const counts = useQuery(requestCountsQuery(orgSlug, { kind: "membership", teamId: team.id }));
+  const count = counts.data?.toDecide;
+  if (count === undefined || count === 0) {
+    return <CountValue count={count} failed={counts.isError} />;
   }
-  const shown = `${count.toLocaleString()}${truncated ? "+" : ""}`;
+  const shown = count.toLocaleString();
   return (
     <Link
       to="/o/$orgSlug/requests"

@@ -53,7 +53,7 @@ function useReloadClaims(orgSlug: string) {
     if (changed) patchListedAppRegistration(queryClient, orgSlug, changed, { own: true });
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
-      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "claim-requests"] }),
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "requests"] }),
     ]);
   };
 }

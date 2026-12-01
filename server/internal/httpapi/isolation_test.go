@@ -561,6 +561,33 @@ var isolationEndpoints = []isolationEndpoint{
 			}
 		},
 	},
+	{
+		// Requests, a tab at a time, filtered by another Organization's
+		// Team or searched for its names, find nothing of it.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/requests",
+		attacks: func(from, to *orgFixture) []attack {
+			ok := []int{http.StatusOK}
+			base := "/api/v1/orgs/" + from.slug + "/requests?"
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/requests", want: []int{http.StatusNotFound}},
+				{path: base + "teamId=" + to.joinTeamID.String(), want: ok},
+				{path: base + "tab=yours&teamId=" + to.teamID.String(), want: ok},
+				{path: base + "tab=decided&kind=claim&teamId=" + to.teamID.String(), want: ok},
+				{path: base + "q=" + url.QueryEscape(to.requestedAppName), want: ok},
+				{path: base + "q=" + url.QueryEscape(to.joinTeamName), want: ok},
+				{path: base + "tab=teams&q=" + url.QueryEscape(to.memberName), want: ok},
+			}
+		},
+	},
+	{
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/requests/counts",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/requests/counts", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/requests/counts?kind=membership&teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
+			}
+		},
+	},
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", func(*orgFixture) any {
 		return api.DecideMembershipRequestRequest{}
 	}),

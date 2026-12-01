@@ -1,20 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Check, CheckCheck, Inbox, SearchX, Send, X } from "lucide-react";
-import { Fragment, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import type { RequestList, RequestListItem } from "../../api/client";
 import {
   cancelClaimRequest,
   cancelMembershipRequest,
-  claimRequestsQuery,
   decideClaimRequest,
   decideMembershipRequest,
-  membershipRequestsQuery,
+  removeListedRequest,
+  requestCountsQuery,
+  requestKey,
+  requestListQuery,
+  teamQuery,
+  type RequestFilters,
 } from "../../api/queries";
 import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
   ActionGroup,
   Button,
+  Callout,
   Cell,
   ConfirmDialog,
   Dialog,
@@ -23,8 +29,11 @@ import {
   ErrorAlert,
   Expander,
   Field,
+  Highlight,
+  ListFoot,
   ListStatus,
   PageHeader,
+  SearchBox,
   Section,
   Pill,
   SkeletonRows,
@@ -43,25 +52,27 @@ import {
   type PillTone,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
-import { claimRequestStatusLabel } from "../../labels";
+import { claimRequestStatusLabel, counted } from "../../labels";
 import {
-  filterRequests,
-  mergeRequests,
-  partitionRequests,
+  requestItem,
   requestKindLabel,
   requestKindPlural,
   requestName,
+  requestSearchFields,
   requestText,
   requesterName,
-  toDecideCount,
   validateRequestsSearch,
   type RequestItem,
   type RequestKind,
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
+import { cutToMaxLength, matches } from "../../search";
 import { useEntryOpen } from "../../useEntryOpen";
+import { usePagedList, type PagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
@@ -84,7 +95,8 @@ const actionsColumn: Column = {
 
 /**
  * A table of requests: those to decide, your own, your Teams' others
- * (beside your own, on Yours), or the decided ones.
+ * (beside your own, on Yours), or the decided ones. Each is its own list,
+ * as the API pages it.
  */
 type Variant = RequestsTab | "teams";
 
@@ -114,73 +126,95 @@ const tableLabels: Record<Variant, string> = {
   decided: "Decided requests",
 };
 
-/** After a Request changes, reload what shows Requests, Teams and claims. */
+/** Each list's count in GET requests/counts. */
+const countOf = {
+  decide: "toDecide",
+  yours: "yours",
+  teams: "teams",
+  decided: "decided",
+} as const satisfies Record<Variant, string>;
+
+/**
+ * After a Request changes, take it out of the lists at once, however many
+ * pages they show, then reload what shows Requests, Teams and claims: the
+ * lists that page are checked, not loaded again whole (lists-at-scale.md
+ * §4.5). Without a request, as after a refusal, only the reload.
+ */
 function useReloadRequests(orgSlug: string) {
   const queryClient = useQueryClient();
-  return async () => {
+  return async (changed?: RequestItem) => {
+    if (changed) removeListedRequest(queryClient, orgSlug, `${changed.kind}:${changed.request.id}`);
     await Promise.all(
-      ["claim-requests", "membership-requests", "teams", "app-registrations"].map((key) =>
+      ["requests", "teams", "app-registrations"].map((key) =>
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] }),
       ),
     );
   };
 }
 
+/** The filters and search as the API takes them, leaving out those not set. */
+function filtersOf({ kind, teamId, q }: RequestsSearch): RequestFilters {
+  return {
+    ...(kind === undefined ? {} : { kind }),
+    ...(teamId === undefined ? {} : { teamId }),
+    ...(q === undefined ? {} : { q }),
+  };
+}
+
 /**
  * The Requests view, for every Organization member: the pending Claim
  * requests and Membership requests they may decide, the ones they or
- * their Teams submitted, and the decided ones. It merges the two kinds'
- * lists; the API says which ones the Account may approve, deny or cancel.
- * The tab and filters live in the URL, so the Team page can link straight
- * to the requests to join one Team.
+ * their Teams submitted, and the decided ones. The API lists both kinds
+ * together, a tab at a time, a page at a time, and counts each tab; it
+ * says which ones the Account may approve, deny or cancel. The tab, the
+ * filters and the search live in the URL, so the Team page can link
+ * straight to the requests to join one Team (lists-at-scale.md §6.4).
  */
 export function RequestsPage() {
   const orgSlug = useOrgSlug();
   const search = validateRequestsSearch(useSearch({ strict: false }));
   // The open tab lives in the URL, and a tab opens an entry; the filters
-  // are the page's, and stay as each tab opens.
+  // and the search are the page's, and stay as each tab opens.
   const [tab, openTab] = useUrlTab(search.tab, "decide", {
     kind: search.kind,
     teamId: search.teamId,
+    q: search.q,
   });
   const replaceSearch = useReplaceSearch();
   // A filter changes the entry it's on, and leaves the page where it is.
-  const setFilters = (next: Omit<RequestsSearch, "tab">) => {
+  const setFilters = (next: Pick<RequestsSearch, "kind" | "teamId">) => {
     void replaceSearch((prev) => ({ ...prev, kind: next.kind, teamId: next.teamId }), {
       keepScroll: true,
     });
   };
+  const box = useSearchBox({
+    search: search.q,
+    onSearch: (q) => {
+      void replaceSearch((prev) => ({ ...prev, q }), { keepScroll: true });
+    },
+  });
+  const searchInput = useRef<HTMLInputElement>(null);
+  // What's typed, as it's searched for.
+  const typed = trimmedSearch(cutToMaxLength(box.text));
+  const filters = filtersOf(search);
+  const unsearched = filtersOf({ ...search, q: undefined });
 
-  const claimPending = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const claimDecided = useQuery(claimRequestsQuery(orgSlug, "decided"));
-  const membershipPending = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const membershipDecided = useQuery(membershipRequestsQuery(orgSlug, "decided"));
-
-  const all = partitionRequests(
-    mergeRequests(claimPending.data ?? [], membershipPending.data ?? []),
-    mergeRequests(claimDecided.data ?? [], membershipDecided.data ?? []),
-  );
-  const shown = {
-    decide: filterRequests(all.decide, search),
-    yours: filterRequests(all.yours, search),
-    teams: filterRequests(all.teams, search),
-    decided: filterRequests(all.decided, search),
-  };
-  const pendingLoading = claimPending.isPending || membershipPending.isPending;
-  const decidedLoading = claimDecided.isPending || membershipDecided.isPending;
-  const pendingError = claimPending.error ?? membershipPending.error;
-  const decidedError = claimDecided.error ?? membershipDecided.error;
-  const toDecide = toDecideCount(claimPending.data, membershipPending.data);
-  const teamName =
-    search.teamId === undefined
-      ? undefined
-      : ([...all.decide, ...all.yours, ...all.teams, ...all.decided].find(
-          (r) => r.request.team.id === search.teamId,
-        )?.request.team.name ?? "A Team");
-  const filtered = search.kind !== undefined || search.teamId !== undefined;
-  const clearFilters = () => {
-    setFilters({});
-  };
+  // Each tab's count, for the filters and the search; the header's, for
+  // none; and, while there's a search, each tab's for the filters alone,
+  // which a search is of. With nothing set, they're one request.
+  const counts = useQuery(requestCountsQuery(orgSlug, filters));
+  const all = useQuery(requestCountsQuery(orgSlug));
+  const whole = useQuery({
+    ...requestCountsQuery(orgSlug, unsearched),
+    enabled: search.q !== undefined || typed !== undefined,
+  });
+  const toDecide = all.data?.toDecide ?? 0;
+  // The Team a link filters by, named as it's called now.
+  const team = useQuery({
+    ...teamQuery(orgSlug, search.teamId ?? ""),
+    enabled: search.teamId !== undefined,
+  });
+  const teamName = search.teamId === undefined ? undefined : (team.data?.name ?? "A Team");
   // One dialog for the page rather than one per row, so it outlasts the
   // row it decides, which leaves the table once decided.
   const [deciding, setDeciding] = useState<{ item: RequestItem; decision: Decision } | null>(null);
@@ -189,58 +223,31 @@ export function RequestsPage() {
     setDeciding({ item, decision });
     setDialogOpen(true);
   };
+  // A panel loads once it's first opened, then keeps its state.
+  const [opened, setOpened] = useState<ReadonlySet<RequestsTab>>(() => new Set([tab]));
+  if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
 
-  const panel = (t: RequestsTab, loading: boolean, error: Error | null) => (
-    <>
-      <ErrorAlert error={error} />
-      <ListStatus
-        count={loading ? undefined : shown[t].length}
-        noun="request"
-        qualifiers={[search.kind !== undefined && requestKindPlural[search.kind], teamName]}
+  const panel = (t: RequestsTab) =>
+    opened.has(t) && (
+      <RequestsPanel
+        orgSlug={orgSlug}
+        tab={t}
+        search={search}
+        filters={filters}
+        typed={typed}
+        box={box}
+        searchInput={searchInput}
+        teamName={teamName}
+        wholeCount={search.q === undefined ? undefined : whole.data?.[countOf[t]]}
+        searchingCount={(search.q === undefined ? counts.data : whole.data)?.[countOf[t]]}
+        onClearFilters={() => {
+          setFilters({});
+        }}
+        onDecide={onDecide}
       />
-      {loading ? (
-        <>
-          <p className="sr-only">Loading requests…</p>
-          <Table head={wideColumns[t]}>
-            <SkeletonRows columns={wideColumns[t].length} />
-          </Table>
-        </>
-      ) : shown[t].length === 0 ? (
-        filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="No requests match these filters"
-            action={
-              <Button variant="primary" size="sm" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            }
-          >
-            Clear them to see every request on this tab.
-          </EmptyState>
-        ) : (
-          <NothingYet orgSlug={orgSlug} tab={t} />
-        )
-      ) : (
-        <RequestsTable orgSlug={orgSlug} variant={t} requests={shown[t]} onDecide={onDecide} />
-      )}
-      {/* Beside your own, your Teams' other pending requests, which only
-          their submitters can cancel. */}
-      {t === "yours" && !loading && shown.teams.length > 0 && (
-        <Section
-          title="Your Teams’ pending requests"
-          description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
-        >
-          <RequestsTable
-            orgSlug={orgSlug}
-            variant="teams"
-            requests={shown.teams}
-            onDecide={onDecide}
-          />
-        </Section>
-      )}
-    </>
-  );
+    );
+  const tabCount = (t: RequestsTab) =>
+    counts.data === undefined ? {} : { count: counts.data[countOf[t]] };
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -249,11 +256,19 @@ export function RequestsPage() {
         pills={
           toDecide > 0 && (
             <Pill tone="warning" dot>
-              {toDecide} to decide
+              {toDecide.toLocaleString()} to decide
             </Pill>
           )
         }
         description="Claim requests for app registrations a Team isn’t an Entra owner of, and Membership requests from people who want to join a Team. You see what you can decide, what you submitted, and what’s been decided."
+      />
+      <SearchBox
+        box={box}
+        label="Search requests"
+        placeholder="Search requests…"
+        searching={typed !== undefined && typed !== search.q}
+        inputRef={searchInput}
+        className="mb-3"
       />
       <Filters
         search={search}
@@ -262,6 +277,7 @@ export function RequestsPage() {
           setFilters({ kind: next.kind, teamId: next.teamId });
         }}
       />
+      <ErrorAlert error={counts.error} />
       <Tabs
         label="Requests"
         value={tab}
@@ -269,23 +285,9 @@ export function RequestsPage() {
           openTab(v as RequestsTab);
         }}
         tabs={[
-          {
-            value: "decide",
-            label: "To decide",
-            ...(pendingLoading ? {} : { count: shown.decide.length }),
-            content: panel("decide", pendingLoading, pendingError),
-          },
-          {
-            value: "yours",
-            label: "Yours",
-            ...(pendingLoading ? {} : { count: shown.yours.length }),
-            content: panel("yours", pendingLoading, pendingError),
-          },
-          {
-            value: "decided",
-            label: "Decided",
-            content: panel("decided", decidedLoading, decidedError),
-          },
+          { value: "decide", label: "To decide", ...tabCount("decide"), content: panel("decide") },
+          { value: "yours", label: "Yours", ...tabCount("yours"), content: panel("yours") },
+          { value: "decided", label: "Decided", ...tabCount("decided"), content: panel("decided") },
         ]}
       />
       {deciding && (
@@ -300,6 +302,262 @@ export function RequestsPage() {
         />
       )}
     </main>
+  );
+}
+
+/** One of the view's lists, a page at a time, as the API lists it. */
+function useRequestList(
+  orgSlug: string,
+  list: Variant,
+  filters: RequestFilters,
+): PagedList<RequestListItem, RequestList> {
+  return usePagedList("requests", (rows) => requestListQuery(orgSlug, list, filters, rows), {
+    items: (p) => p.requests,
+    total: (p) => p.total,
+    describe: (added, shown, total) =>
+      `${counted(added, "more request")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+    noun: { one: "request", many: "requests" },
+    id: requestKey,
+    // Each tab, and Your Teams' section, keeps how many it showed apart.
+    part: list,
+  });
+}
+
+/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
+interface Drawn {
+  /** Which list they're of: its cached pages, as the query has them, and the search. */
+  pages: unknown;
+  q: string | undefined;
+  items: RequestListItem[];
+}
+
+/**
+ * A list's rows, as they're to be drawn: while a search is out, typed and
+ * not yet answered, the rows last drawn, narrowed at once by the same rules
+ * as the server's (lists-at-scale.md §5.1); otherwise the list's own.
+ */
+function useShownRequests(
+  paged: PagedList<RequestListItem, RequestList>,
+  q: string | undefined,
+  typed: string | undefined,
+) {
+  const pages = paged.query.data?.pages;
+  const [drawn, setDrawn] = useState<Drawn>();
+  if (
+    paged.items !== undefined &&
+    (drawn === undefined ||
+      drawn.pages !== pages ||
+      drawn.q !== q ||
+      drawn.items.length !== paged.items.length)
+  ) {
+    setDrawn({ pages, q, items: paged.items });
+  }
+  const searching =
+    typed !== undefined && (typed !== q || (paged.items === undefined && !paged.query.isError));
+  const narrowed =
+    searching && drawn
+      ? drawn.items.filter((r) => matches(requestSearchFields(requestItem(r)), typed))
+      : undefined;
+  const closeMatches = paged.query.data?.pages[0]?.closeMatches === true;
+  return {
+    searching,
+    narrowed: narrowed !== undefined,
+    items: narrowed ?? paged.items,
+    mark: narrowed ? typed : closeMatches ? undefined : q,
+    closeMatches,
+  };
+}
+
+/**
+ * One tab: its status line, which counts the whole tab, the table, a page
+ * at a time, and its foot. Yours has your Teams' other pending requests
+ * beside your own, as a list of their own.
+ */
+function RequestsPanel({
+  orgSlug,
+  tab,
+  search,
+  filters,
+  typed,
+  box,
+  searchInput,
+  teamName,
+  wholeCount,
+  searchingCount,
+  onClearFilters,
+  onDecide,
+}: {
+  orgSlug: string;
+  tab: RequestsTab;
+  search: RequestsSearch;
+  filters: RequestFilters;
+  /** What's typed, as it's searched for. */
+  typed: string | undefined;
+  box: SearchBoxState;
+  searchInput: RefObject<HTMLInputElement | null>;
+  teamName: string | undefined;
+  /** With a search, how many are on the tab without it, once known. */
+  wholeCount: number | undefined;
+  /** What the status line counts while a search is out. */
+  searchingCount: number | undefined;
+  onClearFilters: () => void;
+  onDecide: (item: RequestItem, decision: Decision) => void;
+}) {
+  const q = search.q;
+  const paged = useRequestList(orgSlug, tab, filters);
+  const shown = useShownRequests(paged, q, typed);
+  const list = paged.query;
+  const total = paged.foot.total;
+  const quoted = q !== undefined && `“${q}”`;
+  const qualifiers = [search.kind !== undefined && requestKindPlural[search.kind], teamName];
+  const closest = list.data?.pages[0]?.requests.length ?? 0;
+  const filtered = search.kind !== undefined || search.teamId !== undefined;
+  const items = shown.items;
+
+  return (
+    <>
+      <ErrorAlert error={list.error} />
+      {shown.searching ? (
+        <ListStatus count={searchingCount} noun="request" searching />
+      ) : shown.closeMatches ? (
+        <ListStatus
+          count={0}
+          of={wholeCount}
+          noun="request"
+          qualifiers={[
+            ...qualifiers,
+            quoted,
+            closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+          ]}
+        />
+      ) : (
+        <ListStatus
+          count={total}
+          of={q === undefined ? undefined : wholeCount}
+          noun="request"
+          qualifiers={[...qualifiers, quoted]}
+          loaded={paged.status}
+        />
+      )}
+      {items === undefined ? (
+        !list.isError && (
+          <>
+            <p className="sr-only">Loading requests…</p>
+            <Table head={wideColumns[tab]}>
+              <SkeletonRows columns={wideColumns[tab].length} />
+            </Table>
+          </>
+        )
+      ) : items.length === 0 ? (
+        !shown.narrowed &&
+        (q !== undefined ? (
+          <EmptyState
+            icon={SearchX}
+            title={`No request matches “${q}”`}
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  // Its button goes with the message: focus goes back to the box, as from the ✕.
+                  box.clear();
+                  searchInput.current?.focus();
+                }}
+              >
+                Clear search
+              </Button>
+            }
+          >
+            The search looks at who asked, the Team and the app registration.
+          </EmptyState>
+        ) : filtered ? (
+          <EmptyState
+            icon={SearchX}
+            title="No requests match these filters"
+            action={
+              <Button variant="primary" size="sm" onClick={onClearFilters}>
+                Clear filters
+              </Button>
+            }
+          >
+            Clear them to see every request on this tab.
+          </EmptyState>
+        ) : (
+          <NothingYet orgSlug={orgSlug} tab={tab} />
+        ))
+      ) : (
+        <>
+          {shown.closeMatches && !shown.narrowed && q !== undefined && (
+            <Callout tone="info" className="mb-3">
+              <p>Nothing matches “{q}” exactly. These are close.</p>
+            </Callout>
+          )}
+          <RequestsTable
+            orgSlug={orgSlug}
+            variant={tab}
+            requests={items}
+            mark={shown.mark}
+            onDecide={onDecide}
+          />
+        </>
+      )}
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
+      {/* Beside your own, your Teams' other pending requests, which only
+          their submitters can cancel. */}
+      {tab === "yours" && (
+        <TeamsRequests
+          orgSlug={orgSlug}
+          filters={filters}
+          q={q}
+          typed={typed}
+          onDecide={onDecide}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Under Yours, your Teams' other pending requests, which you may see but
+ * neither decide nor cancel: a list of their own, paged the same way, and
+ * only there when it has any.
+ */
+function TeamsRequests({
+  orgSlug,
+  filters,
+  q,
+  typed,
+  onDecide,
+}: {
+  orgSlug: string;
+  filters: RequestFilters;
+  q: string | undefined;
+  typed: string | undefined;
+  onDecide: (item: RequestItem, decision: Decision) => void;
+}) {
+  const paged = useRequestList(orgSlug, "teams", filters);
+  const shown = useShownRequests(paged, q, typed);
+  if (shown.items === undefined || shown.items.length === 0) return null;
+  return (
+    <Section
+      title="Your Teams’ pending requests"
+      description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
+    >
+      <ErrorAlert error={paged.query.error} />
+      {shown.closeMatches && !shown.narrowed && q !== undefined && (
+        <Callout tone="info" className="mb-3">
+          <p>Nothing matches “{q}” exactly. These are close.</p>
+        </Callout>
+      )}
+      <RequestsTable
+        orgSlug={orgSlug}
+        variant="teams"
+        requests={shown.items}
+        mark={shown.mark}
+        onDecide={onDecide}
+      />
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
+    </Section>
   );
 }
 
@@ -423,11 +681,14 @@ function RequestsTable({
   orgSlug,
   variant,
   requests,
+  mark,
   onDecide,
 }: {
   orgSlug: string;
   variant: Variant;
-  requests: RequestItem[];
+  requests: RequestListItem[];
+  /** What to mark in each row, as what was searched for. */
+  mark: string | undefined;
   /** Opens the dialog that approves or denies it. */
   onDecide: (item: RequestItem, decision: Decision) => void;
 }) {
@@ -445,9 +706,9 @@ function RequestsTable({
         : cancelMembershipRequest(orgSlug, item.request.id),
     onSuccess: async (_, item) => {
       toast.show({ title: `Cancelled ${requestName(item)}.` });
-      await reload();
+      await reload(item);
     },
-    onError: reload,
+    onError: () => reload(),
   });
   const actions = (item: RequestItem): ReactNode => {
     if (variant === "decide") {
@@ -505,21 +766,29 @@ function RequestsTable({
     <div ref={root}>
       <ErrorAlert error={cancel.error} />
       <Table head={head} label={tableLabels[variant]} className={cx(cancel.error && "mt-3")}>
-        {requests.map((item) =>
-          variant === "decided" ? (
-            <DecidedRow key={item.request.id} orgSlug={orgSlug} item={item} narrow={narrow} />
+        {requests.map((listed) => {
+          const item = requestItem(listed);
+          return variant === "decided" ? (
+            <DecidedRow
+              key={requestKey(listed)}
+              orgSlug={orgSlug}
+              item={item}
+              narrow={narrow}
+              mark={mark}
+            />
           ) : (
             <PendingRow
-              key={item.request.id}
+              key={requestKey(listed)}
               orgSlug={orgSlug}
               item={item}
               variant={variant}
               narrow={narrow}
+              mark={mark}
               columns={head.length}
               actions={actions(item)}
             />
-          ),
-        )}
+          );
+        })}
       </Table>
     </div>
   );
@@ -533,23 +802,27 @@ function RequestsTable({
 function RequestCell({
   orgSlug,
   item,
+  mark,
   children,
 }: {
   orgSlug: string;
   item: RequestItem;
+  /** What to mark, as what was searched for. */
+  mark: string | undefined;
   children?: ReactNode;
 }) {
   const team = item.request.team;
+  const teamName = <Highlight text={team.name} query={mark ?? ""} />;
   const teamText =
     team.id === null ? (
-      team.name
+      teamName
     ) : (
       <Link
         to="/o/$orgSlug/teams/$teamId"
         params={{ orgSlug, teamId: team.id }}
         className={dataLinkStyles}
       >
-        {team.name}
+        {teamName}
       </Link>
     );
   return (
@@ -561,10 +834,12 @@ function RequestCell({
             params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
             className={cx("font-medium", dataLinkStyles)}
           >
-            {item.request.appRegistration.displayName}
+            <Highlight text={item.request.appRegistration.displayName} query={mark ?? ""} />
           </Link>
         ) : (
-          <span className="font-medium">{capitalize(requesterName(item))}</span>
+          <span className="font-medium">
+            <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+          </span>
         )}
         <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
       </span>
@@ -583,10 +858,11 @@ function capitalize(s: string): string {
 }
 
 /** Who asked and when, as one line, for a phone's Request cell. */
-function Submitted({ item }: { item: RequestItem }) {
+function Submitted({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
     <span className="mt-1 block text-xs text-fg-2">
-      {capitalize(requesterName(item))} · <Time at={item.request.createdAt} />
+      <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} /> ·{" "}
+      <Time at={item.request.createdAt} />
     </span>
   );
 }
@@ -597,6 +873,7 @@ function PendingRow({
   item,
   variant,
   narrow,
+  mark,
   columns,
   actions,
 }: {
@@ -604,6 +881,7 @@ function PendingRow({
   item: RequestItem;
   variant: "decide" | "yours" | "teams";
   narrow: boolean;
+  mark: string | undefined;
   /** How many columns the table has, for the expanded row to span. */
   columns: number;
   actions: ReactNode;
@@ -631,18 +909,20 @@ function PendingRow({
           />
         </Cell>
         {narrow ? (
-          <RequestCell orgSlug={orgSlug} item={item}>
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
             {variant === "yours" && <span className="mt-1.5 block">{pending}</span>}
-            <Submitted item={item} />
+            <Submitted item={item} mark={mark} />
             {actions && <div className="mt-2">{actions}</div>}
           </RequestCell>
         ) : (
           <>
-            <RequestCell orgSlug={orgSlug} item={item} />
+            <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
             {variant === "yours" ? (
               <Cell>{pending}</Cell>
             ) : (
-              <Cell className="whitespace-nowrap">{capitalize(requesterName(item))}</Cell>
+              <Cell className="whitespace-nowrap">
+                <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+              </Cell>
             )}
             <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
               <Time at={item.request.createdAt} />
@@ -676,10 +956,12 @@ function DecidedRow({
   orgSlug,
   item,
   narrow,
+  mark,
 }: {
   orgSlug: string;
   item: RequestItem;
   narrow: boolean;
+  mark: string | undefined;
 }) {
   const r = item.request;
   const outcome = (
@@ -699,13 +981,13 @@ function DecidedRow({
   return (
     <tr>
       {narrow ? (
-        <RequestCell orgSlug={orgSlug} item={item}>
+        <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
           <span className="mt-1.5 block">{outcome}</span>
           <span className="mt-1 block text-xs text-fg-2">{decided}</span>
         </RequestCell>
       ) : (
         <>
-          <RequestCell orgSlug={orgSlug} item={item} />
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
           <Cell>{outcome}</Cell>
           <Cell className="whitespace-nowrap text-fg-2 tabular-nums">{decided}</Cell>
         </>
@@ -776,11 +1058,11 @@ function DecideDialog({
       decidedFocus.current = document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
       setReason("");
       onOpenChange(false);
-      await reload();
+      await reload(item);
     },
     // It may have been decided or cancelled meanwhile, or the Account may
     // no longer decide it: the lists show what's true now.
-    onError: reload,
+    onError: () => reload(),
   });
   const text = requestText(item);
   const approve = decision === "approve";
