@@ -402,15 +402,6 @@ function Names() {
               </a>
             </Name>
           </span>
-          {/* With padding, which Chromium places on its layout units. */}
-          <span className="text-xs text-fg-3">Padded:</span>
-          <span data-testid="names-one-line-padded">
-            <Name lines={1} className="w-max max-w-24">
-              <a href="#names" className={cx("px-1", dataLinkStyles)}>
-                Identity and Access
-              </a>
-            </Name>
-          </span>
         </div>
       </div>
       <div className="mt-4 w-96 max-w-full">

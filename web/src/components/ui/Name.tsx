@@ -27,7 +27,8 @@ import { cx } from "./styles";
  * or a Fragment of text and links, is cut by the box. A name is cut only
  * where it links to its page, or where the page it's on shows it whole, so
  * nobody needs the tooltip, which holds the name as it's seen: words only a
- * screen reader hears (`sr-only`) aren't in it.
+ * screen reader hears (`sr-only`) aren't in it. It's there when the name is
+ * cut by a pixel or more; below that it can be missing (useCutTitle).
  *
  * It never sets a width. For a name column in a table that can run short of
  * room, put a `min-w-*` on the Name and set `anywhere`: the column keeps that
@@ -123,98 +124,27 @@ function holdsOneElement(box: HTMLElement) {
   return box.childNodes.length === 1 && box.firstChild?.nodeType === Node.ELEMENT_NODE;
 }
 
-/**
- * The text nodes of a name that are seen: not words only a screen reader
- * hears (sr-only), placed outside the line, nor an icon's (svg). What's
- * measured for a cut, and what's in the title, are the same text.
- */
-function seenTexts(el: Node): Text[] {
-  const texts: Text[] = [];
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.parentElement?.closest(".sr-only, svg")) texts.push(node as Text);
-  }
-  return texts;
-}
-
-/** The name as it's seen. */
+/** The name as it's seen: not words only a screen reader hears (sr-only), nor an icon's (svg). */
 function seenText(box: HTMLElement): string {
-  return seenTexts(box)
-    .map((t) => t.data)
-    .join("");
-}
-
-/**
- * Whether el's seen text is wider than its content box. Whole pixels first,
- * scrollWidth against clientWidth with a pixel of slack, which also sees
- * what overflows that isn't text, such as a pseudo-element. Then, for the
- * pixel those can't see, the seen text's own width, the union of its
- * Ranges, against the box's drawn width less its padding and border, both
- * divided by the box's drawn width over its laid-out width, so a box drawn
- * scaled, as a dialog is as it opens, isn't taken for cut. Dividing so
- * cancels the computed width's rounding ("121.594px" for 121.59375): any
- * overflow past a float's error is a cut. WebKit, which lays out in 1/64
- * of a CSS pixel whatever the density, and Firefox, in 1/60, draw an
- * ellipsis for any overflow at all. Chromium, which lays out in 1/64 of a
- * device pixel, draws one only from two units over, so there a name one
- * unit over has a title and no ellipsis: a title no ellipsis needs is
- * harmless, and an ellipsis with no title isn't. Padding and border are
- * computed as specified, but Chromium places them on its layout units, so
- * at a zoom such as 110%, where 4px isn't a whole number of them, they're
- * off by a fraction of one: each such side is allowed a unit, 1/64 of a
- * device pixel. A side on whole units, as 4px at 1x and 2x, is exact, as
- * an allowance there would swallow Chromium's ellipsis at two units over.
- * jsdom has no Range rectangles, so there it's whole pixels alone.
- */
-function widerThan(el: Element): boolean {
-  if (el.scrollWidth > el.clientWidth + 1) return true;
-  const range = document.createRange();
-  if (typeof range.getBoundingClientRect !== "function") return false;
-  let left = Infinity;
-  let right = -Infinity;
-  for (const text of seenTexts(el)) {
-    range.selectNodeContents(text);
-    const r = range.getBoundingClientRect();
-    if (r.width === 0) continue;
-    left = Math.min(left, r.left);
-    right = Math.max(right, r.right);
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.parentElement?.closest(".sr-only, svg")) texts.push((node as Text).data);
   }
-  if (right < left) return false;
-  const style = getComputedStyle(el);
-  const sideWidths = [
-    style.paddingLeft,
-    style.paddingRight,
-    style.borderLeftWidth,
-    style.borderRightWidth,
-  ].map((v) => parseFloat(v) || 0);
-  const sides = sideWidths.reduce((sum, w) => sum + w, 0);
-  // A layout unit, in CSS pixels, for each side whose padding or border
-  // isn't a whole number of units, which Chromium places on one: 4px at
-  // 1.1 is 281.6 units. devicePixelRatio counts the display's density and
-  // the browser's zoom. On whole units, as 4px at 1 and at 2, it's exact.
-  const perPx = 64 * (window.devicePixelRatio || 1);
-  const allowance =
-    sideWidths.filter((w) => Math.abs(w * perPx - Math.round(w * perPx)) > 1e-3).length / perPx;
-  const drawn = el.getBoundingClientRect().width;
-  // The computed width is the content box's, or the border box's with
-  // box-sizing: border-box, as Tailwind's preflight gives every element.
-  // What's measured is always a block, or a line clamp's -webkit-box, so
-  // its width is never auto; if it were, the drawn width would stand in.
-  const width = parseFloat(style.width);
-  const laidOut = Number.isNaN(width)
-    ? drawn
-    : style.boxSizing === "border-box"
-      ? width
-      : width + sides;
-  const scale = laidOut > 0 ? drawn / laidOut : 1;
-  return (right - left) / scale - (laidOut - sides) > 1e-4 + allowance;
+  return texts.join("");
 }
 
 /**
  * The name's text while it's cut, which is while what's cut, the box or the
  * one element in it, holds more than it shows; otherwise undefined. It
- * measures again when the box changes size, when the text changes and once
+ * checks again when the box changes size, when the text changes and once
  * the fonts have loaded, not on every render.
+ *
+ * Cut is the browser's own scrollWidth and scrollHeight against the box's,
+ * in whole pixels. A name cut by less than a pixel can be drawn with an
+ * ellipsis and no title: the tooltip is a convenience, as a cut name always
+ * links to where it's shown whole, and a check finer than a pixel differs
+ * between browsers and systems.
  */
 function useCutTitle(
   ref: RefObject<HTMLElement | null>,
@@ -229,51 +159,26 @@ function useCutTitle(
       return;
     }
     let live = true;
-    const measure = () => {
+    const check = () => {
       if (!live) return;
       const cut = element ? box.firstElementChild : box;
-      if (!cut) {
-        setTitle(undefined);
-        return;
-      }
       // Below, a pixel of slack: a line's height can round up by a fraction.
-      // At the side, widerThan: one line cut by a fraction of a pixel still
-      // shows its ellipsis, so any overflow is a cut.
-      const more = cut.scrollHeight > cut.clientHeight + 1 || widerThan(cut);
+      const more =
+        !!cut && (cut.scrollWidth > cut.clientWidth || cut.scrollHeight > cut.clientHeight + 1);
       setTitle(more ? seenText(box) : undefined);
-      // In development only, how many times it has measured, so a test can
-      // wait for it to measure again. Vite takes it out of the build.
-      if (import.meta.env.DEV) box.dataset.measured = String(Number(box.dataset.measured ?? 0) + 1);
     };
-    measure();
-    const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    check();
+    const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(check);
     resized?.observe(box);
-    const changed = new MutationObserver(measure);
+    const changed = new MutationObserver(check);
     changed.observe(box, { childList: true, subtree: true, characterData: true });
     // Text can reflow when a font arrives without the box changing size.
     // jsdom has no document.fonts.
-    if ("fonts" in document) void document.fonts.ready.then(measure);
-    // And a layout unit is smaller or larger when the window moves to a
-    // display of another density, or the browser zooms, which needn't
-    // resize the box: a media query for the density it has now says when
-    // it changes, and is set again for the new one.
-    let density: MediaQueryList | undefined;
-    const watchDensity = () => {
-      density?.removeEventListener("change", densityChanged);
-      if (typeof window.matchMedia !== "function") return;
-      density = window.matchMedia(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
-      density.addEventListener("change", densityChanged);
-    };
-    function densityChanged() {
-      measure();
-      watchDensity();
-    }
-    watchDensity();
+    if ("fonts" in document) void document.fonts.ready.then(check);
     return () => {
       live = false;
       resized?.disconnect();
       changed.disconnect();
-      density?.removeEventListener("change", densityChanged);
     };
   }, [ref, enabled, element]);
   return title;

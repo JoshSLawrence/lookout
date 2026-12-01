@@ -527,8 +527,9 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
         // What's cut: the one element in it, such as a link, or the name.
         const c = (name.firstElementChild ?? name) as HTMLElement;
         // One line is cut at the side: when the text on one line, measured in
-        // a hidden copy beside it, is wider than the box it's in. Other names
-        // are cut below, at their lines.
+        // a hidden copy beside it, is wider than the box it's in; and how far
+        // from fitting it is, either way. Other names are cut below, at their
+        // lines.
         const atSide = () => {
           const copy = c.cloneNode(true) as HTMLElement;
           copy.style.cssText =
@@ -543,14 +544,16 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
             parseFloat(s.paddingRight) -
             parseFloat(s.borderLeftWidth) -
             parseFloat(s.borderRightWidth);
-          return text > inner + 1 / 64;
+          return { cut: text > inner, by: Math.abs(text - inner) };
         };
+        const side = limit === 1 ? atSide() : undefined;
         return {
           text: name.textContent,
           limit,
           lines: Math.round(name.getBoundingClientRect().height / lineHeight),
           inside: name.getBoundingClientRect().right <= edge,
-          cut: limit === 1 ? atSide() : c.scrollHeight > c.clientHeight + 1,
+          cut: side ? side.cut : c.scrollHeight > c.clientHeight + 1,
+          by: side?.by,
           title: name.getAttribute("title"),
         };
       });
@@ -563,6 +566,9 @@ test("a name wraps to two lines and is then cut, with its title only when it's c
       expect(name.lines, `${box}: ${name.text}`).toBeLessThanOrEqual(name.limit);
       // A string with no spaces breaks, rather than widening its box.
       expect(name.inside, `${box}: ${name.text}`).toBe(true);
+      // A one-line name is at least a pixel from fitting, either way: Name's
+      // title is sure only from a pixel over.
+      if (name.by !== undefined) expect(name.by, `${box}: ${name.text}`).toBeGreaterThanOrEqual(1);
       expect(name.title, `${box}: ${name.text}`).toBe(name.cut ? name.text : null);
     }
     // One line, whole; and the 123-character Key Vault secret name, cut at
@@ -675,7 +681,9 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
   }
 });
 
-test("a name cut at the side by less than a pixel still has its title", async ({ page }) => {
+test("a one-line name cut at the side has its title, and loses it when it fits again", async ({
+  page,
+}) => {
   await openGallery(page);
   const name = page.getByTestId("names-one-line").locator("[data-name]");
   const text = await name.getByRole("link").evaluate((a) => {
@@ -688,19 +696,17 @@ test("a name cut at the side by less than a pixel still has its title", async ({
       n.style.width = `${String(w)}px`;
       n.style.maxWidth = "none";
     }, width);
-  // Whole, with a pixel to spare: no title.
+  // Whole, with a pixel to spare: no title. Short of its text by 2px: cut,
+  // with its title. Whole again: the title goes.
   await fit(text + 1);
   await expect(name).not.toHaveAttribute("title");
-  // Short of its text by half a pixel, then a quarter: cut, with its title.
-  for (const short of [0.5, 0.25]) {
-    await fit(text - short);
-    await expect(name, `short by ${String(short)}px`).toHaveAttribute("title", "Payments Platform");
-    await fit(text + 1);
-    await expect(name).not.toHaveAttribute("title");
-  }
+  await fit(text - 2);
+  await expect(name, "short by 2px").toHaveAttribute("title", "Payments Platform");
+  await fit(text + 1);
+  await expect(name, "whole again").not.toHaveAttribute("title");
 });
 
-test("a one-line name that fits has no title, and one cut by under a pixel has, even with words only a screen reader hears", async ({
+test("a one-line name that fits has no title, and one that's cut has, even with words only a screen reader hears", async ({
   page,
 }) => {
   await openGallery(page);
@@ -724,14 +730,12 @@ test("a one-line name that fits has no title, and one cut by under a pixel has, 
         n.style.width = `${String(w)}px`;
         n.style.maxWidth = "none";
       }, width);
-    // Short of it by half a pixel, then a quarter: cut, with the seen text
-    // as its title. Then whole again: the title goes.
-    for (const short of [0.5, 0.25]) {
-      await fit(text - short);
-      await expect(name, `${id} short by ${String(short)}px`).toHaveAttribute("title", seen);
-      await fit(text + 1);
-      await expect(name, `${id} whole again`).not.toHaveAttribute("title");
-    }
+    // Short of it by 2px: cut, with the seen text as its title. Then whole
+    // again: the title goes.
+    await fit(text - 2);
+    await expect(name, `${id} short by 2px`).toHaveAttribute("title", seen);
+    await fit(text + 1);
+    await expect(name, `${id} whole again`).not.toHaveAttribute("title");
   }
   // The words only a screen reader hears are still in its name. Chromium
   // puts a space before them, as they're placed outside the line.
