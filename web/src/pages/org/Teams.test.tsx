@@ -50,25 +50,28 @@ function account(a: { id: string; displayName: string }): AccountSummary {
 /** What member search finds: everyone, as these tests search. */
 const everyone = { accounts: [account(avery), account(blake), account(dana)] };
 
+/** The Team digest the Team page's rail shows. */
+const paymentsDigest = {
+  cadence: "weekly",
+  time: "08:00",
+  weekday: "monday",
+  timeZone: "Europe/London",
+  nextDigestAt: "2026-11-23T08:00:00Z",
+  canManage: true,
+  canSendToSelf: true,
+  recipients: 3,
+  members: 3,
+  membersReceiving: 3,
+  extraAddresses: 0,
+  sendsToRecipientsLeft: 3,
+} as const;
+
 /** What the Team page loads besides the Team and its members: its rail and tab counts. */
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
     handlers.appRegistrationSummary(summary()),
-    handlers.teamDigest({
-      cadence: "weekly",
-      time: "08:00",
-      weekday: "monday",
-      timeZone: "Europe/London",
-      nextDigestAt: "2026-11-23T08:00:00Z",
-      canManage: true,
-      canSendToSelf: true,
-      recipients: 3,
-      members: 3,
-      membersReceiving: 3,
-      extraAddresses: 0,
-      sendsToRecipientsLeft: 3,
-    }),
+    handlers.teamDigest(paymentsDigest),
   ];
 }
 
@@ -874,6 +877,92 @@ describe("Teams", () => {
     });
     expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
     expect(screen.getByRole("table", { name: "Team owners of Payments" })).toBeInTheDocument();
+  });
+
+  /** Holds the Team digest's reload, which a change waits for, until the function it returns is called. */
+  function holdDigest() {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
+        await held;
+        return HttpResponse.json(paymentsDigest);
+      }),
+    );
+    return release;
+  }
+
+  it("keeps Leave Team… open while it's sent, though a reload says you've left and its button has gone (#391)", async () => {
+    const member = { ...payments, owners: [dana], myRole: "member" as const, canManage: false };
+    let release: () => void = () => undefined;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization({ ...contoso, role: "member" }),
+      handlers.team(member),
+      handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
+      handlers.removeTeamMember(() => {
+        // The Team reloads at once, without Avery; the digest, late.
+        server.use(handlers.team({ ...member, memberCount: 1, myRole: null }));
+        release = holdDigest();
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Leave Team…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Leave the Team Payments" });
+    const verb = within(dialog).getByRole("button", { name: "Leave Team" });
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Leave Team…" })).not.toBeInTheDocument();
+    });
+    // Still sending, so still there, with its words.
+    await settle();
+    expect(dialog).toBeInTheDocument();
+    expect(verb).toHaveAttribute("aria-busy", "true");
+    expect(dialog).toHaveAccessibleDescription(/^You’ll stop getting the Payments Team’s email/);
+    release();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You left the Payments Team.");
+    expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
+  });
+
+  it("keeps the remove dialog open while it's sent, though the row has gone (#391)", async () => {
+    let release: () => void = () => undefined;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.removeTeamMember(() => {
+        server.use(handlers.teamMembers({ members: [teamMember(avery, "owner")] }));
+        release = holdDigest();
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
+    const verb = within(dialog).getByRole("button", { name: "Remove Dana Invitee" });
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(screen.queryByRole("row", { name: /Dana Invitee/ })).not.toBeInTheDocument();
+    });
+    await settle();
+    expect(dialog).toBeInTheDocument();
+    expect(verb).toHaveAttribute("aria-busy", "true");
+    release();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    // The row's ⋯ has gone with it, so focus goes to the Members panel.
+    expect(screen.getByRole("tabpanel", { name: /^Members/ })).toHaveFocus();
   });
 
   it("adds a member found by searching, from the Add a member dialog", async () => {
@@ -2002,19 +2091,21 @@ describe("A Team role change", () => {
     const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
     expect(verb).toHaveClass("bg-accent");
     // After the change, the Organization's reload answers at once, saying
-    // Avery isn't an Organization admin now, and Dana has left as Team
-    // owner; the Team answers late, so the dialog is still sending.
+    // Avery isn't an Organization admin now, and so does the Team's,
+    // saying Dana has left as Team owner, so Avery, still a Team owner in
+    // the rows on screen, would be the last one. The Team's members answer
+    // late, as does the Team digest, whose reload the change waits for, so
+    // the dialog is still sending. (The members are a paged list, whose
+    // reload the change doesn't wait for: lists-at-scale.md §4.5.)
     let orgReloads = 0;
+    let teamReloads = 0;
     server.use(
       http.get("*/api/v1/orgs/:orgSlug", () => {
         orgReloads++;
         return HttpResponse.json({ ...contoso, role: "member" });
       }),
-      // The Team's members are a paged list, whose reload the change
-      // doesn't wait for, as the row is put in place from the answer
-      // (lists-at-scale.md §4.5): the Team's own reload is what's late.
-      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () => {
+        teamReloads++;
         return HttpResponse.json({
           ...payments,
           owners: [avery],
@@ -2022,11 +2113,19 @@ describe("A Team role change", () => {
           canManage: true,
         });
       }),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return HttpResponse.json(paymentsDigest);
+      }),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }),
       handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "member")] }),
     );
     await userEvent.click(verb);
     await waitFor(() => {
       expect(orgReloads).toBeGreaterThan(0);
+      expect(teamReloads).toBeGreaterThan(0);
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(dialog).toBeInTheDocument();
@@ -2037,6 +2136,45 @@ describe("A Team role change", () => {
       expect(dialog).not.toBeInTheDocument();
     });
     expect(sent).toEqual([{ role: "member" }]);
+  });
+
+  it("keeps your own demotion open while it's sent, though a reload takes the row's actions away (#391)", async () => {
+    // Avery is a Team owner, and not an Organization admin.
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")], undefined, "member");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team member: Avery Operator" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
+    const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
+    // The Team reloads at once: Avery can't manage it now. The digest, late.
+    server.use(
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
+      handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
+    );
+    let release: () => void = () => undefined;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return HttpResponse.json(paymentsDigest);
+      }),
+    );
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(screen.queryByRole("columnheader", { name: "Actions" })).not.toBeInTheDocument();
+    });
+    await settle();
+    expect(dialog).toBeInTheDocument();
+    expect(verb).toHaveAttribute("aria-busy", "true");
+    expect(dialog).toHaveAccessibleDescription(memberDemotion);
+    release();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
+    // Its button has gone, so focus starts again at the page's title.
+    expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
   });
 
   /** Reloads what the page shows, as the window regaining focus does. */

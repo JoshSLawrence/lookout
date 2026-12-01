@@ -24,7 +24,6 @@ import {
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 900 };
 
-/** Records the PUTs whose path ends with suffix, as they're sent. */
 /**
  * Opens a Team role change for who on the Team page: from the button
  * beside their name, or, when the members table is under 640px wide, from
@@ -43,6 +42,7 @@ async function openTeamRoleChange(page: Page, who: string, label: string) {
   return menu;
 }
 
+/** Records the PUTs whose path ends with suffix, as they're sent. */
 function recordPuts(page: Page, suffix: RegExp) {
   const sent: string[] = [];
   page.on("request", (request) => {

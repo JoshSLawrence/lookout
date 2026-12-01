@@ -1,15 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, SearchX, UserMinus, UserPlus } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -211,9 +203,10 @@ export function TeamPage() {
     enabled: canSeeMembers && (search.q !== undefined || typed !== undefined),
   });
   const wholeCount = search.q === undefined ? members.foot.total : whole.data;
-  // Leave Team…, from the header, which stays open once you've left and
-  // the button that opened it has gone.
-  const [leaving, setLeaving] = useState(false);
+  // Leave Team…, from the header: your Team role as it opened, or null
+  // while it's closed. It stays open while it's sent, though a reload
+  // says you've left meanwhile and the button that opened it has gone.
+  const [leaving, setLeaving] = useState<TeamRole | null>(null);
   const leaveButton = useRef<HTMLButtonElement>(null);
   const filters = activityFilters(search);
   // A panel loads once it's first opened, then keeps its state.
@@ -307,7 +300,7 @@ export function TeamPage() {
       ref={leaveButton}
       variant="danger"
       onClick={() => {
-        setLeaving(true);
+        setLeaving(t.myRole);
       }}
     >
       Leave Team…
@@ -374,10 +367,10 @@ export function TeamPage() {
           </>
         }
       />
-      {leaving && myAccount && t.myRole && (
+      {leaving && myAccount && (
         <MemberChangeDialog
           account={myAccount}
-          role={t.myRole}
+          role={leaving}
           team={t}
           self
           orgAdmin={org.data?.role === "admin"}
@@ -386,7 +379,7 @@ export function TeamPage() {
           orgSlug={orgSlug}
           onConfirm={(replacement) => change(myAccount.id, "remove", replacement)}
           onClose={() => {
-            setLeaving(false);
+            setLeaving(null);
           }}
           onGone={(teamGone) => {
             titleOnceGone.current = teamGone;
@@ -656,6 +649,13 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
   );
 }
 
+/** A change to a Team member that a row asked for, and what asked for it, where focus goes back to. */
+interface Changing {
+  member: TeamMember;
+  action: MemberChange;
+  from: HTMLElement | null;
+}
+
 /** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
 interface Drawn {
   /** Which list they're of: its cached pages, as the query has them, and the search. */
@@ -737,6 +737,17 @@ function MembersPanel({
       : undefined;
   const members = narrowed ?? paged.items;
   const mark = narrowed ? typed : closeMatches ? undefined : q;
+
+  // The change a row's dialog asks about. It's the panel's, not the row's,
+  // so the dialog stays open while it's sent, though the row goes, as on
+  // removing someone, or its actions do, as on making yourself a Team
+  // member without being an Organization admin. It shows them as the rows
+  // now have them, or as they were once their row has gone.
+  const [changing, setChanging] = useState<Changing>();
+  const current =
+    (changing && paged.items?.find((m) => m.account.id === changing.member.account.id)) ??
+    changing?.member;
+  const changingSelf = current !== undefined && current.account.id === myId;
 
   const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -828,11 +839,9 @@ function MembersPanel({
                   compact={compact}
                   mark={mark}
                   self={m.account.id === myId}
-                  orgAdmin={orgAdmin}
-                  lastOwner={m.role === "owner" && ownerCount === 1}
-                  orgSlug={orgSlug}
-                  onChange={(action, replacement) => onChange(m.account.id, action, replacement)}
-                  onReload={onReload}
+                  onAction={(action, from) => {
+                    setChanging({ member: m, action, from });
+                  }}
                 />
               ))}
             </Table>
@@ -840,6 +849,38 @@ function MembersPanel({
         )}
         {!narrowed && <ListFoot foot={paged.foot} />}
       </div>
+      {changing && current && (
+        <MemberChangeDialog
+          account={current.account}
+          role={current.role}
+          team={team}
+          self={changingSelf}
+          orgAdmin={orgAdmin}
+          action={changing.action}
+          lastOwner={current.role === "owner" && ownerCount === 1}
+          orgSlug={orgSlug}
+          onConfirm={(replacement) =>
+            onChange(changing.member.account.id, changing.action, replacement)
+          }
+          onClose={() => {
+            setChanging(undefined);
+          }}
+          onGone={onReload}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const target = changing.from;
+            if (target?.isConnected) {
+              target.focus();
+            } else if (changingSelf && changing.action === "demote") {
+              // You can't manage the Team now, so the page has changed
+              // around you: start again at its title.
+              focusPageTitle();
+            } else {
+              document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
+            }
+          }}
+        />
+      )}
     </>
   );
 }
@@ -858,7 +899,8 @@ function focusPageTitle() {
  * dialog has asked; the menu beside it removes them. Your own row has only
  * the role change, as Leave Team… is in the page's header. Under 640px
  * (compact), the role change is in the menu too, so the row keeps only its
- * ⋯, as a phone has no room for the button beside the name.
+ * ⋯, as a phone has no room for the button beside the name. The dialog is
+ * the panel's (onAction).
  */
 function MemberRow({
   member,
@@ -867,11 +909,7 @@ function MemberRow({
   compact,
   mark,
   self,
-  orgAdmin,
-  lastOwner,
-  orgSlug,
-  onChange,
-  onReload,
+  onAction,
 }: {
   member: TeamMember;
   team: Team;
@@ -882,25 +920,14 @@ function MemberRow({
   /** What to mark in the name and the line under it: the search, or nothing for close matches. */
   mark: string | undefined;
   self: boolean;
-  /** Whether you're an Organization admin, who manages every Team whatever your Team role. */
-  orgAdmin: boolean;
-  /** Whether they're its only Team owner, so a change needs a replacement. */
-  lastOwner: boolean;
-  /** The Organization to search for a replacement Team owner in. */
-  orgSlug: string;
-  onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
-  /** Reloads the Team and its members, saying whether the Team was found deleted. */
-  onReload: (teamGone: boolean) => void;
+  /** Asks for a change, from the button or the menu that asked, where focus goes back to. */
+  onAction: (action: MemberChange, from: HTMLElement | null) => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
   const detail = account.email ?? account.username;
-  const [changing, setChanging] = useState<MemberChange | null>(null);
   const roleButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
-  // Where focus goes once the dialog closes: what opened it, if it's still
-  // there, or else the Members panel.
-  const returnFocus = useRef<RefObject<HTMLButtonElement | null>>(roleButton);
   const canRemove = team.canManage && !self;
   const roleChange: MemberChange = role === "member" ? "promote" : "demote";
   const roleLabel = role === "member" ? "Make Team owner" : "Make Team member";
@@ -968,8 +995,7 @@ function MemberRow({
                 // Its name, "Make Team owner: <name>", starts with what it shows.
                 aria-label={`${roleLabel}: ${name}`}
                 onClick={() => {
-                  returnFocus.current = roleButton;
-                  setChanging(roleChange);
+                  onAction(roleChange, roleButton.current);
                 }}
               >
                 {roleLabel}
@@ -992,8 +1018,7 @@ function MemberRow({
                 {compact && (
                   <DropdownMenuItem
                     onSelect={() => {
-                      returnFocus.current = menuButton;
-                      setChanging(roleChange);
+                      onAction(roleChange, menuButton.current);
                     }}
                   >
                     {roleLabel}…
@@ -1004,8 +1029,7 @@ function MemberRow({
                     danger
                     icon={UserMinus}
                     onSelect={() => {
-                      returnFocus.current = menuButton;
-                      setChanging("remove");
+                      onAction("remove", menuButton.current);
                     }}
                   >
                     Remove
@@ -1014,36 +1038,6 @@ function MemberRow({
               </DropdownMenu>
             )}
           </div>
-          {changing && (
-            <MemberChangeDialog
-              account={account}
-              role={role}
-              team={team}
-              self={self}
-              orgAdmin={orgAdmin}
-              action={changing}
-              lastOwner={lastOwner}
-              orgSlug={orgSlug}
-              onConfirm={(replacement) => onChange(changing, replacement)}
-              onClose={() => {
-                setChanging(null);
-              }}
-              onGone={onReload}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const target = returnFocus.current.current;
-                if (target?.isConnected) {
-                  target.focus();
-                } else if (self && changing === "demote") {
-                  // You can't manage the Team now, so the page has changed
-                  // around you: start again at its title.
-                  focusPageTitle();
-                } else {
-                  document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
-                }
-              }}
-            />
-          )}
         </Cell>
       )}
     </tr>
