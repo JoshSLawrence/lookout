@@ -7266,7 +7266,8 @@ export interface operations {
                 mine?: boolean;
                 /**
                  * @description Only count the Teams that match: `total` alone, with `teams`
-                 *     empty, no close matches and no next page.
+                 *     empty, no close matches and no next page. `limit` and `cursor`
+                 *     are still checked, so a bad one is a 400, and are then ignored.
                  */
                 countOnly?: boolean;
                 /**

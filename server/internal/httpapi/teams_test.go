@@ -705,15 +705,20 @@ func TestListTeamsSearch(t *testing.T) {
 	// countOnly counts, and lists nothing: neither the Teams that match nor
 	// close ones.
 	for _, tc := range []struct {
+		who   *browser
 		query string
 		total int
 	}{
-		{"countOnly=true", 28},
-		{q("pay") + "&countOnly=true", 2},
-		{q("paymens") + "&countOnly=true", 0},
-		{q("billing") + "&countOnly=true&limit=5", 24},
+		{o.dana, "countOnly=true", 28},
+		{o.dana, q("pay") + "&countOnly=true", 2},
+		{o.dana, q("paymens") + "&countOnly=true", 0},
+		{o.dana, q("billing") + "&countOnly=true&limit=5", 24},
+		// Your Teams: Avery made, and so owns, every one; Dana is on none.
+		{o.avery, "mine=true&countOnly=true", 28},
+		{o.avery, q("pay") + "&mine=true&countOnly=true", 2},
+		{o.dana, "mine=true&countOnly=true", 0},
 	} {
-		got := list(o.dana, tc.query)
+		got := list(tc.who, tc.query)
 		if len(got.Teams) != 0 || got.Teams == nil || got.Total != tc.total || got.CloseMatches || got.NextCursor != nil {
 			t.Errorf("%q: %d Teams (total %d, closeMatches %v, next %v), want none, total %d, no close matches, no next",
 				tc.query, len(got.Teams), got.Total, got.CloseMatches, got.NextCursor, tc.total)
