@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
 import { createOrganization, csrf, inviteDana, orgTab, signIn, unique } from "./helpers";
@@ -304,46 +304,64 @@ async function membersOrg(page: Page, browser: Parameters<typeof inviteDana>[1])
  */
 async function sixtyMembers(page: Page, slug: string) {
   const path = `/api/v1/orgs/${slug}/members`;
+  // The answers being made, each from a request to the API itself, which
+  // fails the test if it's still out when the test ends.
+  const answering = new Set<Promise<void>>();
   await page.route(
     (url) => url.pathname === path && !url.searchParams.has("q"),
-    async (route) => {
-      const url = new URL(route.request().url());
-      const real = await route.fetch({ url: `${url.origin}${path}?limit=100` });
-      const body = (await real.json()) as {
-        members: { account: { id: string; displayName: string; email: string | null } }[];
-      };
-      const first = body.members[0];
-      if (!first) throw new Error("No member to copy");
-      const all = [
-        ...body.members,
-        ...Array.from({ length: 58 }, (_, i) => {
-          const n = String(i + 1).padStart(2, "0");
-          return {
-            ...first,
-            role: "member",
-            account: {
-              id: `00000000-0000-4000-9000-0000000000${n}`,
-              displayName: `Member ${n}`,
-              email: `member${n}@contoso.example`,
-              username: null,
-            },
-          };
-        }),
-      ];
-      const limit = Number(url.searchParams.get("limit") ?? 25);
-      const from = Number(/^e2e(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
-      const to = Math.min(all.length, from + limit);
-      const countOnly = url.searchParams.get("countOnly") === "true";
-      await route.fulfill({
-        json: {
-          members: countOnly ? [] : all.slice(from, to),
-          total: all.length,
-          nextCursor: !countOnly && to < all.length ? `e2e${String(to)}` : null,
-          closeMatches: false,
-        },
+    (route) => {
+      const answer = answerSixty(route, path);
+      answering.add(answer);
+      return answer.finally(() => {
+        answering.delete(answer);
       });
     },
   );
+  return {
+    /** Waits for every answer the route has begun: a test's last step. */
+    settled: async () => {
+      while (answering.size > 0) await Promise.allSettled([...answering]);
+    },
+  };
+}
+
+/** Answers one request for the member directory from the real one, padded to 60. */
+async function answerSixty(route: Route, path: string) {
+  const url = new URL(route.request().url());
+  const real = await route.fetch({ url: `${url.origin}${path}?limit=100` });
+  const body = (await real.json()) as {
+    members: { account: { id: string; displayName: string; email: string | null } }[];
+  };
+  const first = body.members[0];
+  if (!first) throw new Error("No member to copy");
+  const all = [
+    ...body.members,
+    ...Array.from({ length: 58 }, (_, i) => {
+      const n = String(i + 1).padStart(2, "0");
+      return {
+        ...first,
+        role: "member",
+        account: {
+          id: `00000000-0000-4000-9000-0000000000${n}`,
+          displayName: `Member ${n}`,
+          email: `member${n}@contoso.example`,
+          username: null,
+        },
+      };
+    }),
+  ];
+  const limit = Number(url.searchParams.get("limit") ?? 25);
+  const from = Number(/^e2e(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
+  const to = Math.min(all.length, from + limit);
+  const countOnly = url.searchParams.get("countOnly") === "true";
+  await route.fulfill({
+    json: {
+      members: countOnly ? [] : all.slice(from, to),
+      total: all.length,
+      nextCursor: !countOnly && to < all.length ? `e2e${String(to)}` : null,
+      closeMatches: false,
+    },
+  });
 }
 
 test.describe("the Members list", () => {
@@ -352,7 +370,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, org.slug);
     await page.setViewportSize({ width: 1280, height: 700 });
     const asked: URL[] = [];
     page.on("request", (r) => {
@@ -387,7 +405,9 @@ test.describe("the Members list", () => {
     expect(await page.evaluate(() => localStorage.getItem("lookout-rows:teams"))).toBeNull();
     await control.selectOption("25");
     await expect(memberRows(page)).toHaveCount(25);
+    await expect(shownLine(page)).toHaveText("Showing 25 of 60");
     expect(await page.evaluate(() => localStorage.length)).toBe(0);
+    await sixty.settled();
   });
 
   test("searches on the server: ranked, marked, accents folded, close matches, and nothing", async ({
@@ -453,7 +473,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, org.slug);
     await page.setViewportSize({ width: 390, height: 844 });
     const menu = page.getByRole("button", { name: "Open navigation" });
     if (await menu.isVisible()) await menu.click();
@@ -490,10 +510,14 @@ test.describe("the Members list", () => {
 
     // Searching keeps it so.
     await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
+    // Answered, and counted: the rows narrow in the browser before the
+    // server answers, and the whole directory is counted as the search begins.
+    await expect(status(page)).toHaveText("1 of 60 members · “dana”");
     await expect(memberRows(page)).toHaveCount(1);
     expect(await noSidewaysScroll(page)).toBe(true);
     await page.setViewportSize({ width: 320, height: 700 });
     expect(await noSidewaysScroll(page)).toBe(true);
+    await sixty.settled();
   });
 
   test("Back comes to every row shown, and the window where it was, without asking; once uncached, the first page at the top", async ({
@@ -501,7 +525,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, org.slug);
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.clock.install();
     await page.goto(`/o/${org.slug}`);
@@ -545,5 +569,6 @@ test.describe("the Members list", () => {
     await expect(page).toHaveURL(list);
     await expect(memberRows(page)).toHaveCount(25);
     await expect.poll(() => scrollY(page)).toBe(0);
+    await sixty.settled();
   });
 });
