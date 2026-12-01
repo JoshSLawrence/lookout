@@ -23,6 +23,7 @@ type Account struct {
 	DefaultOrganizationID    *uuid.UUID
 	Upn                      *string
 	SearchText               *string
+	SearchName               *string
 }
 
 type AppRegistration struct {

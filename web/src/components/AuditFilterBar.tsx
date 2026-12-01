@@ -2,11 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { AuditActionGroup } from "../api/client";
-import { appRegistrationQuery, appRegistrationSearchQuery, teamQuery } from "../api/queries";
+import { ApiError, type AccountSummary, type AuditActionGroup } from "../api/client";
+import {
+  appRegistrationQuery,
+  appRegistrationSearchQuery,
+  memberQuery,
+  teamQuery,
+} from "../api/queries";
 import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilters";
 import { isComposing } from "../composing";
 import { auditActionLabel, auditGroupLabel } from "../labels";
+import { MemberSearch } from "./MemberSearch";
 import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Input, cx, linkStyles } from "./ui";
 import { controlFocus, controlMotion } from "./ui/styles";
@@ -20,11 +26,21 @@ export interface FilterOption {
 /** How long the app registration search waits for typing to pause. */
 const SEARCH_DEBOUNCE_MS = 300;
 
+/** Lookout itself, which acts on schedules: the Actor filter's "system". */
+const LOOKOUT_ACTOR: AccountSummary = {
+  id: "system",
+  displayName: "Lookout (system)",
+  email: null,
+  username: null,
+};
+
 /**
- * The audit log's filter bar: action, actor and Entra tenant in a row, the
- * date range, Team and app registration under More filters, and the
+ * The audit log's filter bar: action and Entra tenant in a row; the date
+ * range, actor, Team and app registration under More filters; and the
  * filters that are set as chips, each removable. It shows only the filters
  * it's given options for, so a Team's Activity can leave out the Team. The
+ * actor, Team and app registration are searches, which load nobody and
+ * nothing up front, so an Organization of any size opens it at once. The
  * page keeps the filters in the URL. actions, such as the audit log's
  * Export button, go at the row's end.
  */
@@ -48,8 +64,13 @@ export function AuditFilterBar({
   onChange: (filters: AuditFilters) => void;
   /** The action groups and actions to filter by, as the API lists them. */
   actionGroups: AuditActionGroup[];
-  /** Who may have acted. Without them, there's no actor filter. */
-  actors?: FilterOption[];
+  /**
+   * Whether to offer a Member search for who acted, which finds Lookout
+   * itself too. Only Organization admins may see every member's activity
+   * (ADR-0012). Undefined while that isn't known yet, such as while the
+   * reader's role loads.
+   */
+  actors?: boolean | undefined;
   /** Whether to offer a search of the Organization's Teams. */
   teams?: boolean;
   /** Without them, there's no Entra tenant filter. */
@@ -74,16 +95,19 @@ export function AuditFilterBar({
       filters.to !== undefined ||
       filters.since !== undefined ||
       filters.until !== undefined ||
+      (actors && filters.actor !== undefined) ||
       (teams && filters.teamId !== undefined) ||
       filters.appRegistrationId !== undefined,
   );
+  // Who was just picked, to name in the chip without asking for them.
+  const [picked, setPicked] = useState<AccountSummary>();
   const rangeError = auditRangeError(filters);
   const action = filters.action
     ? `action:${filters.action}`
     : filters.group
       ? `group:${filters.group}`
       : "";
-  const chips = useChips({ orgSlug, filters, actors, entraTenants });
+  const chips = useChips({ orgSlug, filters, actors, picked, entraTenants });
 
   return (
     <form
@@ -126,17 +150,6 @@ export function AuditFilterBar({
             </option>
           )}
         </ChipSelect>
-        {actors && (
-          <OptionSelect
-            label="Actor"
-            any="Anyone"
-            options={actors}
-            value={filters.actor}
-            onChange={(actor) => {
-              set({ actor });
-            }}
-          />
-        )}
         {entraTenants && (
           <OptionSelect
             label="Entra tenant"
@@ -189,6 +202,20 @@ export function AuditFilterBar({
             }}
           />
         </Field>
+        {actors && (
+          <MemberSearch
+            orgSlug={orgSlug}
+            label="Actor"
+            className="self-start"
+            also={[LOOKOUT_ACTOR]}
+            value={undefined}
+            clearOnPick
+            onChange={(account) => {
+              setPicked(account);
+              set({ actor: account.id });
+            }}
+          />
+        )}
         {teams && (
           <TeamSearch
             orgSlug={orgSlug}
@@ -292,13 +319,29 @@ function useChips({
   orgSlug,
   filters: f,
   actors,
+  picked,
   entraTenants,
 }: {
   orgSlug: string;
   filters: AuditFilters;
-  actors?: FilterOption[];
+  actors?: boolean | undefined;
+  /** Who was just picked as the actor, who's named without asking. */
+  picked?: AccountSummary | undefined;
   entraTenants?: FilterOption[];
 }): Chip[] {
+  const pickedName = picked !== undefined && picked.id === f.actor ? picked.displayName : undefined;
+  // Whoever acted, by name, however far down the Organization's members
+  // they are: they may have left since, so they may not load. Only
+  // Organization admins may read who a member is (ADR-0012).
+  const actor = useQuery({
+    ...memberQuery(orgSlug, f.actor ?? ""),
+    enabled:
+      actors === true &&
+      f.actor !== undefined &&
+      f.actor !== LOOKOUT_ACTOR.id &&
+      pickedName === undefined,
+    retry: false,
+  });
   // The Team may have been deleted since, so it may not load.
   const team = useQuery({
     ...teamQuery(orgSlug, f.teamId ?? ""),
@@ -322,11 +365,21 @@ function useChips({
     });
   }
   if (f.actor) {
-    chips.push({
-      key: "actor",
-      label: `By ${nameOf(actors, f.actor, "an Account no longer here")}`,
-      clear: { actor: undefined },
-    });
+    let name = pickedName ?? actor.data?.member.account.displayName;
+    if (f.actor === LOOKOUT_ACTOR.id) {
+      name = LOOKOUT_ACTOR.displayName;
+    } else if (name === undefined) {
+      // Only a 404 says they've gone. Someone who may not read members,
+      // or whose request failed otherwise, can't tell.
+      if (actor.error instanceof ApiError && actor.error.status === 404) {
+        name = "an Account no longer here";
+      } else if (actors === false || actor.isError) {
+        name = "a member";
+      } else {
+        name = "…";
+      }
+    }
+    chips.push({ key: "actor", label: `By ${name}`, clear: { actor: undefined } });
   }
   if (f.teamId) {
     chips.push({

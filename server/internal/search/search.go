@@ -93,6 +93,26 @@ func (q Query) CloseMatches() bool {
 	return utf8.RuneCountInString(q.Text()) >= CloseMatchMinLength
 }
 
+// TrigramMinLength is how many characters a word needs before a trigram
+// index can narrow a search for it: LIKE '%ab%' has no trigram of its
+// own, so the index would return every row.
+const TrigramMinLength = 3
+
+// Narrows reports whether a trigram index on search_text can narrow Match:
+// whether some word has TrigramMinLength characters or more. A list
+// searched for words that are all shorter reads its own rows, such as an
+// Organization's, rather than the index's, which would be every row of
+// the table. It counts characters as typed, so a word that folds longer,
+// such as "æb", is taken as short, which is only slower.
+func (q Query) Narrows() bool {
+	for _, w := range q.words {
+		if utf8.RuneCountInString(w) >= TrigramMinLength {
+			return true
+		}
+	}
+	return false
+}
+
 // contains is a LIKE pattern, in SQL, that matches a text containing arg,
 // folded then escaped: folded first, as unaccent turns some letters into
 // LIKE's wildcards and its escape, such as the fullwidth ％ into %.

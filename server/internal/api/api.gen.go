@@ -3155,8 +3155,13 @@ type MemberList struct {
 
 // MemberSearchResults defines model for MemberSearchResults.
 type MemberSearchResults struct {
-	// Accounts The matching Organization members' Accounts.
+	// Accounts The matching Organization members' Accounts, best match first.
 	Accounts []AccountSummary `json:"accounts"`
+
+	// CloseMatches The Accounts of the members nearest to `q` that don't match it,
+	// nearest first: at most `limit` less those in `accounts`. Empty
+	// when `q` has fewer than 4 characters, or `limit` match.
+	CloseMatches []AccountSummary `json:"closeMatches"`
 }
 
 // MemberTeam A Team an Organization member is on, and their role there.
@@ -5836,9 +5841,8 @@ type RemoveRegisteredVaultParams struct {
 
 // SearchMembersParams defines parameters for SearchMembers.
 type SearchMembersParams struct {
-	// Q What to look for: 2 to 100 characters, not counting spaces at
-	// either end. It's matched as typed, so `%` and `_` match
-	// themselves.
+	// Q What to look for: 2 to 200 characters, its words counted with
+	// one space between each. `%` and `_` match themselves.
 	Q string `form:"q" json:"q"`
 
 	// Limit The most members to return.

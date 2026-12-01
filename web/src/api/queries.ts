@@ -212,8 +212,10 @@ export const membersQuery = (orgSlug: string) =>
 export const memberSearchMinLength = 2;
 
 /**
- * Organization members whose name, email or username contains q, at most 20:
- * how anyone, not only Organization admins, finds a member (ADR-0012).
+ * Organization members whose name, email or username has every word of q,
+ * by the one search's rules, best first, and then those close to it, at most
+ * 20 in all: how anyone, not only Organization admins, finds a member
+ * (ADR-0012).
  */
 export const memberSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
@@ -224,7 +226,7 @@ export const memberSearchQuery = (orgSlug: string, q: string) =>
         await api.GET("/api/v1/orgs/{orgSlug}/member-search", {
           params: { path: { orgSlug }, query: { q: q.trim() } },
         }),
-      ).accounts,
+      ),
     enabled: q.trim().length >= memberSearchMinLength,
   });
 

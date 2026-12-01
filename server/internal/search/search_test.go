@@ -199,6 +199,30 @@ func TestCloseMatchesNeedFourCharacters(t *testing.T) {
 	}
 }
 
+// A trigram index narrows a search once one of its words has 3
+// characters, as typed.
+func TestNarrows(t *testing.T) {
+	for typed, want := range map[string]bool{
+		"":          false,
+		"an":        false,
+		"e a":       false,
+		"an an":     false,
+		"æb":        false,
+		"ana":       true,
+		"e ana":     true,
+		"  and  ":   true,
+		"a b c ddd": true,
+	} {
+		q, err := search.Parse(typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := q.Narrows(); got != want {
+			t.Errorf("Parse(%q).Narrows() = %v, want %v", typed, got, want)
+		}
+	}
+}
+
 // An empty query matches every row, in the last tier, and adds no
 // arguments.
 func TestEmptyQuery(t *testing.T) {
@@ -346,7 +370,8 @@ func TestCloseMatchThresholdIsPinned(t *testing.T) {
 
 // The generated columns hold each list's searched fields, folded (§5.7):
 // a member's name, email and username, a Team's name, and an app
-// registration's name and application (client) ID.
+// registration's name and application (client) ID; and a member's name
+// alone, to rank by.
 func TestSearchTextColumns(t *testing.T) {
 	d := dbtest.Migrated(t)
 	ctx := t.Context()
@@ -375,6 +400,14 @@ func TestSearchTextColumns(t *testing.T) {
 	}
 	if want := "paiement equipe"; team != want {
 		t.Errorf("a Team's search_text = %q, want %q", team, want)
+	}
+	// A member's name alone, folded, which member search ranks by.
+	var name string
+	if err := d.App.QueryRow(ctx, `SELECT search_name FROM accounts`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if want := "zoe muller"; name != want {
+		t.Errorf("an account's search_name = %q, want %q", name, want)
 	}
 	err = d.App.QueryRow(ctx, `
 		WITH t AS (

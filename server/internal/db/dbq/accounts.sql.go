@@ -12,7 +12,7 @@ import (
 )
 
 const getAccountByEntraIdentity = `-- name: GetAccountByEntraIdentity :one
-SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn, search_text FROM accounts
+SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn, search_text, search_name FROM accounts
 WHERE entra_tenant_id = $1 AND entra_object_id = $2
 `
 
@@ -37,6 +37,7 @@ func (q *Queries) GetAccountByEntraIdentity(ctx context.Context, arg GetAccountB
 		&i.DefaultOrganizationID,
 		&i.Upn,
 		&i.SearchText,
+		&i.SearchName,
 	)
 	return i, err
 }
@@ -100,7 +101,7 @@ ON CONFLICT (entra_tenant_id, entra_object_id) DO UPDATE SET
     upn = EXCLUDED.upn,
     is_config_platform_operator = EXCLUDED.is_config_platform_operator,
     last_sign_in_at = now()
-RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn, search_text
+RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn, search_text, search_name
 `
 
 type UpsertAccountOnSignInParams struct {
@@ -143,6 +144,7 @@ func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOn
 		&i.DefaultOrganizationID,
 		&i.Upn,
 		&i.SearchText,
+		&i.SearchName,
 	)
 	return i, err
 }

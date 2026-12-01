@@ -905,7 +905,7 @@ describe("Teams", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a member to the Payments Team" });
     const box = within(dialog).getByRole("combobox", { name: "Organization member" });
-    expect(box).toHaveAttribute("maxlength", "100");
+    expect(box).toHaveAttribute("maxlength", "200");
     await userEvent.type(box, "in");
     await within(dialog).findByRole("listbox", { name: "Organization member" });
     await userEvent.keyboard("{ArrowDown}");

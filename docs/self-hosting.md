@@ -1565,6 +1565,9 @@ holds an ACCESS EXCLUSIVE lock on all three until it commits, so nothing can
 read or write members, Teams or app registrations meanwhile: sign-in, the
 pages that list them and the sync all wait for it. It takes longer the more
 rows they have, a few seconds at 200,000; plan the downtime accordingly.
+00070 adds one more column to `accounts`, each member's name folded, which
+rewrites that table the same way, under the same lock, with no index to
+build.
 
 The extensions must be in schema `public`. If either is in another, as a
 database administrator may have put it, `migrate` stops and says so; move it,

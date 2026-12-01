@@ -5,7 +5,6 @@ import {
   auditActionsQuery,
   entraTenantsQuery,
   exportOrgAudit,
-  membersQuery,
   orgAuditQuery,
   orgQuery,
 } from "../../api/queries";
@@ -18,7 +17,7 @@ import {
 } from "../../auditFilters";
 import { useAuditList } from "../../auditList";
 import { AuditExportMenu, type ExportFormat } from "../../components/AuditExportMenu";
-import { AuditFilterBar, type FilterOption } from "../../components/AuditFilterBar";
+import { AuditFilterBar } from "../../components/AuditFilterBar";
 import { AuditTable } from "../../components/AuditTable";
 import { ErrorAlert, Loading, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
@@ -76,12 +75,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
 
   // The filter's options. Each one that doesn't load just isn't offered.
   const actions = useQuery(auditActionsQuery(orgSlug));
-  const members = useQuery(membersQuery(orgSlug));
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const actors: FilterOption[] | undefined = members.data && [
-    ...members.data.map((m) => ({ value: m.account.id, label: m.account.displayName })),
-    { value: "system", label: "Lookout (system)" },
-  ];
 
   const rangeError = auditRangeError(filters);
   const audit = useAuditList((rows) => ({
@@ -100,7 +94,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
         filters={filters}
         onChange={setFilters}
         actionGroups={actions.data ?? []}
-        actors={actors}
+        actors
         teams
         entraTenants={tenants.data?.map((t) => ({ value: t.tenantId, label: t.displayName }))}
         appRegistrations

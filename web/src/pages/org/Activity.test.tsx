@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, AuditEntry, Team } from "../../api/client";
@@ -102,15 +103,16 @@ const released = entry({
 /** What every page here loads for the filters. */
 function filterOptions() {
   return [
-    handlers.members({
-      members: [
-        {
-          account: blake,
-          role: "member",
-          joinedAt: "2026-11-01T00:00:00Z",
-          lastSignInAt: "2026-11-15T00:00:00Z",
-        },
-      ],
+    // The Actor filter searches; no member is loaded up front.
+    handlers.searchMembers({ accounts: [blake] }),
+    handlers.member({
+      member: {
+        account: blake,
+        role: "member",
+        joinedAt: "2026-11-01T00:00:00Z",
+        lastSignInAt: "2026-11-15T00:00:00Z",
+      },
+      teams: [],
     }),
     handlers.teams({ teams: [payments] }),
     handlers.teamsById([payments]),
@@ -481,10 +483,67 @@ describe("a Team's Activity", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
-    // Organization admins can filter by who did it.
+    // Organization admins can filter by who did it, found by a Member
+    // search under More filters.
     const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
-    const actor = await within(filters).findByRole("combobox", { name: "Actor" });
-    expect(within(actor).getByRole("option", { name: "Blake Member" })).toBeInTheDocument();
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    const actor = within(filters).getByRole("combobox", { name: "Actor" });
+    await userEvent.type(actor, "bla");
+    await userEvent.click(await within(filters).findByRole("option", { name: /Blake Member/ }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("actor")).toBe(blake.id);
+    });
+    expect(actor).toHaveValue("");
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
+  });
+});
+
+describe("a Team's Activity, opened with an actor in the link", () => {
+  it("opens More filters for an Organization admin, and names the actor", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      ...teamPage({ ...payments, myRole: null, canManage: true }),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}?tab=activity&actor=${blake.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    await waitFor(() => {
+      expect(within(filters).getByRole("button", { name: "More filters" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
+    expect(within(filters).getByRole("combobox", { name: "Actor" })).toBeVisible();
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
+  });
+
+  it("says only that a member acted to someone who may not read members", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () => {
+        asked = true;
+        return HttpResponse.json(
+          { code: "organization_admin_required", message: "Only Organization admins." },
+          { status: 403 },
+        );
+      }),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity&actor=${blake.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By a member")).toBeInTheDocument();
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+    expect(within(filters).queryByRole("combobox", { name: "Actor" })).toBeNull();
+    expect(asked).toBe(false);
   });
 });
 
