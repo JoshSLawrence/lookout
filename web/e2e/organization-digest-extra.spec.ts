@@ -168,7 +168,7 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
     const toAdmin = card.getByRole("combobox", { name: `Version for ${leaders}` });
     await toAdmin.selectOption("admin");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leaders} will see it.`;
+    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leaders} will see them.`;
     await expect(card).toContainText(warning);
     await expect(
       card.getByRole("combobox", { name: `Version for ${leaders} not saved` }),

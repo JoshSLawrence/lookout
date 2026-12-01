@@ -55,6 +55,7 @@ import {
   noneAllowed,
 } from "../../extraAddresses";
 import {
+  savedBlockedNote,
   contactRefused,
   extraAddresses,
   narrows,
@@ -153,6 +154,10 @@ export function ExtraAddressesPage() {
   // people's settings.
   const [base, setBase] = useState<number | null>(null);
 
+  // How many extra addresses the settings' last save blocked, which the
+  // bar adds to "Saved 2 changes.".
+  const blockedBySave = useRef(0);
+
   // The question before a save that would block extra addresses, and its
   // answer, which the save waits for.
   const [question, setQuestion] = useState<BlockQuestion | null>(null);
@@ -202,6 +207,9 @@ export function ExtraAddressesPage() {
           save: async (values) => {
             const saved = await setExtraAddressSettings(orgSlug, bodyOf(values, s, false));
             savedNow.add("settings");
+            // How many extra addresses this save stopped emailing, as the
+            // API counted them saving it, for the bar's line.
+            blockedBySave.current = saved.wouldBlock;
             const old = queryClient.getQueryData<ExtraAddressSettings>(settingsKey);
             return (
               old && {
@@ -213,6 +221,7 @@ export function ExtraAddressesPage() {
               }
             );
           },
+          savedNote: () => savedBlockedNote(blockedBySave.current),
           conflict: (error) =>
             settingsChanged(error)
               ? "Someone changed the Allowed domains or the Notification contact after you opened them."
@@ -452,7 +461,8 @@ function Addresses({
       {toAdmin.length > 0 && (
         <div id={warningId} className="mt-3">
           <Callout tone="warning">
-            {adminNames} Everyone who can read {orList(toAdmin.map((a) => a.address))} will see it.
+            {adminNames} Everyone who can read {orList(toAdmin.map((a) => a.address))} will see
+            them.
           </Callout>
         </div>
       )}

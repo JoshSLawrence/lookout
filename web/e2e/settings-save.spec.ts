@@ -1737,7 +1737,7 @@ test.describe("Email › Extra addresses", () => {
       await x.version(x.leaders).selectOption("admin");
       // The Admin version warns under the table, and nothing asks.
       await expect(x.digest).toContainText(
-        `The Admin version names your Entra connections and their problems. Everyone who can read ${x.leaders} will see it.`,
+        `The Admin version names your Entra connections and their problems. Everyone who can read ${x.leaders} will see them.`,
       );
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await x.anyDomain.click();
@@ -1812,6 +1812,8 @@ test.describe("Email › Extra addresses", () => {
     await save.click();
     const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
     await expect(confirm).toContainText("This blocks 1 extra address");
+    // Behind the question, nothing is being saved yet.
+    await expect(page.locator("[data-save-bar]")).toContainText("Checking 2 changes…");
     expect(settingsPuts.map((b) => b.dryRun)).toEqual([true]);
     for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
       expect(violation, "axe, the question").toBeUndefined();
@@ -1827,7 +1829,11 @@ test.describe("Email › Extra addresses", () => {
 
     await save.click();
     await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
-    await expect(x.status).toHaveText("Saved 2 changes.");
+    // The bar keeps how many the save blocked, as the API counted them.
+    await expect(x.status).toHaveText(
+      "Saved 2 changes. 1 extra address now gets nothing until their domains are allowed again.",
+    );
+    await expect(x.bar).toContainText("1 extra address now gets nothing");
     expect(settingsPuts.map((b) => b.dryRun)).toEqual([true, true, false]);
     const vendorRow = page.getByRole("row").filter({ hasText: x.vendor });
     await expect(vendorRow).toContainText("Blocked: domain not allowed");

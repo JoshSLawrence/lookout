@@ -17,6 +17,7 @@ import {
   Skeleton,
   SuggestionChip,
   Switch,
+  notASetting,
   type SettingsFormState,
 } from "../../components/ui";
 import { cleanDomain } from "../../extraAddresses";
@@ -212,8 +213,9 @@ function Domains({
           While Any domain is on, these are kept for when it’s off.
         </p>
       )}
-      {/* Not a form of its own: it's inside the page's. Enter adds. */}
-      <div className="flex flex-wrap items-start gap-2">
+      {/* Not a form of its own: it's inside the page's. Enter adds. Not a
+          setting either: what it says is wrong isn't one to fix for Save. */}
+      <div {...notASetting} className="flex flex-wrap items-start gap-2">
         <Field
           label="Add a domain"
           help="The part of an address after the @. Lookout matches it exactly, so a subdomain is a domain of its own."

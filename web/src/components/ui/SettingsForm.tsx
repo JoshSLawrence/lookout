@@ -26,6 +26,7 @@ type SettingsFormControl = Pick<
   ReturnType<typeof useSettingsForm>,
   | "count"
   | "saving"
+  | "checking"
   | "savingCount"
   | "outcome"
   | "save"
@@ -173,6 +174,7 @@ function problemOf(outcome: SaveOutcome | null, count: number): SaveBarProblem |
         : "Nothing was saved.",
     children: (
       <>
+        {outcome.saved > 0 && outcome.notes?.map((note) => <p key={note}>{note}</p>)}
         {reasons.map((f) => (
           <p key={f.name}>
             {f.subject} didn’t save: {f.error.message}
@@ -222,7 +224,7 @@ export function SettingsForm({
   className?: string;
   children: ReactNode;
 }) {
-  const { count, saving, savingCount, outcome, attach } = form;
+  const { count, saving, checking, savingCount, outcome, attach } = form;
   const messageId = useId();
   const dirty = count > 0;
 
@@ -520,9 +522,9 @@ export function SettingsForm({
         : undefined;
 
   const announcement = saving
-    ? `Saving ${changes(savingCount)}…`
+    ? `${checking ? "Checking" : "Saving"} ${changes(savingCount)}…`
     : outcome?.kind === "saved"
-      ? `Saved ${changes(outcome.count)}.`
+      ? [`Saved ${changes(outcome.count)}.`, ...(outcome.notes ?? [])].join(" ")
       : outcome?.kind === "discarded"
         ? `Discarded ${changes(outcome.count)}.`
         : dirty
@@ -575,7 +577,9 @@ export function SettingsForm({
             // While it saves, how many it's saving, which saveOnly makes fewer.
             count={saving ? savingCount : count}
             saving={saving}
+            checking={checking}
             saved={outcome?.kind === "saved" ? outcome.count : undefined}
+            savedNote={outcome?.kind === "saved" ? outcome.notes?.join(" ") : undefined}
             problem={problemOf(outcome, count)}
             conflict={conflict !== undefined}
             onDiscard={form.discard}

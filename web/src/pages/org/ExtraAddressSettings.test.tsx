@@ -180,6 +180,14 @@ describe("The Allowed domains and the Notification contact", () => {
       name: "Remove contoso.onmicrosoft.example?",
     });
     expect(dialog).toHaveTextContent("This blocks 3 extra addresses");
+    // Behind the question, which hides the page, nothing is being saved yet.
+    const behind = screen.getByRole("form", { name: "Extra addresses", hidden: true });
+    expect(
+      within(behind).getByRole("region", { name: "Unsaved changes", hidden: true }),
+    ).toHaveTextContent("Checking 1 change…");
+    expect(behind.querySelector(':scope > p[role="status"]')).toHaveTextContent(
+      "Checking 1 change…",
+    );
     expect(sent).toEqual([
       {
         anyDomain: false,
@@ -190,9 +198,13 @@ describe("The Allowed domains and the Notification contact", () => {
       },
     ]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Block 3 extra addresses" }));
+    // The bar says how many the save blocked, as the API counted them.
+    const blocked =
+      "Saved 1 change. 3 extra addresses now get nothing until their domains are allowed again.";
     await waitFor(() => {
-      expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      expect(formStatus()).toHaveTextContent(blocked);
     });
+    expect(theBar()).toHaveTextContent(blocked);
     expect(sent.at(-1)).toEqual({
       anyDomain: false,
       domains: ["contoso.example"],
@@ -209,7 +221,7 @@ describe("The Allowed domains and the Notification contact", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Remove contoso.example" }));
     await save();
     await waitFor(() => {
-      expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      expect(formStatus()).toHaveTextContent(/^Saved 1 change\.$/);
     });
     expect(sent.map((b) => b.dryRun)).toEqual([true, false]);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -299,6 +311,58 @@ describe("The Allowed domains and the Notification contact", () => {
     });
     expect(patched).toEqual([{ version: "admin" }]);
     expect(sent.map((b) => b.dryRun)).toEqual([true, false]);
+  });
+
+  it("doesn't count what Add a domain says is wrong as a setting to fix", async () => {
+    const sent = useAdmin(settings);
+    server.use(
+      http.put("*/api/v1/orgs/:orgSlug/extra-address-settings", async ({ request }) => {
+        sent.push((await request.json()) as Sent);
+        return HttpResponse.json(
+          {
+            code: "invalid_address",
+            message:
+              "The Notification contact must be one email address, such as lookout-admins@contoso.example.",
+          },
+          { status: 400 },
+        );
+      }),
+    );
+    const card = await openCard();
+    const add = within(card).getByRole("textbox", { name: "Add a domain" });
+    await userEvent.type(add, "ops@tailspin.example");
+    await userEvent.click(within(card).getByRole("button", { name: "Add" }));
+    expect(add).toHaveAttribute("aria-invalid", "true");
+    const contact = screen.getByRole("textbox", { name: "Address for readers of extra addresses" });
+    await userEvent.type(contact, "nope");
+    await save();
+    const alert = await within(theBar()).findByRole("alert");
+    await waitFor(() => {
+      expect(alert).toHaveTextContent(
+        "1 setting needs fixing before this can save.Address for readers of extra addresses",
+      );
+    });
+    expect(within(alert).queryByRole("link", { name: "Add a domain" })).toBeNull();
+    expect(contact).toHaveFocus();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("names the Allowed domains and the Notification contact when they don't save", async () => {
+    useAdmin(settings);
+    server.use(
+      http.put("*/api/v1/orgs/:orgSlug/extra-address-settings", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    const card = await openCard();
+    await userEvent.click(within(card).getByRole("switch", { name: "Any domain" }));
+    await save();
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
+      "Nothing was saved.The Allowed domains and the Notification contact didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
   });
 
   it("puts every change back on Discard, and sends nothing", async () => {

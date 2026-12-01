@@ -199,7 +199,9 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await expect(confirm).toContainText("This blocks 3 extra addresses");
     expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
     await confirm.getByRole("button", { name: "Block 3 extra addresses" }).click();
-    await expect(settings.locator(':scope > p[role="status"]')).toHaveText("Saved 1 change.");
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText(
+      "Saved 1 change. 3 extra addresses now get nothing until their domains are allowed again.",
+    );
     await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
 
     const row = page.getByRole("row").filter({ hasText: digestAddress });

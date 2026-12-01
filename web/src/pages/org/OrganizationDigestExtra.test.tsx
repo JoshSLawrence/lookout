@@ -234,7 +234,7 @@ describe("The Organization digest's extra addresses", () => {
     await userEvent.selectOptions(select, "admin");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(select).toHaveAccessibleName(`Version for ${leadership.address} not saved`);
-    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leadership.address} will see it.`;
+    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leadership.address} will see them.`;
     expect(card).toHaveTextContent(warning);
     expect(select).toHaveAccessibleDescription(warning);
     expect(theBar()).toHaveTextContent("1 unsaved change");
@@ -284,7 +284,7 @@ describe("The Organization digest's extra addresses", () => {
       );
     }
     expect(card).toHaveTextContent(
-      `Everyone who can read ${leadership.address} or ${second.address} will see it.`,
+      `Everyone who can read ${leadership.address} or ${second.address} will see them.`,
     );
     expect(theBar()).toHaveTextContent("2 unsaved changes");
   });
@@ -444,7 +444,7 @@ describe("The Organization digest's extra addresses", () => {
     await waitFor(() => {
       expect(theBar()).toHaveTextContent("1 unsaved change");
     });
-    expect(card).toHaveTextContent(`Everyone who can read ${second.address} will see it.`);
+    expect(card).toHaveTextContent(`Everyone who can read ${second.address} will see them.`);
     expect(card).not.toHaveTextContent(`read ${leadership.address}`);
     release();
     expect(await screen.findByText(`Removed ${leadership.address}.`)).toBeInTheDocument();

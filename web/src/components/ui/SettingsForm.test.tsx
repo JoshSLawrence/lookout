@@ -2118,14 +2118,54 @@ describe("SettingsForm, with a part that asks first (confirm)", () => {
     // Nothing is sent while it asks, not even the part that doesn't ask.
     expect(sent).toEqual([]);
     expect(input("B")).toBeDisabled();
-    expect(theBar()).toHaveTextContent("Saving 2 changes…");
+    // Nothing is sent yet: it's checking, not saving.
+    expect(theBar()).toHaveTextContent("Checking 2 changes…");
+    expect(screen.getByRole("status")).toHaveTextContent("Checking 2 changes…");
     act(() => {
       ask.answer(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^(Saving 2 changes…|Saved 2 changes\.)$/,
+      );
     });
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent("Saved 2 changes.");
     });
     expect(sent.map((s) => s.part)).toEqual(["a", "b"]);
+  });
+
+  it("says it's saving, not checking, once it says go and the parts are sent", async () => {
+    const ask = asking();
+    let release = () => {};
+    const { parts } = partsFor(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const [a, b, c] = parts;
+    if (!a || !b || !c) throw new Error("no parts");
+    renderSample({ saved, parts: [{ ...a, confirm: ask.confirm }, b, c] });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Checking 1 change…");
+    });
+    act(() => {
+      ask.answer(true);
+    });
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saving 1 change…");
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Saving 1 change…");
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
+    });
   });
 
   it("sends nothing when it says no, and leaves every change, and the bar, as they were", async () => {
@@ -2248,6 +2288,55 @@ describe("SettingsForm, with a part that asks first (confirm)", () => {
     });
     expect(ask.asked).toEqual([]);
     expect(sent.map((s) => s.part)).toEqual(["b"]);
+  });
+});
+
+describe("SettingsForm, with a part that adds to what the bar says it saved (savedNote)", () => {
+  function setup(bFails: boolean) {
+    const { sent, parts } = partsFor((key) =>
+      key === "b" && bFails
+        ? Promise.reject(new Error("b is no longer allowed. Ask an admin to allow it."))
+        : Promise.resolve(),
+    );
+    const [a, b, c] = parts;
+    if (!a || !b || !c) throw new Error("no parts");
+    return {
+      sent,
+      parts: [
+        { ...a, savedNote: () => "3 extra addresses now get nothing." },
+        { ...b, savedNote: () => "b’s note, said only if it saved." },
+        c,
+      ],
+    };
+  }
+
+  it("adds what a part that saved says after the count, in the bar and the status line", async () => {
+    const { parts } = setup(false);
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Saved 2 changes. 3 extra addresses now get nothing.",
+      );
+    });
+    expect(theBar()).toHaveTextContent("Saved 2 changes. 3 extra addresses now get nothing.");
+  });
+
+  it("says it after Saved 1 of 2 changes, and not what a part that failed would have", async () => {
+    const { parts } = setup(true);
+    renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Saved 1 of 2 changes.3 extra addresses now get nothing.The b part didn’t save: b is no longer allowed.",
+    );
+    expect(alert).not.toHaveTextContent("b’s note");
   });
 });
 

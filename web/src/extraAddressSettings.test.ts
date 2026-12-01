@@ -5,6 +5,7 @@ import {
   narrowingTitle,
   narrows,
   orList,
+  savedBlockedNote,
   sameDomains,
   settingsKeys,
   settingsValues,
@@ -79,6 +80,16 @@ describe("The helpers' words and comparisons", () => {
     expect(sameDomains(["a", "b"], ["a"])).toBe(false);
     expect(sameDomains(["a", "a"], ["a", "b"])).toBe(false);
     expect(sameDomains(["a", "b"], ["a", "a"])).toBe(false);
+  });
+
+  it("says how many extra addresses a save blocked, if any", () => {
+    expect(savedBlockedNote(0)).toBeNull();
+    expect(savedBlockedNote(1)).toBe(
+      "1 extra address now gets nothing until their domains are allowed again.",
+    );
+    expect(savedBlockedNote(3)).toBe(
+      "3 extra addresses now get nothing until their domains are allowed again.",
+    );
   });
 
   it("lists addresses with or", () => {

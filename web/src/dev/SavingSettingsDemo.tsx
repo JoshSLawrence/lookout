@@ -133,8 +133,19 @@ export function SavingSettings() {
         <BarState label="Saving">
           <SaveBar count={3} saving onDiscard={() => undefined} />
         </BarState>
+        <BarState label="Checking, before anything is sent">
+          <SaveBar count={2} saving checking onDiscard={() => undefined} />
+        </BarState>
         <BarState label="Saved, for 4 seconds">
           <SaveBar count={0} saved={3} onDiscard={() => undefined} />
+        </BarState>
+        <BarState label="Saved, with what it did">
+          <SaveBar
+            count={0}
+            saved={2}
+            savedNote="3 extra addresses now get nothing until their domains are allowed again."
+            onDiscard={() => undefined}
+          />
         </BarState>
         <BarState label="Can’t save yet">
           <SaveBar

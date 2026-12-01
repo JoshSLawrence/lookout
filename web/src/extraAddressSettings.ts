@@ -24,7 +24,7 @@ export function versionKey(addressId: string): string {
 }
 
 /** The Allowed domains' part's name, after "The", in the bar. */
-export const settingsPartName = "Allowed domains and Notification contact";
+export const settingsPartName = "Allowed domains and the Notification contact";
 
 /** An address's version's part's name, after "The": "version for it-leadership@contoso.example". */
 export function versionPartName(address: string): string {
@@ -126,6 +126,15 @@ export function narrowingTitle(saved: ExtraAddressSettings, values: SettingValue
   if (anyOff)
     return removed.length > 0 ? `Turn off Any domain and remove ${named}?` : "Turn off Any domain?";
   return `Remove ${named}?`;
+}
+
+/**
+ * What the bar adds once a save has blocked extra addresses: "3 extra
+ * addresses now get nothing until their domains are allowed again."
+ */
+export function savedBlockedNote(n: number): string | null {
+  if (n <= 0) return null;
+  return `${extraAddresses(n)} now ${n === 1 ? "gets" : "get"} nothing until their domains are allowed again.`;
 }
 
 /** "1 extra address", "3 extra addresses". */
