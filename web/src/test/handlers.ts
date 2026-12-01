@@ -319,8 +319,76 @@ export const handlers = {
       message: "There's no Organization with this slug that you're a member of.",
     }),
 
-  members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
+  /**
+   * The member directory, as the API pages it: limit at a time (25, 1 to
+   * 100), from cursor, with total counting every match and nextCursor the
+   * next page. Without q, in the order given; q matches by the one search's
+   * rules (search.ts) on the name, email and username, best match on the
+   * name first. When nothing matches a q of 4 characters or more, close(q),
+   * if given, says which members are the closest, listed with closeMatches.
+   * countOnly answers with the total alone.
+   */
+  members: (
+    {
+      members,
+      close,
+    }: {
+      members: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>["members"];
+      close?: (q: string) => ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>["members"];
+    },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/members"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = search.get("q") ?? "";
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "invalid member filter: limit must be between 1 and 100.",
+          },
+          { status: 400 },
+        );
+      }
+      const searched = words(q).length > 0;
+      const found = members
+        .map((m, i) => ({ m, i }))
+        .filter(
+          ({ m }) =>
+            !searched || matches([m.account.displayName, m.account.email, m.account.username], q),
+        )
+        .map((r) => ({ ...r, tier: searched ? tier(r.m.account.displayName, q) : 0 }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ m }) => m);
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+        const near = close(q).slice(0, 20);
+        return HttpResponse.json({
+          members: near,
+          total: 0,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          members: [],
+          total: found.length,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      const page = found.slice(from, from + limit);
+      return HttpResponse.json({
+        members: page,
+        total: found.length,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
+    }),
 
   /**
    * Answers member searches, with no close matches unless it's given some.

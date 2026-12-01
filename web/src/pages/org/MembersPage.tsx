@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { Ellipsis, MailPlus, Search, SearchX, Send, UserMinus } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+import { Ellipsis, MailPlus, SearchX, Send, UserMinus } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Invitation, Member, Role } from "../../api/client";
 import {
   createInvitation,
   invitationsQuery,
   meQuery,
-  membersQuery,
+  memberCountQuery,
+  memberListQuery,
   orgQuery,
+  patchListedMember,
+  removeListedMember,
   removeMember,
   resendInvitation,
   revokeInvitation,
@@ -29,11 +32,15 @@ import {
   EmptyState,
   ErrorAlert,
   Field,
+  Highlight,
   Input,
+  ListFoot,
   ListStatus,
   Loading,
+  Name,
   PageHeader,
   Pill,
+  SearchBox,
   SkeletonRows,
   Table,
   Tabs,
@@ -47,14 +54,15 @@ import {
   type PillTone,
   useToast,
 } from "../../components/ui";
-import { invitationStatusLabel, roleLabel } from "../../labels";
+import { counted, invitationStatusLabel, roleLabel } from "../../labels";
+import { cutToMaxLength, matches } from "../../search";
+import { usePagedList, type PagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useUrlTab } from "../../useUrlTab";
-import { trimmedSearch, useUrlSearchBox } from "../../useUrlSearchBox";
-import { MAX_MEMBER_SEARCH_LENGTH, validateMembersSearch, type MembersTab } from "./membersSearch";
-
-/** How long the search waits for typing to pause before it changes the URL. */
-const SEARCH_DEBOUNCE_MS = 300;
+import { trimmedSearch } from "../../useUrlSearchBox";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
+import { useWidth } from "../../useWidth";
+import { validateMembersSearch, type MembersTab } from "./membersSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -67,26 +75,6 @@ import { useOrgSlug } from "./useOrgSlug";
 export function MembersPage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
-  const [tab, openTab] = useUrlTab(
-    validateMembersSearch(useSearch({ strict: false })).tab,
-    "members",
-  );
-  const members = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
-  const invitations = useQuery({ ...invitationsQuery(orgSlug), enabled: isAdmin });
-  const queryClient = useQueryClient();
-  const [inviting, setInviting] = useState(false);
-
-  // Opening a tab, from the tabs or a link, shows its list as it is now,
-  // as opening the page would: someone may have accepted an Invitation
-  // since. The page stays mounted, so this doesn't happen by itself.
-  const shownTab = useRef(tab);
-  useEffect(() => {
-    if (shownTab.current === tab) return;
-    shownTab.current = tab;
-    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab], exact: true });
-  }, [tab, orgSlug, queryClient]);
-
   // Nothing for admins only until the role is known.
   if (!org.data) {
     return (
@@ -97,7 +85,69 @@ export function MembersPage() {
       </main>
     );
   }
-  if (!isAdmin) return <AdminsOnly title="Members" />;
+  if (org.data.role !== "admin") return <AdminsOnly title="Members" />;
+  return <AdminMembersPage orgSlug={orgSlug} />;
+}
+
+/**
+ * The Members page as an Organization admin sees it. The member directory
+ * is a paged list (lists-at-scale.md §6.1): 25 members by name, searched
+ * and ranked by the API, with the rest a Show more away. Its search lives
+ * in the URL with the tab, as ?q=…, so Back returns to it.
+ */
+function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
+  const search = validateMembersSearch(useSearch({ strict: false }));
+  const [tab, openTab] = useUrlTab(search.tab, "members");
+  const replaceSearch = useReplaceSearch();
+  // Only while its tab is open: once another is, the URL is that tab's.
+  const box = useSearchBox({
+    search: search.q,
+    onSearch: (q) => {
+      void replaceSearch(q === undefined ? {} : { q }, { keepScroll: true });
+    },
+    active: tab === "members",
+  });
+  const paged = usePagedList(
+    "members",
+    (rows) => memberListQuery(orgSlug, search.q === undefined ? {} : { q: search.q }, rows),
+    {
+      items: (p) => p.members,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${counted(added, "more member")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+      noun: { one: "member", many: "members" },
+      id: (m) => m.account.id,
+    },
+  );
+  // What's typed, as it's searched for.
+  const typed = trimmedSearch(cutToMaxLength(box.text));
+  // The whole directory, which a search is of: the list's own total
+  // without one, so the page opens with one request.
+  const whole = useQuery({
+    ...memberCountQuery(orgSlug, {}),
+    enabled: search.q !== undefined || typed !== undefined,
+  });
+  const wholeCount = search.q === undefined ? paged.foot.total : whole.data;
+  const invitations = useQuery(invitationsQuery(orgSlug));
+  const queryClient = useQueryClient();
+  const [inviting, setInviting] = useState(false);
+
+  // Opening a tab, from the tabs or a link, shows its list as it is now,
+  // as opening the page would: someone may have accepted an Invitation
+  // since. The page stays mounted, so this doesn't happen by itself. The
+  // member directory, a paged list, loads its first page again when it
+  // shows one, and checks it otherwise (lists-at-scale.md §4.5).
+  const shownTab = useRef(tab);
+  useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    if (tab === "members") {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "members", "list"] });
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "members", "count"] });
+    } else {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab], exact: true });
+    }
+  }, [tab, orgSlug, queryClient]);
 
   const pending = invitations.data?.filter((i) => i.status === "pending").length;
 
@@ -133,8 +183,17 @@ export function MembersPage() {
           {
             value: "members",
             label: "Members",
-            count: members.data?.length,
-            content: <MembersPanel orgSlug={orgSlug} members={members} open={tab === "members"} />,
+            count: wholeCount,
+            content: (
+              <MembersPanel
+                orgSlug={orgSlug}
+                q={search.q}
+                box={box}
+                typed={typed}
+                paged={paged}
+                wholeCount={wholeCount}
+              />
+            ),
           },
           {
             value: "invitations",
@@ -171,53 +230,86 @@ export function AdminsOnly({ title, children }: { title: string; children?: Reac
   );
 }
 
-/** Whether a member's name, email or username contains the search, ignoring case. */
-function matches(member: Member, search: string): boolean {
-  const { displayName, email, username } = member.account;
-  return [displayName, email, username].some((v) => v?.toLocaleLowerCase().includes(search));
+/**
+ * Under 640px of the table's own width, the role and last sign-in go under
+ * the name, on one line, so the table never scrolls sideways
+ * (lists-at-scale.md §4.6, §6.1).
+ */
+const compactBelow = 640;
+
+function columnsFor(compact: boolean): Column[] {
+  return compact
+    ? ["Name", { label: "Actions", kind: "actions", className: stickyActionsHead }]
+    : [
+        "Name",
+        "Role",
+        "Last sign-in",
+        { label: "Actions", kind: "actions", className: stickyActionsHead },
+      ];
+}
+
+/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
+interface Drawn {
+  /** Which list they're of: the search and how many. */
+  of: string;
+  members: Member[];
 }
 
 /**
- * The Members tab: every member, filtered by a search as you type. The
- * search lives in the URL with the tab, as ?q=…, which follows once typing
- * pauses, so Back returns to it.
+ * The Members tab: a page of members at a time, searched by name, email or
+ * username (lists-at-scale.md §6.1). The API searches, ranks and pages;
+ * while it answers, the rows on screen narrow at once by the same rules.
  */
 function MembersPanel({
   orgSlug,
-  members,
-  open,
+  q,
+  box,
+  typed,
+  paged,
+  wholeCount,
 }: {
   orgSlug: string;
-  members: UseQueryResult<Member[]>;
-  /** Whether its tab is the open one. */
-  open: boolean;
+  /** The URL's search. */
+  q: string | undefined;
+  box: SearchBoxState;
+  /** What's typed, as it's searched for. */
+  typed: string | undefined;
+  paged: PagedList<Member, { closeMatches: boolean; members: Member[] }>;
+  /** How many members the Organization has, once known. */
+  wholeCount: number | undefined;
 }) {
   const queryClient = useQueryClient();
   const me = useQuery(meQuery);
-  const q = validateMembersSearch(useSearch({ strict: false })).q;
-  const {
-    text: search,
-    setText: setSearch,
-    typed,
-    sent,
-    composition,
-  } = useUrlSearchBox(q, (text) => trimmedSearch(text.slice(0, MAX_MEMBER_SEARCH_LENGTH)));
-  const needle = search.trim().toLocaleLowerCase();
+  const list = paged.query;
+  const total = paged.foot.total;
+  const closeMatches = list.data?.pages[0]?.closeMatches === true;
+
+  // The rows on screen, kept as they change, for a new search to narrow.
+  const shownKey = `${q ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.account.id ?? ""} ${paged.items?.at(-1)?.account.id ?? ""}`;
+  const [drawn, setDrawn] = useState<Drawn>();
+  if (paged.items !== undefined && drawn?.of !== shownKey) {
+    setDrawn({ of: shownKey, members: paged.items });
+  }
+  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
+  const searching =
+    typed !== undefined && (typed !== q || (paged.items === undefined && !list.isError));
+  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
+  const narrowed =
+    searching && drawn
+      ? drawn.members.filter((m) =>
+          matches([m.account.displayName, m.account.email, m.account.username], typed),
+        )
+      : undefined;
+  const members = narrowed ?? paged.items;
+  const mark = narrowed ? typed : closeMatches ? undefined : q;
+
+  const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const replaceSearch = useReplaceSearch();
-  const commitNow = () => {
-    sent(typed);
-    void replaceSearch(typed === undefined ? {} : { q: typed }, { keepScroll: true });
-  };
-  const commit = useEffectEvent(commitNow);
-  // Only while its tab is open: once another is, the URL is that tab's.
-  useEffect(() => {
-    if (!open || typed === q) return;
-    const timer = setTimeout(commit, SEARCH_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [open, typed, q]);
+  const width = useWidth(root);
+  const compact = width > 0 && width < compactBelow;
+  const columns = columnsFor(compact);
+  const quoted = q !== undefined && `“${q}”`;
+  const closest = list.data?.pages[0]?.members.length ?? 0;
 
   // A change to your own role or membership changes what you can see.
   const refresh = () =>
@@ -227,68 +319,69 @@ function MembersPanel({
     ]);
   const removeMutation = useMutation({
     mutationFn: (accountId: string) => removeMember(orgSlug, accountId),
-    onSuccess: refresh,
+    onSuccess: async (_, accountId) => {
+      // Gone at once, however many pages are shown, before the list is checked.
+      removeListedMember(queryClient, orgSlug, accountId);
+      await refresh();
+    },
   });
   const busy = removeMutation.isPending;
-  const head: Column[] = [
-    "Name",
-    "Role",
-    "Last sign-in",
-    { label: "Actions", kind: "actions", className: stickyActionsHead },
-  ];
-  const all = members.data;
-  const shown = all && (needle === "" ? all : all.filter((m) => matches(m, needle)));
 
   return (
     <>
       <ErrorAlert error={removeMutation.error} />
-      <ErrorAlert error={members.error} />
-      {!members.isError && (
-        <>
-          <div className="relative mb-2.5 sm:max-w-[280px]">
-            <Search
-              aria-hidden
-              size={15}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
-            />
-            <Input
-              ref={searchInput}
-              type="search"
-              aria-label="Search members"
-              placeholder="Name, email or username…"
-              value={search}
-              maxLength={MAX_MEMBER_SEARCH_LENGTH}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => {
-                setSearch(e.target.value);
-              }}
-              {...composition}
-              // Leaving the box, such as for a link or a tab, puts what's
-              // typed in the URL at once, so the entry keeps it.
-              onBlur={() => {
-                if (open && typed !== q) commitNow();
-              }}
-              className="pl-8"
-            />
-          </div>
+      <SearchBox
+        box={box}
+        label="Search members"
+        placeholder="Search members…"
+        searching={searching}
+        inputRef={searchInput}
+      />
+      <div ref={root} className="mt-4">
+        <ErrorAlert error={list.error} />
+        {searching ? (
+          <ListStatus count={wholeCount} noun="member" searching />
+        ) : closeMatches ? (
           <ListStatus
-            count={shown?.length}
-            of={needle === "" ? undefined : all?.length}
+            count={0}
+            of={wholeCount}
             noun="member"
-            qualifiers={[needle !== "" && `“${search.trim()}”`]}
+            qualifiers={[
+              quoted,
+              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+            ]}
           />
-          {shown?.length === 0 ? (
+        ) : (
+          <ListStatus
+            count={total}
+            of={q === undefined ? undefined : wholeCount}
+            noun="member"
+            qualifiers={[quoted]}
+            loaded={paged.status}
+          />
+        )}
+        {members === undefined ? (
+          !list.isError && (
+            <>
+              <p className="sr-only">Loading members…</p>
+              <Table head={columns} label="Members">
+                <SkeletonRows columns={columns.length} />
+              </Table>
+            </>
+          )
+        ) : members.length === 0 ? (
+          !narrowed &&
+          q !== undefined && (
             <EmptyState
               icon={SearchX}
-              title="No members match"
+              title={`No member matches “${q}”`}
               action={
                 <Button
                   variant="primary"
                   size="sm"
                   onClick={() => {
-                    // Its button goes with the message: focus goes back to the box.
-                    setSearch("");
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    box.clear();
                     searchInput.current?.focus();
                   }}
                 >
@@ -296,33 +389,42 @@ function MembersPanel({
                 </Button>
               }
             >
-              No member’s name, email or username contains “{search.trim()}”.
+              The search looks at names, email addresses and usernames.
             </EmptyState>
-          ) : (
-            <Table head={head} label="Members">
-              {shown === undefined ? (
-                <SkeletonRows columns={head.length} />
-              ) : (
-                shown.map((m) => (
-                  <MemberRow
-                    key={m.account.id}
-                    member={m}
-                    self={m.account.id === me.data?.account.id}
-                    busy={busy}
-                    onRole={async (role) => {
-                      await setMemberRole(orgSlug, m.account.id, role);
-                      await refresh();
-                    }}
-                    onRemove={() => {
-                      removeMutation.mutate(m.account.id);
-                    }}
-                  />
-                ))
-              )}
+          )
+        ) : (
+          <>
+            {closeMatches && !narrowed && q !== undefined && (
+              <Callout tone="info" className="mb-3">
+                <p>Nothing matches “{q}” exactly. These are close.</p>
+              </Callout>
+            )}
+            <Table head={columns} label="Members">
+              {members.map((m) => (
+                <MemberRow
+                  key={m.account.id}
+                  member={m}
+                  self={m.account.id === me.data?.account.id}
+                  busy={busy}
+                  compact={compact}
+                  mark={mark}
+                  onRole={async (role) => {
+                    const changed = await setMemberRole(orgSlug, m.account.id, role);
+                    // In its row at once, however many pages are shown,
+                    // before the list is checked (lists-at-scale.md §4.5).
+                    patchListedMember(queryClient, orgSlug, changed, { own: true });
+                    await refresh();
+                  }}
+                  onRemove={() => {
+                    removeMutation.mutate(m.account.id);
+                  }}
+                />
+              ))}
             </Table>
-          )}
-        </>
-      )}
+          </>
+        )}
+        {!narrowed && <ListFoot foot={paged.foot} />}
+      </div>
     </>
   );
 }
@@ -331,6 +433,8 @@ function MemberRow({
   member,
   self,
   busy,
+  compact,
+  mark,
   onRole,
   onRemove,
 }: {
@@ -338,6 +442,10 @@ function MemberRow({
   /** Whether it's the signed-in Account's own row. */
   self: boolean;
   busy: boolean;
+  /** Whether the role and last sign-in go under the name. */
+  compact: boolean;
+  /** What to mark in the name and the line under it: the search, or nothing for close matches. */
+  mark: string | undefined;
   onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
@@ -346,32 +454,52 @@ function MemberRow({
   const detail = account.email ?? account.username;
   return (
     <tr>
-      <Cell>
+      <Cell className={cx(compact && "w-full")}>
         <div className="flex items-center gap-2.5">
           <Avatar name={account.displayName} size="sm" />
           <div className="min-w-0">
-            <Link
-              to="/o/$orgSlug/members/$accountId"
-              params={{ orgSlug, accountId: account.id }}
-              className={cx("block font-medium", dataLinkStyles)}
-            >
-              {account.displayName}
-            </Link>
-            {detail && <span className="block text-xs text-fg-3">{detail}</span>}
+            {/* A name column that can run short of room (direction.md, Names). */}
+            <Name className="min-w-40" anywhere>
+              <Link
+                to="/o/$orgSlug/members/$accountId"
+                params={{ orgSlug, accountId: account.id }}
+                className={cx("font-medium [&_mark]:text-fg", dataLinkStyles)}
+              >
+                <Highlight text={account.displayName} query={mark ?? ""} />
+              </Link>
+            </Name>
+            {detail && (
+              // A mark's text on this --fg-3 line is --fg-2, which reads on --surface-3.
+              <span className="block text-xs text-fg-3 [overflow-wrap:anywhere] [&_mark]:text-fg-2">
+                <Highlight text={detail} query={mark ?? ""} />
+              </span>
+            )}
+            {compact && (
+              <span className="block text-xs whitespace-normal text-fg-2">
+                <span className="font-medium">{roleLabel[role]}</span>
+                {" · Last sign-in "}
+                <Time at={member.lastSignInAt} dateOnly />
+              </span>
+            )}
           </div>
         </div>
       </Cell>
-      <Cell>
-        <Pill tone={role === "admin" ? "accent" : "neutral"}>{roleLabel[role]}</Pill>
-      </Cell>
-      <Cell className="whitespace-nowrap text-fg-2">
-        <Time at={member.lastSignInAt} />
-      </Cell>
+      {!compact && (
+        <>
+          <Cell>
+            <Pill tone={role === "admin" ? "accent" : "neutral"}>{roleLabel[role]}</Pill>
+          </Cell>
+          <Cell className="whitespace-nowrap text-fg-2">
+            <Time at={member.lastSignInAt} />
+          </Cell>
+        </>
+      )}
       <Cell actions className={stickyActions}>
         <MemberActions
           member={member}
           self={self}
           busy={busy}
+          compact={compact}
           onRole={onRole}
           onRemove={onRemove}
         />
@@ -382,24 +510,32 @@ function MemberRow({
 
 /**
  * A member's one text action, which changes their role once a dialog has
- * asked, and a menu with Remove.
+ * asked, and a menu with Remove. Under 640px (compact), the role change is
+ * in the menu too, so the row keeps only its ⋯, as a phone has no room for
+ * the button beside the name.
  */
 function MemberActions({
   member,
   self,
   busy,
+  compact,
   onRole,
   onRemove,
 }: {
   member: Member;
   self: boolean;
   busy: boolean;
+  compact: boolean;
   onRole: (role: Role) => Promise<void>;
   onRemove: () => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
+  const to: Role = role === "admin" ? "member" : "admin";
   const [removing, setRemoving] = useState(false);
+  // The role the open role change dialog gives, fixed as it opens, so a
+  // reload under it can't change what's sent; null while it's closed.
+  const [giving, setGiving] = useState<Role | null>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const actionLabel = role === "admin" ? "Make member" : "Make Organization admin";
   return (
@@ -407,11 +543,13 @@ function MemberActions({
       <RoleChangeDialog
         name={name}
         self={self}
-        to={role === "admin" ? "member" : "admin"}
+        to={to}
+        giving={giving}
+        onGivingChange={setGiving}
         disabled={busy}
+        returnFocus={menuButton}
         // Its name, "Make member: <name>", starts with what it shows.
-        triggerLabel={`${actionLabel}: ${name}`}
-        triggerText={actionLabel}
+        trigger={compact ? undefined : { label: `${actionLabel}: ${name}`, text: actionLabel }}
         onConfirm={onRole}
       />
       <DropdownMenu
@@ -428,6 +566,15 @@ function MemberActions({
           />
         }
       >
+        {compact && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setGiving(to);
+            }}
+          >
+            {actionLabel}…
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           danger
           icon={UserMinus}
@@ -487,17 +634,21 @@ function focusPageTitle() {
  * Asks before changing a member's Organization role, saying what it gives
  * or takes away, and, for your own, that you can't undo it. A failure shows
  * in the dialog; a success closes it, with a toast. Cancel, Escape and the
- * backdrop send nothing. Its trigger is the row's button, which gets focus
- * back as it closes, or, once it's gone, as after making yourself a member,
- * which closes this page, the page's title.
+ * backdrop send nothing. Its trigger, the row's button, opens it; without
+ * one, as under 640px, the row's menu does, setting giving. Focus goes back
+ * to the trigger as it closes, else to returnFocus, the row's ⋯, or, once
+ * the row has gone, as after making yourself a member, which closes this
+ * page, to the page's title.
  */
 function RoleChangeDialog({
   name,
   self,
   to,
+  giving,
+  onGivingChange,
   disabled,
-  triggerLabel,
-  triggerText,
+  trigger,
+  returnFocus,
   onConfirm,
 }: {
   name: string;
@@ -505,20 +656,22 @@ function RoleChangeDialog({
   self: boolean;
   /** The role it gives them. */
   to: Role;
+  /** The role the open dialog gives, fixed as it opens, or null while it's closed. */
+  giving: Role | null;
+  onGivingChange: (giving: Role | null) => void;
   disabled: boolean;
-  triggerLabel: string;
-  triggerText: string;
+  /** The button that opens it, if it has one: its name and what it shows. */
+  trigger?: { label: string; text: string };
+  /** Where focus goes as it closes, without a trigger. */
+  returnFocus: RefObject<HTMLElement | null>;
   onConfirm: (role: Role) => Promise<void>;
 }) {
   const toast = useToast();
-  const trigger = useRef<HTMLButtonElement>(null);
-  // The role the open dialog gives, fixed as it opens, so a reload under it
-  // can't change what's sent; null while it's closed.
-  const [giving, setGiving] = useState<Role | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const change = useMutation({
     mutationFn: onConfirm,
     onSuccess: (_, role) => {
-      setGiving(null);
+      onGivingChange(null);
       toast.show({
         title:
           role === "admin"
@@ -544,26 +697,33 @@ function RoleChangeDialog({
         if (change.isPending) return;
         if (open) {
           change.reset();
-          setGiving(to);
+          onGivingChange(to);
         } else {
-          setGiving(null);
+          change.reset();
+          onGivingChange(null);
         }
       }}
       onCloseAutoFocus={(event) => {
-        if (trigger.current?.isConnected) return;
+        if (triggerRef.current?.isConnected) return;
         event.preventDefault();
-        focusPageTitle();
+        if (returnFocus.current?.isConnected) {
+          returnFocus.current.focus();
+        } else {
+          focusPageTitle();
+        }
       }}
       trigger={
-        <Button
-          ref={trigger}
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          aria-label={triggerLabel}
-        >
-          {triggerText}
-        </Button>
+        trigger && (
+          <Button
+            ref={triggerRef}
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            aria-label={trigger.label}
+          >
+            {trigger.text}
+          </Button>
+        )
       }
       title={`${verb}?`}
       description={

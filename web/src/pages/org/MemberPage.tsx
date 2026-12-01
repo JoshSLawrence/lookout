@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ApiError,
@@ -10,6 +10,7 @@ import {
 } from "../../api/client";
 import {
   memberQuery,
+  patchListedMember,
   orgQuery,
   previewOwnershipTransfer,
   removeMember,
@@ -57,6 +58,14 @@ export function MemberPage() {
   const isAdmin = org.data?.role === "admin";
   // A member's page is for Organization admins (ADR-0012).
   const detail = useQuery({ ...memberQuery(orgSlug, accountId), enabled: isAdmin });
+  // Whatever changes them here is in the member directory Back returns to:
+  // as they're loaded afresh, not from a cache that may be older than the
+  // list's (lists-at-scale.md §4.5).
+  const queryClient = useQueryClient();
+  const loaded = detail.isFetchedAfterMount && !detail.isRefetchError ? detail.data : undefined;
+  useEffect(() => {
+    if (loaded) patchListedMember(queryClient, orgSlug, loaded.member, { own: false });
+  }, [queryClient, orgSlug, loaded]);
 
   if (org.data && !isAdmin) return <AdminsOnly title="Member" />;
   if (detail.isPending) {

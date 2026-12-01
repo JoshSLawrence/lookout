@@ -75,6 +75,7 @@ export type AppRegistrationFilters = Omit<
   "cursor" | "limit"
 >;
 export type MemberDetail = Schemas["MemberDetail"];
+export type MemberList = Schemas["MemberList"];
 export type Team = Schemas["Team"];
 export type TeamList = Schemas["TeamList"];
 /** What GET .../teams takes, but for the page: its search, match and toggle. */
