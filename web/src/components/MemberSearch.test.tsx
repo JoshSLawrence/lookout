@@ -73,7 +73,7 @@ describe("MemberSearch", () => {
     renderWithQueries(<Filter />);
     await userEvent.type(box(), "andersn");
     expect(
-      await screen.findByText("No members match “andersn” exactly. These are close."),
+      await screen.findByText("Nothing matches “andersn” exactly. These are close."),
     ).toBeInTheDocument();
     expect(optionNames()).toEqual(["Ana Andersson", "Anders Berg"]);
   });
@@ -114,7 +114,8 @@ describe("MemberSearch", () => {
     server.use(handlers.searchMembers({ accounts: [] }));
     renderWithQueries(<Filter also={[lookout]} />);
     await userEvent.type(box(), "sys");
-    await screen.findByText("1 member matches.");
+    // Lookout is listed, but isn't a member, so isn't counted as one.
+    await screen.findByText("No members match “sys”.");
     expect(optionNames()).toEqual(["Lookout (system)"]);
     await userEvent.clear(box());
     await userEvent.type(box(), "anders");

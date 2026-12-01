@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { AccountSummary, AuditActionGroup } from "../api/client";
+import { ApiError, type AccountSummary, type AuditActionGroup } from "../api/client";
 import {
   appRegistrationQuery,
   appRegistrationSearchQuery,
@@ -67,9 +67,10 @@ export function AuditFilterBar({
   /**
    * Whether to offer a Member search for who acted, which finds Lookout
    * itself too. Only Organization admins may see every member's activity
-   * (ADR-0012).
+   * (ADR-0012). Undefined while that isn't known yet, such as while the
+   * reader's role loads.
    */
-  actors?: boolean;
+  actors?: boolean | undefined;
   /** Whether to offer a search of the Organization's Teams. */
   teams?: boolean;
   /** Without them, there's no Entra tenant filter. */
@@ -98,13 +99,15 @@ export function AuditFilterBar({
       (teams && filters.teamId !== undefined) ||
       filters.appRegistrationId !== undefined,
   );
+  // Who was just picked, to name in the chip without asking for them.
+  const [picked, setPicked] = useState<AccountSummary>();
   const rangeError = auditRangeError(filters);
   const action = filters.action
     ? `action:${filters.action}`
     : filters.group
       ? `group:${filters.group}`
       : "";
-  const chips = useChips({ orgSlug, filters, actors, entraTenants });
+  const chips = useChips({ orgSlug, filters, actors, picked, entraTenants });
 
   return (
     <form
@@ -208,6 +211,7 @@ export function AuditFilterBar({
             value={undefined}
             clearOnPick
             onChange={(account) => {
+              setPicked(account);
               set({ actor: account.id });
             }}
           />
@@ -315,18 +319,27 @@ function useChips({
   orgSlug,
   filters: f,
   actors,
+  picked,
   entraTenants,
 }: {
   orgSlug: string;
   filters: AuditFilters;
-  actors?: boolean;
+  actors?: boolean | undefined;
+  /** Who was just picked as the actor, who's named without asking. */
+  picked?: AccountSummary | undefined;
   entraTenants?: FilterOption[];
 }): Chip[] {
+  const pickedName = picked !== undefined && picked.id === f.actor ? picked.displayName : undefined;
   // Whoever acted, by name, however far down the Organization's members
-  // they are: they may have left since, so they may not load.
+  // they are: they may have left since, so they may not load. Only
+  // Organization admins may read who a member is (ADR-0012).
   const actor = useQuery({
     ...memberQuery(orgSlug, f.actor ?? ""),
-    enabled: actors === true && f.actor !== undefined && f.actor !== LOOKOUT_ACTOR.id,
+    enabled:
+      actors === true &&
+      f.actor !== undefined &&
+      f.actor !== LOOKOUT_ACTOR.id &&
+      pickedName === undefined,
     retry: false,
   });
   // The Team may have been deleted since, so it may not load.
@@ -352,11 +365,20 @@ function useChips({
     });
   }
   if (f.actor) {
-    const name =
-      f.actor === LOOKOUT_ACTOR.id
-        ? LOOKOUT_ACTOR.displayName
-        : (actor.data?.member.account.displayName ??
-          (actors && !actor.isError ? "…" : "an Account no longer here"));
+    let name = pickedName ?? actor.data?.member.account.displayName;
+    if (f.actor === LOOKOUT_ACTOR.id) {
+      name = LOOKOUT_ACTOR.displayName;
+    } else if (name === undefined) {
+      // Only a 404 says they've gone. Someone who may not read members,
+      // or whose request failed otherwise, can't tell.
+      if (actor.error instanceof ApiError && actor.error.status === 404) {
+        name = "an Account no longer here";
+      } else if (actors === false || actor.isError) {
+        name = "a member";
+      } else {
+        name = "…";
+      }
+    }
     chips.push({ key: "actor", label: `By ${name}`, clear: { actor: undefined } });
   }
   if (f.teamId) {

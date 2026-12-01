@@ -80,7 +80,7 @@ export function ActivityLog({
         filters={shown}
         onChange={setFilters}
         actionGroups={actions.data ?? []}
-        actors={org.data?.role === "admin"}
+        actors={org.data && org.data.role === "admin"}
         {...options}
       />
       <ErrorAlert error={actions.error} />

@@ -104,12 +104,14 @@ export function MemberSearch({
       ? (also ?? []).filter((a) => matches([a.displayName], typed))
       : []
   ).map((account) => ({ account, close: false }));
-  const found = [
-    ...others,
-    ...(stale
+  const kept = ({ account: a }: Found) => !exclude?.has(a.id);
+  // The members found, apart from who else is listed, such as Lookout.
+  const members = (
+    stale
       ? answer.filter(({ account: a }) => matches([a.displayName, a.email, a.username], typed))
-      : answer),
-  ].filter(({ account: a }) => !exclude?.has(a.id));
+      : answer
+  ).filter(kept);
+  const found = [...others.filter(kept), ...members];
   // The member already picked stays listed while the search changes.
   const options: Found[] =
     value && !found.some(({ account: a }) => a.id === value.id)
@@ -179,17 +181,18 @@ export function MemberSearch({
     }
   };
 
-  const closeCount = found.filter((f) => f.close).length;
-  const matchCount = found.length - closeCount;
+  // Members only: who else is listed, such as Lookout, isn't counted.
+  const closeCount = members.filter((f) => f.close).length;
+  const matchCount = members.length - closeCount;
   const status =
     !ready || search.isError
       ? ""
       : search.isPending || stale
         ? "Searching…"
-        : found.length === 0
+        : members.length === 0
           ? `No members match “${settled}”.`
           : matchCount === 0
-            ? `No members match “${settled}” exactly. These are close.`
+            ? `Nothing matches “${settled}” exactly. These are close.`
             : `${String(matchCount)} ${matchCount === 1 ? "member matches" : "members match"}${
                 closeCount === 0
                   ? "."

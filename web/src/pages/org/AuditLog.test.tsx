@@ -297,6 +297,56 @@ describe("the Organization audit log", () => {
     expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
   });
 
+  it("opens More filters for an actor from a link, with the Actor search in view", async () => {
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    renderApp(`/o/contoso/audit?actor=${blake.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the audit log" });
+    expect(within(filters).getByRole("button", { name: "More filters" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(filters).getByRole("combobox", { name: "Actor" })).toBeVisible();
+  });
+
+  it("names whoever was picked at once, without asking for them", async () => {
+    let asked = 0;
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () => {
+        asked++;
+        return HttpResponse.json(
+          { code: "member_not_found", message: "No such member." },
+          { status: 404 },
+        );
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    const filters = await screen.findByRole("search", { name: "Filter the audit log" });
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    await userEvent.type(within(filters).getByRole("combobox", { name: "Actor" }), "blake");
+    await userEvent.click(await within(filters).findByRole("option", { name: /Blake Member/ }));
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    // There at once, with no "…" while a request is out.
+    expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("actor")).toBe(blake.id);
+    });
+    expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
+
+  it("says only that a member acted when the actor can't be loaded", async () => {
+    useAudit([{ entries: [], nextCursor: null }]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () =>
+        HttpResponse.json({ code: "internal", message: "Something went wrong." }, { status: 500 }),
+      ),
+    );
+    renderApp(`/o/contoso/audit?actor=${blake.id}`);
+    const chips = await screen.findByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By a member")).toBeInTheDocument();
+  });
+
   it("says when the actor from a link is no longer a member", async () => {
     useAudit([{ entries: [], nextCursor: null }]);
     server.use(
