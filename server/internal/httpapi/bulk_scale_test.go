@@ -118,8 +118,8 @@ func TestBulkAtTenThousandRows(t *testing.T) {
 			len(sent), inserts)
 	}
 	if a.Counts.Total != bulkScaleRows || a.Counts.Waiting != bulkScaleRows || a.ClientSecretsToDelete != bulkScaleRows ||
-		a.ConfirmPhrase != "clean up 10,000 expired client secrets" || a.Estimate != 2000*time.Second {
-		t.Fatalf("prepared %+v, want 10,000 rows waiting, the phrase with the count, and about 33 minutes", a)
+		a.ConfirmPhrase != "clean up 10,000 expired client secrets" || a.Estimate != bulkScaleRows*bulk.Budget.Every {
+		t.Fatalf("prepared %+v, want 10,000 rows waiting, the phrase with the count, and about 37 minutes", a)
 	}
 	if n := h.count(`SELECT count(*) FROM bulk_action_items WHERE bulk_action_id = $1`, a.ID); n != bulkScaleRows {
 		t.Fatalf("stored %d rows, want %d", n, bulkScaleRows)

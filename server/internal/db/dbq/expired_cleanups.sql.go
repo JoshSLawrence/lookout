@@ -290,14 +290,17 @@ func (q *Queries) KeepExpiredDecision(ctx context.Context, arg KeepExpiredDecisi
 }
 
 const listAppRegistrationsWithExpiredCleanups = `-- name: ListAppRegistrationsWithExpiredCleanups :many
-SELECT DISTINCT app_registration_id FROM expired_client_secret_cleanups
-WHERE requested_at IS NOT NULL AND (lease_until IS NULL OR lease_until < now())
-  AND requested_at < now() - make_interval(secs => $1::integer)
+SELECT DISTINCT c.app_registration_id FROM expired_client_secret_cleanups c
+WHERE c.requested_at IS NOT NULL AND (c.lease_until IS NULL OR c.lease_until < now())
+  AND c.requested_at < now() - make_interval(secs => $1::integer)
+  AND NOT EXISTS (SELECT 1 FROM bulk_actions b WHERE b.id = c.bulk_action_id AND b.ended_at IS NULL AND b.status <> 'prepared')
 `
 
 // The app registrations with a cleanup queued that no job holds: one asked
 // for while a job of the same app registration was running, or left by a job
-// that died. The cleanup scheduler queues a job for each.
+// that died. The cleanup scheduler queues a job for each. Not one a bulk
+// action asked for that hasn't ended: its own job does it, at the pace of
+// its Entra tenant's bulk write budget.
 func (q *Queries) ListAppRegistrationsWithExpiredCleanups(ctx context.Context, settleSecs int32) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listAppRegistrationsWithExpiredCleanups, settleSecs)
 	if err != nil {

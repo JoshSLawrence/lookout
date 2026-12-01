@@ -15,6 +15,9 @@
 -- days after ended_at, with its rows. The audit entries are the lasting
 -- record. ended_at is when no row was left to do, which for a stopped one may
 -- be a little after stopped_at, as the rows already running finish.
+-- expired_before is the expiry the rows' client secrets were counted by as
+-- it was prepared: a row asks for no client secret that expired after it,
+-- so it deletes no more than the person confirmed.
 CREATE TABLE bulk_actions (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -22,6 +25,7 @@ CREATE TABLE bulk_actions (
     account_id uuid REFERENCES accounts (id) ON DELETE SET NULL,
     action text NOT NULL CHECK (action IN ('app_registrations.clean_up_expired')),
     selection jsonb NOT NULL,
+    expired_before timestamptz NOT NULL,
     status text NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared', 'running', 'stopped', 'finished')),
     prepared_at timestamptz NOT NULL DEFAULT now(),
     started_at timestamptz,
@@ -53,10 +57,13 @@ CREATE INDEX bulk_actions_ended_idx ON bulk_actions (ended_at) WHERE ended_at IS
 -- not_started (stopped before it started). A running row holds a lease
 -- while a job works it, so a job that died lets go after lease_until; one
 -- waiting between tries has no lease and is taken again from not_before.
--- attempts counts the jobs that took it. done_key_ids, failed_key_ids and
--- unconfirmed_key_ids are what a cleanup of its expired client secrets did,
--- recorded in the transaction that audits each (package bindings): never a
--- value.
+-- attempts counts the jobs that took it, and retries those that failed in
+-- a way that may pass. asked_at is when it asked for its client secrets'
+-- cleanups, once only: later takes do what it asked for. outcomes is what
+-- came of each client secret, by key ID: {"state": deleted, failed,
+-- unconfirmed or skipped, "reason", "message"}, recorded in the
+-- transaction that asks for it or audits it (package bindings), the latest
+-- for each key: never a value.
 CREATE TABLE bulk_action_items (
     bulk_action_id uuid NOT NULL REFERENCES bulk_actions (id) ON DELETE CASCADE,
     position integer NOT NULL CHECK (position >= 1),
@@ -68,11 +75,11 @@ CREATE TABLE bulk_action_items (
     message text CHECK (length(message) <= 2000),
     writes integer NOT NULL DEFAULT 0 CHECK (writes >= 0),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
     lease_until timestamptz,
     not_before timestamptz,
-    done_key_ids uuid[] NOT NULL DEFAULT '{}',
-    failed_key_ids uuid[] NOT NULL DEFAULT '{}',
-    unconfirmed_key_ids uuid[] NOT NULL DEFAULT '{}',
+    asked_at timestamptz,
+    outcomes jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(outcomes) = 'object'),
     finished_at timestamptz,
     PRIMARY KEY (bulk_action_id, position),
     UNIQUE (bulk_action_id, object_id),

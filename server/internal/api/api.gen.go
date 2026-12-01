@@ -2204,7 +2204,8 @@ type BulkAction struct {
 	EndedAt *time.Time `json:"endedAt,omitempty"`
 
 	// EstimatedSeconds About how long the rows still to do take, at the pace of each Entra
-	// tenant's bulk write budget, 300 writes a minute, taking the slowest
+	// tenant's bulk write budget, 270 writes a minute, so that no minute has
+	// more than 300, taking the slowest
 	// tenant: 0 for an action that doesn't call Entra.
 	EstimatedSeconds int `json:"estimatedSeconds"`
 

@@ -150,6 +150,7 @@ type BulkAction struct {
 	AccountID      *uuid.UUID
 	Action         string
 	Selection      []byte
+	ExpiredBefore  time.Time
 	Status         string
 	PreparedAt     time.Time
 	StartedAt      *time.Time
@@ -159,22 +160,22 @@ type BulkAction struct {
 }
 
 type BulkActionItem struct {
-	BulkActionID      uuid.UUID
-	Position          int32
-	ObjectID          uuid.UUID
-	Name              string
-	EntraTenantID     *uuid.UUID
-	State             string
-	Reason            *string
-	Message           *string
-	Writes            int32
-	Attempts          int32
-	LeaseUntil        *time.Time
-	NotBefore         *time.Time
-	DoneKeyIds        []uuid.UUID
-	FailedKeyIds      []uuid.UUID
-	UnconfirmedKeyIds []uuid.UUID
-	FinishedAt        *time.Time
+	BulkActionID  uuid.UUID
+	Position      int32
+	ObjectID      uuid.UUID
+	Name          string
+	EntraTenantID *uuid.UUID
+	State         string
+	Reason        *string
+	Message       *string
+	Writes        int32
+	Attempts      int32
+	Retries       int32
+	LeaseUntil    *time.Time
+	NotBefore     *time.Time
+	AskedAt       *time.Time
+	Outcomes      []byte
+	FinishedAt    *time.Time
 }
 
 type BulkWriteBudget struct {

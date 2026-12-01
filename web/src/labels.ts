@@ -223,6 +223,7 @@ const auditGroupLabels: Record<string, string> = {
   claims: "Claims",
   rotation: "Rotation",
   cleanup: "Cleanup",
+  bulk_actions: "Bulk actions",
   audit_log: "Audit log",
 };
 
@@ -339,6 +340,9 @@ const auditActionLabels: Record<string, string> = {
   "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
   "client_secret.cleaned_up": "Expired client secret cleaned up",
   "client_secret.cleanup_unconfirmed": "Expired client secret cleanup unconfirmed",
+  "bulk_action.started": "Bulk action started",
+  "bulk_action.stopped": "Bulk action stopped",
+  "bulk_action.finished": "Bulk action finished",
 };
 
 export function auditActionLabel(action: string): string {
@@ -1041,6 +1045,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         : s`Changed the app registration default of ${app(e)}`;
     case "audit_log.exported":
       return describeExport(d);
+    case "bulk_action.started":
+    case "bulk_action.stopped":
+    case "bulk_action.finished":
+      return describeBulkAction(e.action, d);
     default:
       return e.action;
   }
@@ -1883,6 +1891,30 @@ export function slugify(name: string): string {
 }
 
 /** Describes a download of the audit log, as its audit entry records it. */
+/**
+ * A bulk action's own entry: what it does, as the result line will say it
+ * (bulk-actions.md §9), and how many rows. Each object it changed has an
+ * entry of its own.
+ */
+function describeBulkAction(action: string, d: Record<string, unknown>): string {
+  const n = (key: string) => (typeof d[key] === "number" ? d[key] : 0);
+  const cleanup = text(d, "action") === "app_registrations.clean_up_expired";
+  const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
+  const rows = (k: number) => counted(k, cleanup ? "app registration" : "row");
+  switch (action) {
+    case "bulk_action.started":
+      return `Started ${what} on ${rows(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+    case "bulk_action.stopped":
+      return `Stopped ${what}: ${rows(n("done"))} done, ${n("notStarted").toLocaleString()} not started`;
+    default: {
+      const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+      return cleanup
+        ? `Cleaned up ${counted(n("clientSecretsDeleted"), "expired client secret")} on ${rows(n("done"))}${failed}`
+        : `Finished a bulk action: ${rows(n("done"))} done${failed}`;
+    }
+  }
+}
+
 function describeExport(d: Record<string, unknown>): string {
   const format = text(d, "format").toUpperCase() || "a file";
   const n = typeof d.entries === "number" ? d.entries : 0;

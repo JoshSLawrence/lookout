@@ -12,78 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const addBulkItemDeletedKey = `-- name: AddBulkItemDeletedKey :exec
-UPDATE bulk_action_items
-SET done_key_ids = array_append(done_key_ids, $1::uuid)
-WHERE bulk_action_id = $2 AND object_id = $3 AND NOT ($1::uuid = ANY (done_key_ids))
-`
-
-type AddBulkItemDeletedKeyParams struct {
-	KeyID             uuid.UUID
-	BulkActionID      uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-// Records, with its audit entry, a client secret a bulk action's cleanup
-// deleted, on the app registration's row.
-func (q *Queries) AddBulkItemDeletedKey(ctx context.Context, arg AddBulkItemDeletedKeyParams) error {
-	_, err := q.db.Exec(ctx, addBulkItemDeletedKey, arg.KeyID, arg.BulkActionID, arg.AppRegistrationID)
-	return err
-}
-
-const addBulkItemFailedKey = `-- name: AddBulkItemFailedKey :exec
-UPDATE bulk_action_items
-SET failed_key_ids = CASE WHEN $1::uuid = ANY (failed_key_ids) THEN failed_key_ids ELSE array_append(failed_key_ids, $1::uuid) END,
-    message = $2
-WHERE bulk_action_id = $3 AND object_id = $4
-`
-
-type AddBulkItemFailedKeyParams struct {
-	KeyID             uuid.UUID
-	Message           *string
-	BulkActionID      uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-// Records a client secret a bulk action's cleanup surely didn't delete,
-// and won't try again, with why, on the app registration's row.
-func (q *Queries) AddBulkItemFailedKey(ctx context.Context, arg AddBulkItemFailedKeyParams) error {
-	_, err := q.db.Exec(ctx, addBulkItemFailedKey,
-		arg.KeyID,
-		arg.Message,
-		arg.BulkActionID,
-		arg.AppRegistrationID,
-	)
-	return err
-}
-
-const addBulkItemUnconfirmedKey = `-- name: AddBulkItemUnconfirmedKey :exec
-UPDATE bulk_action_items
-SET unconfirmed_key_ids = CASE WHEN $1::uuid = ANY (unconfirmed_key_ids) THEN unconfirmed_key_ids
-        ELSE array_append(unconfirmed_key_ids, $1::uuid) END,
-    message = $2
-WHERE bulk_action_id = $3 AND object_id = $4
-`
-
-type AddBulkItemUnconfirmedKeyParams struct {
-	KeyID             uuid.UUID
-	Message           *string
-	BulkActionID      uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-// Records a client secret a bulk action's cleanup gave up telling about,
-// which may have been deleted, with why, on the app registration's row.
-func (q *Queries) AddBulkItemUnconfirmedKey(ctx context.Context, arg AddBulkItemUnconfirmedKeyParams) error {
-	_, err := q.db.Exec(ctx, addBulkItemUnconfirmedKey,
-		arg.KeyID,
-		arg.Message,
-		arg.BulkActionID,
-		arg.AppRegistrationID,
-	)
-	return err
-}
-
 const bulkActionWork = `-- name: BulkActionWork :one
 SELECT count(*)::integer AS left_rows,
     coalesce(min(coalesce(not_before, lease_until, now())), now())::timestamptz AS soonest
@@ -115,7 +43,8 @@ func (q *Queries) BulkActionWork(ctx context.Context, arg BulkActionWorkParams) 
 }
 
 const bulkCleanupsQueued = `-- name: BulkCleanupsQueued :one
-SELECT count(*)::integer AS queued, count(*) FILTER (WHERE deleting_at IS NOT NULL)::integer AS decided
+SELECT count(*)::integer AS queued, count(*) FILTER (WHERE deleting_at IS NOT NULL)::integer AS decided,
+    coalesce(max(tries), 0)::integer AS tries
 FROM expired_client_secret_cleanups
 WHERE bulk_action_id = $1 AND app_registration_id = $2 AND requested_at IS NOT NULL
 `
@@ -128,6 +57,7 @@ type BulkCleanupsQueuedParams struct {
 type BulkCleanupsQueuedRow struct {
 	Queued  int32
 	Decided int32
+	Tries   int32
 }
 
 // Whether any cleanup a bulk action asked for of the app registration's
@@ -136,7 +66,7 @@ type BulkCleanupsQueuedRow struct {
 func (q *Queries) BulkCleanupsQueued(ctx context.Context, arg BulkCleanupsQueuedParams) (BulkCleanupsQueuedRow, error) {
 	row := q.db.QueryRow(ctx, bulkCleanupsQueued, arg.BulkActionID, arg.AppRegistrationID)
 	var i BulkCleanupsQueuedRow
-	err := row.Scan(&i.Queued, &i.Decided)
+	err := row.Scan(&i.Queued, &i.Decided, &i.Tries)
 	return i, err
 }
 
@@ -178,7 +108,7 @@ func (q *Queries) CountBulkActionSkips(ctx context.Context, bulkActionID uuid.UU
 
 const countBulkActionStates = `-- name: CountBulkActionStates :many
 SELECT state, count(*)::integer AS rows, coalesce(sum(writes), 0)::integer AS writes,
-    coalesce(sum(cardinality(done_key_ids)), 0)::integer AS deleted
+    coalesce(sum((SELECT count(*) FROM jsonb_each(outcomes) o WHERE o.value->>'state' = 'deleted')), 0)::integer AS deleted
 FROM bulk_action_items
 WHERE bulk_action_id = $1
 GROUP BY state
@@ -400,7 +330,7 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 }
 
 const getBulkActionToRun = `-- name: GetBulkActionToRun :one
-SELECT id, organization_id, account_id, action, status
+SELECT id, organization_id, account_id, action, status, expired_before
 FROM bulk_actions
 WHERE id = $1
 `
@@ -411,6 +341,7 @@ type GetBulkActionToRunRow struct {
 	AccountID      *uuid.UUID
 	Action         string
 	Status         string
+	ExpiredBefore  time.Time
 }
 
 // What the job needs of a bulk action: its Organization, the Account it
@@ -424,13 +355,13 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 		&i.AccountID,
 		&i.Action,
 		&i.Status,
+		&i.ExpiredBefore,
 	)
 	return i, err
 }
 
 const getBulkItem = `-- name: GetBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until,
-    done_key_ids, failed_key_ids, unconfirmed_key_ids, message
+SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until, outcomes
 FROM bulk_action_items
 WHERE bulk_action_id = $1 AND position = $2
 `
@@ -441,18 +372,15 @@ type GetBulkItemParams struct {
 }
 
 type GetBulkItemRow struct {
-	Position          int32
-	ObjectID          uuid.UUID
-	Name              string
-	EntraTenantID     *uuid.UUID
-	State             string
-	Writes            int32
-	Attempts          int32
-	LeaseUntil        *time.Time
-	DoneKeyIds        []uuid.UUID
-	FailedKeyIds      []uuid.UUID
-	UnconfirmedKeyIds []uuid.UUID
-	Message           *string
+	Position      int32
+	ObjectID      uuid.UUID
+	Name          string
+	EntraTenantID *uuid.UUID
+	State         string
+	Writes        int32
+	Attempts      int32
+	LeaseUntil    *time.Time
+	Outcomes      []byte
 }
 
 func (q *Queries) GetBulkItem(ctx context.Context, arg GetBulkItemParams) (GetBulkItemRow, error) {
@@ -467,18 +395,15 @@ func (q *Queries) GetBulkItem(ctx context.Context, arg GetBulkItemParams) (GetBu
 		&i.Writes,
 		&i.Attempts,
 		&i.LeaseUntil,
-		&i.DoneKeyIds,
-		&i.FailedKeyIds,
-		&i.UnconfirmedKeyIds,
-		&i.Message,
+		&i.Outcomes,
 	)
 	return i, err
 }
 
 const insertBulkAction = `-- name: InsertBulkAction :exec
 
-INSERT INTO bulk_actions (id, organization_id, account_id, action, selection)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertBulkActionParams struct {
@@ -487,6 +412,7 @@ type InsertBulkActionParams struct {
 	AccountID      *uuid.UUID
 	Action         string
 	Selection      []byte
+	ExpiredBefore  time.Time
 }
 
 // Bulk actions (package bulk). Preparing one inserts its rows with a query
@@ -498,13 +424,14 @@ func (q *Queries) InsertBulkAction(ctx context.Context, arg InsertBulkActionPara
 		arg.AccountID,
 		arg.Action,
 		arg.Selection,
+		arg.ExpiredBefore,
 	)
 	return err
 }
 
 const listBulkActionItems = `-- name: ListBulkActionItems :many
 SELECT position, object_id, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    done_key_ids, failed_key_ids, unconfirmed_key_ids, finished_at
+    outcomes, finished_at
 FROM bulk_action_items
 WHERE bulk_action_id = $1 AND position > $2
   AND ($3::text IS NULL OR state = $3::text)
@@ -520,20 +447,18 @@ type ListBulkActionItemsParams struct {
 }
 
 type ListBulkActionItemsRow struct {
-	Position          int32
-	ObjectID          uuid.UUID
-	Name              string
-	EntraTenantID     *uuid.UUID
-	State             string
-	Reason            *string
-	Message           *string
-	Writes            int32
-	Attempts          int32
-	NotBefore         *time.Time
-	DoneKeyIds        []uuid.UUID
-	FailedKeyIds      []uuid.UUID
-	UnconfirmedKeyIds []uuid.UUID
-	FinishedAt        *time.Time
+	Position      int32
+	ObjectID      uuid.UUID
+	Name          string
+	EntraTenantID *uuid.UUID
+	State         string
+	Reason        *string
+	Message       *string
+	Writes        int32
+	Attempts      int32
+	NotBefore     *time.Time
+	Outcomes      []byte
+	FinishedAt    *time.Time
 }
 
 // A page of a bulk action's rows, in the list's order, after position
@@ -563,9 +488,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 			&i.Writes,
 			&i.Attempts,
 			&i.NotBefore,
-			&i.DoneKeyIds,
-			&i.FailedKeyIds,
-			&i.UnconfirmedKeyIds,
+			&i.Outcomes,
 			&i.FinishedAt,
 		); err != nil {
 			return nil, err
@@ -774,6 +697,26 @@ func (q *Queries) LockBulkWriteBudget(ctx context.Context, entraTenantID uuid.UU
 	return i, err
 }
 
+const markBulkItemAsked = `-- name: MarkBulkItemAsked :exec
+UPDATE bulk_action_items
+SET asked_at = now(), outcomes = outcomes || $1::jsonb
+WHERE bulk_action_id = $2 AND object_id = $3
+`
+
+type MarkBulkItemAskedParams struct {
+	Skipped           []byte
+	BulkActionID      uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// Records that a bulk action's row has asked for its client secrets'
+// cleanups, once only, and what it left and why, by key ID, in the
+// transaction that asks.
+func (q *Queries) MarkBulkItemAsked(ctx context.Context, arg MarkBulkItemAskedParams) error {
+	_, err := q.db.Exec(ctx, markBulkItemAsked, arg.Skipped, arg.BulkActionID, arg.AppRegistrationID)
+	return err
+}
+
 const markBulkItemsNotStarted = `-- name: MarkBulkItemsNotStarted :execrows
 UPDATE bulk_action_items SET state = 'not_started', not_before = NULL, finished_at = now()
 WHERE bulk_action_id = $1 AND state = 'waiting'
@@ -789,8 +732,8 @@ func (q *Queries) MarkBulkItemsNotStarted(ctx context.Context, bulkActionID uuid
 }
 
 const nextBulkItem = `-- name: NextBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts,
-    cardinality(done_key_ids)::integer AS done, cardinality(failed_key_ids)::integer AS failed
+SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, retries, asked_at,
+    (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = $1
   AND ((state = 'waiting' AND $2::boolean)
@@ -816,8 +759,9 @@ type NextBulkItemRow struct {
 	State         string
 	Writes        int32
 	Attempts      int32
-	Done          int32
-	Failed        int32
+	Retries       int32
+	AskedAt       *time.Time
+	Settled       int32
 }
 
 // The next row a job may do, in the list's order, locked: one waiting while
@@ -835,8 +779,9 @@ func (q *Queries) NextBulkItem(ctx context.Context, arg NextBulkItemParams) (Nex
 		&i.State,
 		&i.Writes,
 		&i.Attempts,
-		&i.Done,
-		&i.Failed,
+		&i.Retries,
+		&i.AskedAt,
+		&i.Settled,
 	)
 	return i, err
 }
@@ -890,26 +835,58 @@ func (q *Queries) PurgeBulkActions(ctx context.Context, arg PurgeBulkActionsPara
 	return result.RowsAffected(), nil
 }
 
+const recordBulkItemOutcome = `-- name: RecordBulkItemOutcome :exec
+UPDATE bulk_action_items
+SET outcomes = outcomes || jsonb_build_object($1::text, $2::jsonb)
+WHERE bulk_action_id = $3 AND object_id = $4
+`
+
+type RecordBulkItemOutcomeParams struct {
+	KeyID             string
+	Outcome           []byte
+	BulkActionID      uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// Records what came of one client secret of a bulk action's row, by key ID,
+// replacing what was recorded of it before: in the transaction that audits
+// its deletion, or records why it wasn't (package bindings).
+func (q *Queries) RecordBulkItemOutcome(ctx context.Context, arg RecordBulkItemOutcomeParams) error {
+	_, err := q.db.Exec(ctx, recordBulkItemOutcome,
+		arg.KeyID,
+		arg.Outcome,
+		arg.BulkActionID,
+		arg.AppRegistrationID,
+	)
+	return err
+}
+
 const retryBulkItem = `-- name: RetryBulkItem :execrows
 UPDATE bulk_action_items
-SET lease_until = NULL, not_before = $1, message = $2
-WHERE bulk_action_id = $3 AND position = $4 AND state = 'running' AND attempts = $5
+SET lease_until = NULL, not_before = $1, message = $2,
+    retries = retries + CASE WHEN $3::boolean THEN 1 ELSE 0 END
+WHERE bulk_action_id = $4 AND position = $5 AND state = 'running' AND attempts = $6
 `
 
 type RetryBulkItemParams struct {
 	NotBefore    *time.Time
 	Message      *string
+	Retry        bool
 	BulkActionID uuid.UUID
 	Position     int32
 	Attempts     int32
 }
 
 // Lets go of a row whose work isn't finished, to be taken again from
-// not_before, if the job that took it still holds it.
+// not_before, if the job that took it still holds it: with retry, as one
+// more try that failed in a way that may pass, and otherwise waiting on
+// what it asked for. message is its progress, never what came of a client
+// secret, which outcomes keeps.
 func (q *Queries) RetryBulkItem(ctx context.Context, arg RetryBulkItemParams) (int64, error) {
 	result, err := q.db.Exec(ctx, retryBulkItem,
 		arg.NotBefore,
 		arg.Message,
+		arg.Retry,
 		arg.BulkActionID,
 		arg.Position,
 		arg.Attempts,

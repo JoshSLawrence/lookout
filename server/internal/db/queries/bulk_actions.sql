@@ -2,8 +2,8 @@
 -- built from the list's own filter (bulk.Service.Prepare), not here.
 
 -- name: InsertBulkAction :exec
-INSERT INTO bulk_actions (id, organization_id, account_id, action, selection)
-VALUES (@id, @organization_id, @account_id, @action, @selection);
+INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before)
+VALUES (@id, @organization_id, @account_id, @action, @selection, @expired_before);
 
 -- name: GetBulkAction :one
 -- One of the Organization's bulk actions, with who prepared it and who
@@ -42,7 +42,7 @@ LIMIT @max_rows;
 -- How many of a bulk action's rows are in each state, and how many writes
 -- to Entra and client secrets deleted they add up to.
 SELECT state, count(*)::integer AS rows, coalesce(sum(writes), 0)::integer AS writes,
-    coalesce(sum(cardinality(done_key_ids)), 0)::integer AS deleted
+    coalesce(sum((SELECT count(*) FROM jsonb_each(outcomes) o WHERE o.value->>'state' = 'deleted')), 0)::integer AS deleted
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id
 GROUP BY state;
@@ -90,7 +90,7 @@ DELETE FROM bulk_actions WHERE id = @id;
 -- A page of a bulk action's rows, in the list's order, after position
 -- after: those in state, unless it's NULL.
 SELECT position, object_id, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    done_key_ids, failed_key_ids, unconfirmed_key_ids, finished_at
+    outcomes, finished_at
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND position > @after
   AND (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
@@ -107,7 +107,7 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
 -- runs as, its action and status.
-SELECT id, organization_id, account_id, action, status
+SELECT id, organization_id, account_id, action, status, expired_before
 FROM bulk_actions
 WHERE id = @id;
 
@@ -116,8 +116,8 @@ WHERE id = @id;
 -- the action runs, or one already running whose lease has run out or that
 -- waits for its next try, once it's due, even after a Stop, as a row that
 -- started finishes. Not one of spent_tenants', whose budgets are spent.
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts,
-    cardinality(done_key_ids)::integer AS done, cardinality(failed_key_ids)::integer AS failed
+SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, retries, asked_at,
+    (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id
   AND ((state = 'waiting' AND @action_running::boolean)
@@ -158,8 +158,7 @@ VALUES (@entra_tenant_id, coalesce(sqlc.narg(at)::timestamptz, clock_timestamp()
 ON CONFLICT (entra_tenant_id) DO UPDATE SET full_at = greatest(bulk_write_budgets.full_at, EXCLUDED.full_at);
 
 -- name: GetBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until,
-    done_key_ids, failed_key_ids, unconfirmed_key_ids, message
+SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until, outcomes
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND position = @position;
 
@@ -173,16 +172,21 @@ WHERE bulk_action_id = @bulk_action_id AND position = @position AND state = 'run
 
 -- name: RetryBulkItem :execrows
 -- Lets go of a row whose work isn't finished, to be taken again from
--- not_before, if the job that took it still holds it.
+-- not_before, if the job that took it still holds it: with retry, as one
+-- more try that failed in a way that may pass, and otherwise waiting on
+-- what it asked for. message is its progress, never what came of a client
+-- secret, which outcomes keeps.
 UPDATE bulk_action_items
-SET lease_until = NULL, not_before = @not_before, message = sqlc.narg(message)
+SET lease_until = NULL, not_before = @not_before, message = sqlc.narg(message),
+    retries = retries + CASE WHEN sqlc.arg(retry)::boolean THEN 1 ELSE 0 END
 WHERE bulk_action_id = @bulk_action_id AND position = @position AND state = 'running' AND attempts = @attempts;
 
 -- name: BulkCleanupsQueued :one
 -- Whether any cleanup a bulk action asked for of the app registration's
 -- client secrets is still queued, and whether any of those keeps a decision
 -- that Lookout can't tell was carried out yet.
-SELECT count(*)::integer AS queued, count(*) FILTER (WHERE deleting_at IS NOT NULL)::integer AS decided
+SELECT count(*)::integer AS queued, count(*) FILTER (WHERE deleting_at IS NOT NULL)::integer AS decided,
+    coalesce(max(tries), 0)::integer AS tries
 FROM expired_client_secret_cleanups
 WHERE bulk_action_id = @bulk_action_id AND app_registration_id = @app_registration_id AND requested_at IS NOT NULL;
 
@@ -209,28 +213,20 @@ WHERE b.id = @id AND b.status IN ('running', 'stopped') AND b.ended_at IS NULL
   )
 RETURNING b.status, b.organization_id, b.account_id, b.action;
 
--- name: AddBulkItemDeletedKey :exec
--- Records, with its audit entry, a client secret a bulk action's cleanup
--- deleted, on the app registration's row.
+-- name: RecordBulkItemOutcome :exec
+-- Records what came of one client secret of a bulk action's row, by key ID,
+-- replacing what was recorded of it before: in the transaction that audits
+-- its deletion, or records why it wasn't (package bindings).
 UPDATE bulk_action_items
-SET done_key_ids = array_append(done_key_ids, @key_id::uuid)
-WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id AND NOT (@key_id::uuid = ANY (done_key_ids));
-
--- name: AddBulkItemFailedKey :exec
--- Records a client secret a bulk action's cleanup surely didn't delete,
--- and won't try again, with why, on the app registration's row.
-UPDATE bulk_action_items
-SET failed_key_ids = CASE WHEN @key_id::uuid = ANY (failed_key_ids) THEN failed_key_ids ELSE array_append(failed_key_ids, @key_id::uuid) END,
-    message = @message
+SET outcomes = outcomes || jsonb_build_object(@key_id::text, @outcome::jsonb)
 WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id;
 
--- name: AddBulkItemUnconfirmedKey :exec
--- Records a client secret a bulk action's cleanup gave up telling about,
--- which may have been deleted, with why, on the app registration's row.
+-- name: MarkBulkItemAsked :exec
+-- Records that a bulk action's row has asked for its client secrets'
+-- cleanups, once only, and what it left and why, by key ID, in the
+-- transaction that asks.
 UPDATE bulk_action_items
-SET unconfirmed_key_ids = CASE WHEN @key_id::uuid = ANY (unconfirmed_key_ids) THEN unconfirmed_key_ids
-        ELSE array_append(unconfirmed_key_ids, @key_id::uuid) END,
-    message = @message
+SET asked_at = now(), outcomes = outcomes || @skipped::jsonb
 WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id;
 
 -- name: ListExpiredKeyIDs :many

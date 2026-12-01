@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -95,7 +94,7 @@ FROM (
 
 // insertItems stores the rows of bulk action id, as Prepare says, in one
 // statement, and returns how many.
-func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Membership, sel Selection, now time.Time) (int64, error) {
+func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Membership, sel Selection, now, expiredBefore time.Time) (int64, error) {
 	f, sort, desc := entra.Filter{AppRegistrationIDs: sel.IDs}, entra.SortName, false
 	if sel.Query != nil {
 		f, sort, desc = sel.Query.Filter, sel.Query.Sort, sel.Query.Descending
@@ -111,7 +110,7 @@ func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Members
 	}
 	for k, v := range map[string]any{
 		"bulk_action_id": id, "is_admin": m.IsAdmin(), "account_id": m.AccountID, "except_ids": except,
-		"expired_before": now.Add(-bindings.ExpiredCleanupMargin),
+		"expired_before": expiredBefore,
 	} {
 		if _, clash := args[k]; clash {
 			return 0, fmt.Errorf("prepare the rows: the list's query already has an argument %q", k)

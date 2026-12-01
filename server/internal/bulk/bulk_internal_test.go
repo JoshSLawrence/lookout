@@ -3,6 +3,8 @@ package bulk
 import (
 	"testing"
 	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 )
 
 // The phrase is the verb, the count and the noun, and matching it forgives
@@ -31,13 +33,47 @@ func TestConfirmPhrase(t *testing.T) {
 	}
 }
 
-// The estimate is the writes at 300 a minute: §8.6's examples.
+// The estimate is the writes at the budget's pace, 270 a minute: §8.6's
+// examples, a little longer.
 func TestEstimate(t *testing.T) {
 	t.Parallel()
-	for writes, want := range map[int]time.Duration{0: 0, 668: 133600 * time.Millisecond, 11300: 2260 * time.Second, 54000: 3 * time.Hour} {
-		if got := Estimate(writes); got != want {
+	for writes, want := range map[int]time.Duration{0: 0, 668: 148 * time.Second, 11300: 2511 * time.Second} {
+		if got := Estimate(writes).Truncate(time.Second); got != want {
 			t.Errorf("Estimate(%d) = %s, want %s", writes, got, want)
 		}
+	}
+}
+
+// No minute ever has more than 300 writes to one Entra tenant (D28), however
+// fast they're asked for, from a full budget on.
+func TestBudgetCapsEveryMinute(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	var b ratelimit.Bucket
+	var taken []time.Time
+	for now := start; now.Before(start.Add(5 * time.Minute)); now = now.Add(10 * time.Millisecond) {
+		for {
+			next, ok, _ := b.Take(Budget, now)
+			if !ok {
+				break
+			}
+			b = next
+			taken = append(taken, now)
+		}
+	}
+	most := 0
+	for i, at := range taken {
+		j := i
+		for j < len(taken) && taken[j].Sub(at) < time.Minute {
+			j++
+		}
+		most = max(most, j-i)
+	}
+	if most > WritesPerMinute {
+		t.Errorf("%d writes in one minute, want at most %d", most, WritesPerMinute)
+	}
+	if most < WritesPerMinute-1 {
+		t.Errorf("at most %d writes in a minute, want about %d: the budget is the most, not much less", most, WritesPerMinute)
 	}
 }
 

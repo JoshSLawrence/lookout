@@ -130,10 +130,13 @@ WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND lease 
 -- name: ListAppRegistrationsWithExpiredCleanups :many
 -- The app registrations with a cleanup queued that no job holds: one asked
 -- for while a job of the same app registration was running, or left by a job
--- that died. The cleanup scheduler queues a job for each.
-SELECT DISTINCT app_registration_id FROM expired_client_secret_cleanups
-WHERE requested_at IS NOT NULL AND (lease_until IS NULL OR lease_until < now())
-  AND requested_at < now() - make_interval(secs => sqlc.arg(settle_secs)::integer);
+-- that died. The cleanup scheduler queues a job for each. Not one a bulk
+-- action asked for that hasn't ended: its own job does it, at the pace of
+-- its Entra tenant's bulk write budget.
+SELECT DISTINCT c.app_registration_id FROM expired_client_secret_cleanups c
+WHERE c.requested_at IS NOT NULL AND (c.lease_until IS NULL OR c.lease_until < now())
+  AND c.requested_at < now() - make_interval(secs => sqlc.arg(settle_secs)::integer)
+  AND NOT EXISTS (SELECT 1 FROM bulk_actions b WHERE b.id = c.bulk_action_id AND b.ended_at IS NULL AND b.status <> 'prepared');
 
 -- name: HasWaitingExpiredCleanups :one
 -- Whether the app registration has a cleanup queued that no job holds.

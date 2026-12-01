@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -135,7 +138,7 @@ type ConfirmationError struct {
 }
 
 func (e *ConfirmationError) Error() string {
-	return fmt.Sprintf("That isn't the phrase for this action. Type %q.", e.Phrase)
+	return "That isn’t the phrase for this action. Type “" + e.Phrase + "”."
 }
 
 // RunningLimitError means the Account already has MaxRunning bulk actions
@@ -253,18 +256,19 @@ func (b BulkAction) ExpiresAt() time.Time { return b.PreparedAt.Add(PreparedFor)
 
 // Item is one row of a bulk action.
 type Item struct {
-	Position          int
-	ObjectID          uuid.UUID
-	Name              string
-	State             State
-	Reason, Message   *string
-	DeletedKeyIDs     []uuid.UUID
-	Attempts          int
-	NextTryAt         *time.Time
-	FinishedAt        *time.Time
-	EntraTenantID     *uuid.UUID
-	FailedKeyIDs      []uuid.UUID
-	UnconfirmedKeyIDs []uuid.UUID
+	Position        int
+	ObjectID        uuid.UUID
+	Name            string
+	State           State
+	Reason, Message *string
+	// DeletedKeyIDs are the client secrets it deleted, and Outcomes what
+	// came of each it asked for, by key ID (bindings.BulkKeyOutcome).
+	DeletedKeyIDs []uuid.UUID
+	Outcomes      map[uuid.UUID]bindings.BulkKeyOutcome
+	Attempts      int
+	NextTryAt     *time.Time
+	FinishedAt    *time.Time
+	EntraTenantID *uuid.UUID
 }
 
 // Service prepares, starts, stops and reads bulk actions.
@@ -301,13 +305,17 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 		return BulkAction{}, fmt.Errorf("record the selection: %w", err)
 	}
 	id := uuid.New()
+	now := s.Now()
+	// The rows count, and later ask for, only client secrets that expired
+	// by this, which the person then confirms.
+	expiredBefore := now.Add(-bindings.ExpiredCleanupMargin)
 	err = inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.InsertBulkAction(ctx, dbq.InsertBulkActionParams{
-			ID: id, OrganizationID: m.OrgID, AccountID: &m.AccountID, Action: string(action), Selection: record,
+			ID: id, OrganizationID: m.OrgID, AccountID: &m.AccountID, Action: string(action), Selection: record, ExpiredBefore: expiredBefore,
 		}); err != nil {
 			return fmt.Errorf("record the bulk action: %w", err)
 		}
-		n, err := insertItems(ctx, tx, id, m, sel, s.Now())
+		n, err := insertItems(ctx, tx, id, m, sel, now, expiredBefore)
 		if err != nil {
 			return err
 		}
@@ -397,10 +405,19 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 	}
 	out := make([]Item, len(rows))
 	for i, r := range rows {
+		var outcomes map[uuid.UUID]bindings.BulkKeyOutcome
+		if err := json.Unmarshal(r.Outcomes, &outcomes); err != nil {
+			return nil, 0, fmt.Errorf("read what came of a row's client secrets: %w", err)
+		}
+		deleted := []uuid.UUID{}
+		for _, k := range slices.SortedFunc(maps.Keys(outcomes), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }) {
+			if outcomes[k].State == bindings.BulkKeyDeleted {
+				deleted = append(deleted, k)
+			}
+		}
 		out[i] = Item{
 			Position: int(r.Position), ObjectID: r.ObjectID, Name: r.Name, State: State(r.State), Reason: r.Reason, Message: r.Message,
-			DeletedKeyIDs: r.DoneKeyIds, FailedKeyIDs: r.FailedKeyIds, UnconfirmedKeyIDs: r.UnconfirmedKeyIds, Attempts: int(r.Attempts),
-			FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
+			DeletedKeyIDs: deleted, Outcomes: outcomes, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
 		}
 		if r.State == string(StateRunning) {
 			out[i].NextTryAt = r.NotBefore

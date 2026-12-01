@@ -12,18 +12,26 @@ import (
 )
 
 // WritesPerMinute is each Entra tenant's budget for bulk writes (§8.6, D28):
-// a quarter of the 1,200 a minute Entra allows one connection, leaving the
-// rest to rotations, cleanups and self-rotation, which don't take from it.
+// at most this many in any minute, a quarter of the 1,200 a minute Entra
+// allows one connection, leaving the rest to rotations, cleanups and
+// self-rotation, which don't take from it.
 const WritesPerMinute = 300
 
-// Budget is the shape of each Entra tenant's bulk write budget: a minute's
-// writes at most at once, as the refresh budgets hold a minute's refreshes.
-var Budget = ratelimit.PerMinute(WritesPerMinute, WritesPerMinute)
+// BudgetBurst is how many writes a full budget holds: what may go at once
+// after a quiet spell.
+const BudgetBurst = 30
+
+// Budget is the shape of each Entra tenant's bulk write budget. A token
+// bucket lets through its burst and then its rate, so in any minute at most
+// the burst and a minute's refill: the refill is what's left of
+// WritesPerMinute after the burst, 270 a minute, one every 222 ms, so no
+// minute ever has more than 300.
+var Budget = ratelimit.Limit{Every: time.Minute / (WritesPerMinute - BudgetBurst), Burst: BudgetBurst}
 
 // Estimate is about how long writes to one Entra tenant take at the pace
-// of its bulk write budget, from empty: the first minute's go at once, as a
-// full budget allows, but an estimate shouldn't promise that the budget is
-// full, so it counts every write at the budget's pace.
+// of its bulk write budget, from empty: a full budget's burst goes at once,
+// but an estimate shouldn't promise that the budget is full, so it counts
+// every write at the budget's pace.
 func Estimate(writes int) time.Duration {
 	return time.Duration(writes) * Budget.Every
 }
