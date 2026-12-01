@@ -24,10 +24,14 @@ export type RowsTable =
   | "app-registrations"
   | "audit"
   | "bulk-action-items"
+  | "deliveries"
+  | "invitations"
   | "members"
   | "requests"
   | "team-members"
-  | "teams";
+  | "teams"
+  | "unregistered-vaults"
+  | "vault-bindings";
 
 export function rowsStorageKey(table: RowsTable): string {
   return `lookout-rows:${table}`;

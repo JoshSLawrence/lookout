@@ -675,8 +675,75 @@ export const handlers = {
   deleteTeam: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", onRequest),
 
-  invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
+  /**
+   * The Invitations, as the API pages and searches them: newest first as
+   * given, limit at a time by the cursor at<n>, searched by email address
+   * by the one search's rules, best tier first; counted, with those pending;
+   * and close's when nothing matches.
+   */
+  invitations: (
+    {
+      invitations,
+      close,
+    }: {
+      invitations: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>["invitations"];
+      close?: (
+        q: string,
+      ) => ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>["invitations"];
+    },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/invitations"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = search.get("q") ?? "";
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "invalid Invitation filter: limit must be between 1 and 100.",
+          },
+          { status: 400 },
+        );
+      }
+      const pending = invitations.filter((i) => i.status === "pending").length;
+      const searched = words(q).length > 0;
+      const found = invitations
+        .map((inv, i) => ({ inv, i }))
+        .filter(({ inv }) => !searched || matches([inv.email], q))
+        .map((r) => ({ ...r, tier: searched ? tier(r.inv.email, q) : 0 }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ inv }) => inv);
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+        const near = close(q).slice(0, 20);
+        return HttpResponse.json({
+          invitations: near,
+          total: 0,
+          pending,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          invitations: [],
+          total: found.length,
+          pending,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      return HttpResponse.json({
+        invitations: found.slice(from, from + limit),
+        total: found.length,
+        pending,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
+    }),
 
   createInvitation: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "post", 201>,
@@ -831,9 +898,22 @@ export const handlers = {
       onRequest,
     ),
 
+  /** The unregistered vaults in use, one page: by default with no next page. */
   unregisteredVaults: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/unregistered-vaults", 200, body),
+    body: Omit<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
+      "nextCursor"
+    > &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>>,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/unregistered-vaults",
+      200,
+      { nextCursor: null, ...body },
+      onRequest,
+    ),
 
   /**
    * A Team's defaults: by default a Team that sets nothing, under the
@@ -1003,6 +1083,26 @@ export const handlers = {
     onRequest?: () => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body, onRequest),
 
+  /**
+   * A Registered vault's Rotation bindings, one page: by default every one
+   * given, counted, with no next page.
+   */
+  registeredVaultBindings: (
+    body: Pick<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", "get", 200>,
+      "bindings"
+    > &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", "get", 200>>,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings",
+      200,
+      { total: body.bindings.length, nextCursor: null, ...body },
+      onRequest,
+    ),
+
   registeredVaultNotFound: () =>
     json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 404, {
       code: "not_found",
@@ -1057,8 +1157,27 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/mail-connection/test", 200, body, onRequest),
 
-  deliveries: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/notification-deliveries", 200, body),
+  /** The delivery log, as the API pages it: newest first as given, limit at a time by the cursor at<n>. */
+  deliveries: (
+    {
+      deliveries,
+    }: Pick<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>,
+      "deliveries"
+    >,
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/notification-deliveries"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const limit = Number(search.get("limit") ?? 25);
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      return HttpResponse.json({
+        deliveries: deliveries.slice(from, from + limit),
+        total: deliveries.length,
+        nextCursor: from + limit < deliveries.length ? `at${String(from + limit)}` : null,
+      });
+    }),
 
   mySubscriptions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/subscriptions", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/subscriptions", 200, body),

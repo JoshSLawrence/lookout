@@ -7,11 +7,13 @@ import {
   ApiError,
   type RegisteredVault,
   type RegisteredVaultBinding,
+  type RegisteredVaultBindingList,
   type RegisteredVaultDetail,
 } from "../../api/client";
 import {
   keyVaultConnectionsQuery,
   orgQuery,
+  registeredVaultBindingsQuery,
   registeredVaultQuery,
   removeRegisteredVault,
   testRegisteredVault,
@@ -37,9 +39,12 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListFoot,
+  ListStatus,
   Loading,
   PageHeader,
   Pill,
+  SkeletonRows,
   Table,
   Time,
   cx,
@@ -60,7 +65,8 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { clearsTeamDefaultVault, plural } from "../../labels";
+import { clearsTeamDefaultVault, counted, plural } from "../../labels";
+import { usePagedList, type PagedList } from "../../usePagedList";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -103,6 +109,20 @@ export function RegisteredVaultPage() {
 
 function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
   const { vault } = detail;
+  // Its Rotation bindings, a paged list of their own (lists-at-scale.md
+  // slice 9). Every vault's share one rows at a time.
+  const paged = usePagedList(
+    "vault-bindings",
+    (rows) => registeredVaultBindingsQuery(orgSlug, vault.id, rows),
+    {
+      items: (p) => p.bindings,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${counted(added, "more Rotation binding")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+      noun: { one: "Rotation binding", many: "Rotation bindings" },
+      id: (b) => b.id,
+    },
+  );
   const queryClient = useQueryClient();
   const reload = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
   const test = useMutation({
@@ -180,10 +200,17 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
           {!test.data && <VaultFailedCheck vault={vault} />}
         </Card>
         {vault.unregisteredBindingCount > 0 && (
-          <UnregisteredCallout orgSlug={orgSlug} detail={detail} onReview={showBindings} />
+          <UnregisteredCallout
+            orgSlug={orgSlug}
+            detail={detail}
+            firstPage={
+              paged.query.isPlaceholderData ? undefined : paged.query.data?.pages[0]?.bindings
+            }
+            onReview={showBindings}
+          />
         )}
       </div>
-      <BindingsSection orgSlug={orgSlug} detail={detail} heading={bindings} />
+      <BindingsSection orgSlug={orgSlug} detail={detail} paged={paged} heading={bindings} />
     </main>
   );
 }
@@ -247,16 +274,19 @@ function Tested({ vault }: { vault: RegisteredVault }) {
 function UnregisteredCallout({
   orgSlug,
   detail,
+  firstPage,
   onReview,
 }: {
   orgSlug: string;
   detail: RegisteredVaultDetail;
+  /** The first page of the vault's Rotation bindings, once loaded. */
+  firstPage: RegisteredVaultBinding[] | undefined;
   onReview: () => void;
 }) {
   const { sharing, unregisteredBindingCount: n } = detail.vault;
   const one = n === 1;
-  // They're listed first, but only the first of them when there are many.
-  const listed = detail.bindings.filter((b) => !b.registered);
+  // They're listed first, but only those on the first page when there are many.
+  const listed = (firstPage ?? []).filter((b) => !b.registered);
   const teams = new Map<string, string>();
   for (const b of listed) {
     if (b.teamId !== null && b.teamName !== null) teams.set(b.teamId, b.teamName);
@@ -304,13 +334,17 @@ const head: Column[] = ["App registration", "Key Vault secret", "Team", "State"]
 function BindingsSection({
   orgSlug,
   detail,
+  paged,
   heading,
 }: {
   orgSlug: string;
   detail: RegisteredVaultDetail;
+  paged: PagedList<RegisteredVaultBinding, RegisteredVaultBindingList>;
   heading: RefObject<HTMLHeadingElement | null>;
 }) {
-  const { bindings, bindingsTotal } = detail;
+  const list = paged.query;
+  const bindings = paged.items;
+  const total = paged.foot.total;
   const perTeam = detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`);
   return (
     <section aria-labelledby="bindings" className="mt-7">
@@ -321,31 +355,34 @@ function BindingsSection({
         className="mb-2.5 flex scroll-mt-16 items-center gap-2 text-heading"
       >
         Rotation bindings
-        {bindingsTotal > 0 && <Pill>{bindingsTotal}</Pill>}
+        {total !== undefined && total > 0 && <Pill>{total}</Pill>}
       </h2>
-      {bindings.length === 0 ? (
+      <ErrorAlert error={list.error} />
+      {bindings === undefined ? (
+        !list.isError && (
+          <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
+            <SkeletonRows columns={head.length} />
+          </Table>
+        )
+      ) : bindings.length === 0 ? (
         <EmptyState icon={KeyRound} title="No Rotation bindings yet">
           Nothing writes to this vault. Its Rotation bindings will be listed here.
         </EmptyState>
       ) : (
-        <Table
-          head={head}
-          label={`Rotation bindings on ${detail.vault.name}`}
-          foot={
-            <tr>
-              <td colSpan={head.length} className="px-2.5 py-2">
-                {[
-                  `Showing ${String(bindings.length)} of ${String(bindingsTotal)}`,
-                  ...perTeam,
-                ].join(" · ")}
-              </td>
-            </tr>
-          }
-        >
-          {bindings.map((b) => (
-            <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
-          ))}
-        </Table>
+        <>
+          <ListStatus
+            count={total}
+            noun="Rotation binding"
+            qualifiers={perTeam}
+            loaded={paged.status}
+          />
+          <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
+            {bindings.map((b) => (
+              <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
+            ))}
+          </Table>
+          <ListFoot foot={paged.foot} />
+        </>
       )}
     </section>
   );

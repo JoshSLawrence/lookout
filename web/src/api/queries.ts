@@ -19,6 +19,8 @@ import {
   type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
   type DigestAudience,
+  type Invitation,
+  type InvitationList,
   type Member,
   type MemberList,
   type Note,
@@ -28,6 +30,9 @@ import {
   type SetTeamRotationDefaultsRequest,
   type UpdateRotationBindingRequest,
   type MailConnection,
+  type NotificationDeliveryList,
+  type RegisteredVaultBindingList,
+  type UnregisteredVaultList,
   type RegisterEntraTenantRequest,
   type RegisterKeyVaultRequest,
   type RequestKind,
@@ -826,15 +831,79 @@ export async function removeTeamMember(
   );
 }
 
-export const invitationsQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "invitations"],
-    queryFn: async () =>
+/** The Invitations tab's search, as GET .../invitations takes it. */
+export interface InvitationFilters {
+  q?: string;
+}
+
+/**
+ * The Organization's Invitations, limit at a time, for Organization admins:
+ * newest first, or best match first with a search, and how many match, and
+ * are pending; or, when nothing matches, the closest (closeMatches).
+ */
+export const invitationListQuery = (
+  orgSlug: string,
+  filters: InvitationFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "invitations", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<InvitationList> =>
       unwrap(
         "Loading Invitations",
-        await api.GET("/api/v1/orgs/{orgSlug}/invitations", { params: { path: { orgSlug } } }),
-      ).invitations,
+        await api.GET("/api/v1/orgs/{orgSlug}/invitations", {
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many Invitations match the search, and are pending: the counts alone. */
+export const invitationCountQuery = (orgSlug: string, filters: InvitationFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "invitations", "count", filters],
+    queryFn: async () => {
+      const { total, pending } = unwrap(
+        "Counting Invitations",
+        await api.GET("/api/v1/orgs/{orgSlug}/invitations", {
+          params: { path: { orgSlug }, query: { ...filters, countOnly: true } },
+        }),
+      );
+      return { total, pending };
+    },
+  });
+
+/** How patchPagedLists finds an Invitation in the Invitations tab's pages. */
+const invitationRows: PagedRows<InvitationList, Invitation> = {
+  items: (page) => page.invitations,
+  withItems: (page, invitations) => ({ ...page, invitations }),
+  id: (invitation) => invitation.id,
+};
+
+/**
+ * Puts an Invitation, as the API answered it, in place in every cached page
+ * of the Invitations tab that has it (patchPagedLists): after Resend or
+ * Revoke, which are the person's own changes.
+ */
+export function patchListedInvitation(
+  queryClient: QueryClient,
+  orgSlug: string,
+  invitation: Invitation,
+) {
+  patchPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "invitations", "list"],
+    invitation,
+    invitationRows,
+    {
+      own: true,
+    },
+  );
+}
 
 export async function createInvitation(orgSlug: string, email: string) {
   return unwrap(
@@ -1113,7 +1182,7 @@ export const registeredVaultsQuery = (orgSlug: string) =>
       ).vaults,
   });
 
-/** A Registered vault, with the Rotation bindings that write to its vault URI. */
+/** A Registered vault, with the Teams whose Rotation bindings are on it, and whose default it is. */
 export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "key-vaults", vaultId],
@@ -1124,6 +1193,33 @@ export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
           params: { path: { orgSlug, vaultId } },
         }),
       ),
+  });
+
+/**
+ * The Rotation bindings that write to a Registered vault's URI, limit at a
+ * time, for Organization admins: the unregistered first, then failing and
+ * Broken ones, then by app registration; and how many there are. It's
+ * among the Key Vaults, so whatever reloads them checks it.
+ */
+export const registeredVaultBindingsQuery = (
+  orgSlug: string,
+  vaultId: string,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", vaultId, "bindings", limit],
+    queryFn: async ({ pageParam }): Promise<RegisteredVaultBindingList> =>
+      unwrap(
+        "Loading the Rotation bindings",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", {
+          params: {
+            path: { orgSlug, vaultId },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 /**
@@ -1171,17 +1267,26 @@ export async function updateKeyVaultSettings(orgSlug: string, body: UpdateKeyVau
   );
 }
 
-/** The unregistered vaults that Rotation bindings write to, for Organization admins. */
-export const unregisteredVaultsQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "key-vaults", "unregistered"],
-    queryFn: async () =>
+/**
+ * The unregistered vaults that Rotation bindings write to, limit at a time,
+ * for Organization admins: the most used first, with how many there are,
+ * and the bindings on them.
+ */
+export const unregisteredVaultsQuery = (orgSlug: string, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "unregistered", limit],
+    queryFn: async ({ pageParam }): Promise<UnregisteredVaultList> =>
       unwrap(
         "Loading the unregistered vaults",
         await api.GET("/api/v1/orgs/{orgSlug}/unregistered-vaults", {
-          params: { path: { orgSlug } },
+          params: {
+            path: { orgSlug },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
       ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 export async function registerKeyVault(orgSlug: string, body: RegisterKeyVaultRequest) {
@@ -2422,16 +2527,22 @@ export async function sendTestEmail(orgSlug: string, to: string) {
   );
 }
 
-export const deliveriesQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "notification-deliveries"],
-    queryFn: async () =>
+/** The Organization's notification emails, limit at a time, newest first, and how many there are. */
+export const deliveriesQuery = (orgSlug: string, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "notification-deliveries", limit],
+    queryFn: async ({ pageParam }): Promise<NotificationDeliveryList> =>
       unwrap(
         "Loading email deliveries",
         await api.GET("/api/v1/orgs/{orgSlug}/notification-deliveries", {
-          params: { path: { orgSlug } },
+          params: {
+            path: { orgSlug },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
-      ).deliveries,
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 // --- The Platform operator console ------------------------------------------
