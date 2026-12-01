@@ -313,22 +313,21 @@ export function useSettingsForm<V extends SettingValues>({
     [setOutcome],
   );
 
-  /** Gives focus back to the setting that last had it, or to the page's heading. */
+  /**
+   * Gives focus back to the setting that last had it, or to the page's
+   * heading, only if focus has been lost: it's on the page, on something
+   * that has gone, or on a control of the form's that's disabled.
+   */
   const restoreFocus = () => {
     const form = formRef.current;
     const active = document.activeElement;
-    // A dialog that has focus keeps it, such as "Leave without saving?"
-    // over a stop link's Turn off: the setting is behind it.
-    if (
-      active instanceof HTMLElement &&
-      !form?.contains(active) &&
-      active.closest("[role=dialog]")
-    ) {
-      return;
-    }
-    // Still on something of the form's, such as Save after a part failed.
-    if (active instanceof HTMLElement && active !== document.body && form?.contains(active)) {
-      if (!(active instanceof HTMLButtonElement && active.disabled)) return;
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
+      // Anything live outside the form keeps it, such as "Leave without
+      // saving?" over a stop link's Turn off, or a sidebar link someone
+      // moved to while a save ran (#434).
+      if (!form?.contains(active)) return;
+      // Still on something of the form's, such as Save after a part failed.
+      if (!active.matches(":disabled")) return;
     }
     focusLastSetting();
   };

@@ -18,7 +18,12 @@ import { trackQueryClient } from "../../test/queryClients";
 import { Field, Input } from "./Field";
 import { SaveBar } from "./SaveBar";
 import { SettingsForm } from "./SettingsForm";
-import { useSettingsForm, type SettingsPart } from "./useSettingsForm";
+import {
+  LeaveGuards,
+  LeaveGuardsContext,
+  useSettingsForm,
+  type SettingsPart,
+} from "./useSettingsForm";
 
 type Values = { a: string; b: string; c: string };
 
@@ -55,6 +60,8 @@ interface Setup {
    * the save under way has ended, as a stop link's Turn off does.
    */
   thenSaveC?: boolean;
+  /** The shell's questions, which Sign out asks, as the app's shell gives them. */
+  guards?: LeaveGuards;
 }
 
 const sampleKey = ["sample"];
@@ -215,9 +222,11 @@ function renderSample(setup: Setup, { browser = false }: { browser?: boolean } =
   trackQueryClient(queryClient);
   const view = (s: Setup) => (
     <QueryClientProvider client={queryClient}>
-      <SetupContext value={s}>
-        <RouterProvider router={router} />
-      </SetupContext>
+      <LeaveGuardsContext value={s.guards ?? null}>
+        <SetupContext value={s}>
+          <RouterProvider router={router} />
+        </SetupContext>
+      </LeaveGuardsContext>
     </QueryClientProvider>
   );
   const result = render(view(setup));
@@ -1506,18 +1515,19 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
         expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
       });
       // Something outside the form has focus as the next way out comes.
-      screen.getByRole("button", { name: "Then save C" }).focus();
+      const outside = screen.getByRole("button", { name: "Then save C" });
+      outside.focus();
       router.history.push("/elsewhere");
       releaseC();
       // C ends; A is still unsaved, so the link asks, rather than being dropped.
       const next = await screen.findByRole("dialog", { name: "Leave without saving?" });
       expect(router.state.location.pathname).toBe("/");
       // Keep editing gives focus back to what had it as the question opened:
-      // A, which C's save gave it to as it ended, the button that had it
-      // being outside the form.
+      // the button outside the form, as C's save, ending, left it there
+      // rather than moving it to a setting (#434).
       await userEvent.click(within(next).getByRole("button", { name: "Keep editing" }));
       await waitFor(() => {
-        expect(input("A")).toHaveFocus();
+        expect(outside).toHaveFocus();
       });
       // And the link goes, on Discard changes.
       router.history.push("/elsewhere");
@@ -1744,6 +1754,92 @@ describe("SettingsForm, in the browser's history", () => {
     } finally {
       go.mockRestore();
     }
+  });
+
+  it("lets every way out go once the form has gone while Keep editing brings the browser back (#434)", async () => {
+    const guards = new LeaveGuards();
+    const { parts } = partsFor();
+    const { router } = await formFromLater({ saved, parts, guards });
+    // Sign out asks, then Back joins it, which moves the browser to /later.
+    let signedOut: boolean | undefined;
+    void guards.confirm().then((go) => {
+      signedOut = go;
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/later");
+    });
+    // The browser can't be brought back, so Keep editing waits up to 2 seconds.
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+    try {
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+      expect(go).toHaveBeenCalled();
+      // Meanwhile the session ends: the app goes to sign in, and the form with it.
+      act(() => {
+        router.history.push("/sign-in");
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("form", { name: "Sample settings" })).toBeNull();
+      });
+      // Once the wait is over, Sign out isn't left waiting on the gone form.
+      await waitFor(
+        () => {
+          expect(signedOut).toBe(true);
+        },
+        { timeout: 3000 },
+      );
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    } finally {
+      go.mockRestore();
+    }
+  });
+});
+
+describe("SettingsForm, giving focus back as a save ends", () => {
+  /** A changed, then saved from the bar, its save held until release is called. */
+  async function savingA(fails = false) {
+    let release = () => {};
+    const held = new Promise<void>((resolve, reject) => {
+      release = () => {
+        if (fails) reject(new Error("a is no longer allowed."));
+        else resolve();
+      };
+    });
+    const { parts } = partsFor((key) => (key === "a" ? held : Promise.resolve()));
+    renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(theBar()).toHaveTextContent("Saving 1 change…");
+    return { release };
+  }
+
+  for (const fails of [false, true]) {
+    it(`leaves it on something live outside the form when the save ${fails ? "fails" : "saves"} (#434)`, async () => {
+      const { release } = await savingA(fails);
+      // Someone moves on, such as to a sidebar link, while it saves.
+      const outside = screen.getByRole("button", { name: "Then save C" });
+      outside.focus();
+      release();
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent(fails ? "Nothing was saved." : "Saved 1 change.");
+      });
+      expect(outside).toHaveFocus();
+    });
+  }
+
+  it("gives it to the setting that last had it when what had it has gone", async () => {
+    const { release } = await savingA();
+    // Save had it, and goes with the bar's buttons once it has saved.
+    expect(within(theBar()).getByRole("button", { name: /Sav/ })).toHaveFocus();
+    release();
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(input("A")).toHaveFocus();
   });
 });
 
