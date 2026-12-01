@@ -415,27 +415,34 @@ export const MAX_TEAMS = 500;
 export const TEAM_SEARCH_LIMIT = 8;
 
 /**
- * The Teams that query keeps, read a page of TEAMS_API_LIMIT at a time up to
- * MAX_TEAMS, as one list, with the total of every match. For pickers, which
- * search what they hold whole.
+ * The first max of the Teams that query keeps, read a page of at most
+ * TEAMS_API_LIMIT at a time, as one list, with the total of every match.
+ * max is at most MAX_TEAMS. For pickers, which search what they hold whole.
  */
-async function readTeams(what: string, orgSlug: string, query: TeamListFilters): Promise<TeamList> {
+async function readTeams(
+  what: string,
+  orgSlug: string,
+  query: TeamListFilters,
+  max: number = MAX_TEAMS,
+): Promise<TeamList> {
+  const most = Math.min(max, MAX_TEAMS);
   const teams: TeamList["teams"] = [];
   let cursor: string | undefined;
   for (;;) {
+    const limit = Math.min(TEAMS_API_LIMIT, most - teams.length);
     const page = unwrap(
       what,
       await api.GET("/api/v1/orgs/{orgSlug}/teams", {
         params: {
           path: { orgSlug },
-          query: { ...query, limit: TEAMS_API_LIMIT, ...(cursor ? { cursor } : {}) },
+          query: { ...query, limit, ...(cursor ? { cursor } : {}) },
         },
       }),
     );
     teams.push(...page.teams);
     cursor = page.nextCursor ?? undefined;
-    if (cursor === undefined || teams.length >= MAX_TEAMS) {
-      return { ...page, teams: teams.slice(0, MAX_TEAMS), nextCursor: null };
+    if (cursor === undefined || teams.length >= most) {
+      return { ...page, teams: teams.slice(0, most), nextCursor: null };
     }
   }
 }
@@ -453,21 +460,19 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
 
 /**
  * The first limit of the Organization's Teams that match q, best match
- * first (match=fuzzy), and how many match. An empty q lists every Team, by
- * name.
+ * first (match=fuzzy), and how many match: read a page of at most
+ * TEAMS_API_LIMIT at a time, up to MAX_TEAMS. An empty q lists every Team,
+ * by name.
  */
 export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_LIMIT) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "search", q.trim(), limit],
-    queryFn: async () =>
-      unwrap(
+    queryFn: () =>
+      readTeams(
         "Searching Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: {
-            path: { orgSlug },
-            query: { ...(q.trim() ? { q: q.trim() } : {}), match: "fuzzy", limit },
-          },
-        }),
+        orgSlug,
+        { ...(q.trim() ? { q: q.trim() } : {}), match: "fuzzy" },
+        limit,
       ),
   });
 

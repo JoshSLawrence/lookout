@@ -237,6 +237,37 @@ describe("TeamSearch", () => {
     ]);
   });
 
+  it("reads past a page of 100 for as many more as it leaves out", async () => {
+    const asked: URLSearchParams[] = [];
+    const teams = manyTeams(150);
+    server.use(
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    // The first 120 are chosen already.
+    renderWithQueries(
+      <TeamSearch
+        orgSlug="contoso"
+        label="Team"
+        clearOnPick
+        exclude={new Set(teams.slice(0, 120).map((t) => t.id))}
+        onChange={() => undefined}
+      />,
+    );
+    await userEvent.type(combobox(), "team");
+    await screen.findByRole("option", { name: "Team 0121" });
+    await settled();
+    expect(options()).toEqual(
+      ["0121", "0122", "0123", "0124", "0125", "0126", "0127", "0128"].map((n) => `Team ${n}`),
+    );
+    expect(asked.map((q) => [q.get("limit"), q.get("cursor")])).toEqual([
+      ["100", null],
+      ["28", "at100"],
+    ]);
+    // Those left out aren't counted: shown, and announced.
+    expect(screen.getAllByText(/^Showing 8 of 30 Teams/)).not.toHaveLength(0);
+  });
+
   it("asks an Organization admin's search for as many more as it leaves out", async () => {
     const asked: URLSearchParams[] = [];
     const teams = manyTeams(20);
