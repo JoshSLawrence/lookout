@@ -232,8 +232,10 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(page.getByRole("status").getByText("The test passed.")).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);
     await page.getByRole("button", { name: "Test vault" }).click();
-    // Why it couldn't run, too.
-    await expect(page.getByRole("status")).toContainText("at most once every 10 seconds");
+    // Why it couldn't run, too, in the same region: not the bindings' count.
+    await expect(
+      page.getByRole("status").filter({ hasText: "at most once every 10 seconds" }),
+    ).toBeVisible();
   });
 
   await test.step("edit the vault", async () => {
