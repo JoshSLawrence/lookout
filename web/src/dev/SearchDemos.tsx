@@ -73,7 +73,7 @@ export function SearchBoxes() {
           searching
         />
       </Demo>
-      <Demo label="Its list’s status line meanwhile">
+      <Demo label="The status line while searching">
         <ListStatus count={9999} noun="member" searching />
       </Demo>
     </Section>

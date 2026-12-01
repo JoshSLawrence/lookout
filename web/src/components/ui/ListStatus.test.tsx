@@ -47,6 +47,9 @@ it("says what it searches while a search is out, without its qualifiers or age",
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   rerender(<ListStatus count={1} noun="Team" searching />);
   expect(text()).toBe("Searching 1 Team…");
+  // Before the whole list is counted.
+  rerender(<ListStatus count={undefined} noun="Team" searching />);
+  expect(text()).toBe("Searching Teams…");
 });
 
 it("says nothing until there's a count, but is there to announce it", () => {

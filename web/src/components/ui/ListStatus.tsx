@@ -39,7 +39,7 @@ function useAgo(loaded: PagedListStatus | undefined): string | undefined {
  * §4.5). The age is outside the live region,
  * so it isn't read out each minute. While a search is out (searching), it
  * says what's searched instead, "Searching 300 Teams…", count being the
- * whole list's (§4.7).
+ * whole list's (§4.7), or "Searching Teams…" until that's known.
  */
 export function ListStatus({
   count,
@@ -71,9 +71,10 @@ export function ListStatus({
     <div className="mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
       <p>
         <span role="status" ref={loaded?.ref}>
-          {count !== undefined && searching && (
-            <>{`Searching ${count.toLocaleString()} ${count === 1 ? noun : plural}…`}</>
-          )}
+          {searching &&
+            (count === undefined
+              ? `Searching ${plural}…`
+              : `Searching ${count.toLocaleString()} ${count === 1 ? noun : plural}…`)}
           {count !== undefined && !searching && (
             <>
               <b className="font-semibold text-fg">{count.toLocaleString()}</b>
