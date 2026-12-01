@@ -3240,6 +3240,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List requests, a tab at a time
+         * @description The Requests view: claim requests and Membership requests in one
+         *     list, each saying its kind. Who sees which is as the lists by kind
+         *     say: Organization admins see every request; other members see the
+         *     claim requests of the Teams they're on, the Membership requests to
+         *     join the Teams they're a Team owner of, and their own.
+         *
+         *     `tab` chooses which:
+         *
+         *     - `decide`: the pending requests the signed-in Account may approve
+         *       or deny, oldest first.
+         *     - `yours`: the pending requests it submitted, which it may cancel,
+         *       oldest first.
+         *     - `teams`: the pending requests it sees but may neither decide nor
+         *       cancel, its Teams' others, oldest first.
+         *     - `decided`: the approved, denied and cancelled requests it sees,
+         *       newest decision first.
+         *
+         *     `q` narrows the tab without changing its order. `total` counts
+         *     every request on the tab that matches, on every page, and
+         *     `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the requests on
+         *     the tab nearest to it are listed instead, up to 20, nearest first,
+         *     with `closeMatches` true, `total` 0 and no next page.
+         */
+        get: operations["listRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/requests/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count requests on each tab
+         * @description How many requests are on each tab of `GET /requests`, as its
+         *     `total` counts them, for the same `kind`, `teamId` and `q`: what
+         *     the signed-in Account may see, never more. With no filter,
+         *     `toDecide` is the sidebar's count; with `kind=membership` and a
+         *     `teamId`, it's how many people the Account may let join that Team.
+         */
+        get: operations["countRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/extra-address-settings": {
         parameters: {
             query?: never;
@@ -6717,6 +6784,38 @@ export interface components {
         MembershipRequestList: {
             membershipRequests: components["schemas"]["MembershipRequest"][];
         };
+        /**
+         * @default decide
+         * @enum {string}
+         */
+        RequestTab: "decide" | "yours" | "teams" | "decided";
+        /** @enum {string} */
+        RequestKind: "claim" | "membership";
+        /** @description A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set. */
+        RequestListItem: {
+            kind: components["schemas"]["RequestKind"];
+            claimRequest?: components["schemas"]["ClaimRequest"];
+            membershipRequest?: components["schemas"]["MembershipRequest"];
+        };
+        RequestList: {
+            requests: components["schemas"]["RequestListItem"][];
+            /** @description How many requests on the tab match, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `requests` are those nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
+        };
+        RequestCounts: {
+            /** @description Pending requests the signed-in Account may approve or deny. */
+            toDecide: number;
+            /** @description Pending requests it submitted. */
+            yours: number;
+            /** @description Pending requests it sees but may neither decide nor cancel. */
+            teams: number;
+            /** @description Approved, denied and cancelled requests it sees. */
+            decided: number;
+        };
         MailConnection: {
             /**
              * Format: uuid
@@ -7025,6 +7124,12 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Only requests of this kind. Both when left out. */
+        RequestKindFilter: components["schemas"]["RequestKind"];
+        /** @description Only claim requests for this Team, and requests to join it. */
+        RequestTeamFilter: string;
+        /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+        RequestSearch: string;
         /** @description The Organization's slug. */
         OrgSlug: components["schemas"]["OrganizationSlug"];
         AccountId: string;
@@ -11042,7 +11147,7 @@ export interface operations {
                 status?: "pending" | "decided";
                 /** @description Only requests for this app registration. */
                 appRegistrationId?: string;
-                /** @description How many to return. */
+                /** @description How many to return, 1 to 100. The Requests view pages with `GET /requests` instead. */
                 limit?: number;
             };
             header?: never;
@@ -11172,7 +11277,7 @@ export interface operations {
                 status?: "pending" | "decided";
                 /** @description Only requests to join this Team. */
                 teamId?: string;
-                /** @description How many to return. */
+                /** @description How many to return, 1 to 100. The Requests view pages with `GET /requests` instead. */
                 limit?: number;
             };
             header?: never;
@@ -11293,6 +11398,88 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listRequests: {
+        parameters: {
+            query?: {
+                /** @description Which requests. To decide when left out. */
+                tab?: components["schemas"]["RequestTab"];
+                /** @description Only requests of this kind. Both when left out. */
+                kind?: components["parameters"]["RequestKindFilter"];
+                /** @description Only claim requests for this Team, and requests to join it. */
+                teamId?: components["parameters"]["RequestTeamFilter"];
+                /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: components["parameters"]["RequestSearch"];
+                /**
+                 * @description Only count the requests that match: `total` alone, with
+                 *     `requests` empty, no close matches and no next page. `limit` and
+                 *     `cursor` are still checked, so a bad one is a 400, and are then
+                 *     ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested for the same
+                 *     `tab`, `kind`, `teamId` and `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many requests to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the tab's requests that match, or the closest to `q`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    countRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests of this kind. Both when left out. */
+                kind?: components["parameters"]["RequestKindFilter"];
+                /** @description Only claim requests for this Team, and requests to join it. */
+                teamId?: components["parameters"]["RequestTeamFilter"];
+                /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: components["parameters"]["RequestSearch"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many requests are on each tab. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestCounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getExtraAddressSettings: {

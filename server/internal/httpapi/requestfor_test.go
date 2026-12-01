@@ -1154,6 +1154,8 @@ var requestBuilders = map[string]requestBuilder{
 			api.CreateMembershipRequestRequest{Message: new("I run its on-call rota")})
 	},
 	"GET /api/v1/orgs/{orgSlug}/membership-requests": orgStatic(http.MethodGet, "/membership-requests", nil),
+	"GET /api/v1/orgs/{orgSlug}/requests":            orgStatic(http.MethodGet, "/requests?tab=decided", nil),
+	"GET /api/v1/orgs/{orgSlug}/requests/counts":     orgStatic(http.MethodGet, "/requests/counts", nil),
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/approve", api.DecideMembershipRequestRequest{})
 	},

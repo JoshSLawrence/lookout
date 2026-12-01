@@ -93,6 +93,10 @@ var OrgMemberRoutes = map[string]bool{
 	// Members see their own Teams' claim requests; package claims filters
 	// them. Organization admins see every one.
 	"GET " + OrgPrefix + "{orgSlug}/claim-requests": true,
+	// The Requests view's list and counts: package tenancy scopes both to
+	// what the lists by kind let the Account see (ListRequests there).
+	"GET " + OrgPrefix + "{orgSlug}/requests":        true,
+	"GET " + OrgPrefix + "{orgSlug}/requests/counts": true,
 	// Members see when Team digests go out, and in which time zone. Only
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,

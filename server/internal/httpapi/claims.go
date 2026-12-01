@@ -143,7 +143,7 @@ func (s *Server) ListClaimRequests(ctx context.Context, req api.ListClaimRequest
 	if err != nil {
 		return nil, err
 	}
-	o := claims.ListOptions{Pending: true, Limit: 100, AppRegistrationID: req.Params.AppRegistrationId}
+	o := claims.ListOptions{Pending: true, Limit: tenancy.DefaultRequestLimit, AppRegistrationID: req.Params.AppRegistrationId}
 	if st := req.Params.Status; st != nil {
 		if !st.Valid() {
 			return badRequest("status must be pending or decided."), nil
@@ -153,8 +153,8 @@ func (s *Server) ListClaimRequests(ctx context.Context, req api.ListClaimRequest
 	if req.Params.Limit != nil {
 		o.Limit = *req.Params.Limit
 	}
-	if o.Limit < 1 || o.Limit > claims.MaxRequests {
-		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", claims.MaxRequests)), nil
+	if o.Limit < 1 || o.Limit > tenancy.MaxRequestLimit {
+		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", tenancy.MaxRequestLimit)), nil
 	}
 	rows, err := s.Claims.List(ctx, m, o)
 	if err != nil {
