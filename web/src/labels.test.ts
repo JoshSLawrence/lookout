@@ -1200,4 +1200,29 @@ describe("bulk action labels", () => {
       ),
     ).toBe("Cleaned up 3 expired client secrets on 2 app registrations");
   });
+
+  it("says a bulk Claim's Team, and its rows as app registrations", () => {
+    const claim = "app_registrations.claim";
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: claim, rows: 42, skipped: 3, team: "Payments" }),
+      ),
+    ).toBe("Started claiming 42 app registrations for the Payments Team, skipping 3");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: claim,
+          done: 12,
+          notStarted: 30,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Stopped claiming for the Payments Team: 12 app registrations claimed, 30 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: claim, done: 1, failed: 2, team: "Payments" }),
+      ),
+    ).toBe("Claimed 1 app registration for the Payments Team; 2 failed");
+  });
 });

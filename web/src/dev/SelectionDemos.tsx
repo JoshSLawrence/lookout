@@ -47,6 +47,11 @@ const states: { label: string; words: SelectionWords | undefined; actions: strin
     words: { count: 884, before: "", after: " of 886 that match these filters are selected." },
     actions: ["Clean up expired…"],
   },
+  {
+    label: "Two actions: Claim, then the one that deletes, last",
+    words: { count: 3, before: "", after: " selected" },
+    actions: ["Claim 1 of 3…", "Clean up expired on 2 of 3…"],
+  },
 ];
 
 /** A bulk action of 886 rows, 290 skipped as prepared, at a point in its run. */
@@ -88,6 +93,38 @@ const lines: { label: string; b: BulkAction }[] = [
   },
   { label: "Nothing done", b: sample({ status: "finished" }, { failed: 596 }) },
   { label: "Stopped", b: sample({ status: "stopped" }, { done: 412, notStarted: 184 }) },
+  {
+    label: "A bulk Claim, done: the next step of the owner's workflow",
+    b: sample(
+      {
+        action: "app_registrations.claim",
+        status: "finished",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+      },
+      { total: 62, skipped: 0, done: 62 },
+    ),
+  },
+  {
+    label: "A Team owner's Claim, some skipped for ownership",
+    b: sample(
+      {
+        action: "app_registrations.claim",
+        status: "finished",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+        skipped: [
+          {
+            reason: "not_entra_owner",
+            asItRan: false,
+            message: "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+            count: 3,
+          },
+        ],
+      },
+      { total: 12, skipped: 3, done: 9 },
+    ),
+  },
 ];
 
 export function Selections() {
@@ -117,7 +154,11 @@ export function Selections() {
             )}
             words={s.words}
             label={`Actions for the selected app registrations: ${s.label}`}
-            actions={s.actions.map((label) => ({ label, danger: true, onClick: () => undefined }))}
+            actions={s.actions.map((label) => ({
+              label,
+              danger: label.startsWith("Clean up"),
+              onClick: () => undefined,
+            }))}
             onSelectAll={() => undefined}
             onClear={() => undefined}
           />
@@ -174,6 +215,7 @@ export function Selections() {
                 progress={of === 0 ? 0 : done / of}
                 onStop={() => undefined}
                 onDismiss={() => undefined}
+                onRequest={() => undefined}
               />
             </div>
           );

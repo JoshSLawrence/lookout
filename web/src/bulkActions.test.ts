@@ -13,6 +13,9 @@ import {
   selectionAnnouncement,
   selectionWords,
   timeLeft,
+  claim,
+  claimConsequence,
+  syncAgo,
 } from "./bulkActions";
 
 /** A bulk action of 886 rows, 290 skipped as it was prepared, 596 to do. */
@@ -39,9 +42,15 @@ function action(
       ...counts,
     },
     skipped: [
-      { reason: "not_claimed", message: "Not claimed by a Team. Claim it first.", count: 274 },
+      {
+        reason: "not_claimed",
+        asItRan: false,
+        message: "Not claimed by a Team. Claim it first.",
+        count: 274,
+      },
       {
         reason: "no_write_access",
+        asItRan: false,
         message: "Lookout can only read Fabrikam (Read-only)",
         count: 16,
       },
@@ -208,8 +217,8 @@ describe("a bulk action's line", () => {
       {
         skipped: [
           ...action().skipped,
-          { reason: "asked_again", message: "Asked for again.", count: 2 },
-          { reason: "nothing_to_clean_up", message: "Nothing left.", count: 1 },
+          { reason: "asked_again", asItRan: true, message: "Asked for again.", count: 2 },
+          { reason: "nothing_to_clean_up", asItRan: true, message: "Nothing left.", count: 1 },
         ],
       },
       { skipped: 293, waiting: 181 },
@@ -298,7 +307,9 @@ describe("a bulk action's line", () => {
       action(
         {
           status: "stopped",
-          skipped: [{ reason: "nothing_to_clean_up", message: "Nothing left.", count: 1 }],
+          skipped: [
+            { reason: "nothing_to_clean_up", asItRan: true, message: "Nothing left.", count: 1 },
+          ],
         },
         { total: 10, skipped: 1, waiting: 0, running: 2, done: 1, failed: 0, notStarted: 6 },
       ),
@@ -322,7 +333,9 @@ describe("a bulk action's line", () => {
       action(
         {
           status: "finished",
-          skipped: [{ reason: "nothing_to_clean_up", message: "Nothing left.", count: 2 }],
+          skipped: [
+            { reason: "nothing_to_clean_up", asItRan: true, message: "Nothing left.", count: 2 },
+          ],
         },
         { total: 5, skipped: 2, waiting: 0, done: 0, failed: 3 },
       ),
@@ -336,11 +349,13 @@ describe("a bulk action's line", () => {
   it("says a row asked for again is cleaned up by that request, not that it had nothing left", () => {
     const asked = (count: number) => ({
       reason: "asked_again",
+      asItRan: true,
       message: "Asked for again.",
       count,
     });
     const nothing = (count: number) => ({
       reason: "nothing_to_clean_up",
+      asItRan: true,
       message: "Nothing left.",
       count,
     });
@@ -461,5 +476,164 @@ describe("a bulk action's line", () => {
     // Stopped, it's read while rows it had started still finish.
     expect(pollEvery(action({ status: "stopped" }, { running: 2 }), started + 30_000)).toBe(2_000);
     expect(pollEvery(undefined)).toBe(false);
+  });
+});
+
+describe("a bulk Claim", () => {
+  const claimed = (
+    over: Partial<BulkAction> = {},
+    counts: Partial<BulkAction["counts"]> = {},
+    skipped: BulkAction["skipped"] = [],
+  ) =>
+    action(
+      {
+        action: "app_registrations.claim",
+        status: "finished",
+        endedAt: "2026-11-29T14:06:00Z",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+        clientSecretsToDelete: 0,
+        clientSecretsDeleted: 0,
+        skipped,
+        ...over,
+      },
+      { total: 12, skipped: 0, waiting: 0, done: 12, failed: 0, ...counts },
+    );
+  const notOwner = (count: number, asItRan = false) => ({
+    reason: "not_entra_owner",
+    asItRan,
+    message: "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+    count,
+  });
+
+  it("guesses it applies as the row's Claim button does, given a Team to claim for", () => {
+    const can = { manage: () => true, claim: true };
+    const app = {
+      teamId: null,
+      isEntraConnection: false,
+      isMailConnection: false,
+      isKeyVaultConnection: false,
+      deletedInEntraAt: null,
+    };
+    const row = app as unknown as Parameters<typeof claim.applies>[0];
+    expect(claim.applies(row, can)).toBe(true);
+    expect(claim.applies(row, { ...can, claim: false })).toBe(false);
+    expect(claim.applies({ ...row, teamId: "t" }, can)).toBe(false);
+    expect(claim.applies({ ...row, isEntraConnection: true }, can)).toBe(false);
+    expect(claim.applies({ ...row, deletedInEntraAt: "2026-11-01T00:00:00Z" }, can)).toBe(false);
+    expect(claim.some(12, 15)).toBe("Claim 12 of 15");
+  });
+
+  it("says when Lookout's last sync read the owners, as a person would", () => {
+    const now = Date.parse("2026-11-29T14:10:00Z");
+    expect(syncAgo("2026-11-29T14:09:30Z", now)).toBe("less than a minute ago");
+    expect(syncAgo("2026-11-29T14:09:00Z", now)).toBe("a minute ago");
+    expect(syncAgo("2026-11-29T14:04:00Z", now)).toBe("6 minutes ago");
+  });
+
+  it("says why each is claimed directly, a Team owner's by the last sync", () => {
+    const now = Date.parse("2026-11-29T14:10:00Z");
+    const prepared = (
+      over: Partial<BulkAction>,
+      waiting: number,
+      skipped: BulkAction["skipped"] = [],
+    ) => claimed({ status: "prepared", ...over }, { waiting, done: 0 }, skipped);
+    expect(
+      claimConsequence(prepared({ ownersReadAt: "2026-11-29T14:04:00Z" }, 9, [notOwner(3)]), now),
+    ).toBe(
+      "Lookout’s last sync, 6 minutes ago, has you as an Entra owner of these 9, so they’re claimed for the Team directly. You can request the others afterwards.",
+    );
+    expect(claimConsequence(prepared({ ownersReadAt: "2026-11-29T14:09:00Z" }, 1), now)).toBe(
+      "Lookout’s last sync, a minute ago, has you as an Entra owner of this one, so it’s claimed for the Team directly.",
+    );
+    expect(claimConsequence(prepared({}, 40), now)).toBe(
+      "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.",
+    );
+    expect(claimConsequence(prepared({}, 1), now)).toBe(
+      "It’s claimed for the Team directly. Pending claim requests for it from other Teams are denied.",
+    );
+  });
+
+  it("says it's claiming for the Team while it runs", () => {
+    const b = claimed(
+      { status: "running", endedAt: undefined },
+      { total: 42, waiting: 30, done: 12 },
+    );
+    // Seconds in: too soon to say how long is left.
+    const line = bulkLine(b, Date.parse(b.startedAt ?? "") + 5_000);
+    expect(line.lead).toBe("Claiming for the Payments Team.");
+    expect(line.rest).toBe("12 of 42 app registrations done.");
+    expect(line.requestThose).toBeUndefined();
+    expect(line.openTeam).toBeUndefined();
+  });
+
+  it("ends with the next step, or with Request those 3… for the rows not the person's", () => {
+    const all = bulkLine(claimed({}, { total: 42, done: 42 }));
+    expect([all.tone, all.lead, all.rest]).toEqual([
+      "success",
+      "Claimed 42 app registrations for the Payments Team.",
+      "",
+    ]);
+    expect(all.openTeam).toBe("7e7e7e7e-0000-4000-8000-000000000001");
+    expect(all.requestThose).toBeUndefined();
+
+    // Skipped as it was prepared, and as it ran: both are offered.
+    const some = bulkLine(
+      claimed({}, { total: 12, skipped: 3, done: 9 }, [notOwner(2), notOwner(1, true)]),
+    );
+    expect([some.tone, some.lead, some.rest]).toEqual([
+      "success",
+      "Claimed 9 app registrations for the Payments Team.",
+      "3 were skipped: you aren’t one of their Entra owners.",
+    ]);
+    expect(some.requestThose).toBe(3);
+    expect(some.openTeam).toBeDefined();
+    expect(
+      progressOf(claimed({}, { total: 12, skipped: 3, done: 9 }, [notOwner(2), notOwner(1, true)])),
+    ).toEqual({
+      done: 10,
+      of: 10,
+    });
+
+    const one = bulkLine(claimed({}, { total: 2, skipped: 1, done: 1 }, [notOwner(1)]));
+    expect(one.rest).toBe("1 was skipped: you aren’t one of its Entra owners.");
+  });
+
+  it("says what came of rows skipped as it ran, and failures", () => {
+    const ran = bulkLine(
+      claimed({}, { total: 10, skipped: 4, done: 5, failed: 1 }, [
+        {
+          reason: "already_claimed",
+          asItRan: true,
+          message: "Already claimed by Billing.",
+          count: 2,
+        },
+        { reason: "owners_out_of_date", asItRan: true, message: "Out of date.", count: 1 },
+        { reason: "deleted_in_entra", asItRan: true, message: "Deleted in Entra.", count: 1 },
+      ]),
+    );
+    expect([ran.tone, ran.lead, ran.rest, ran.see, ran.failed]).toEqual([
+      "warning",
+      "Claimed 5 app registrations for the Payments Team.",
+      "1 failed. 2 were already claimed by the time Lookout came to them. 1 wasn’t claimed: Lookout’s copy of its Entra owners went out of date. Try again after the next sync. 1 more was skipped as Lookout came to it.",
+      "See the 1 that failed",
+      true,
+    ]);
+
+    const failed = bulkLine(claimed({}, { total: 3, done: 0, failed: 3 }));
+    expect([failed.tone, failed.lead, failed.rest]).toEqual([
+      "danger",
+      "Nothing was claimed.",
+      "All 3 failed.",
+    ]);
+    expect(failed.openTeam).toBeUndefined();
+
+    const none = bulkLine(claimed({}, { total: 3, skipped: 3, done: 0 }, [notOwner(3, true)]));
+    expect([none.tone, none.lead, none.rest, none.requestThose]).toEqual([
+      "info",
+      "Nothing was claimed.",
+      "3 were skipped: you aren’t one of their Entra owners.",
+      3,
+    ]);
   });
 });

@@ -22,6 +22,10 @@ const fakeFabrikam = {
   clientSecret: "fake-fabrikam-connection-secret",
 };
 
+// Both tests register fake Fabrikam itself, which only one Organization
+// can have at a time: they run one after the other.
+test.describe.configure({ mode: "default" });
+
 interface Me {
   csrfToken: string;
   organizations: { slug: string; role: string }[];
@@ -212,6 +216,117 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     ]) {
       await expect(page.getByRole("row").filter({ hasText: entry })).toBeVisible();
     }
+  } finally {
+    await freeFakeFabrikam(page);
+  }
+});
+
+// A Team owner's bulk Claim (bulk-actions.md slice 4): checked against the
+// Entra owners Lookout's last sync mirrored, with no call to Entra. Dana is
+// an Entra owner of Fabrikam Website and not of Fabrikam Orders, so Website
+// is claimed, Orders skipped with the reason, and the result line's
+// "Request it…" opens Request for it.
+test("a Team owner claims in bulk the rows the last sync has them owning, and requests the rest", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const org = unique("E2E Bulk Claims");
+  const team = `Payments ${org.slug.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await freeFakeFabrikam(page);
+  await createOrganization(page, org);
+
+  try {
+    await orgTab(page, "Entra tenants").click();
+    await page.getByRole("button", { name: "Register an Entra tenant" }).click();
+    const form = page.getByRole("form", { name: "Register an Entra tenant" });
+    await form.getByLabel("Tenant ID").fill(fakeFabrikam.tenantId);
+    await form.getByLabel("Display name").fill(`Fabrikam ${org.slug}`);
+    await form.getByLabel("Client ID").fill(fakeFabrikam.clientId);
+    await form.getByLabel("Client secret").fill(fakeFabrikam.clientSecret);
+    await form.getByRole("button", { name: "Register" }).click();
+    await orgTab(page, "App registrations").click();
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole("status")).toHaveText("3 app registrations", {
+        timeout: 2_000,
+      });
+    }).toPass({ timeout: 45_000 });
+
+    await openInvitations(page);
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
+    await page.getByRole("button", { name: "Send Invitation" }).click();
+    await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText(
+      "Pending",
+    );
+    const danaContext = await browser.newContext();
+    const dana = await danaContext.newPage();
+    await signIn(dana, /Dana Invitee/);
+    await openAccountPage(dana);
+    await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+    await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
+    await orgTab(dana, "Teams").click();
+    await dana.getByRole("button", { name: "Create a Team" }).click();
+    await dana.getByRole("textbox", { name: "Team name" }).fill(team);
+    await dana.getByRole("button", { name: "Create Team" }).click();
+    await expect(dana.getByRole("heading", { name: team })).toBeVisible();
+
+    // She ticks every row, and claims.
+    await orgTab(dana, "App registrations").click();
+    await dana.getByRole("checkbox", { name: "Select all 3 shown" }).check();
+    const bar = dana.getByRole("toolbar", { name: "Actions for the selected app registrations" });
+    await bar.getByRole("button", { name: "Claim 2 of 3…" }).click();
+    const claim = dana.getByRole("dialog", { name: "Claim 1 app registration" });
+    await expect(claim).toContainText(
+      /Lookout’s last sync, .* ago, has you as an Entra owner of this one, so it’s claimed for the Team directly\. You can request the others afterwards\./,
+    );
+    await expect(claim).toContainText("2 of the 3 selected are skipped");
+    await expect(claim).toContainText(
+      "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+    );
+    await expect(claim.getByRole("combobox", { name: "Team" })).toHaveValue(team);
+    // One row: nothing to type, as for one Claim.
+    await expect(claim.getByRole("textbox", { name: /to confirm/ })).toHaveCount(0);
+    await claim.getByRole("button", { name: "Claim 1 app registration" }).click();
+    await expect(claim).toBeHidden();
+
+    await expect(
+      dana.locator("b", { hasText: `Claimed 1 app registration for the ${team} Team.` }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(dana.getByRole("main")).toContainText(
+      "1 was skipped: you aren’t one of its Entra owners.",
+    );
+    await expect(appRow(dana, "Fabrikam Website").getByRole("link", { name: team })).toBeVisible();
+
+    // Request it… opens Request for the row skipped for ownership.
+    await dana.getByRole("button", { name: "Request it…" }).click();
+    const request = dana.getByRole("dialog", {
+      name: "Request the app registration Fabrikam Orders",
+    });
+    await expect(request.getByRole("combobox", { name: "Team" })).toHaveValue(team);
+    await request
+      .getByRole("textbox", { name: "Justification" })
+      .fill("Payments runs the order export.");
+    await request.getByRole("button", { name: "Send request" }).click();
+    await expect(notifications(dana)).toContainText(
+      `Requested Fabrikam Orders for the ${team} Team.`,
+    );
+    await danaContext.close();
+
+    // The claim's entry says the mirror was the check.
+    await orgTab(page, "Audit log").click();
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ hasText: /Claimed Fabrikam Website for .*, as one of its Entra owners/ }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ hasText: /Started claiming 1 app registration for the .* Team, skipping 2/ }),
+    ).toBeVisible();
   } finally {
     await freeFakeFabrikam(page);
   }

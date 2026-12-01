@@ -28,7 +28,7 @@ import {
   PopoverButton,
   RowPills,
 } from "../../components/AppRegistrationParts";
-import { cleanUpExpired, matchesWhat, selectionWords } from "../../bulkActions";
+import { claim, cleanUpExpired, matchesWhat, selectionWords } from "../../bulkActions";
 import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
@@ -287,7 +287,8 @@ export function AppRegistrationList({
   });
   // Which Teams the person manages, for the count on the bar's buttons,
   // asked for once a row is ticked.
-  const { canManage } = useManageableTeams(orgSlug, !selection.empty);
+  const manageable = useManageableTeams(orgSlug, !selection.empty);
+  const can = { manage: manageable.canManage, claim: manageable.first !== undefined };
   const [acting, setActing] = useState<BulkActionName>();
   const [sent, setSent] = useState<BulkSelection>();
   const words =
@@ -303,12 +304,14 @@ export function AppRegistrationList({
           plural: "app registrations",
         });
   // An action is there only if it applies to a selected row; with all
-  // that match, the browser can't know, so it is, with no count (§3).
-  const actions = [cleanUpExpired].flatMap((a): SelectionAction[] => {
+  // that match, the browser can't know, so it is, with no count (§3), but
+  // for Claim, which needs a Team the person may claim for.
+  const actions = [claim, cleanUpExpired].flatMap((a): SelectionAction[] => {
     let label = a.label;
+    if (a === claim && !can.claim) return [];
     if (selection.state.kind === "ids") {
       const ticked = apps.filter((app) => selection.isSelected(app.id));
-      const applies = ticked.filter((app) => a.applies(app, canManage)).length;
+      const applies = ticked.filter((app) => a.applies(app, can)).length;
       if (applies === 0) return [];
       if (applies < ticked.length) label = a.some(applies, ticked.length);
     }

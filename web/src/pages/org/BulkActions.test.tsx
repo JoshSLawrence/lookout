@@ -9,6 +9,7 @@ import type {
   BulkActionItem,
   ClientSecret,
   EntraTenant,
+  Team,
 } from "../../api/client";
 import { bulkActionQuery } from "../../api/queries";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
@@ -147,9 +148,15 @@ function bulk(
       ...counts,
     },
     skipped: [
-      { reason: "not_claimed", message: "Not claimed by a Team. Claim it first.", count: 274 },
+      {
+        reason: "not_claimed",
+        asItRan: false,
+        message: "Not claimed by a Team. Claim it first.",
+        count: 274,
+      },
       {
         reason: "no_write_access",
+        asItRan: false,
         message: "Lookout can only read Fabrikam (Read-only)",
         count: 16,
       },
@@ -438,8 +445,18 @@ describe("the confirm dialog", () => {
           confirmPhrase: undefined,
           clientSecretsToDelete: 0,
           skipped: [
-            { reason: "not_claimed", message: "Not claimed by a Team. Claim it first.", count: 1 },
-            { reason: "nothing_expired", message: "No expired client secrets.", count: 1 },
+            {
+              reason: "not_claimed",
+              asItRan: false,
+              message: "Not claimed by a Team. Claim it first.",
+              count: 1,
+            },
+            {
+              reason: "nothing_expired",
+              asItRan: false,
+              message: "No expired client secrets.",
+              count: 1,
+            },
           ],
         },
         { total: 2, skipped: 2, waiting: 0 },
@@ -986,5 +1003,340 @@ describe("the result page's empty rows", () => {
     );
     await userEvent.click(await screen.findByRole("button", { name: "Done, 0" }));
     expect(await screen.findByText("None of its rows is done yet.")).toBeVisible();
+  });
+});
+
+// Claim, in bulk (slice 4 of bulk-actions.md): the bar's Claim…, its dialog
+// with the Team and the phrase, and the line's Request those 3… and Open
+// the Team's app registrations.
+
+const paymentsTeam: Team = {
+  id: "7e7e7e7e-0000-4000-8000-000000000001",
+  name: "Payments",
+  memberCount: 2,
+  myRole: "owner",
+  canManage: true,
+  owners: [],
+  createdAt: "2026-11-10T09:00:00Z",
+  myMembershipRequest: null,
+};
+
+/** A Team owner's bulk Claim: 9 of 15 to claim, by Lookout's last sync 6 minutes ago. */
+function claimBulk(
+  over: Partial<BulkAction> = {},
+  counts: Partial<BulkAction["counts"]> = {},
+): BulkAction {
+  return bulk(
+    {
+      // Its own ID: the line of the cleanup above was dismissed, in this browser.
+      id: "b0b0b0b0-0000-4000-8000-0000000000c1",
+      action: "app_registrations.claim",
+      selection: { kind: "ids", ids: 15 },
+      skipped: [
+        {
+          reason: "not_entra_owner",
+          asItRan: false,
+          message: "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+          count: 3,
+        },
+        {
+          reason: "already_claimed",
+          asItRan: false,
+          message: "Already claimed by Billing.",
+          count: 2,
+        },
+        {
+          reason: "connection_app_registration",
+          asItRan: false,
+          message: "A connection's app registration can't be claimed.",
+          count: 1,
+        },
+      ],
+      clientSecretsToDelete: 0,
+      confirmPhrase: "claim 9 app registrations",
+      estimatedSeconds: 0,
+      ownersReadAt: new Date(Date.now() - 6 * 60_000 - 5_000).toISOString(),
+      ...over,
+    },
+    { total: 15, skipped: 6, waiting: 9, ...counts },
+  );
+}
+
+describe("claiming in bulk", () => {
+  it("offers Claim for the rows a Team may claim, with how many", async () => {
+    showList([billing, unclaimed, fresh]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    const table = await listTable();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select billing-api" }));
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select hr-portal" }));
+    // Claim first, then Clean up expired, which deletes, last.
+    expect(await within(bar()).findByRole("button", { name: "Claim 1 of 2…" })).toBeVisible();
+    const names = within(bar())
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(names.slice(-2)).toEqual(["Claim 1 of 2…", "Clean up expired on 1 of 2…"]);
+  });
+
+  it("asks for the Team and the phrase, and starts it for the Team", async () => {
+    const prepared = claimBulk();
+    const asked = serveBulk(prepared, {
+      ...prepared,
+      status: "running",
+      startedAt: new Date().toISOString(),
+      teamId: paymentsTeam.id,
+      teamName: "Payments",
+    });
+    showList([billing, unclaimed, fresh]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    const table = await listTable();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select hr-portal" }));
+    await userEvent.click(await within(bar()).findByRole("button", { name: "Claim…" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Claim 9 app registrations" });
+    expect(asked.prepare).toEqual([
+      { action: "app_registrations.claim", selection: { ids: [unclaimed.id] } },
+    ]);
+    expect(dialog).toHaveTextContent(
+      "Lookout’s last sync, 6 minutes ago, has you as an Entra owner of these 9, so they’re claimed for the Team directly. You can request the others afterwards.",
+    );
+    expect(dialog).toHaveTextContent("6 of the 15 selected are skipped");
+    expect(dialog).toHaveTextContent(
+      "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+    );
+    // No estimate: a Claim doesn't call Entra.
+    expect(dialog).not.toHaveTextContent("About");
+    // The Team is the first field, the person's own offered first.
+    const team = within(dialog).getByRole("combobox", { name: "Team" });
+    await waitFor(() => {
+      expect(team).toHaveValue("Payments");
+    });
+    expect(team).toHaveFocus();
+    const verb = within(dialog).getByRole("button", { name: "Claim 9 app registrations" });
+    expect(verb).toHaveAttribute("aria-disabled", "true");
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: /Type claim 9 app registrations to confirm/ }),
+      "Claim 9 app registrations{Enter}",
+    );
+    await waitFor(() => {
+      expect(asked.start).toEqual([
+        { confirm: "Claim 9 app registrations", teamId: paymentsTeam.id },
+      ]);
+    });
+    expect(await screen.findByText("Claiming for the Payments Team.")).toBeVisible();
+  });
+
+  it("says an Organization admin's claim denies other Teams' pending requests", async () => {
+    serveBulk(
+      claimBulk({ ownersReadAt: undefined, skipped: [] }, { total: 2, skipped: 0, waiting: 2 }),
+    );
+    showList([billing, unclaimed, fresh]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    const table = await listTable();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select hr-portal" }));
+    await userEvent.click(await within(bar()).findByRole("button", { name: "Claim…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Claim 2 app registrations" });
+    expect(dialog).toHaveTextContent(
+      "They’re claimed for the Team directly. Pending claim requests for them from other Teams are denied.",
+    );
+  });
+
+  it("says none can be claimed, and why, with no verb", async () => {
+    serveBulk(
+      claimBulk(
+        {
+          confirmPhrase: undefined,
+          skipped: [
+            {
+              reason: "owners_out_of_date",
+              asItRan: false,
+              message:
+                "Lookout's copy of its Entra owners is out of date. Try again after the next sync.",
+              count: 15,
+            },
+          ],
+        },
+        { skipped: 15, waiting: 0 },
+      ),
+    );
+    showList([billing, unclaimed, fresh]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    const table = await listTable();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select hr-portal" }));
+    await userEvent.click(await within(bar()).findByRole("button", { name: "Claim…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "None of the 15 selected can be claimed",
+    });
+    expect(dialog).toHaveTextContent("Try again after the next sync.");
+    expect(within(dialog).queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeVisible();
+  });
+
+  it("ends with Request those 3… and Open the Team's app registrations, and requests them", async () => {
+    const ended = claimBulk(
+      {
+        status: "finished",
+        startedAt: new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+        teamId: paymentsTeam.id,
+        teamName: "Payments",
+        confirmPhrase: undefined,
+      },
+      { waiting: 0, done: 9 },
+    );
+    serveBulk(ended, ended);
+    const sent: unknown[] = [];
+    const notOwners = ["ledger-a", "ledger-b", "ledger-c"].map((name, i) => ({
+      position: i + 1,
+      objectId: `c2c2c2c2-0000-4000-8000-00000000000${String(i)}`,
+      name,
+      state: "skipped" as const,
+      reason: "not_entra_owner",
+      message: "You aren't one of its Entra owners, as of the last sync. Request it instead.",
+      deletedKeyIds: [],
+      attempts: 0,
+    }));
+    const itemsAsked: string[] = [];
+    server.use(
+      handlers.myBulkActions([ended]),
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id/items", ({ request }) => {
+        itemsAsked.push(new URL(request.url).search);
+        return HttpResponse.json({ items: notOwners });
+      }),
+      http.post(
+        "*/api/v1/orgs/:orgSlug/app-registrations/:appId/claim-requests",
+        async ({ request, params }) => {
+          sent.push({ app: params.appId, ...((await request.json()) as object) });
+          return HttpResponse.json(
+            {
+              id: "5e5e5e5e-0000-4000-8000-000000000001",
+              appRegistration: {
+                id: String(params.appId),
+                displayName: "ledger",
+                appId: "e1e1e1e1-0000-4000-8000-000000000001",
+                entraTenantId: tenant.tenantId,
+              },
+              team: { id: paymentsTeam.id, name: "Payments" },
+              requestedBy: null,
+              justification: "Payments runs the ledgers.",
+              status: "pending",
+              createdAt: new Date().toISOString(),
+              decidedAt: null,
+              decidedBy: null,
+              reason: null,
+              automatic: false,
+              canDecide: true,
+              canCancel: true,
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+    showList([billing]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    expect(
+      await screen.findByText("Claimed 9 app registrations for the Payments Team."),
+    ).toBeVisible();
+    expect(
+      screen.getAllByText(/3 were skipped: you aren’t one of their Entra owners\./)[0],
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open the Team’s app registrations" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${paymentsTeam.id}?tab=app-registrations`,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Request those 3…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Request the app registrations 3 app registrations",
+    });
+    expect(itemsAsked[0]).toContain("reason=not_entra_owner");
+    expect(itemsAsked[0]).toContain("outcome=skipped");
+    const names = within(dialog).getByRole("list", { name: "The app registrations to request" });
+    expect(names).toHaveTextContent("ledger-aledger-bledger-c");
+    // The Team the Claim was for.
+    await waitFor(() => {
+      expect(within(dialog).getByRole("combobox", { name: "Team" })).toHaveValue("Payments");
+    });
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Justification" }),
+      "Payments runs the ledgers.",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send 3 requests" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(3);
+    });
+    expect(sent).toEqual(
+      notOwners.map((it) => ({
+        app: it.objectId,
+        teamId: paymentsTeam.id,
+        justification: "Payments runs the ledgers.",
+      })),
+    );
+    expect(
+      await screen.findByText("Requested 3 app registrations for the Payments Team."),
+    ).toBeVisible();
+    expect(dialog).not.toBeInTheDocument();
+  });
+
+  it("stops at a refusal partway, saying how many were sent, and keeps the rest to send", async () => {
+    const ended = claimBulk(
+      {
+        status: "finished",
+        startedAt: new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+        teamId: paymentsTeam.id,
+        teamName: "Payments",
+      },
+      { waiting: 0, done: 0 },
+    );
+    serveBulk(ended, ended);
+    let calls = 0;
+    server.use(
+      handlers.myBulkActions([ended]),
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id/items", () =>
+        HttpResponse.json({
+          items: ["ledger-a", "ledger-b", "ledger-c"].map((name, i) => ({
+            position: i + 1,
+            objectId: `c2c2c2c2-0000-4000-8000-00000000000${String(i)}`,
+            name,
+            state: "skipped",
+            reason: "not_entra_owner",
+            deletedKeyIds: [],
+            attempts: 0,
+          })),
+        }),
+      ),
+      http.post("*/api/v1/orgs/:orgSlug/app-registrations/:appId/claim-requests", () => {
+        calls++;
+        if (calls === 1) {
+          return HttpResponse.json(
+            { code: "claim_request_pending", message: "Already pending." },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json(
+          { code: "claim_requests_rate_limited", message: "You've sent 10 Requests this hour." },
+          { status: 429 },
+        );
+      }),
+    );
+    showList([billing]);
+    server.use(handlers.teams({ teams: [paymentsTeam] }));
+    // None claimed: it says so, and still offers to request them.
+    expect(await screen.findByText("Nothing was claimed.")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Open the Team’s app registrations" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Request those 3…" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Request the app registrations/ });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Justification" }), "Ours.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send 3 requests" }));
+    expect(
+      await within(dialog).findByText(
+        /Sent 0 of these 3 requests, then Lookout stopped: .*10 Requests this hour/,
+      ),
+    ).toBeVisible();
+    // The one already pending is passed over; the two left can be sent again.
+    expect(within(dialog).getByRole("button", { name: "Send 2 requests" })).toBeVisible();
   });
 });
