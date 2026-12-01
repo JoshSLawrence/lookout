@@ -85,19 +85,6 @@ func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Inv
 	return nil
 }
 
-// Invitations lists the Organization's Invitations, newest first. Only
-// Organization admins can.
-func (s *Service) Invitations(ctx context.Context, m Membership) ([]dbq.ListInvitationsRow, error) {
-	if !m.IsAdmin() {
-		return nil, ErrForbidden
-	}
-	rows, err := s.q.ListInvitations(ctx, m.OrgID)
-	if err != nil {
-		return nil, fmt.Errorf("list Invitations: %w", err)
-	}
-	return rows, nil
-}
-
 // Invite sends an Invitation to an email address. Only Organization admins
 // can. inviterName is the admin's display name, for the email.
 func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email string) (dbq.GetInvitationRow, error) {

@@ -257,6 +257,7 @@ var isolationEndpoints = []isolationEndpoint{
 	},
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", nil),
 	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", func(*orgFixture) any {
 		return api.UpdateRegisteredVaultRequest{Version: 1, Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
 	}).with(func(from, to *orgFixture) []attack {

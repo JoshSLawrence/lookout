@@ -1015,6 +1015,9 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault()), nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings": func(tg target) opRequest {
+		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault())+"/bindings", nil)
+	},
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
 		return api.UpdateRegisteredVaultRequest{Name: new(o.unique("Renamed vault"))}
 	}),

@@ -499,14 +499,15 @@ func TestSendTestEmail(t *testing.T) {
 		t.Errorf("failed delivery = %+v", dl)
 	}
 
-	recent, err := svc.RecentDeliveries(ctx, e.admin)
+	recent, err := svc.ListDeliveries(ctx, e.admin, notify.DeliveryFilter{Limit: notify.DefaultDeliveryLimit})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recent) != 2 || recent[0].Status != notify.StatusFailed || recent[1].Status != notify.StatusSent {
+	if len(recent.Deliveries) != 2 || recent.Total != 2 || recent.Next != "" ||
+		recent.Deliveries[0].Status != notify.StatusFailed || recent.Deliveries[1].Status != notify.StatusSent {
 		t.Errorf("recent deliveries = %+v", recent)
 	}
-	if _, err := svc.RecentDeliveries(ctx, member); !errors.Is(err, tenancy.ErrForbidden) {
+	if _, err := svc.ListDeliveries(ctx, member, notify.DeliveryFilter{Limit: notify.DefaultDeliveryLimit}); !errors.Is(err, tenancy.ErrForbidden) {
 		t.Errorf("a member read the deliveries: %v", err)
 	}
 }

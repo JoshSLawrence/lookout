@@ -1963,7 +1963,7 @@ type AppRegistrationDetail struct {
 
 	// ClaimRequests Its pending claim requests that the signed-in Account may see:
 	// every one for an Organization admin, otherwise those of the
-	// Teams the Account is on and its own. Oldest first.
+	// Teams the Account is on and its own. Oldest first, at most 500.
 	ClaimRequests []ClaimRequest `json:"claimRequests"`
 
 	// ClientSecretCleanups The cleanups of its Expired client secrets that are queued, or
@@ -3325,7 +3325,18 @@ type Invitation struct {
 
 // InvitationList defines model for InvitationList.
 type InvitationList struct {
-	Invitations []Invitation `json:"invitations"`
+	// CloseMatches Whether `invitations` are the Invitations nearest to `q`, as none matches it. They aren't counted or paged.
+	CloseMatches bool         `json:"closeMatches"`
+	Invitations  []Invitation `json:"invitations"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Pending How many of the Organization's Invitations are pending, and not expired, whatever `q`.
+	Pending int `json:"pending"`
+
+	// Total How many Invitations match `q`, on all pages together. 0 with close matches.
+	Total int `json:"total"`
 }
 
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
@@ -3848,6 +3859,12 @@ type NotificationDeliveryStatus string
 // NotificationDeliveryList defines model for NotificationDeliveryList.
 type NotificationDeliveryList struct {
 	Deliveries []NotificationDelivery `json:"deliveries"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many deliveries the Organization has, on all pages together.
+	Total int `json:"total"`
 }
 
 // OffsetsDefault The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
@@ -4349,6 +4366,17 @@ type RegisteredVaultBinding struct {
 	TeamName *string             `json:"teamName"`
 }
 
+// RegisteredVaultBindingList defines model for RegisteredVaultBindingList.
+type RegisteredVaultBindingList struct {
+	Bindings []RegisteredVaultBinding `json:"bindings"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many Rotation bindings write to its vault URI, on all pages together.
+	Total int `json:"total"`
+}
+
 // RegisteredVaultConnection The connection Lookout reaches the vault with: the Entra connection
 // of one of the Organization's Entra tenants, or one of its Key Vault
 // connections. Only Organization admins see it.
@@ -4374,12 +4402,6 @@ type RegisteredVaultConnection struct {
 
 // RegisteredVaultDetail defines model for RegisteredVaultDetail.
 type RegisteredVaultDetail struct {
-	// Bindings The Rotation bindings that write to its vault URI.
-	Bindings []RegisteredVaultBinding `json:"bindings"`
-
-	// BindingsTotal How many write to its vault URI, those not listed included.
-	BindingsTotal int `json:"bindingsTotal"`
-
 	// TeamBindings The Rotation bindings on it, counted per Team, most first.
 	TeamBindings []RegisteredVaultTeamBindings `json:"teamBindings"`
 
@@ -5655,7 +5677,10 @@ type UnregisteredVaultList struct {
 	// BindingsTotal How many Rotation bindings are on them.
 	BindingsTotal int `json:"bindingsTotal"`
 
-	// Total How many unregistered vaults are in use, those not listed included.
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many unregistered vaults are in use, on all pages together.
 	Total  int                 `json:"total"`
 	Vaults []UnregisteredVault `json:"vaults"`
 }
@@ -6394,6 +6419,25 @@ type RemoveEntraTenantParams struct {
 	Confirm string `form:"confirm" json:"confirm"`
 }
 
+// ListInvitationsParams defines parameters for ListInvitations.
+type ListInvitationsParams struct {
+	// Q Only Invitations whose email address has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// CountOnly Only count the Invitations that match: `total` and `pending`,
+	// with `invitations` empty, no close matches and no next page.
+	// `limit` and `cursor` are still checked, so a bad one is a 400,
+	// and are then ignored.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same
+	// `q`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Invitations to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // RemoveKeyVaultConnectionParams defines parameters for RemoveKeyVaultConnection.
 type RemoveKeyVaultConnectionParams struct {
 	// Confirm The Key Vault connection's display name, as the Organization admin typed it to confirm.
@@ -6404,6 +6448,16 @@ type RemoveKeyVaultConnectionParams struct {
 type RemoveRegisteredVaultParams struct {
 	// Confirm The Registered vault's name, as the Organization admin typed it to confirm.
 	Confirm string `form:"confirm" json:"confirm"`
+}
+
+// ListRegisteredVaultBindingsParams defines parameters for ListRegisteredVaultBindings.
+type ListRegisteredVaultBindingsParams struct {
+	// Cursor The `nextCursor` of the previous page, for the same Registered
+	// vault. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Rotation bindings to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // SearchMembersParams defines parameters for SearchMembers.
@@ -6466,6 +6520,15 @@ type ListMembershipRequestsParams struct {
 
 // ListMembershipRequestsParamsStatus defines parameters for ListMembershipRequests.
 type ListMembershipRequestsParamsStatus string
+
+// ListNotificationDeliveriesParams defines parameters for ListNotificationDeliveries.
+type ListNotificationDeliveriesParams struct {
+	// Cursor The `nextCursor` of the previous page. Leave it out for the newest.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many deliveries to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // ListRequestsParams defines parameters for ListRequests.
 type ListRequestsParams struct {
@@ -6592,6 +6655,15 @@ type RemoveTeamMemberParams struct {
 	// owner, added to the Team if they aren't on it. Required when the
 	// Team would otherwise lose its last Team owner.
 	ReplacementOwnerId *ReplacementOwnerId `form:"replacementOwnerId,omitempty" json:"replacementOwnerId,omitempty"`
+}
+
+// ListUnregisteredVaultsParams defines parameters for ListUnregisteredVaults.
+type ListUnregisteredVaultsParams struct {
+	// Cursor The `nextCursor` of the previous page. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many unregistered vaults to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListPlatformAuditParams defines parameters for ListPlatformAudit.
@@ -6970,7 +7042,7 @@ type ServerInterface interface {
 	SetExtraAddressSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
-	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListInvitationsParams)
 	// CreateInvitation Invite someone by email
 	// (POST /api/v1/orgs/{orgSlug}/invitations)
 	CreateInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7022,6 +7094,9 @@ type ServerInterface interface {
 	// UpdateRegisteredVault Change a Registered vault
 	// (PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
 	UpdateRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId)
+	// ListRegisteredVaultBindings List the Rotation bindings that write to a Registered vault
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings)
+	ListRegisteredVaultBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId, params ListRegisteredVaultBindingsParams)
 	// TestRegisteredVault Test a Registered vault
 	// (POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test)
 	TestRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId)
@@ -7072,7 +7147,7 @@ type ServerInterface interface {
 	DenyMembershipRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, membershipRequestId MembershipRequestId)
 	// ListNotificationDeliveries List recent notification emails
 	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
-	ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListNotificationDeliveriesParams)
 	// GetOrganizationDigest Get your Organization digest settings
 	// (GET /api/v1/orgs/{orgSlug}/organization-digest)
 	GetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7201,7 +7276,7 @@ type ServerInterface interface {
 	SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListUnregisteredVaults List the unregistered vaults in use
 	// (GET /api/v1/orgs/{orgSlug}/unregistered-vaults)
-	ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListUnregisteredVaultsParams)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
@@ -10199,8 +10274,63 @@ func (siw *ServerInterfaceWrapper) ListInvitations(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListInvitationsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListInvitations(w, r, orgSlug)
+		siw.Handler.ListInvitations(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10765,6 +10895,70 @@ func (siw *ServerInterfaceWrapper) UpdateRegisteredVault(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateRegisteredVault(w, r, orgSlug, vaultId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRegisteredVaultBindings operation middleware
+func (siw *ServerInterfaceWrapper) ListRegisteredVaultBindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vaultId" -------------
+	var vaultId RegisteredVaultId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vaultId", r.PathValue("vaultId"), &vaultId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vaultId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRegisteredVaultBindingsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegisteredVaultBindings(w, r, orgSlug, vaultId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11457,8 +11651,37 @@ func (siw *ServerInterfaceWrapper) ListNotificationDeliveries(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNotificationDeliveriesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListNotificationDeliveries(w, r, orgSlug)
+		siw.Handler.ListNotificationDeliveries(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13235,8 +13458,37 @@ func (siw *ServerInterfaceWrapper) ListUnregisteredVaults(w http.ResponseWriter,
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListUnregisteredVaultsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListUnregisteredVaults(w, r, orgSlug)
+		siw.Handler.ListUnregisteredVaults(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13580,6 +13832,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.UpdateKeyVaultSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/unregistered-vaults", wrapper.ListUnregisteredVaults)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", wrapper.ListTeamKeyVaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", wrapper.ListRegisteredVaultBindings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", wrapper.TestRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registration-summary", wrapper.GetAppRegistrationSummary)
@@ -19063,6 +19316,7 @@ func (response SetExtraAddressSettings413JSONResponse) VisitSetExtraAddressSetti
 
 type ListInvitationsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListInvitationsParams
 }
 
 type ListInvitationsResponseObject interface {
@@ -20789,6 +21043,86 @@ func (response UpdateRegisteredVault502JSONResponse) VisitUpdateRegisteredVaultR
 	return err
 }
 
+type ListRegisteredVaultBindingsRequestObject struct {
+	OrgSlug OrgSlug           `json:"orgSlug"`
+	VaultId RegisteredVaultId `json:"vaultId"`
+	Params  ListRegisteredVaultBindingsParams
+}
+
+type ListRegisteredVaultBindingsResponseObject interface {
+	VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error
+}
+
+type ListRegisteredVaultBindings200JSONResponse RegisteredVaultBindingList
+
+func (response ListRegisteredVaultBindings200JSONResponse) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaultBindings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListRegisteredVaultBindings400JSONResponse) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaultBindings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListRegisteredVaultBindings401JSONResponse) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaultBindings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListRegisteredVaultBindings403JSONResponse) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaultBindings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListRegisteredVaultBindings404JSONResponse) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type TestRegisteredVaultRequestObject struct {
 	OrgSlug OrgSlug           `json:"orgSlug"`
 	VaultId RegisteredVaultId `json:"vaultId"`
@@ -22306,6 +22640,7 @@ func (response DenyMembershipRequest413JSONResponse) VisitDenyMembershipRequestR
 
 type ListNotificationDeliveriesRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListNotificationDeliveriesParams
 }
 
 type ListNotificationDeliveriesResponseObject interface {
@@ -26092,6 +26427,7 @@ func (response SetOrganizationTimeZone413JSONResponse) VisitSetOrganizationTimeZ
 
 type ListUnregisteredVaultsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListUnregisteredVaultsParams
 }
 
 type ListUnregisteredVaultsResponseObject interface {
@@ -26881,6 +27217,9 @@ type StrictServerInterface interface {
 	// UpdateRegisteredVault Change a Registered vault
 	// (PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
 	UpdateRegisteredVault(ctx context.Context, request UpdateRegisteredVaultRequestObject) (UpdateRegisteredVaultResponseObject, error)
+	// ListRegisteredVaultBindings List the Rotation bindings that write to a Registered vault
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings)
+	ListRegisteredVaultBindings(ctx context.Context, request ListRegisteredVaultBindingsRequestObject) (ListRegisteredVaultBindingsResponseObject, error)
 	// TestRegisteredVault Test a Registered vault
 	// (POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test)
 	TestRegisteredVault(ctx context.Context, request TestRegisteredVaultRequestObject) (TestRegisteredVaultResponseObject, error)
@@ -28914,10 +29253,11 @@ func (sh *strictHandler) SetExtraAddressSettings(w http.ResponseWriter, r *http.
 }
 
 // ListInvitations operation middleware
-func (sh *strictHandler) ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListInvitationsParams) {
 	var request ListInvitationsRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListInvitations(ctx, request.(ListInvitationsRequestObject))
@@ -29442,6 +29782,34 @@ func (sh *strictHandler) UpdateRegisteredVault(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ListRegisteredVaultBindings operation middleware
+func (sh *strictHandler) ListRegisteredVaultBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId, params ListRegisteredVaultBindingsParams) {
+	var request ListRegisteredVaultBindingsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.VaultId = vaultId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRegisteredVaultBindings(ctx, request.(ListRegisteredVaultBindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegisteredVaultBindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegisteredVaultBindingsResponseObject); ok {
+		if err := validResponse.VisitListRegisteredVaultBindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // TestRegisteredVault operation middleware
 func (sh *strictHandler) TestRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId) {
 	var request TestRegisteredVaultRequestObject
@@ -29922,10 +30290,11 @@ func (sh *strictHandler) DenyMembershipRequest(w http.ResponseWriter, r *http.Re
 }
 
 // ListNotificationDeliveries operation middleware
-func (sh *strictHandler) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListNotificationDeliveriesParams) {
 	var request ListNotificationDeliveriesRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListNotificationDeliveries(ctx, request.(ListNotificationDeliveriesRequestObject))
@@ -31221,10 +31590,11 @@ func (sh *strictHandler) SetOrganizationTimeZone(w http.ResponseWriter, r *http.
 }
 
 // ListUnregisteredVaults operation middleware
-func (sh *strictHandler) ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListUnregisteredVaultsParams) {
 	var request ListUnregisteredVaultsRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListUnregisteredVaults(ctx, request.(ListUnregisteredVaultsRequestObject))

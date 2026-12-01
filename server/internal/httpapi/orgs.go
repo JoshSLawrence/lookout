@@ -143,19 +143,42 @@ func (s *Server) RemoveMember(ctx context.Context, req api.RemoveMemberRequestOb
 }
 
 // ListInvitations implements GET /api/v1/orgs/{orgSlug}/invitations.
-func (s *Server) ListInvitations(ctx context.Context, _ api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
+func (s *Server) ListInvitations(ctx context.Context, req api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.Invitations(ctx, m)
+	p := req.Params
+	f := tenancy.InvitationFilter{Limit: tenancy.DefaultInvitationLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListInvitations(ctx, m, f)
+	if errors.Is(err, tenancy.ErrInvalidInvitationFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
 	now := time.Now()
-	out := api.InvitationList{Invitations: make([]api.Invitation, len(rows))}
-	for i, r := range rows {
-		out.Invitations[i] = invitationJSON(dbq.GetInvitationRow(r), now)
+	out := api.InvitationList{
+		Invitations: make([]api.Invitation, len(list.Invitations)),
+		Total:       list.Total, Pending: list.Pending, CloseMatches: list.CloseMatches,
+	}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Invitations {
+		out.Invitations[i] = invitationJSON(r, now)
 	}
 	return api.ListInvitations200JSONResponse(out), nil
 }

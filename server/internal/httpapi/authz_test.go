@@ -67,6 +67,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
+		"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings",
 		"GET /api/v1/orgs/{orgSlug}/key-vault-connections",
 		"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
 		"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",

@@ -31,7 +31,9 @@
 package notify
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -388,20 +390,127 @@ func NewService(pool *pgxpool.Pool, deliverer *Deliverer, conns Connections) *Se
 	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns, TestEmailTimeout: azure.RequestTimeout}
 }
 
-// MaxRecentDeliveries is how many deliveries the delivery log shows.
-const MaxRecentDeliveries = 100
+// Bounds on listing deliveries, as every paged list has them
+// (lists-at-scale.md §4.2).
+const (
+	// DefaultDeliveryLimit is how many deliveries the API lists when the
+	// request doesn't say.
+	DefaultDeliveryLimit = 25
+	// MaxDeliveryLimit is the most deliveries ListDeliveries returns at
+	// once.
+	MaxDeliveryLimit = 100
+)
 
-// RecentDeliveries returns the Organization's most recent deliveries,
-// newest first. Only Organization admins can read them.
-func (s *Service) RecentDeliveries(ctx context.Context, m tenancy.Membership) ([]dbq.ListRecentDeliveriesRow, error) {
-	if !m.IsAdmin() {
-		return nil, tenancy.ErrForbidden
-	}
-	rows, err := s.q.ListRecentDeliveries(ctx, dbq.ListRecentDeliveriesParams{OrganizationID: m.OrgID, MaxRows: MaxRecentDeliveries})
+// ErrInvalidDeliveryLimit means a DeliveryFilter's Limit is out of bounds.
+var ErrInvalidDeliveryLimit = fmt.Errorf("limit must be between 1 and %d", MaxDeliveryLimit)
+
+// ErrInvalidDeliveryCursor means a DeliveryFilter's After isn't a cursor
+// ListDeliveries gave out.
+var ErrInvalidDeliveryCursor = errors.New("invalid delivery cursor")
+
+// DeliveryFilter is which page of the delivery log ListDeliveries returns.
+type DeliveryFilter struct {
+	// Limit is the most deliveries to return, from 1 to MaxDeliveryLimit.
+	Limit int
+	// After is the Next of the page before, or "" for the newest.
+	After string
+}
+
+// DeliveryList is one page of the delivery log.
+type DeliveryList struct {
+	Deliveries []dbq.ListDeliveriesRow
+	// Total is how many deliveries the Organization has, on every page.
+	Total int
+	// Next is the cursor for the next page, or "" on the last one.
+	Next string
+}
+
+// deliveryCursor is where a page of the delivery log ends: the last
+// delivery's time and ID.
+type deliveryCursor struct {
+	At time.Time `json:"a"`
+	ID uuid.UUID `json:"i"`
+}
+
+func (c deliveryCursor) encode() string {
+	raw, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// decodeDeliveryCursor reads s, a cursor encode gave out. It reports false
+// for anything else.
+func decodeDeliveryCursor(s string) (deliveryCursor, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return nil, fmt.Errorf("list deliveries: %w", err)
+		return deliveryCursor{}, false
 	}
-	return rows, nil
+	var c deliveryCursor
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.At.IsZero() {
+		return deliveryCursor{}, false
+	}
+	return c, true
+}
+
+// ListDeliveries returns a page of the Organization's deliveries, newest
+// first, as long as RetentionPeriod keeps them, with how many there are.
+// Only Organization admins can read them: anyone else gets
+// tenancy.ErrForbidden, before f is looked at. It returns
+// ErrInvalidDeliveryLimit for a limit out of bounds, and
+// ErrInvalidDeliveryCursor for an After it didn't give out.
+func (s *Service) ListDeliveries(ctx context.Context, m tenancy.Membership, f DeliveryFilter) (DeliveryList, error) {
+	if !m.IsAdmin() {
+		return DeliveryList{}, tenancy.ErrForbidden
+	}
+	if f.Limit < 1 || f.Limit > MaxDeliveryLimit {
+		return DeliveryList{}, ErrInvalidDeliveryLimit
+	}
+	// The page, and one more, which says whether there's a next page.
+	size := int32(f.Limit) + 1
+	var after *deliveryCursor
+	if f.After != "" {
+		c, ok := decodeDeliveryCursor(f.After)
+		if !ok {
+			return DeliveryList{}, ErrInvalidDeliveryCursor
+		}
+		after = &c
+	}
+	var out DeliveryList
+	// One snapshot, so the total and the page agree.
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		total, err := q.CountDeliveries(ctx, m.OrgID)
+		if err != nil {
+			return fmt.Errorf("count deliveries: %w", err)
+		}
+		out.Total = int(total)
+		if after == nil {
+			out.Deliveries, err = q.ListDeliveries(ctx, dbq.ListDeliveriesParams{OrganizationID: m.OrgID, PageSize: size})
+		} else {
+			var rows []dbq.ListDeliveriesAfterRow
+			rows, err = q.ListDeliveriesAfter(ctx, dbq.ListDeliveriesAfterParams{
+				OrganizationID: m.OrgID, AfterAt: after.At, AfterID: after.ID, PageSize: size,
+			})
+			out.Deliveries = make([]dbq.ListDeliveriesRow, len(rows))
+			for i, r := range rows {
+				out.Deliveries[i] = dbq.ListDeliveriesRow(r)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("list deliveries: %w", err)
+		}
+		if len(out.Deliveries) > f.Limit {
+			out.Deliveries = out.Deliveries[:f.Limit]
+			last := out.Deliveries[len(out.Deliveries)-1]
+			out.Next = deliveryCursor{At: last.CreatedAt, ID: last.ID}.encode()
+		}
+		return nil
+	})
+	if err != nil {
+		return DeliveryList{}, err
+	}
+	return out, nil
 }
 
 // Errors from SendTestEmail.
