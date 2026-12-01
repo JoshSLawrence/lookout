@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -82,36 +80,6 @@ func (s *Service) Members(ctx context.Context, m Membership) ([]dbq.ListMembersR
 	rows, err := s.q.ListMembers(ctx, m.OrgID)
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
-	}
-	return rows, nil
-}
-
-// Member search limits.
-const (
-	MinMemberSearchLength = 2
-	MaxMemberSearchLength = 100
-	MaxMemberSearchLimit  = 20
-)
-
-// ErrInvalidMemberSearch means a member search's query, not counting spaces
-// at either end, is shorter than MinMemberSearchLength or longer than
-// MaxMemberSearchLength characters, or its limit isn't between 1 and
-// MaxMemberSearchLimit.
-var ErrInvalidMemberSearch = errors.New("invalid member search")
-
-// SearchMembers finds the Organization's members whose display name, email
-// or username contains query, ignoring case: at most limit of them, and only
-// who they are. Any member may, to pick people such as for a Team, without
-// seeing the member directory (ADR-0012).
-func (s *Service) SearchMembers(ctx context.Context, m Membership, query string, limit int) ([]dbq.SearchMembersRow, error) {
-	query = strings.TrimSpace(query)
-	if n := utf8.RuneCountInString(query); n < MinMemberSearchLength || n > MaxMemberSearchLength ||
-		limit < 1 || limit > MaxMemberSearchLimit {
-		return nil, ErrInvalidMemberSearch
-	}
-	rows, err := s.q.SearchMembers(ctx, dbq.SearchMembersParams{OrganizationID: m.OrgID, Query: query, MaxResults: int32(limit)})
-	if err != nil {
-		return nil, fmt.Errorf("search members: %w", err)
 	}
 	return rows, nil
 }

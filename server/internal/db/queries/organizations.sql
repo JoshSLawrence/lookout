@@ -71,21 +71,6 @@ FROM organization_members
 JOIN accounts ON accounts.id = organization_members.account_id
 WHERE organization_members.organization_id = $1 AND organization_members.account_id = $2;
 
--- name: SearchMembers :many
--- The Organization's members whose display name, email or username contains
--- the query, ignoring case: those whose display name starts with it first.
--- strpos, not LIKE, so % and _ in the query match themselves. Only who they
--- are, for the member search picker (ADR-0012).
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username
-FROM organization_members
-JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = @organization_id
-    AND (strpos(lower(accounts.display_name), lower(@query::text)) > 0
-        OR strpos(lower(coalesce(accounts.email, '')), lower(@query::text)) > 0
-        OR strpos(lower(coalesce(accounts.username, '')), lower(@query::text)) > 0)
-ORDER BY strpos(lower(accounts.display_name), lower(@query::text)) <> 1, accounts.display_name, accounts.id
-LIMIT @max_results::int;
-
 -- name: CountAdmins :one
 SELECT count(*) FROM organization_members
 WHERE organization_id = $1 AND role = 'admin';

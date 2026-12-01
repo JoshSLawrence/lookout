@@ -66,15 +66,23 @@ func (s *Server) SearchMembers(ctx context.Context, req api.SearchMembersRequest
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit
 	}
-	rows, err := s.Tenancy.SearchMembers(ctx, m, req.Params.Q, limit)
+	found, err := s.Tenancy.SearchMembers(ctx, m, req.Params.Q, limit)
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.MemberSearchResults{Accounts: make([]api.AccountSummary, len(rows))}
-	for i, r := range rows {
-		out.Accounts[i] = api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username}
+	return api.SearchMembers200JSONResponse(api.MemberSearchResults{
+		Accounts:     foundMembersJSON(found.Matches),
+		CloseMatches: foundMembersJSON(found.CloseMatches),
+	}), nil
+}
+
+// foundMembersJSON is who a member search found, as the API has them.
+func foundMembersJSON(found []tenancy.FoundMember) []api.AccountSummary {
+	out := make([]api.AccountSummary, len(found))
+	for i, r := range found {
+		out[i] = api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username}
 	}
-	return api.SearchMembers200JSONResponse(out), nil
+	return out
 }
 
 // SetMemberRole implements PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role.

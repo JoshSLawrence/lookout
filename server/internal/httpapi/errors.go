@@ -116,7 +116,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrAlreadyTeamMember, http.StatusConflict, "already_team_member", "This member is already on the Team. Change their Team role instead."},
 		{tenancy.ErrTeamMemberRequired, http.StatusForbidden, "team_member_required", "Only this Team's members and Organization admins can see who's on it. Its Team owners are listed on the Team: ask one of them to add you."},
 		{tenancy.ErrInvalidMemberSearch, http.StatusBadRequest, "invalid_member_search", fmt.Sprintf(
-			"Search with %d to %d characters of a member's name, email or username, not counting spaces at either end, and a limit of 1 to %d.",
+			"Search with %d to %d characters of a member's name, email or username, and a limit of 1 to %d.",
 			tenancy.MinMemberSearchLength, tenancy.MaxMemberSearchLength, tenancy.MaxMemberSearchLimit)},
 		{tenancy.ErrLastTeamOwner, http.StatusConflict, "last_team_owner", "Every Team keeps at least one Team owner. Name a replacement Team owner, or make someone else a Team owner first."},
 		{tenancy.ErrReplacementIsSame, http.StatusConflict, "replacement_is_same", "The Account taking over as Team owner must be someone other than the one handing over. Choose another member."},

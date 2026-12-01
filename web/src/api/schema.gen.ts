@@ -363,11 +363,16 @@ export interface paths {
         /**
          * Search Organization members
          * @description Any member. Finds Organization members whose display name, email or
-         *     username contains `q`, ignoring case, such as to pick someone to add
-         *     to a Team. It returns only who they are: no role, sign-in times or
-         *     Teams (ADR-0012). Members whose display name starts with `q` come
-         *     first, then by display name. Only this Organization's members are
-         *     ever returned.
+         *     username has every word of `q`, in any order, ignoring case and
+         *     accents, such as to pick someone to add to a Team. It returns only
+         *     who they are: no role, sign-in times or Teams (ADR-0012). The best
+         *     matches come first: the display name is `q`, starts with it, has a
+         *     word that starts with it, contains it, then the members that match
+         *     only in their email or username, or word by word; each by display
+         *     name. When fewer than `limit` match and `q` has 4 characters or
+         *     more, `closeMatches` fills what's left with the members nearest to
+         *     it, nearest first. Only this Organization's members are ever
+         *     returned.
          *
          *     Each Account that isn't an Organization admin may search about 30
          *     times a minute, in bursts of up to 10, so the search can't rebuild
@@ -3532,8 +3537,14 @@ export interface components {
             members: components["schemas"]["Member"][];
         };
         MemberSearchResults: {
-            /** @description The matching Organization members' Accounts. */
+            /** @description The matching Organization members' Accounts, best match first. */
             accounts: components["schemas"]["AccountSummary"][];
+            /**
+             * @description The Accounts of the members nearest to `q` that don't match it,
+             *     nearest first: at most `limit` less those in `accounts`. Empty
+             *     when `q` has fewer than 4 characters, or `limit` match.
+             */
+            closeMatches: components["schemas"]["AccountSummary"][];
         };
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
@@ -7043,9 +7054,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description What to look for: 2 to 100 characters, not counting spaces at
-                 *     either end. It's matched as typed, so `%` and `_` match
-                 *     themselves.
+                 * @description What to look for: 2 to 200 characters, its words counted with
+                 *     one space between each. `%` and `_` match themselves.
                  */
                 q: string;
                 /** @description The most members to return. */
