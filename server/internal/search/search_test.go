@@ -471,3 +471,51 @@ func TestSearchesUseTheTrigramIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// What was typed is folded once a query, even under a generic plan, which
+// pgx's cached statements come to use: an InitPlan, not a call of
+// search_fold on each row's comparison (#432).
+func TestTermIsFoldedOncePerQuery(t *testing.T) {
+	pool := dbtest.Migrated(t).App
+	q, err := search.Parse("anders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := pgx.NamedArgs{}
+	cond := q.Match("search_text", "word", args) + " AND " + q.Tier("search_text", "typed", args) + " < 4"
+	// As a prepared statement's parameters.
+	cond = strings.NewReplacer("@word_0", "$1", "@typed", "$2").Replace(cond)
+	err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		for _, stmt := range []string{
+			"SET LOCAL plan_cache_mode = force_generic_plan",
+			"PREPARE folded_once(text, text) AS SELECT id FROM accounts WHERE " + cond,
+		} {
+			if _, err := tx.Exec(t.Context(), stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		rows, err := tx.Query(t.Context(), "EXPLAIN (VERBOSE) EXECUTE folded_once('anders', 'anders')")
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		plan := strings.Join(lines, "\n")
+		// What's evaluated for each row: the scan's conditions and filter.
+		perRow := false
+		for _, line := range lines {
+			if strings.Contains(line, "Cond:") || strings.Contains(line, "Filter:") {
+				perRow = perRow || strings.Contains(line, "search_fold(")
+			}
+		}
+		if perRow || !strings.Contains(plan, "InitPlan") {
+			t.Errorf("the generic plan folds what was typed for each row:\n%s", plan)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

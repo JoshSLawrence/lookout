@@ -496,6 +496,10 @@ func TestListTeamsPages(t *testing.T) {
 		var names []string
 		cursor := ""
 		for page := 1; ; page++ {
+			// More pages than the Teams could fill: the cursor isn't moving on.
+			if page > total/limit+2 {
+				t.Fatalf("%q: still a next page after %d pages of %d", query, page-1, limit)
+			}
 			got := list(query + "&limit=" + strconv.Itoa(limit) + cursor)
 			if got.Total != total || got.CloseMatches || got.Teams == nil {
 				t.Fatalf("%q, page %d: total %d, closeMatches %v; want %d, false", query, page, got.Total, got.CloseMatches, total)
