@@ -40,9 +40,10 @@ type FileTimes = Map<string, FileTime>;
  * one. So a file is timed at the larger of:
  *
  * - the most any run took for it with as many tests as the newest run that
- *   ran it had: a file can vary more than its run, as components.spec.ts
- *   took 789 seconds in a run whose other files were 0.86 times as long as
- *   the newest's, and 1,380 in the newest;
+ *   ran it had, or fewer, as more tests take at least as long: a file can
+ *   vary more than its run, as components.spec.ts took 789 seconds in a run
+ *   whose other files were 0.86 times as long as the newest's, and 1,380 in
+ *   the newest;
  * - what the newest run that ran it took, brought to the newest's speed by
  *   that run's, then timed at the slowest run's speed, and never faster
  *   than the newest. That's what times a file whose tests changed, or
@@ -54,9 +55,9 @@ type FileTimes = Map<string, FileTime>;
  * median isn't more than 0, has none.
  *
  * By runs, not by tests: a long test split into ten short ones is still
- * about as long. A file whose tests changed on a fast newest run is still
- * exposed: its runs with as many tests are that one, and its time rests on
- * that run's other files, which can vary less than it does.
+ * about as long. A file that lost tests on a fast newest run is still
+ * exposed: its runs with as many tests or fewer are that one, and its time
+ * rests on that run's other files, which can vary less than it does.
  *
  * Rounded, and at least 1, so a file that was timed never counts as
  * untimed.
@@ -88,7 +89,7 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
       const scaled = (own.seconds / (speeds[i] ?? 1)) * slowest;
       const same = perRun.flatMap((m) => {
         const file = m.get(name);
-        return file && file.tests === own.tests ? [file.seconds] : [];
+        return file && file.tests <= own.tests ? [file.seconds] : [];
       });
       const seconds = Math.max(scaled, ...same);
       return [name, Math.max(1, Math.round(seconds))];

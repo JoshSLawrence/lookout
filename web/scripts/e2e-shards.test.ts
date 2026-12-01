@@ -377,6 +377,51 @@ describe("fileSeconds", () => {
     expect(fileSeconds([instant, older])).toEqual({ ...steadyOut(10), "n.spec.ts": 10 });
   });
 
+  it("leaves out of the maximum a run that had more of a file's tests", () => {
+    // The older run had three tests of a.spec.ts, 90s, where the newest has
+    // two, 20s: what the third took says nothing of the newest's two.
+    const newest = [timed({ "a.spec.ts": [[10_000], [10_000]] })];
+    const older = [timed({ "a.spec.ts": [[30_000], [30_000], [30_000]] })];
+    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 20 });
+  });
+
+  it("counts in the maximum a run that had fewer of a file's tests, as more take at least as long", () => {
+    // The older run had one test of a.spec.ts, 90s; the newest's two can't
+    // take less.
+    const newest = [timed({ "a.spec.ts": [[10_000], [10_000]] })];
+    const older = [timed({ "a.spec.ts": [[90_000]] })];
+    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 90 });
+  });
+
+  it("times a file that gained tests on a fast newest run at least as an older run with fewer took it", () => {
+    // As components.spec.ts: the newest run, on a fast runner, has four
+    // more tests, 790s; an older one, as fast by its other files, took
+    // 1,386s for its 154.
+    const newest = [
+      timed({ ...steady(10_000), "a.spec.ts": Array.from({ length: 158 }, () => [5000]) }),
+    ];
+    const older = [
+      timed({ ...steady(10_000), "a.spec.ts": Array.from({ length: 154 }, () => [9000]) }),
+    ];
+    expect(fileSeconds([newest, older])).toEqual({ ...steadyOut(10), "a.spec.ts": 1386 });
+  });
+
+  it("sets a run's speed only by files it ran with as many tests as the newest", () => {
+    // The older run took five times as long on five files, but ran two
+    // tests of each where the newest ran one: it has no speed, so
+    // n.spec.ts, which only the newest ran, stays at 10s, and having more
+    // tests, the older times leave the five files at the newest's.
+    const newest = [timed({ ...steady(10_000), "n.spec.ts": [[10_000]] })];
+    const older = [
+      timed(
+        Object.fromEntries(
+          ["p", "q", "r", "s", "t"].map((f) => [`${f}.spec.ts`, [[25_000], [25_000]]]),
+        ),
+      ),
+    ];
+    expect(fileSeconds([newest, older])).toEqual({ ...steadyOut(10), "n.spec.ts": 10 });
+  });
+
   it("counts every attempt of a retried test", () => {
     // The older run's one test took two attempts, 30s in all, with as many
     // tests as the newest's 10s.
