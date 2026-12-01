@@ -251,18 +251,16 @@ jobs:
         if: failure()
         run: docker compose logs --no-color
 
-  # The Playwright tests, in shards balanced by how long the tests take
-  # (web/e2e/shard-seconds.json), each against a stack of its own, but for a
-  # shard of only the component gallery's tests, which needs none. The e2e
-  # job checks that they ran every test between them. Four, as each file is
-  # timed as the slowest of CI's recent runs took it, and runners differ by
-  # up to 1.8 times (components.spec.ts took 789 seconds on one and 1,377 on
-  # another). A job takes about 0.507 times its shard's test-seconds, plus
-  # 95 seconds to set up. A file runs whole, so more shards wouldn't make
-  # the longest, components.spec.ts's, shorter: that's splitting it (#433).
-  # Its shard took 12.9 minutes in CI and grows with every component, so a
-  # shard has 20 minutes. To change how many, change only the matrix: each
-  # job runs its own place of as many as there are.
+  # The Playwright tests, in shards balanced by how long each file's tests
+  # take (web/e2e/shard-seconds.json), each against a stack of its own, but
+  # for a shard of only the component gallery's tests, which needs none. The
+  # e2e job checks that they ran every test between them. A file's time is
+  # the most any of a few recent CI runs took for it, and a quarter more, as
+  # runners differ (`mise run ci:shard-seconds`). A file runs whole, so more
+  # shards wouldn't make the longest, components.spec.ts's, shorter: that's
+  # splitting it (#433). Its shard took 12.9 minutes in CI and grows with
+  # every component, so a shard has 20 minutes. To change how many, change
+  # only the matrix: each job runs its own place of as many as there are.
   e2e-shard:
     needs: [changes, images]
     if: needs.changes.outputs.code == 'true'
