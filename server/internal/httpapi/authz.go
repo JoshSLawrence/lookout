@@ -37,7 +37,8 @@ import (
 //     them (DigestRoutes), and those of a Team's or app registration's
 //     Activity, which package tenancy authorizes (ActivityRoutes), and
 //     those of Team members' Opt-outs, which package optout authorizes
-//     (TeamEmailRoutes).
+//     (TeamEmailRoutes), and those of bulk actions, which package bulk
+//     authorizes (BulkActionRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -233,6 +234,20 @@ var TeamEmailRoutes = map[string]bool{
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/me": true,
 }
 
+// BulkActionRoutes are the Organization-scoped routes, as ServeMux
+// patterns, of bulk actions. Any Organization member may reach them: package
+// bulk lets a member prepare one, checking each row as them, start only one
+// they prepared, and read and stop only their own, and an Organization admin
+// read and stop anyone's, and list everyone's.
+var BulkActionRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions":                       true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions":                      true,
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}":        true,
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/items":  true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/start": true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/stop":  true,
+}
+
 // ActivityRoutes are the Organization-scoped routes, as ServeMux patterns,
 // of a Team's and an app registration's Activity: the part of the audit log
 // related to it. Any Organization member may reach them, because Team
@@ -286,7 +301,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
 			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
-			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !m.IsAdmin() {
+			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !BulkActionRoutes[r.Pattern] &&
+			!m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

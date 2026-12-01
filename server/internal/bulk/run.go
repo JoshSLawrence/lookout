@@ -1,0 +1,518 @@
+package bulk
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Queue is the River queue bulk actions' jobs run on, and Workers how many
+// run at once: a bulk action of 10,000 rows mustn't hold up a rotation, which
+// has its own queue, or a sync, on the default one (§8.4).
+const (
+	Queue   = "bulk"
+	Workers = 4
+)
+
+const (
+	// Window is how long a job works a bulk action's rows before it queues
+	// itself again at the back, so several long ones take turns, a restart
+	// loses nothing, and no job runs for hours (§8.4).
+	Window = 2 * time.Minute
+	// Parallel is how many of a bulk action's rows a job works at once.
+	Parallel = 4
+	// RowTimeout bounds one row's work: a cleanup's calls to Entra and
+	// recording what they did (bindings.ExpiredCleanupTimeout, and a
+	// minute).
+	RowTimeout = bindings.ExpiredCleanupTimeout + time.Minute
+	// RecordTimeout bounds recording a row's outcome, after its work.
+	RecordTimeout = time.Minute
+	// Lease is how long a job holds a row it took: longer than the row may
+	// take, its work and its record, so only a job that died lets go of one
+	// this way, and a row it left running is taken again after about 5
+	// minutes (§8.5).
+	Lease = RowTimeout + RecordTimeout + time.Minute
+	// JobTimeout is a job's: its window, then the rows it took last, which
+	// it lets finish and records, with rescue.Margin.
+	JobTimeout = Window + RowTimeout + RecordTimeout + rescue.Margin
+	// MaxAttempts is how many times a row is taken before the job gives up
+	// on it, when its work never settles.
+	MaxAttempts = 10
+)
+
+// retryWaits are how long a row whose work may pass waits before it's
+// tried again, by how many times it has been taken: 1, 5, then 15 minutes
+// (§8.5).
+var retryWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+func retryWait(attempts int) time.Duration {
+	return retryWaits[min(max(attempts, 1), len(retryWaits))-1]
+}
+
+// RunArgs are the arguments of the job that does a bulk action's rows:
+// only its ID.
+type RunArgs struct {
+	BulkActionID uuid.UUID `json:"bulkActionId"`
+}
+
+// Kind implements river.JobArgs.
+func (RunArgs) Kind() string { return "bulk_action_run" }
+
+// InsertOpts implements river.JobArgsWithInsertOpts: on the bulk queue, and
+// at most one for a bulk action queued or running, as a cleanup job is for
+// its binding.
+func (RunArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue: Queue,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning,
+				rivertype.JobStateRetryable, rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+// Runner does bulk actions' rows.
+type Runner struct {
+	pool    *pgxpool.Pool
+	q       *dbq.Queries
+	rotator *bindings.Rotator
+	log     *slog.Logger
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+	// Window, Parallel and Lease are as the package's constants; tests
+	// shorten them.
+	Window   time.Duration
+	Parallel int
+	Lease    time.Duration
+	// BudgetAt, if set, is the clock the write budgets go by, rather than
+	// Postgres's; tests fix it.
+	BudgetAt func() time.Time
+	// BeforeRow, if set, runs as a job starts a row it took, with its
+	// position. Tests change things there.
+	BeforeRow func(position int)
+}
+
+// NewRunner returns a Runner that cleans up Expired client secrets with
+// rotator.
+func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, log *slog.Logger) *Runner {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Runner{
+		pool: pool, q: dbq.New(pool), rotator: rotator, log: log, Now: time.Now,
+		Window: Window, Parallel: Parallel, Lease: Lease,
+	}
+}
+
+// RunWorker is the River worker for RunArgs.
+type RunWorker struct {
+	river.WorkerDefaults[RunArgs]
+	Runner *Runner
+}
+
+// Timeout implements river.Worker.
+func (w *RunWorker) Timeout(*river.Job[RunArgs]) time.Duration { return JobTimeout }
+
+// Work implements river.Worker. It works the rows for a window, then queues
+// itself again, at the back, or for when the next row may be taken, until
+// none is left.
+func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
+	again, err := w.Runner.Run(ctx, job.Args.BulkActionID)
+	if err != nil {
+		return err
+	}
+	if again > 0 {
+		return river.JobSnooze(again)
+	}
+	return nil
+}
+
+// budgetAt is the clock the write budgets go by: BudgetAt's, or zero for
+// Postgres's.
+func (r *Runner) budgetAt() time.Time {
+	if r.BudgetAt != nil {
+		return r.BudgetAt()
+	}
+	return time.Time{}
+}
+
+// row is a row a job took.
+type row struct {
+	dbq.NextBulkItemRow
+	attempts int32
+}
+
+// Run works a bulk action's rows for r.Window, Parallel at a time, and
+// returns how long to wait before working it again, or 0 if it has ended.
+// Each row is done as the Account that started it, as it is now.
+func (r *Runner) Run(ctx context.Context, id uuid.UUID) (time.Duration, error) {
+	action, err := r.q.GetBulkActionToRun(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Purged, with its rows.
+		return 0, nil
+	} else if err != nil {
+		return 0, fmt.Errorf("read the bulk action: %w", err)
+	}
+	if Status(action.Status) == StatusPrepared || Status(action.Status) == StatusFinished {
+		return 0, nil
+	}
+	deadline := r.Now().Add(r.Window)
+	var mu sync.Mutex
+	spent := map[uuid.UUID]time.Duration{}
+	var failures []error
+	var wg sync.WaitGroup
+	for range max(r.Parallel, 1) {
+		wg.Go(func() {
+			for ctx.Err() == nil && r.Now().Before(deadline) {
+				it, err := r.take(ctx, id, &mu, spent)
+				if err != nil {
+					mu.Lock()
+					failures = append(failures, err)
+					mu.Unlock()
+					return
+				}
+				if it == nil {
+					return
+				}
+				r.do(ctx, action, *it)
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return 0, err
+	}
+	ended, err := r.end(ctx, id)
+	if err != nil || ended {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		// The worker is stopping: River runs the job again on the next one,
+		// which takes the rows left.
+		return 0, err
+	}
+	if !r.Now().Before(deadline) {
+		// Its window is over: at the back of the queue.
+		return time.Second, nil
+	}
+	// Nothing can be taken now: wait for the soonest a row may be, or a
+	// spent budget has its writes, whichever is first, and at least a
+	// second.
+	blocked := make([]uuid.UUID, 0, len(spent))
+	var wait time.Duration
+	for t, w := range spent {
+		blocked = append(blocked, t)
+		if wait == 0 || w < wait {
+			wait = w
+		}
+	}
+	work, err := r.q.BulkActionWork(ctx, dbq.BulkActionWorkParams{BulkActionID: id, ActionRunning: true, SpentTenants: blocked})
+	if err != nil {
+		return 0, fmt.Errorf("look at what's left of the bulk action: %w", err)
+	}
+	if work.LeftRows > 0 {
+		if soonest := work.Soonest.Sub(r.Now()); wait == 0 || soonest < wait {
+			wait = soonest
+		}
+	}
+	return max(wait, time.Second), nil
+}
+
+// take takes the next row a job may do, in the list's order, whose Entra
+// tenant's budget has its writes, taking them; or nil if there's none now.
+// spent, under mu, are the tenants found spent so far, and how long until
+// their budgets come back.
+func (r *Runner) take(ctx context.Context, id uuid.UUID, mu *sync.Mutex, spent map[uuid.UUID]time.Duration) (*row, error) {
+	var out *row
+	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		out = nil
+		action, err := q.GetBulkActionToRun(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("read the bulk action: %w", err)
+		}
+		for {
+			mu.Lock()
+			skip := make([]uuid.UUID, 0, len(spent))
+			for t := range spent {
+				skip = append(skip, t)
+			}
+			mu.Unlock()
+			next, err := q.NextBulkItem(ctx, dbq.NextBulkItemParams{
+				BulkActionID: id, ActionRunning: Status(action.Status) == StatusRunning, SpentTenants: skip,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			} else if err != nil {
+				return fmt.Errorf("take the next row: %w", err)
+			}
+			if next.EntraTenantID != nil {
+				writes := max(int(next.Writes)-int(next.Done)-int(next.Failed), 1)
+				wait, err := takeBudget(ctx, q, *next.EntraTenantID, writes, r.budgetAt())
+				if err != nil {
+					return err
+				}
+				if wait > 0 {
+					mu.Lock()
+					spent[*next.EntraTenantID] = wait
+					mu.Unlock()
+					continue
+				}
+			}
+			lease := r.Lease / time.Second
+			if lease < 1 || lease > math.MaxInt32 {
+				return fmt.Errorf("a row's lease of %s is out of range", r.Lease)
+			}
+			if err := q.TakeBulkItem(ctx, dbq.TakeBulkItemParams{
+				BulkActionID: id, Position: next.Position, LeaseSecs: int32(lease),
+			}); err != nil {
+				return fmt.Errorf("take the row: %w", err)
+			}
+			out = &row{NextBulkItemRow: next, attempts: next.Attempts + 1}
+			return nil
+		}
+	})
+	return out, err
+}
+
+// outcome is what came of a row: finished in state, with reason and
+// message, or, with retry, to be taken again after retry.
+type outcome struct {
+	state   State
+	reason  string
+	message string
+	retry   time.Duration
+}
+
+// do does one row, as the Account that started the bulk action, and
+// records what came of it, pausing its Entra tenant's budget if Entra
+// throttled Lookout meanwhile.
+func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it row) {
+	log := r.log.With("organization_id", action.OrganizationID, "bulk_action_id", action.ID, "position", it.Position, "object_id", it.ObjectID)
+	var mu sync.Mutex
+	var throttled time.Duration
+	rowCtx, cancel := context.WithTimeout(azure.OnThrottled(ctx, func(wait time.Duration) {
+		mu.Lock()
+		throttled = max(throttled, wait, time.Second)
+		mu.Unlock()
+	}), RowTimeout)
+	defer cancel()
+	if r.BeforeRow != nil {
+		r.BeforeRow(int(it.Position))
+	}
+	var out outcome
+	switch Action(action.Action) {
+	case CleanUpExpired:
+		out = r.cleanUpExpired(rowCtx, log, action, it)
+	default:
+		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
+	}
+	// Recorded even if the job's context ends now: the row's work is done.
+	rec, stop := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+	defer stop()
+	mu.Lock()
+	wait := throttled
+	mu.Unlock()
+	if wait > 0 && it.EntraTenantID != nil {
+		if err := pauseBudget(rec, r.q, *it.EntraTenantID, r.budgetAt(), wait); err != nil {
+			log.WarnContext(rec, "couldn't pause the Entra tenant's bulk write budget after Entra throttled Lookout", "error", err)
+		}
+	}
+	if err := r.record(rec, action.ID, it, out); err != nil {
+		// The lease runs out, and a job takes it again.
+		log.ErrorContext(rec, "couldn't record a bulk action's row", "error", err)
+	}
+}
+
+// record records what came of a row, if the job still holds it.
+func (r *Runner) record(ctx context.Context, id uuid.UUID, it row, out outcome) error {
+	var message *string
+	if out.message != "" {
+		message = new(cutRunes(out.message, maxMessage))
+	}
+	if out.retry > 0 {
+		_, err := r.q.RetryBulkItem(ctx, dbq.RetryBulkItemParams{
+			BulkActionID: id, Position: it.Position, Attempts: it.attempts, NotBefore: new(r.Now().Add(out.retry)), Message: message,
+		})
+		return err
+	}
+	var reason *string
+	if out.reason != "" {
+		reason = &out.reason
+	}
+	_, err := r.q.FinishBulkItem(ctx, dbq.FinishBulkItemParams{
+		BulkActionID: id, Position: it.Position, Attempts: it.attempts, State: string(out.state), Reason: reason, Message: message,
+	})
+	return err
+}
+
+// maxMessage is the longest message a row keeps, in characters.
+const maxMessage = 2000
+
+func cutRunes(s string, limit int) string {
+	if r := []rune(s); len(r) > limit {
+		return string(r[:limit])
+	}
+	return s
+}
+
+// end ends the bulk action if no row is left to do, auditing, as Lookout,
+// that a running one finished. A stopped one's entry was its Stop's.
+func (r *Runner) end(ctx context.Context, id uuid.UUID) (bool, error) {
+	ended := false
+	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		ended = false
+		row, err := q.EndBulkAction(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("end the bulk action: %w", err)
+		}
+		ended = true
+		if Status(row.Status) != StatusFinished {
+			return nil
+		}
+		s := Service{q: q}
+		b, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status})
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BulkActionFinished,
+			TargetType: audit.TargetBulkAction, TargetID: id.String(), Details: countDetails(Action(row.Action), b),
+		})
+	})
+	if ended {
+		r.log.InfoContext(ctx, "a bulk action ended", "bulk_action_id", id)
+	}
+	return ended, err
+}
+
+// cleanUpExpired cleans up one app registration's Expired client secrets,
+// as the person, now: it asks for each the mirror says expired, checked as
+// one asked for on its own (bindings.Rotator.RequestExpiredForBulk), then
+// does them at once, rather than by a job of their own, so they're paced
+// by the budget the row took from (bindings.Rotator.CleanUpExpired). What
+// came of each client secret is recorded on the row in the transaction
+// that audits it, so the row's outcome is read from there: it never claims
+// a deletion that wasn't recorded. While any it asked for is still queued,
+// such as one Lookout can't tell was deleted yet, the row waits to be
+// taken again.
+func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
+	if action.AccountID == nil {
+		return outcome{state: StateFailed, message: "The Account that started this bulk action no longer exists, so Lookout left it."}
+	}
+	mem, err := r.q.GetMembership(ctx, dbq.GetMembershipParams{ID: action.OrganizationID, AccountID: *action.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outcome{state: StateFailed, message: "The person who started this bulk action is no longer a member of the Organization, so Lookout left it."}
+	} else if err != nil {
+		return r.unexpected(ctx, log, it, fmt.Errorf("read the person's membership: %w", err))
+	}
+	m := tenancy.Membership{AccountID: *action.AccountID, OrgID: action.OrganizationID, Slug: mem.Slug, Name: mem.Name, Role: tenancy.Role(mem.Role)}
+	_, err = r.rotator.RequestExpiredForBulk(ctx, m, it.ObjectID, action.ID)
+	var nothing *bindings.NothingToCleanUpError
+	switch {
+	case errors.As(err, &nothing):
+		// Nothing more to ask for, but what an earlier try asked for may be
+		// queued still, or done.
+	case err != nil:
+		if message, ok := bindings.ExpiredRefusal(err); ok {
+			return r.settled(ctx, log, action.ID, it, &outcome{state: StateFailed, message: message})
+		}
+		return r.unexpected(ctx, log, it, err)
+	}
+	if _, err := r.rotator.CleanUpExpired(ctx, it.ObjectID); err != nil {
+		// What failed for each client secret is recorded with it; what
+		// failed as a whole leaves them queued, and the row waits.
+		log.WarnContext(ctx, "a bulk action's cleanup of expired client secrets failed", "error", err)
+	}
+	var none *outcome
+	if nothing != nil {
+		none = &outcome{state: StateSkipped, reason: "nothing_to_clean_up", message: nothing.Message()}
+	}
+	return r.settled(ctx, log, action.ID, it, none)
+}
+
+// settled is the row's outcome from what's recorded of its cleanups: while
+// any is still queued, it waits to be taken again; otherwise it's done if
+// every one it asked for was deleted, and failed if any wasn't, saying how
+// many were. If none was recorded, it's none, which says why, or else
+// skipped as changed meanwhile.
+func (r *Runner) settled(ctx context.Context, log *slog.Logger, id uuid.UUID, it row, none *outcome) outcome {
+	queued, err := r.q.BulkCleanupsQueued(ctx, dbq.BulkCleanupsQueuedParams{BulkActionID: &id, AppRegistrationID: it.ObjectID})
+	if err != nil {
+		return r.unexpected(ctx, log, it, fmt.Errorf("look for the row's queued cleanups: %w", err))
+	}
+	if queued.Queued > 0 {
+		if it.attempts >= MaxAttempts {
+			return outcome{state: StateFailed, message: "Lookout is still cleaning up some of its expired client secrets, and has stopped waiting for them here. Reload the app registration to see how it went."}
+		}
+		wait := retryWait(int(it.attempts))
+		if queued.Decided > 0 {
+			// Lookout can't tell yet whether one was deleted: the next look
+			// at Entra is a minute away (bindings.CleanUpExpired).
+			wait = time.Minute
+		}
+		return outcome{retry: wait, message: "Lookout will try again."}
+	}
+	cur, err := r.q.GetBulkItem(ctx, dbq.GetBulkItemParams{BulkActionID: id, Position: it.Position})
+	if err != nil {
+		return r.unexpected(ctx, log, it, fmt.Errorf("read the row: %w", err))
+	}
+	deleted, failed, unconfirmed := len(cur.DoneKeyIds), len(cur.FailedKeyIds), len(cur.UnconfirmedKeyIds)
+	why := ""
+	if cur.Message != nil && (failed > 0 || unconfirmed > 0) {
+		why = *cur.Message
+	}
+	switch {
+	case deleted+failed+unconfirmed == 0 && none != nil:
+		return *none
+	case deleted+failed+unconfirmed == 0:
+		return outcome{state: StateSkipped, reason: "changed",
+			message: "Lookout deleted none of its expired client secrets: they changed before it could, such as by an exemption or a Rotation binding. Reload the app registration."}
+	case failed+unconfirmed == 0:
+		return outcome{state: StateDone, message: deletedCount(deleted)}
+	case deleted == 0:
+		return outcome{state: StateFailed, message: why}
+	}
+	return outcome{state: StateFailed, message: fmt.Sprintf("Deleted %d of %d client secrets. %s", deleted, deleted+failed+unconfirmed, why)}
+}
+
+// deletedCount says how many client secrets a row deleted.
+func deletedCount(n int) string {
+	if n == 1 {
+		return "Deleted 1 client secret"
+	}
+	return fmt.Sprintf("Deleted %d client secrets", n)
+}
+
+// unexpected is the outcome of an error no case covers: tried again, until
+// MaxAttempts.
+func (r *Runner) unexpected(ctx context.Context, log *slog.Logger, it row, err error) outcome {
+	log.ErrorContext(ctx, "a bulk action's row hit an error Lookout didn't expect", "attempts", it.attempts, "error", err)
+	if it.attempts >= MaxAttempts {
+		return outcome{state: StateFailed, message: "Lookout hit an error it didn't expect, every time it tried. Try again later, or ask an Organization admin to look at the worker's log."}
+	}
+	return outcome{retry: retryWait(int(it.attempts)), message: "Lookout hit an error it didn't expect, and will try again."}
+}

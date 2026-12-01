@@ -29,6 +29,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -315,6 +316,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		OptOuts:             optout.New(pool),
 		ExtraAddresses:      extraAddresses,
 		Orphans:             orphans.New(pool),
+		Bulk:                bulk.New(pool, jobs, log),
 		SignInStarts:        opts.signInStarts,
 		MemberSearches:      opts.memberSearches,
 		AuditExports:        opts.auditExports,

@@ -1,0 +1,875 @@
+package httpapi_test
+
+// Bulk actions on the server (bulk-actions.md §8, slice 2): preparing,
+// starting, stopping and reading one, and the job that does its rows, with
+// its one action, app_registrations.clean_up_expired.
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+const bulkActionsPath = "/api/v1/orgs/contoso/bulk-actions"
+
+func bulkActionPath(id uuid.UUID) string { return bulkActionsPath + "/" + id.String() }
+
+// prepareBulk prepares, as b, Clean up expired on sel.
+func (h *harness) prepareBulk(b *browser, sel api.BulkSelection) *response {
+	h.t.Helper()
+	return h.call(b, http.MethodPost, bulkActionsPath, api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.CleanUpExpired), Selection: sel,
+	})
+}
+
+// mustPrepareBulk prepares, as b, Clean up expired on sel, and fails the
+// test unless it's prepared.
+func (h *harness) mustPrepareBulk(b *browser, sel api.BulkSelection) api.BulkAction {
+	h.t.Helper()
+	res := h.prepareBulk(b, sel)
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.BulkAction](h.t, res)
+}
+
+// startBulk starts, as b, bulk action id with the phrase confirm.
+func (h *harness) startBulk(b *browser, id uuid.UUID, confirm string) *response {
+	h.t.Helper()
+	req := api.StartBulkActionRequest{}
+	if confirm != "" {
+		req.Confirm = &confirm
+	}
+	return h.call(b, http.MethodPost, bulkActionPath(id)+"/start", req)
+}
+
+// mustStartBulk starts, as b, bulk action b with its own phrase.
+func (h *harness) mustStartBulk(b *browser, a api.BulkAction) {
+	h.t.Helper()
+	phrase := ""
+	if a.ConfirmPhrase != nil {
+		phrase = *a.ConfirmPhrase
+	}
+	wantStatus(h.t, h.startBulk(b, a.Id, phrase), http.StatusAccepted)
+}
+
+func (h *harness) bulkAction(b *browser, id uuid.UUID) api.BulkAction {
+	h.t.Helper()
+	res := h.get(b.Client, bulkActionPath(id))
+	wantStatus(h.t, res, http.StatusOK)
+	return decode[api.BulkAction](h.t, res)
+}
+
+// bulkItems walks every page of a bulk action's rows, limit at a time,
+// those with outcome if it isn't "".
+func (h *harness) bulkItems(b *browser, id uuid.UUID, outcome string, limit int) []api.BulkActionItem {
+	h.t.Helper()
+	var out []api.BulkActionItem
+	cursor := ""
+	for page := 0; ; page++ {
+		if page > 100000 {
+			h.t.Fatal("the rows' pages never end")
+		}
+		q := fmt.Sprintf("?limit=%d", limit)
+		if outcome != "" {
+			q += "&outcome=" + outcome
+		}
+		if cursor != "" {
+			q += "&cursor=" + cursor
+		}
+		res := h.get(b.Client, bulkActionPath(id)+"/items"+q)
+		wantStatus(h.t, res, http.StatusOK)
+		p := decode[api.BulkActionItemPage](h.t, res)
+		out = append(out, p.Items...)
+		if p.NextCursor == nil {
+			return out
+		}
+		cursor = *p.NextCursor
+	}
+}
+
+// bulkRunner is the worker's runner of bulk actions' rows, as the harness's
+// rotator cleans up.
+func (h *harness) bulkRunner() *bulk.Runner {
+	return bulk.NewRunner(h.pool, h.rotator, nil)
+}
+
+// runBulk runs the job of bulk action id with r until it ends, or it
+// waits for something only the test can change, and returns what the last
+// run said to wait.
+func (h *harness) runBulk(r *bulk.Runner, id uuid.UUID) time.Duration {
+	h.t.Helper()
+	var wait time.Duration
+	for range 50 {
+		var err error
+		wait, err = r.Run(h.t.Context(), id)
+		if err != nil {
+			h.t.Fatalf("run bulk action %s: %v", id, err)
+		}
+		if wait == 0 || wait > time.Second {
+			return wait
+		}
+	}
+	h.t.Fatalf("bulk action %s still has rows to do after 50 runs", id)
+	return 0
+}
+
+// skipsOf is a bulk action's skipped rows, as "reason: message" with their
+// count.
+func skipsOf(a api.BulkAction) map[string]int {
+	out := map[string]int{}
+	for _, k := range a.Skipped {
+		out[k.Reason+": "+k.Message] = k.Count
+	}
+	return out
+}
+
+// bulkOrg is a bindingsOrg whose Payments Team, which Blake owns, claims
+// HR Portal, with two Expired client secrets, and Build Pipeline, with one;
+// Payroll API, which no Team claims, and Data Export, which Dana's
+// Operations claims, have one each; and Legacy CRM, which Payments claims,
+// has one that's exempt.
+type bulkOrg struct {
+	*bindingsOrg
+	hrKeys    []uuid.UUID
+	buildKey  uuid.UUID
+	crmExempt uuid.UUID
+}
+
+func newBulkOrg(t *testing.T) *bulkOrg {
+	t.Helper()
+	o := &bulkOrg{bindingsOrg: newBindingsOrg(t)}
+	h := o.h
+	wantStatus(t, h.claim(o.avery, o.export.Id, o.ops.Id), http.StatusOK)
+	wantStatus(t, h.claim(o.avery, o.crm.Id, o.payments.Id), http.StatusOK)
+	o.hrKeys = []uuid.UUID{
+		o.addExpired(o.hr.ObjectId, "old-deploy", 40*24*time.Hour),
+		o.addExpired(o.hr.ObjectId, "old-ci", 3*24*time.Hour),
+	}
+	o.buildKey = o.addExpired(o.build.ObjectId, "old-build", 10*24*time.Hour)
+	o.addExpired(o.payroll.ObjectId, "old-payroll", 24*time.Hour)
+	o.addExpired(o.export.ObjectId, "old-export", 24*time.Hour)
+	o.crmExempt = o.addExpired(o.crm.ObjectId, "vendor", 24*time.Hour)
+	h.sync(o.contoso)
+	crm := o.detail(o.crm.Id).AppRegistration
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.crm.Id)+"/client-secrets/"+secretID(t, crm, "vendor").String()+"/exemption",
+		api.SetExemptionRequest{Reason: "The vendor rotates it.", ExpiryWarnings: true}), http.StatusOK)
+	return o
+}
+
+// everything selects every row of the master list, in Contoso.
+func everything() api.BulkSelection {
+	return api.BulkSelection{Query: &api.AppRegistrationListQuery{}}
+}
+
+// TestBulkCleanUpExpired covers a Team owner cleaning up expired client
+// secrets in bulk, from the list's every row: preparing checks each row as
+// them and skips, with the reason, every one they can't act on; starting
+// asks for the phrase with the count; the job deletes exactly the Expired
+// client secrets of the rows that wait, as them, each with its audit entry
+// naming the bulk action; and the bulk action's own entries record that it
+// started and finished.
+func TestBulkCleanUpExpired(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	before := h.lastAuditID()
+	removed := h.graph.PasswordsRemoved(o.contoso)
+
+	a := h.mustPrepareBulk(o.blake, everything())
+	if a.Status != api.BulkActionStatus(bulk.StatusPrepared) || a.Counts.Total != len(o.apps) || a.Counts.Waiting != 2 ||
+		a.Counts.Skipped != len(o.apps)-2 || a.ClientSecretsToDelete != 3 {
+		t.Fatalf("prepared %+v, want %d rows: 2 waiting, with 3 client secrets, and the rest skipped", a, len(o.apps))
+	}
+	if a.ConfirmPhrase == nil || *a.ConfirmPhrase != "clean up 3 expired client secrets" {
+		t.Errorf("confirmPhrase = %v, want clean up 3 expired client secrets", a.ConfirmPhrase)
+	}
+	if a.EstimatedSeconds != 1 {
+		t.Errorf("estimatedSeconds = %d, want 1: 3 writes at 300 a minute", a.EstimatedSeconds)
+	}
+	skips := skipsOf(a)
+	for want, n := range map[string]int{
+		"not_claimed: Not claimed by a Team. Claim it first.":                                                       1,
+		"forbidden: Claimed by Operations. Only its Team owners and Organization admins can clean it up.":           1,
+		"exempt: Its expired client secret is exempt":                                                               1,
+		"connection_app_registration: A connection's app registration: Lookout cleans up its client secrets itself": 2,
+	} {
+		if skips[want] != n {
+			t.Errorf("skipped %q: %d rows, want %d (all: %v)", want, skips[want], n, skips)
+		}
+	}
+	if h.count(`SELECT count(*) FROM audit_entries WHERE id > $1`, before) != 0 {
+		t.Error("preparing a bulk action wrote to the audit log, want nothing until it starts")
+	}
+
+	// The phrase, forgivingly typed.
+	for _, wrong := range []string{"", "clean up 2 expired client secrets", "delete 3 expired client secrets"} {
+		res := h.startBulk(o.blake, a.Id, wrong)
+		wantStatus(t, res, http.StatusUnprocessableEntity)
+		if e := decode[api.Error](t, res); e.Code != "confirmation_mismatch" || !strings.Contains(e.Message, `"clean up 3 expired client secrets"`) {
+			t.Errorf("start with %q: %+v, want confirmation_mismatch naming the phrase", wrong, e)
+		}
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1`, bulk.RunArgs{}.Kind()); n != 0 {
+		t.Fatalf("%d jobs queued by starts refused, want none", n)
+	}
+	wantStatus(t, h.startBulk(o.blake, a.Id, "  Clean UP 3   Expired, client secrets "), http.StatusAccepted)
+	again := h.startBulk(o.blake, a.Id, "clean up 3 expired client secrets")
+	wantStatus(t, again, http.StatusOK)
+	if got := decode[api.BulkAction](t, again); got.Status != api.BulkActionStatus(bulk.StatusRunning) {
+		t.Errorf("starting it again answered status %s, want running", got.Status)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND args->>'bulkActionId' = $2`, bulk.RunArgs{}.Kind(), a.Id.String()); n != 1 {
+		t.Fatalf("%d jobs queued for the bulk action, want exactly 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND queue = $2`, bulk.RunArgs{}.Kind(), bulk.Queue); n != 1 {
+		t.Errorf("%d bulk jobs on the %s queue, want it there, apart from rotations and syncs", n, bulk.Queue)
+	}
+
+	if wait := h.runBulk(h.bulkRunner(), a.Id); wait != 0 {
+		t.Fatalf("the job asked to wait %s, want it to finish", wait)
+	}
+	done := h.bulkAction(o.blake, a.Id)
+	if done.Status != api.BulkActionStatus(bulk.StatusFinished) || done.EndedAt == nil || done.Counts.Done != 2 || done.Counts.Failed != 0 ||
+		done.ClientSecretsDeleted != 3 {
+		t.Fatalf("after the job: %+v, want finished, 2 rows done, 3 client secrets deleted", done)
+	}
+	if got := h.graph.PasswordsRemoved(o.contoso) - removed; got != 3 {
+		t.Errorf("Graph's removePassword called %d times, want 3", got)
+	}
+	rows := h.bulkItems(o.blake, a.Id, "done", 25)
+	byName := map[string]api.BulkActionItem{}
+	for _, r := range rows {
+		byName[r.Name] = r
+	}
+	if hr := byName[o.hr.DisplayName]; hr.Message == nil || *hr.Message != "Deleted 2 client secrets" || !sameKeys(hr.DeletedKeyIds, o.hrKeys) {
+		t.Errorf("HR Portal's row: %+v, want Deleted 2 client secrets with its two key IDs", hr)
+	}
+	if b := byName[o.build.DisplayName]; b.Message == nil || *b.Message != "Deleted 1 client secret" || !sameKeys(b.DeletedKeyIds, []uuid.UUID{o.buildKey}) {
+		t.Errorf("Build Pipeline's row: %+v, want Deleted 1 client secret", b)
+	}
+	// The exempt one, another Team's and an unclaimed one's are still in
+	// Entra.
+	for _, kept := range []uuid.UUID{o.crmExempt} {
+		if !slices.ContainsFunc(h.graph.Applications(o.contoso), func(app azure.Application) bool {
+			return slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == kept })
+		}) {
+			t.Errorf("client secret %s was deleted, want it left", kept)
+		}
+	}
+
+	// One entry for each client secret, as Blake, the Team owner, naming
+	// the bulk action; and the bulk action's own two.
+	cleaned, started, finished := 0, 0, 0
+	for _, e := range h.auditEntriesAfter(before) {
+		var d map[string]any
+		_ = json.Unmarshal(e.details, &d)
+		switch audit.Action(e.action) {
+		case audit.ExpiredCleanedUp:
+			cleaned++
+			if !sameID(e.actor, &o.blake.accountID) || e.role != string(audit.RoleTeamOwner) || d["bulkActionId"] != a.Id.String() {
+				t.Errorf("cleanup entry %s: want Blake as Team owner, naming the bulk action", e)
+			}
+		case audit.BulkActionStarted:
+			started++
+			if !sameID(e.actor, &o.blake.accountID) || e.targetType != audit.TargetBulkAction || e.targetID != a.Id.String() ||
+				d["rows"] != float64(2) || d["clientSecrets"] != float64(3) || d["skipped"] != float64(len(o.apps)-2) {
+				t.Errorf("started entry %s: want Blake, the bulk action, 2 rows, 3 client secrets", e)
+			}
+			if sel, ok := d["selection"].(map[string]any); !ok || sel["kind"] != "query" {
+				t.Errorf("started entry %s: want the selection's query", e)
+			}
+		case audit.BulkActionFinished:
+			finished++
+			if e.role != string(audit.RoleSystem) || d["done"] != float64(2) || d["clientSecretsDeleted"] != float64(3) {
+				t.Errorf("finished entry %s: want the system's, with the counts", e)
+			}
+		}
+	}
+	if cleaned != 3 || started != 1 || finished != 1 {
+		t.Errorf("audit: %d cleanups, %d started, %d finished; want 3, 1, 1", cleaned, started, finished)
+	}
+}
+
+func sameKeys(got, want []uuid.UUID) bool {
+	g, w := slices.Clone(got), slices.Clone(want)
+	slices.SortFunc(g, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	slices.SortFunc(w, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Equal(g, w)
+}
+
+// TestBulkActionAccess covers who may do what with a bulk action: only the
+// Account that prepared it starts it, and only it and Organization admins
+// read it, list it and stop it; anyone else gets 404, as for anything that
+// isn't theirs.
+func TestBulkActionAccess(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, everything())
+
+	// Dana, a Team owner of another Team, sees nothing of it.
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, bulkActionPath(a.Id)}, {http.MethodGet, bulkActionPath(a.Id) + "/items"},
+		{http.MethodPost, bulkActionPath(a.Id) + "/stop"}, {http.MethodPost, bulkActionPath(a.Id) + "/start"},
+	} {
+		var body any
+		if strings.HasSuffix(r.path, "/start") {
+			body = api.StartBulkActionRequest{Confirm: a.ConfirmPhrase}
+		}
+		res := h.call(o.dana, r.method, r.path, body)
+		wantStatus(t, res, http.StatusNotFound)
+	}
+	// Avery, an Organization admin, reads it, but can't start it: it runs as
+	// Blake.
+	h.bulkAction(o.avery, a.Id)
+	res := h.startBulk(o.avery, a.Id, *a.ConfirmPhrase)
+	wantStatus(t, res, http.StatusForbidden)
+	if e := decode[api.Error](t, res); e.Code != "forbidden" {
+		t.Errorf("an admin starting another's: %+v, want forbidden", e)
+	}
+	// Stopping one that hasn't started stops nothing.
+	wantStatus(t, h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusConflict)
+
+	// Listing: one's own; everyone's only for an admin.
+	list := func(b *browser, q string) []uuid.UUID {
+		res := h.get(b.Client, bulkActionsPath+q)
+		wantStatus(t, res, http.StatusOK)
+		var ids []uuid.UUID
+		for _, x := range decode[api.BulkActionList](t, res).BulkActions {
+			ids = append(ids, x.Id)
+		}
+		return ids
+	}
+	if got := list(o.blake, ""); !slices.Equal(got, []uuid.UUID{a.Id}) {
+		t.Errorf("Blake's list: %v, want his one", got)
+	}
+	if got := list(o.dana, ""); len(got) != 0 {
+		t.Errorf("Dana's list: %v, want none", got)
+	}
+	if got := list(o.avery, "?mine=false"); !slices.Equal(got, []uuid.UUID{a.Id}) {
+		t.Errorf("an admin's list of everyone's: %v, want Blake's", got)
+	}
+	wantStatus(t, h.get(o.blake.Client, bulkActionsPath+"?mine=false"), http.StatusForbidden)
+	if got := list(o.blake, "?status=running"); len(got) != 0 {
+		t.Errorf("Blake's running: %v, want none yet", got)
+	}
+
+	h.mustStartBulk(o.blake, a)
+	if got := list(o.blake, "?status=running"); !slices.Equal(got, []uuid.UUID{a.Id}) {
+		t.Errorf("Blake's running: %v, want the one started", got)
+	}
+	// An admin may stop anyone's.
+	before := h.lastAuditID()
+	res = h.call(o.avery, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil)
+	wantStatus(t, res, http.StatusOK)
+	stopped := decode[api.BulkAction](t, res)
+	if stopped.Status != api.BulkActionStatus(bulk.StatusStopped) || stopped.Counts.NotStarted != 2 || stopped.Counts.Waiting != 0 ||
+		stopped.StoppedByName == nil {
+		t.Errorf("stopped: %+v, want stopped, its 2 rows not started, saying who stopped it", stopped)
+	}
+	entries := h.auditEntriesAfter(before)
+	if len(entries) != 1 || entries[0].action != string(audit.BulkActionStopped) || !sameID(entries[0].actor, &o.avery.accountID) ||
+		entries[0].role != string(audit.RoleOrganizationAdmin) {
+		t.Errorf("stopping wrote %v, want one bulk_action.stopped as Avery", entries)
+	}
+	// Stopping again changes nothing.
+	wantStatus(t, h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusOK)
+	if n := len(h.auditEntriesAfter(before)); n != 1 {
+		t.Errorf("stopping twice wrote %d entries, want 1", n)
+	}
+	// The job ends it, doing nothing.
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	h.runBulk(h.bulkRunner(), a.Id)
+	if got := h.bulkAction(o.blake, a.Id); got.EndedAt == nil || got.Counts.Done != 0 || got.Status != api.BulkActionStatus(bulk.StatusStopped) {
+		t.Errorf("after the job: %+v, want it ended, stopped, with nothing done", got)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed {
+		t.Error("a stopped bulk action deleted client secrets")
+	}
+}
+
+// TestBulkStartRefusals covers what start refuses: one prepared more than 15
+// minutes ago, one with nothing to do, and a fourth running at once for one
+// Account; and that one acting on one row needs no phrase.
+func TestBulkStartRefusals(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	code := func(res *response, status int, want string) {
+		t.Helper()
+		wantStatus(t, res, status)
+		if e := decode[api.Error](t, res); e.Code != want {
+			t.Errorf("code %q, want %q", e.Code, want)
+		}
+	}
+
+	stale := h.mustPrepareBulk(o.blake, everything())
+	h.exec(`UPDATE bulk_actions SET prepared_at = now() - interval '16 minutes' WHERE id = $1`, stale.Id)
+	code(h.startBulk(o.blake, stale.Id, *stale.ConfirmPhrase), http.StatusConflict, "bulk_action_expired")
+
+	// Nothing Dana may clean up but Data Export: one row, and no phrase.
+	one := h.mustPrepareBulk(o.dana, everything())
+	if one.Counts.Waiting != 1 || one.ConfirmPhrase != nil {
+		t.Fatalf("Dana's: %+v, want 1 row waiting and no phrase", one)
+	}
+	nothing := h.mustPrepareBulk(o.dana, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}})
+	code(h.startBulk(o.dana, nothing.Id, ""), http.StatusConflict, "nothing_to_do")
+	wantStatus(t, h.startBulk(o.dana, one.Id, ""), http.StatusAccepted)
+
+	// Three running at once for Blake, and no fourth.
+	for _, app := range []uuid.UUID{o.hr.Id, o.build.Id, o.hr.Id} {
+		a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{app}})
+		h.mustStartBulk(o.blake, a)
+	}
+	fourth := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.build.Id}})
+	code(h.startBulk(o.blake, fourth.Id, ""), http.StatusTooManyRequests, "bulk_actions_running")
+
+	// A selection that names no row, or both kinds, isn't one.
+	for _, bad := range []api.BulkSelection{
+		{}, {Ids: &[]uuid.UUID{}}, {Ids: &[]uuid.UUID{o.hr.Id}, Query: &api.AppRegistrationListQuery{}},
+		{Ids: &[]uuid.UUID{o.hr.Id}, Except: &[]uuid.UUID{o.hr.Id}},
+	} {
+		res := h.call(o.blake, http.MethodPost, bulkActionsPath, api.PrepareBulkActionRequest{Action: "app_registrations.clean_up_expired", Selection: bad})
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("preparing %+v: %d, want 400", bad, res.StatusCode)
+		}
+	}
+}
+
+// TestBulkSelectionIsTheList covers that "all that match" is the list's own
+// rows, in its order, row for row, for the list's searches, filters and
+// sorts, less except; that IDs ticked by hand are only the Organization's;
+// and that walking the result's pages gives each row once.
+func TestBulkSelectionIsTheList(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	// Another Organization's app registration, which no selection reaches.
+	h.createOrg(o.avery, "Northwind", "northwind")
+	var other uuid.UUID
+	northwind := uuid.New()
+	h.exec(`INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version, client_secret_ciphertext, write_mode)
+		SELECT $1, id, 'Northwind', gen_random_uuid(), 1, '\x00', 'tenant_wide' FROM organizations WHERE slug = 'northwind'`, northwind)
+	if err := h.pool.QueryRow(t.Context(), `INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name)
+		SELECT organization_id, tenant_id, gen_random_uuid(), gen_random_uuid(), 'Contoso Lookalike'
+		FROM entra_tenants WHERE tenant_id = $1 RETURNING id`, northwind).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at) VALUES ($1, gen_random_uuid(), 'old', now() - interval '2 days')`, other)
+
+	for _, q := range []string{
+		"", "?sort=name&order=desc", "?sort=clientSecretCount&order=desc", "?sort=nextExpiry", "?claimed=true",
+		"?name=contoso&sort=clientSecretCount", "?hasExpiredUnmanagedClientSecrets=true", "?management=unmanaged&management=partially_managed",
+		"?entraTenantId=" + o.fabr.String(), "?teamId=" + o.payments.Id.String() + "&order=desc",
+	} {
+		var listed []uuid.UUID
+		cursor := ""
+		for {
+			sep := "?"
+			if q != "" {
+				sep = "&"
+			}
+			target := "/api/v1/orgs/contoso/app-registrations" + q + sep + "limit=2"
+			if cursor != "" {
+				target += "&cursor=" + cursor
+			}
+			res := h.get(o.blake.Client, target)
+			wantStatus(t, res, http.StatusOK)
+			page := decode[api.AppRegistrationPage](t, res)
+			for _, a := range page.AppRegistrations {
+				listed = append(listed, a.Id)
+			}
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = *page.NextCursor
+		}
+		var query api.AppRegistrationListQuery
+		if q != "" {
+			query = queryFromString(t, q)
+		}
+		a := h.mustPrepareBulk(o.blake, api.BulkSelection{Query: &query})
+		var selected []uuid.UUID
+		for i, it := range h.bulkItems(o.blake, a.Id, "", 3) {
+			if it.Position != i+1 {
+				t.Errorf("%q: row %d has position %d", q, i+1, it.Position)
+			}
+			selected = append(selected, it.ObjectId)
+		}
+		if !slices.Equal(selected, listed) {
+			t.Errorf("%q: selected %v, want the list's %v, in its order", q, selected, listed)
+		}
+		if slices.Contains(selected, other) {
+			t.Errorf("%q: selected another Organization's app registration", q)
+		}
+	}
+
+	// Except leaves rows out.
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Query: &api.AppRegistrationListQuery{}, Except: &[]uuid.UUID{o.hr.Id}})
+	if a.Counts.Total != len(o.apps)-1 || a.Counts.Waiting != 1 || a.ClientSecretsToDelete != 1 {
+		t.Errorf("all but HR Portal: %+v, want every other row, with Build Pipeline's 1 to do", a.Counts)
+	}
+	// IDs: only the Organization's, by name.
+	a = h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{other, o.hr.Id, uuid.New()}})
+	items := h.bulkItems(o.blake, a.Id, "", 25)
+	if len(items) != 1 || items[0].ObjectId != o.hr.Id {
+		t.Errorf("IDs of another Organization's and nobody's, and HR Portal: %v, want HR Portal only", items)
+	}
+}
+
+// queryFromString is a list's query string as an AppRegistrationListQuery,
+// as the web app will send a selection.
+func queryFromString(t *testing.T, q string) api.AppRegistrationListQuery {
+	t.Helper()
+	m := map[string]any{}
+	for kv := range strings.SplitSeq(strings.TrimPrefix(q, "?"), "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		switch {
+		case k == "management":
+			list, _ := m[k].([]string)
+			m[k] = append(list, v)
+		case v == "true" || v == "false":
+			m[k] = v == "true"
+		default:
+			m[k] = v
+		}
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out api.AppRegistrationListQuery
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestBulkRowsRunAsThePersonNow covers each row being authorized as the
+// person as the job does it: a Team owner who stops being one while their
+// bulk action runs sees the rows left fail with that reason, and nothing
+// more deleted.
+func TestBulkRowsRunAsThePersonNow(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	// Dana co-owns Payments, so Blake can stop being a Team owner.
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.dana.accountID, api.TeamRoleOwner), http.StatusCreated)
+	a := h.mustPrepareBulk(o.blake, everything())
+	h.mustStartBulk(o.blake, a)
+	r := h.bulkRunner()
+	r.Parallel = 1
+	var once sync.Once
+	r.BeforeRow = func(position int) {
+		if position > 1 {
+			once.Do(func() {
+				h.exec(`UPDATE team_members SET role = 'member' WHERE team_id = $1 AND account_id = $2`, o.payments.Id, o.blake.accountID)
+			})
+		}
+	}
+	h.runBulk(r, a.Id)
+	got := h.bulkAction(o.blake, a.Id)
+	if got.Counts.Done != 1 || got.Counts.Failed != 1 {
+		t.Fatalf("after Blake stopped being a Team owner midway: %+v, want 1 row done and 1 failed", got.Counts)
+	}
+	failed := h.bulkItems(o.blake, a.Id, "failed", 25)
+	if len(failed) != 1 || failed[0].Message == nil || !strings.Contains(*failed[0].Message, "no longer a Team owner") || len(failed[0].DeletedKeyIds) != 0 {
+		t.Errorf("the row left: %+v, want it failed, saying the person is no longer a Team owner", failed)
+	}
+}
+
+// TestBulkRecoversFromACrash covers a job that died partway through a row,
+// in each place it could, and the job after it: nothing is deleted twice,
+// every deletion is audited once, and the row reads what was done.
+func TestBulkRecoversFromACrash(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}})
+	h.mustStartBulk(o.blake, a)
+	h.runBulk(h.bulkRunner(), a.Id)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	audited := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, audit.ExpiredCleanedUp)
+
+	// As if the job had died after the cleanups were recorded, and before
+	// it recorded the row's outcome: its lease runs out, and the next job
+	// takes it again.
+	h.exec(`UPDATE bulk_actions SET status = 'running', ended_at = NULL WHERE id = $1`, a.Id)
+	h.exec(`UPDATE bulk_action_items SET state = 'running', message = NULL, finished_at = NULL, lease_until = now() - interval '1 second'
+		WHERE bulk_action_id = $1`, a.Id)
+	h.runBulk(h.bulkRunner(), a.Id)
+	got := h.bulkAction(o.blake, a.Id)
+	if got.Status != api.BulkActionStatus(bulk.StatusFinished) || got.Counts.Done != 2 || got.ClientSecretsDeleted != 3 {
+		t.Errorf("after the crash: %+v, want both rows done, with 3 client secrets", got)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != removed || h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, audit.ExpiredCleanedUp) != audited {
+		t.Error("the job after a crash deleted or audited again")
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND target_id = $2`, audit.BulkActionFinished, a.Id.String()); n != 2 {
+		t.Errorf("%d finished entries: want one for each time it ended", n)
+	}
+	for _, it := range h.bulkItems(o.blake, a.Id, "", 25) {
+		if it.Attempts != 2 {
+			t.Errorf("row %s taken %d times, want twice: once, and again after the crash", it.Name, it.Attempts)
+		}
+	}
+
+	// As if the job had died after asking for the cleanups and before doing
+	// them: the next job does them, once.
+	keys := []uuid.UUID{o.addExpired(o.hr.ObjectId, "later", 24*time.Hour)}
+	h.sync(o.contoso)
+	b := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id}})
+	h.mustStartBulk(o.blake, b)
+	if _, err := h.rotator.RequestExpiredForBulk(t.Context(), membershipOf(t, h, o.blake), o.hr.Id, b.Id); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`UPDATE bulk_action_items SET state = 'running', attempts = 1, lease_until = now() - interval '1 second' WHERE bulk_action_id = $1`, b.Id)
+	removed = h.graph.PasswordsRemoved(o.contoso)
+	h.runBulk(h.bulkRunner(), b.Id)
+	items := h.bulkItems(o.blake, b.Id, "", 25)
+	if len(items) != 1 || items[0].State != api.BulkActionItemState(bulk.StateDone) || !sameKeys(items[0].DeletedKeyIds, keys) {
+		t.Errorf("after a crash between asking and doing: %+v, want it done, with the one client secret", items)
+	}
+	if h.graph.PasswordsRemoved(o.contoso)-removed != 1 {
+		t.Errorf("removePassword called %d times, want once", h.graph.PasswordsRemoved(o.contoso)-removed)
+	}
+}
+
+// TestBulkFailedDeletesSayWhy covers a row whose deletes Graph refuses: it
+// fails, saying how many it deleted and why not the rest, and nothing is
+// claimed that didn't happen.
+func TestBulkFailedDeletesSayWhy(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id}})
+	h.mustStartBulk(o.blake, a)
+	h.graph.RefuseNextRemovePasswords(o.contoso, 1, &azure.GraphError{Status: http.StatusForbidden, Code: "Authorization_RequestDenied", Message: "fake: no"})
+	h.runBulk(h.bulkRunner(), a.Id)
+	items := h.bulkItems(o.blake, a.Id, "", 25)
+	if len(items) != 1 || items[0].State != api.BulkActionItemState(bulk.StateFailed) || len(items[0].DeletedKeyIds) != 1 ||
+		items[0].Message == nil || !strings.HasPrefix(*items[0].Message, "Deleted 1 of 2 client secrets. ") {
+		t.Fatalf("HR Portal's row: %+v, want failed, Deleted 1 of 2 and why", items)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'bulkActionId' = $2`, audit.ExpiredCleanedUp, a.Id.String()); n != 1 {
+		t.Errorf("%d cleanup entries, want 1: only what was deleted", n)
+	}
+	if got := h.bulkAction(o.blake, a.Id); got.ClientSecretsDeleted != 1 || got.Counts.Failed != 1 {
+		t.Errorf("counts: %+v, want 1 deleted, the row failed", got)
+	}
+}
+
+// TestBulkWriteBudget covers each Entra tenant's bulk write budget, by a
+// fixed clock: a row whose tenant's budget is spent waits, and doesn't
+// fail, while rows of another tenant go on; and a throttled answer from
+// Entra pauses its tenant's budget for as long as Retry-After says.
+func TestBulkWriteBudget(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	// Fabrikam Orders is Payments' too, in a Tenant-wide Fabrikam, with an
+	// Expired client secret.
+	h.graph.SetWriteMode(o.fabr, azure.WriteModeTenantWide)
+	h.exec(`UPDATE entra_tenants SET write_mode = 'tenant_wide' WHERE tenant_id = $1`, o.fabr)
+	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.payments.Id), http.StatusOK)
+	h.graph.AddClientSecret(o.fabr, o.fabrOrders.ObjectId, azure.FakeCredential{DisplayName: "old-orders", Lifetime: -48 * time.Hour})
+	h.sync(o.fabr)
+
+	var mu sync.Mutex
+	clock := time.Now().Add(time.Hour)
+	first := clock
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	r := h.bulkRunner()
+	r.BudgetAt = now
+	// Contoso's budget is spent: it lacks more than a minute's writes.
+	h.exec(`INSERT INTO bulk_write_budgets (entra_tenant_id, full_at) VALUES ($1, $2)`, o.contoso, clock.Add(90*time.Second))
+
+	a := h.mustPrepareBulk(o.blake, everything())
+	if a.Counts.Waiting != 3 {
+		t.Fatalf("prepared %+v, want 3 rows waiting", a.Counts)
+	}
+	h.mustStartBulk(o.blake, a)
+	wait := h.runBulk(r, a.Id)
+	got := h.bulkAction(o.blake, a.Id)
+	if got.Counts.Done != 1 || got.Counts.Waiting != 2 || got.Counts.Failed != 0 {
+		t.Fatalf("with Contoso's budget spent: %+v, want Fabrikam's row done and Contoso's 2 waiting", got.Counts)
+	}
+	if wait < 29*time.Second || wait > 31*time.Second {
+		t.Errorf("the job asked to wait %s, want 30s and a little: until Contoso's budget has HR Portal's 2 writes", wait)
+	}
+
+	// Its budget comes back; the first delete is throttled for 40 seconds.
+	mu.Lock()
+	clock = clock.Add(2 * time.Minute)
+	throttledAt := clock
+	mu.Unlock()
+	h.graph.ThrottleRemoves(o.contoso, 1, 40*time.Second)
+	if wait := h.runBulk(r, a.Id); wait != 0 {
+		t.Fatalf("the job asked to wait %s, want it finished", wait)
+	}
+	if got := h.bulkAction(o.blake, a.Id); got.Counts.Done != 3 {
+		t.Fatalf("after Contoso's budget came back: %+v, want every row done", got.Counts)
+	}
+	fullAt := func(tenant uuid.UUID) time.Time {
+		var at time.Time
+		if err := h.pool.QueryRow(t.Context(), `SELECT full_at FROM bulk_write_budgets WHERE entra_tenant_id = $1`, tenant).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	if at, want := fullAt(o.contoso), throttledAt.Add(40*time.Second+time.Minute); at.Before(want) {
+		t.Errorf("Contoso's budget is full at %s, want at least %s: empty for Retry-After's 40s, then a minute to fill", at, want)
+	}
+	if at := fullAt(o.fabr); at.After(first.Add(time.Second)) {
+		t.Errorf("Fabrikam's budget is full at %s, want by %s: Contoso's throttling mustn't pause it", at, first.Add(time.Second))
+	}
+}
+
+// TestBulkTakesTurns covers the job working for its window, then queuing
+// itself again with rows left, so another bulk action gets a turn.
+func TestBulkTakesTurns(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	first := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}})
+	h.mustStartBulk(o.blake, first)
+	second := h.mustPrepareBulk(o.dana, api.BulkSelection{Ids: &[]uuid.UUID{o.export.Id}})
+	h.mustStartBulk(o.dana, second)
+
+	r := h.bulkRunner()
+	r.Parallel = 1
+	// The first row takes the whole window.
+	start := time.Now()
+	var mu sync.Mutex
+	spent := false
+	r.Now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		if spent {
+			return start.Add(time.Hour)
+		}
+		return start
+	}
+	r.BeforeRow = func(int) {
+		mu.Lock()
+		defer mu.Unlock()
+		spent = true
+	}
+	wait, err := r.Run(t.Context(), first.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.bulkAction(o.blake, first.Id); wait != time.Second || got.Counts.Done != 1 || got.Counts.Waiting != 1 {
+		t.Fatalf("after one window: wait %s, %+v; want it queued again at once with a row left", wait, got.Counts)
+	}
+	// The other bulk action has its turn meanwhile, and then the first goes
+	// on.
+	h.runBulk(h.bulkRunner(), second.Id)
+	h.runBulk(h.bulkRunner(), first.Id)
+	if a, b := h.bulkAction(o.blake, first.Id), h.bulkAction(o.dana, second.Id); a.Counts.Done != 2 || b.Counts.Done != 1 {
+		t.Errorf("first %+v, second %+v; want both done", a.Counts, b.Counts)
+	}
+}
+
+// TestBulkSweep covers the sweep: a prepared bulk action never started goes
+// 15 minutes on, and one that ended goes 30 days after, with its rows; a
+// running one stays, and gets a job if it has none.
+func TestBulkSweep(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	sel := api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}}
+	fresh, stale := h.mustPrepareBulk(o.blake, sel), h.mustPrepareBulk(o.blake, sel)
+	old, recent, running := h.mustPrepareBulk(o.blake, sel), h.mustPrepareBulk(o.blake, sel), h.mustPrepareBulk(o.blake, sel)
+	h.exec(`UPDATE bulk_actions SET prepared_at = now() - interval '16 minutes' WHERE id = $1`, stale.Id)
+	h.exec(`UPDATE bulk_actions SET status = 'finished', started_at = now() - interval '31 days', ended_at = now() - interval '31 days'
+		WHERE id = $1`, old.Id)
+	h.exec(`UPDATE bulk_actions SET status = 'finished', started_at = now() - interval '29 days', ended_at = now() - interval '29 days'
+		WHERE id = $1`, recent.Id)
+	h.exec(`UPDATE bulk_actions SET status = 'running', started_at = now() - interval '40 days' WHERE id = $1`, running.Id)
+
+	n, err := bulk.Purge(t.Context(), dbqOf(h), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("purged %d, want 2", n)
+	}
+	for id, want := range map[uuid.UUID]int{fresh.Id: 1, stale.Id: 0, old.Id: 0, recent.Id: 1, running.Id: 1} {
+		if got := h.count(`SELECT count(*) FROM bulk_actions WHERE id = $1`, id); got != want {
+			t.Errorf("bulk action %s: %d left, want %d", id, got, want)
+		}
+	}
+	if n := h.count(`SELECT count(*) FROM bulk_action_items WHERE bulk_action_id = ANY ($1)`, []uuid.UUID{stale.Id, old.Id}); n != 0 {
+		t.Errorf("%d rows of purged bulk actions left", n)
+	}
+}
+
+// membershipOf is b's membership of Contoso, as the job loads it.
+func membershipOf(t *testing.T, h *harness, b *browser) tenancy.Membership {
+	t.Helper()
+	m := tenancy.Membership{AccountID: b.accountID}
+	var role string
+	if err := h.pool.QueryRow(t.Context(), `SELECT o.id, m.role FROM organizations o JOIN organization_members m ON m.organization_id = o.id
+		WHERE o.slug = 'contoso' AND m.account_id = $1`, b.accountID).Scan(&m.OrgID, &role); err != nil {
+		t.Fatal(err)
+	}
+	m.Role = tenancy.Role(role)
+	return m
+}
+
+// TestBulkSelectionQueryIsChecked covers a selection's query being checked
+// as the list's parameters are, by the same code, though the spec forbids
+// what's sent: Lookout's API has no validator in front of it.
+func TestBulkSelectionQueryIsChecked(t *testing.T) {
+	parallel(t)
+	o := &bulkOrg{bindingsOrg: newBindingsOrgWith(t, harnessOptions{invalidRequests: true})}
+	h := o.h
+	for _, bad := range []api.AppRegistrationListQuery{
+		{Sort: new(api.AppRegistrationListQuerySort("sideways"))},
+		{Order: new(api.AppRegistrationListQueryOrder("upwards"))},
+		{ExpiringWithinDays: new(0)},
+		{Name: new(strings.Repeat("n", 201))},
+		{Management: &[]api.Management{"half"}},
+	} {
+		res := h.prepareBulk(o.blake, api.BulkSelection{Query: &bad})
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("preparing with %+v: %d, want 400", bad, res.StatusCode)
+		}
+		// The list says the same of the same parameters.
+		raw, _ := json.Marshal(bad)
+		var params map[string]any
+		_ = json.Unmarshal(raw, &params)
+		q := url.Values{}
+		for k, v := range params {
+			switch x := v.(type) {
+			case []any:
+				for _, e := range x {
+					q.Add(k, fmt.Sprint(e))
+				}
+			default:
+				q.Set(k, fmt.Sprint(x))
+			}
+		}
+		if res := h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q.Encode()); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("listing with %s: %d, want 400", q.Encode(), res.StatusCode)
+		}
+	}
+}

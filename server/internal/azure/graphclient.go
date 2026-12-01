@@ -369,6 +369,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
 			if res.StatusCode == http.StatusTooManyRequests || res.Header.Get("Retry-After") != "" {
 				t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+				throttledIn(ctx, wait)
 			}
 			if err := t.g.opts.sleep(ctx, wait); err != nil {
 				return err
@@ -446,6 +447,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
 			if res.StatusCode == http.StatusTooManyRequests {
 				t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+				throttledIn(ctx, wait)
 			}
 			if err := t.g.opts.sleep(ctx, wait); err != nil {
 				return err

@@ -144,6 +144,44 @@ type BindingPolicyView struct {
 	DeletionWarningOffsetLockedBy string
 }
 
+type BulkAction struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	AccountID      *uuid.UUID
+	Action         string
+	Selection      []byte
+	Status         string
+	PreparedAt     time.Time
+	StartedAt      *time.Time
+	StoppedAt      *time.Time
+	StoppedBy      *uuid.UUID
+	EndedAt        *time.Time
+}
+
+type BulkActionItem struct {
+	BulkActionID      uuid.UUID
+	Position          int32
+	ObjectID          uuid.UUID
+	Name              string
+	EntraTenantID     *uuid.UUID
+	State             string
+	Reason            *string
+	Message           *string
+	Writes            int32
+	Attempts          int32
+	LeaseUntil        *time.Time
+	NotBefore         *time.Time
+	DoneKeyIds        []uuid.UUID
+	FailedKeyIds      []uuid.UUID
+	UnconfirmedKeyIds []uuid.UUID
+	FinishedAt        *time.Time
+}
+
+type BulkWriteBudget struct {
+	EntraTenantID uuid.UUID
+	FullAt        time.Time
+}
+
 type Certificate struct {
 	ID                uuid.UUID
 	AppRegistrationID uuid.UUID
@@ -368,6 +406,7 @@ type ExpiredClientSecretCleanup struct {
 	Tries             int32
 	CleanupError      *string
 	FailedAt          *time.Time
+	BulkActionID      *uuid.UUID
 }
 
 type Invitation struct {

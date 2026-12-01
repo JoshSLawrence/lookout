@@ -14,6 +14,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
@@ -99,6 +100,17 @@ func TestLongJobTimeouts(t *testing.T) {
 	// outlasts it.
 	if job := (&bindings.CleanUpExpiredWorker{}).Timeout(nil); job != bindings.ExpiredCleanupTimeout+time.Minute || job+time.Minute+rescue.Margin > worker.RescueStuckJobsAfter {
 		t.Errorf("a cleanup of expired client secrets' job may run for %s, and record for a minute more", job)
+	}
+
+	// A bulk action's job works rows for its window, then lets the rows it
+	// took last finish, each within its own timeout, and records them; a
+	// row's lease outlasts that, so no job takes a row another is doing.
+	if job := (&bulk.RunWorker{}).Timeout(nil); job != bulk.Window+bulk.RowTimeout+bulk.RecordTimeout+rescue.Margin ||
+		job <= worker.RescueStuckJobsAfter {
+		t.Errorf("a bulk action's job may run for %s", job)
+	}
+	if done := bulk.RowTimeout + bulk.RecordTimeout; done >= bulk.Lease {
+		t.Errorf("a bulk action's row may take %s, and its lease lasts %s", done, bulk.Lease)
 	}
 
 	// River's own deadline for each job is its timeout: what the job does has

@@ -716,6 +716,40 @@ func (q *listQuery) countSQL() string {
 	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", from, strings.Join(q.where, "\n  AND "))
 }
 
+// MatchingSQL is every row of the master list that f keeps, as of now, in
+// the order sort and desc give, as a query to embed in a statement, with
+// its arguments: app_registration_view's columns, as a page has them, and
+// position, each row's place in the list from 1. It's the list's own filter
+// and order, so what a bulk action selects as "all that match" is the
+// list's rows by construction (bulk-actions.md §4.5). The caller's own
+// arguments mustn't share a name with these, which are the filter's and
+// organization_id and now.
+func MatchingSQL(orgID uuid.UUID, f Filter, sort Sort, desc bool, now time.Time) (string, pgx.NamedArgs, error) {
+	if sort == "" {
+		sort = SortName
+	}
+	if !sort.Valid() {
+		return "", nil, fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, sort)
+	}
+	if err := f.validate(); err != nil {
+		return "", nil, err
+	}
+	q := f.build(orgID, now)
+	key := sortKeys[sort]
+	expr, dir := key.asc, "ASC"
+	if desc {
+		expr, dir = key.desc, "DESC"
+	}
+	// By name alone, the client secret counts are needed only if a filter
+	// reads them, as for the count query.
+	from := listFrom
+	if sort == SortName && !q.counts {
+		from = "FROM app_registration_view a"
+	}
+	return fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s %s, a.id %s)::integer AS position\n%s\nWHERE %s",
+		appRegistrationColumns, expr, dir, dir, from, strings.Join(q.where, "\n  AND ")), q.args, nil
+}
+
 // CountAppRegistrations counts the Organization's app registrations that
 // f keeps, as of now: the master list's total, without a page. Package
 // subscriptions counts what each Subscription's rule matches with it.

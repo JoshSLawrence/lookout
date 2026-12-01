@@ -1,6 +1,6 @@
 # Bulk actions, and cleaning up expired client secrets
 
-**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slice 1 is built (§10.9); the rest isn't.
+**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slices 1 (§10.9) and 2 (§8.9) are built; the rest isn't.
 
 **Mockup:** [`bulk-actions/mock.html`](bulk-actions/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. Its first frame works: tick rows, tick the heading's box, press "Select all 886 that match", press an action, confirm it, and watch it run. It also runs the owner's workflow of §10.3: search, select all that match, claim for a Team, clean up. The rest shows the selection bar state by state, the confirm dialogs, the result page, one app registration's Client secrets tab, two more tables, 390px, and the alternatives.
 
@@ -485,6 +485,21 @@ A bulk action must not turn into a hundred emails.
 - **One when it ends**, `bulk_action.finished` or `bulk_action.stopped`, with the counts.
 - A row that's skipped or fails changes nothing, so it has no entry of its own. It's in the result, and in the end entry's counts.
 - An object's entry is in its Team's and its own Activity as now. The two bulk entries are for Organization admins, in the audit log.
+
+### 8.9 As built (slice 2)
+
+Slice 2 follows §8 but for what's said here. Nothing a person sees yet: the web side is slice 3.
+
+- **What's stored.** Migration `00071_bulk_actions.sql`: `bulk_actions`, `bulk_action_items` (§8.3), `bulk_write_budgets`, one token bucket a tenant as the refresh budgets have, and `bulk_action_id` on `expired_client_secret_cleanups`, so each cleanup's audit entry names its bulk action (`bulkActionId`, in `NotObjectIDKeys` until slice 3's result page links it).
+- **One parser.** The master list's query string and a selection's `query`, the same parameters as an object (`AppRegistrationListQuery`), go through one function, and `entra.MatchingSQL` turns them into the list's own filter and order. A test holds the two shapes together, and another compares the selection with the list's pages, row for row.
+- **Preparing** is one `INSERT … SELECT`: each row is checked as the person from the database, with the reasons of §6.3, and waits with the Expired client secrets it has, by the mirror. A selection by ID that names none of the Organization's rows answers 404; one that names some leaves the others out.
+- **Who.** Any member prepares, and reads and stops their own. Only the Account that prepared one may start it, as it runs as them: an Organization admin gets 403, anyone else 404. Organization admins read, list and stop anyone's.
+- **Start** asks for `confirmPhrase` at two rows or more, "clean up 668 expired client secrets", its count the client secrets to delete. `estimatedSeconds` is the slowest tenant's writes at 300 a minute.
+- **A row** asks, as the person now, for every client secret the mirror says expired at least 5 minutes ago, through Clean up expired's own checks, then does them at once rather than by a job of their own, so its tenant's budget paces them. Each client secret's outcome is recorded on the row in the transaction that audits it, so the row's outcome is read from there and never claims a deletion that wasn't recorded. While any is still queued, such as one Lookout can't tell was deleted yet, the row waits, a minute or by §8.5's 1, 5 and 15, at most 10 takes.
+- **The budget** takes a row's writes before it starts; a throttled answer empties the tenant's budget for Retry-After, then a minute to fill (`azure.OnThrottled`).
+- **The job** works 4 rows at once for 2 minutes, then snoozes to the back of the `bulk` queue, or until the soonest row or spent budget is due. A row's lease is 5 minutes.
+- **The sweep** runs every 15 minutes, not daily, so a prepared one goes about 15 minutes on rather than up to a day later; it also queues a job for any running bulk action without one.
+- **Audit.** `bulk_action.started` and `bulk_action.stopped` as the person, in their Organization role; `bulk_action.finished` as the system. Their own group, Bulk actions.
 
 ## 9. Progress, and the result
 

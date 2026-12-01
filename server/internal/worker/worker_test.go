@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -166,6 +167,49 @@ func TestRotationsHaveTheirOwnQueue(t *testing.T) {
 			return
 		case <-deadline:
 			t.Fatal("the rotation hadn't run within 30s")
+		}
+	}
+}
+
+// TestBulkActionsHaveTheirOwnQueue: a bulk action's job, which may work
+// thousands of rows paced by Entra's budget, runs on its own queue, apart
+// from rotations' and the default one, so it never holds up a rotation or a
+// sync (bulk-actions.md §8.4).
+func TestBulkActionsHaveTheirOwnQueue(t *testing.T) {
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{Keys: testKeys(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := (bulk.RunArgs{}).InsertOpts().Queue; q != bulk.Queue || q == river.QueueDefault || q == bindings.QueueRotations {
+		t.Fatalf("bulk actions' jobs go on the queue %q", q)
+	}
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), &mail.Fake{}, log),
+		nil, rotator, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, cancel := client.Subscribe(river.EventKindJobCompleted)
+	defer cancel()
+	run(t, client)
+	// Of no bulk action, so there's nothing to do.
+	if _, err := client.Insert(t.Context(), bulk.RunArgs{BulkActionID: uuid.New()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case ev := <-completed:
+			if ev.Job.Kind != (bulk.RunArgs{}).Kind() {
+				continue
+			}
+			if ev.Job.Queue != bulk.Queue {
+				t.Errorf("a bulk action's job ran on the queue %q", ev.Job.Queue)
+			}
+			return
+		case <-deadline:
+			t.Fatal("the bulk action's job hadn't run within 30s")
 		}
 	}
 }

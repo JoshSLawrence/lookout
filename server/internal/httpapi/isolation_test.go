@@ -465,6 +465,31 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden, http.StatusConflict},
 		}}
 	}),
+	// Bulk actions: another Organization's isn't found, and its rows can't
+	// be selected, by ID or by a query, from one's own.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions", func(to *orgFixture) any {
+		return api.PrepareBulkActionRequest{
+			Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.appRegistrationID}},
+		}
+	}).with(func(from, to *orgFixture) []attack {
+		// One's own slug with the other's app registration, by ID: none of
+		// the rows is the Organization's. TestBulkSelectionIsTheList covers
+		// a query, which selects only the Organization's own rows.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/bulk-actions",
+			body: api.PrepareBulkActionRequest{
+				Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.appRegistrationID}},
+			},
+			want: []int{http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", func(*orgFixture) any {
+		return api.StartBulkActionRequest{}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", func(to *orgFixture) any {
 		return api.RepairRotationBindingRequest{ClientSecretId: to.clientSecretID}
 	}).with(func(from, to *orgFixture) []attack {
@@ -829,6 +854,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{addressId}", to.extraAddressID.String(),
 			"{vaultId}", to.vaultID.String(),
 			"{connectionId}", to.keyVaultConnectionID.String(),
+			"{bulkActionId}", to.bulkActionID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
@@ -837,7 +863,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
 		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
 		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}") ||
-		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}")
+		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}") || strings.Contains(path, "{bulkActionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -905,6 +931,9 @@ type orgFixture struct {
 	// The Organization admin's own Subscription, on the claimed app
 	// registration.
 	subscriptionID uuid.UUID
+	// bulkActionID is a bulk action its admin prepared, of every app
+	// registration.
+	bulkActionID uuid.UUID
 	// One of the Team's extra addresses.
 	extraAddressID uuid.UUID
 	extraAddress   string
@@ -1119,6 +1148,12 @@ func TestOrganizationIsolation(t *testing.T) {
 		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/subscriptions", subscriptionOn(f))
 		wantStatus(t, res, http.StatusCreated)
 		f.subscriptionID = decode[api.Subscription](t, res).Id
+		// Its admin prepares a bulk action of every app registration.
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/bulk-actions", api.PrepareBulkActionRequest{
+			Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Query: &api.AppRegistrationListQuery{}},
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.bulkActionID = decode[api.BulkAction](t, res).Id
 	}
 	// Each binding's first rotation, which emails its Team.
 	for id, err := range h.rotateAll() {

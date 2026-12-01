@@ -475,10 +475,11 @@ func (q *Queries) PurgeExpiredCleanups(ctx context.Context) (int64, error) {
 }
 
 const requestExpiredCleanup = `-- name: RequestExpiredCleanup :execrows
-INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
-VALUES ($1, $2, $3, $4, now(), $5)
+INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id, bulk_action_id)
+VALUES ($1, $2, $3, $4, now(), $5, $6)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
+    bulk_action_id = EXCLUDED.bulk_action_id,
     tries = 0, recoveries = 0, unclear_tries = 0, bad_request_said = NULL, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL
@@ -490,13 +491,16 @@ type RequestExpiredCleanupParams struct {
 	OrganizationID    uuid.UUID
 	RequestedBy       *uuid.UUID
 	TeamID            *uuid.UUID
+	BulkActionID      *uuid.UUID
 }
 
 // Queues the cleanup of one Expired client secret, for requested_by, while
 // team_id claims its app registration. One already queued is the latest
 // asker's from now on, and still one cleanup; one whose last try failed is
 // queued again, afresh. One a job holds, or has decided to delete, is
-// left to it, and nothing is queued (0 rows).
+// left to it, and nothing is queued (0 rows). bulk_action_id is the bulk
+// action that asks, if one does: the latest asker's, so one asked for on its
+// own is no longer the bulk action's.
 func (q *Queries) RequestExpiredCleanup(ctx context.Context, arg RequestExpiredCleanupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestExpiredCleanup,
 		arg.AppRegistrationID,
@@ -504,6 +508,7 @@ func (q *Queries) RequestExpiredCleanup(ctx context.Context, arg RequestExpiredC
 		arg.OrganizationID,
 		arg.RequestedBy,
 		arg.TeamID,
+		arg.BulkActionID,
 	)
 	if err != nil {
 		return 0, err
@@ -518,9 +523,10 @@ WITH taken AS (
     WHERE c.app_registration_id = $3 AND c.requested_at IS NOT NULL
       AND (c.lease_until IS NULL OR c.lease_until < now())
     RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
-        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.bad_request_said, c.display_name, c.hint, c.end_at
+        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.bad_request_said, c.display_name, c.hint, c.end_at,
+        c.bulk_action_id
 )
-SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
+SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries, t.bulk_action_id,
     t.deleting_at, t.deleting_role, t.recoveries, t.unclear_tries, t.bad_request_said,
     coalesce(s.display_name, t.display_name) AS display_name, coalesce(s.hint, t.hint) AS hint,
     coalesce(s.end_at, t.end_at) AS end_at, (s.key_id IS NOT NULL)::boolean AS mirrored
@@ -541,6 +547,7 @@ type TakeExpiredCleanupsRow struct {
 	RequestedAt    time.Time
 	TeamID         *uuid.UUID
 	Tries          int32
+	BulkActionID   *uuid.UUID
 	DeletingAt     *time.Time
 	DeletingRole   *string
 	Recoveries     int32
@@ -572,6 +579,7 @@ func (q *Queries) TakeExpiredCleanups(ctx context.Context, arg TakeExpiredCleanu
 			&i.RequestedAt,
 			&i.TeamID,
 			&i.Tries,
+			&i.BulkActionID,
 			&i.DeletingAt,
 			&i.DeletingRole,
 			&i.Recoveries,

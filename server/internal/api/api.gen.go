@@ -19,6 +19,69 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AppRegistrationListQueryBindingState.
+const (
+	ListQueryBindingStateAttention AppRegistrationListQueryBindingState = "attention"
+	ListQueryBindingStateBroken    AppRegistrationListQueryBindingState = "broken"
+	ListQueryBindingStateFailing   AppRegistrationListQueryBindingState = "failing"
+	ListQueryBindingStatePaused    AppRegistrationListQueryBindingState = "paused"
+)
+
+// Valid indicates whether the value is a known member of the AppRegistrationListQueryBindingState enum.
+func (e AppRegistrationListQueryBindingState) Valid() bool {
+	switch e {
+	case ListQueryBindingStateAttention:
+		return true
+	case ListQueryBindingStateBroken:
+		return true
+	case ListQueryBindingStateFailing:
+		return true
+	case ListQueryBindingStatePaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AppRegistrationListQueryOrder.
+const (
+	ListQueryOrderAsc  AppRegistrationListQueryOrder = "asc"
+	ListQueryOrderDesc AppRegistrationListQueryOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the AppRegistrationListQueryOrder enum.
+func (e AppRegistrationListQueryOrder) Valid() bool {
+	switch e {
+	case ListQueryOrderAsc:
+		return true
+	case ListQueryOrderDesc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AppRegistrationListQuerySort.
+const (
+	ListQuerySortClientSecretCount AppRegistrationListQuerySort = "clientSecretCount"
+	ListQuerySortName              AppRegistrationListQuerySort = "name"
+	ListQuerySortNextExpiry        AppRegistrationListQuerySort = "nextExpiry"
+)
+
+// Valid indicates whether the value is a known member of the AppRegistrationListQuerySort enum.
+func (e AppRegistrationListQuerySort) Valid() bool {
+	switch e {
+	case ListQuerySortClientSecretCount:
+		return true
+	case ListQuerySortName:
+		return true
+	case ListQuerySortNextExpiry:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AuditActorType.
 const (
 	AuditActorTypeAccount AuditActorType = "account"
@@ -166,6 +229,93 @@ func (e BindingState) Valid() bool {
 	case Failing:
 		return true
 	case Paused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkActionItemState.
+const (
+	BulkActionItemStateDone       BulkActionItemState = "done"
+	BulkActionItemStateFailed     BulkActionItemState = "failed"
+	BulkActionItemStateNotStarted BulkActionItemState = "not_started"
+	BulkActionItemStateRunning    BulkActionItemState = "running"
+	BulkActionItemStateSkipped    BulkActionItemState = "skipped"
+	BulkActionItemStateWaiting    BulkActionItemState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the BulkActionItemState enum.
+func (e BulkActionItemState) Valid() bool {
+	switch e {
+	case BulkActionItemStateDone:
+		return true
+	case BulkActionItemStateFailed:
+		return true
+	case BulkActionItemStateNotStarted:
+		return true
+	case BulkActionItemStateRunning:
+		return true
+	case BulkActionItemStateSkipped:
+		return true
+	case BulkActionItemStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkActionName.
+const (
+	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
+)
+
+// Valid indicates whether the value is a known member of the BulkActionName enum.
+func (e BulkActionName) Valid() bool {
+	switch e {
+	case AppRegistrationsCleanUpExpired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkActionSelectionSummaryKind.
+const (
+	Ids   BulkActionSelectionSummaryKind = "ids"
+	Query BulkActionSelectionSummaryKind = "query"
+)
+
+// Valid indicates whether the value is a known member of the BulkActionSelectionSummaryKind enum.
+func (e BulkActionSelectionSummaryKind) Valid() bool {
+	switch e {
+	case Ids:
+		return true
+	case Query:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BulkActionStatus.
+const (
+	BulkActionStatusFinished BulkActionStatus = "finished"
+	BulkActionStatusPrepared BulkActionStatus = "prepared"
+	BulkActionStatusRunning  BulkActionStatus = "running"
+	BulkActionStatusStopped  BulkActionStatus = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the BulkActionStatus enum.
+func (e BulkActionStatus) Valid() bool {
+	switch e {
+	case BulkActionStatusFinished:
+		return true
+	case BulkActionStatusPrepared:
+		return true
+	case BulkActionStatusRunning:
+		return true
+	case BulkActionStatusStopped:
 		return true
 	default:
 		return false
@@ -1787,6 +1937,45 @@ type AppRegistrationDetail struct {
 	RotationPropagationWaitSeconds int `json:"rotationPropagationWaitSeconds"`
 }
 
+// AppRegistrationListQuery The master list's search, filters and order: the query parameters of
+// `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
+// `cursor` and `limit`. Each means what its parameter does there, and
+// the server parses both with the same code.
+type AppRegistrationListQuery struct {
+	BindingState                          *AppRegistrationListQueryBindingState `json:"bindingState,omitempty"`
+	Claimed                               *bool                                 `json:"claimed,omitempty"`
+	EntraTenantId                         *openapi_types.UUID                   `json:"entraTenantId,omitempty"`
+	ExpiringWithinDays                    *int                                  `json:"expiringWithinDays,omitempty"`
+	HasClientSecretsWithoutExpiryWarnings *bool                                 `json:"hasClientSecretsWithoutExpiryWarnings,omitempty"`
+	HasExemptClientSecrets                *bool                                 `json:"hasExemptClientSecrets,omitempty"`
+	HasExpiredClientSecrets               *bool                                 `json:"hasExpiredClientSecrets,omitempty"`
+	HasExpiredUnmanagedClientSecrets      *bool                                 `json:"hasExpiredUnmanagedClientSecrets,omitempty"`
+	HasOrphanedAttentionClientSecrets     *bool                                 `json:"hasOrphanedAttentionClientSecrets,omitempty"`
+	HasOrphanedClientSecrets              *bool                                 `json:"hasOrphanedClientSecrets,omitempty"`
+	HasSupersededClientSecrets            *bool                                 `json:"hasSupersededClientSecrets,omitempty"`
+	HasUnmanagedClientSecrets             *bool                                 `json:"hasUnmanagedClientSecrets,omitempty"`
+	Managed                               *bool                                 `json:"managed,omitempty"`
+	Management                            *[]Management                         `json:"management,omitempty"`
+	MaxClientSecrets                      *int                                  `json:"maxClientSecrets,omitempty"`
+	MinClientSecrets                      *int                                  `json:"minClientSecrets,omitempty"`
+	Name                                  *string                               `json:"name,omitempty"`
+	Order                                 *AppRegistrationListQueryOrder        `json:"order,omitempty"`
+	RotatingWithinDays                    *int                                  `json:"rotatingWithinDays,omitempty"`
+	Sort                                  *AppRegistrationListQuerySort         `json:"sort,omitempty"`
+	TeamId                                *openapi_types.UUID                   `json:"teamId,omitempty"`
+	UnmanagedExpiringWithinDays           *int                                  `json:"unmanagedExpiringWithinDays,omitempty"`
+	WriteAccess                           *bool                                 `json:"writeAccess,omitempty"`
+}
+
+// AppRegistrationListQueryBindingState defines model for AppRegistrationListQuery.BindingState.
+type AppRegistrationListQueryBindingState string
+
+// AppRegistrationListQueryOrder defines model for AppRegistrationListQuery.Order.
+type AppRegistrationListQueryOrder string
+
+// AppRegistrationListQuerySort defines model for AppRegistrationListQuery.Sort.
+type AppRegistrationListQuerySort string
+
 // AppRegistrationPage defines model for AppRegistrationPage.
 type AppRegistrationPage struct {
 	AppRegistrations []AppRegistration `json:"appRegistrations"`
@@ -1989,6 +2178,176 @@ type BindingState string
 
 // BindingVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
 type BindingVaultId = openapi_types.UUID
+
+// BulkAction defines model for BulkAction.
+type BulkAction struct {
+	// Action What a bulk action does, named for its list:
+	// `app_registrations.clean_up_expired` deletes each app registration's
+	// Expired client secrets.
+	Action BulkActionName `json:"action"`
+
+	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
+	ClientSecretsDeleted int `json:"clientSecretsDeleted"`
+
+	// ClientSecretsToDelete How many Expired client secrets the rows still to do have, by Lookout's mirror, for a cleanup.
+	ClientSecretsToDelete int `json:"clientSecretsToDelete"`
+
+	// ConfirmPhrase While it's prepared, the phrase `start` asks for, such as "clean up
+	// 668 expired client secrets". Absent when it acts on one row or
+	// none, which need none.
+	ConfirmPhrase *string `json:"confirmPhrase,omitempty"`
+
+	// Counts How many rows are in each state, and in all.
+	Counts BulkActionCounts `json:"counts"`
+
+	// EndedAt When it had no rows left to do.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
+
+	// EstimatedSeconds About how long the rows still to do take, at the pace of each Entra
+	// tenant's bulk write budget, 300 writes a minute, taking the slowest
+	// tenant: 0 for an action that doesn't call Entra.
+	EstimatedSeconds int `json:"estimatedSeconds"`
+
+	// ExpiresAt Until when a prepared one can be started.
+	ExpiresAt  time.Time          `json:"expiresAt"`
+	Id         openapi_types.UUID `json:"id"`
+	PreparedAt time.Time          `json:"preparedAt"`
+
+	// PreparedBy The Account that prepared it, which it runs as. Absent once that Account is gone.
+	PreparedBy     *openapi_types.UUID `json:"preparedBy,omitempty"`
+	PreparedByName *string             `json:"preparedByName,omitempty"`
+
+	// Selection What it was prepared from, for its result page's line.
+	Selection BulkActionSelectionSummary `json:"selection"`
+
+	// Skipped The skipped rows, by reason, the most first.
+	Skipped   []BulkActionSkip `json:"skipped"`
+	StartedAt *time.Time       `json:"startedAt,omitempty"`
+
+	// Status `prepared`, until it's started; then `running`, until it has no rows
+	// left to do, when it's `finished`; or `stopped`.
+	Status        BulkActionStatus `json:"status"`
+	StoppedAt     *time.Time       `json:"stoppedAt,omitempty"`
+	StoppedByName *string          `json:"stoppedByName,omitempty"`
+}
+
+// BulkActionCounts How many rows are in each state, and in all.
+type BulkActionCounts struct {
+	Done       int `json:"done"`
+	Failed     int `json:"failed"`
+	NotStarted int `json:"notStarted"`
+	Running    int `json:"running"`
+	Skipped    int `json:"skipped"`
+	Total      int `json:"total"`
+	Waiting    int `json:"waiting"`
+}
+
+// BulkActionItem defines model for BulkActionItem.
+type BulkActionItem struct {
+	// Attempts How many times the worker took it.
+	Attempts int `json:"attempts"`
+
+	// DeletedKeyIds The client secrets it deleted, by key ID.
+	DeletedKeyIds []openapi_types.UUID `json:"deletedKeyIds"`
+	FinishedAt    *time.Time           `json:"finishedAt,omitempty"`
+
+	// Message What was done, or why not, in one line.
+	Message *string `json:"message,omitempty"`
+
+	// Name The object's name as it was prepared.
+	Name string `json:"name"`
+
+	// NextTryAt When it's tried again, while it waits to be.
+	NextTryAt *time.Time         `json:"nextTryAt,omitempty"`
+	ObjectId  openapi_types.UUID `json:"objectId"`
+
+	// Position Its place in the list.
+	Position int `json:"position"`
+
+	// Reason Why it was skipped, as a code (`BulkActionSkip`).
+	Reason *string `json:"reason,omitempty"`
+
+	// State A row's state: `skipped` with the reason, as it was prepared or as it
+	// ran; `waiting` to start; `running`, which includes waiting to try
+	// again (`nextTryAt`); `done`; `failed`, with why; or `not_started`, as
+	// the bulk action was stopped first.
+	State BulkActionItemState `json:"state"`
+}
+
+// BulkActionItemPage defines model for BulkActionItemPage.
+type BulkActionItemPage struct {
+	Items []BulkActionItem `json:"items"`
+
+	// NextCursor The cursor for the next page; absent on the last.
+	NextCursor *string `json:"nextCursor,omitempty"`
+}
+
+// BulkActionItemState A row's state: `skipped` with the reason, as it was prepared or as it
+// ran; `waiting` to start; `running`, which includes waiting to try
+// again (`nextTryAt`); `done`; `failed`, with why; or `not_started`, as
+// the bulk action was stopped first.
+type BulkActionItemState string
+
+// BulkActionList defines model for BulkActionList.
+type BulkActionList struct {
+	BulkActions []BulkAction `json:"bulkActions"`
+}
+
+// BulkActionName What a bulk action does, named for its list:
+// `app_registrations.clean_up_expired` deletes each app registration's
+// Expired client secrets.
+type BulkActionName string
+
+// BulkActionSelectionSummary What it was prepared from, for its result page's line.
+type BulkActionSelectionSummary struct {
+	// Except How many rows were unticked, for `query`.
+	Except *int `json:"except,omitempty"`
+
+	// Ids How many IDs were sent, for `ids`.
+	Ids  *int                           `json:"ids,omitempty"`
+	Kind BulkActionSelectionSummaryKind `json:"kind"`
+
+	// Query The master list's search, filters and order: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
+	// `cursor` and `limit`. Each means what its parameter does there, and
+	// the server parses both with the same code.
+	Query *AppRegistrationListQuery `json:"query,omitempty"`
+}
+
+// BulkActionSelectionSummaryKind defines model for BulkActionSelectionSummary.Kind.
+type BulkActionSelectionSummaryKind string
+
+// BulkActionSkip defines model for BulkActionSkip.
+type BulkActionSkip struct {
+	Count int `json:"count"`
+
+	// Message Why, for the person, saying what to do where there's something to do.
+	Message string `json:"message"`
+
+	// Reason Why, as a code: `nothing_expired`, `exempt`, `not_claimed`,
+	// `forbidden`, `no_write_access`, `not_owner`, `deleted_in_entra`
+	// or `connection_app_registration` as it was prepared, or as it
+	// ran, `nothing_to_clean_up`.
+	Reason string `json:"reason"`
+}
+
+// BulkActionStatus `prepared`, until it's started; then `running`, until it has no rows
+// left to do, when it's `finished`; or `stopped`.
+type BulkActionStatus string
+
+// BulkSelection Which rows: `ids`, those ticked by hand, or `query`, every row of the
+// list that matches it, less `except`. Exactly one of `ids` and `query`.
+type BulkSelection struct {
+	// Except Rows the query matches that were unticked, by ID. Only with `query`.
+	Except *[]openapi_types.UUID `json:"except,omitempty"`
+	Ids    *[]openapi_types.UUID `json:"ids,omitempty"`
+
+	// Query The master list's search, filters and order: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
+	// `cursor` and `limit`. Each means what its parameter does there, and
+	// the server parses both with the same code.
+	Query *AppRegistrationListQuery `json:"query,omitempty"`
+}
 
 // Certificate defines model for Certificate.
 type Certificate struct {
@@ -3755,6 +4114,18 @@ type PlatformOperatorList struct {
 	Operators []PlatformOperator `json:"operators"`
 }
 
+// PrepareBulkActionRequest defines model for PrepareBulkActionRequest.
+type PrepareBulkActionRequest struct {
+	// Action What a bulk action does, named for its list:
+	// `app_registrations.clean_up_expired` deletes each app registration's
+	// Expired client secrets.
+	Action BulkActionName `json:"action"`
+
+	// Selection Which rows: `ids`, those ticked by hand, or `query`, every row of the
+	// list that matches it, less `except`. Exactly one of `ids` and `query`.
+	Selection BulkSelection `json:"selection"`
+}
+
 // RegisterEntraTenantRequest defines model for RegisterEntraTenantRequest.
 type RegisterEntraTenantRequest struct {
 	ClientId openapi_types.UUID `json:"clientId"`
@@ -4600,6 +4971,12 @@ type SignInApproval struct {
 // sign-in client ID. The worker checks every few minutes, through
 // the Entra connection.
 type SignInApprovalStatus string
+
+// StartBulkActionRequest defines model for StartBulkActionRequest.
+type StartBulkActionRequest struct {
+	// Confirm The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row.
+	Confirm *string `json:"confirm,omitempty"`
+}
 
 // Subscription defines model for Subscription.
 type Subscription struct {
@@ -5451,6 +5828,9 @@ type AuditLimit = int
 // BindingId defines model for BindingId.
 type BindingId = openapi_types.UUID
 
+// BulkActionId defines model for BulkActionId.
+type BulkActionId = openapi_types.UUID
+
 // ClaimRequestId defines model for ClaimRequestId.
 type ClaimRequestId = openapi_types.UUID
 
@@ -5814,6 +6194,27 @@ type ExportOrganizationAuditParams struct {
 // ExportOrganizationAuditParamsFormat defines parameters for ExportOrganizationAudit.
 type ExportOrganizationAuditParamsFormat string
 
+// ListBulkActionsParams defines parameters for ListBulkActions.
+type ListBulkActionsParams struct {
+	// Mine Only the signed-in Account's own (true, the default), or everyone's (false, Organization admins only).
+	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
+
+	// Status Only those with this status.
+	Status *BulkActionStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListBulkActionItemsParams defines parameters for ListBulkActionItems.
+type ListBulkActionItemsParams struct {
+	// Outcome Only rows in this state.
+	Outcome *BulkActionItemState `form:"outcome,omitempty" json:"outcome,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same `outcome`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many rows to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListClaimRequestsParams defines parameters for ListClaimRequests.
 type ListClaimRequestsParams struct {
 	// Status Pending requests, or decided and cancelled ones.
@@ -6027,6 +6428,12 @@ type SetAppRegistrationExemptionJSONRequestBody = SetExemptionRequest
 
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
+
+// PrepareBulkActionJSONRequestBody defines body for PrepareBulkAction for application/json ContentType.
+type PrepareBulkActionJSONRequestBody = PrepareBulkActionRequest
+
+// StartBulkActionJSONRequestBody defines body for StartBulkAction for application/json ContentType.
+type StartBulkActionJSONRequestBody = StartBulkActionRequest
 
 // ApproveClaimRequestJSONRequestBody defines body for ApproveClaimRequest for application/json ContentType.
 type ApproveClaimRequestJSONRequestBody = DecideClaimRequestRequest
@@ -6279,6 +6686,24 @@ type ServerInterface interface {
 	// ExportOrganizationAudit Download the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit/export)
 	ExportOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ExportOrganizationAuditParams)
+	// ListBulkActions List bulk actions
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions)
+	ListBulkActions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListBulkActionsParams)
+	// PrepareBulkAction Prepare a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions)
+	PrepareBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetBulkAction Read a bulk action
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId})
+	GetBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId)
+	// ListBulkActionItems List a bulk action's rows
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items)
+	ListBulkActionItems(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId, params ListBulkActionItemsParams)
+	// StartBulkAction Start a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start)
+	StartBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId)
+	// StopBulkAction Stop a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop)
+	StopBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId)
 	// ListClaimRequests List claim requests
 	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
 	ListClaimRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListClaimRequestsParams)
@@ -8706,6 +9131,269 @@ func (siw *ServerInterfaceWrapper) ExportOrganizationAudit(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ExportOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBulkActions operation middleware
+func (siw *ServerInterfaceWrapper) ListBulkActions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBulkActionsParams
+
+	// ------------- Optional query parameter "mine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mine", r.URL.Query(), &params.Mine, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBulkActions(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PrepareBulkAction operation middleware
+func (siw *ServerInterfaceWrapper) PrepareBulkAction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PrepareBulkAction(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBulkAction operation middleware
+func (siw *ServerInterfaceWrapper) GetBulkAction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bulkActionId" -------------
+	var bulkActionId BulkActionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bulkActionId", r.PathValue("bulkActionId"), &bulkActionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bulkActionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBulkAction(w, r, orgSlug, bulkActionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBulkActionItems operation middleware
+func (siw *ServerInterfaceWrapper) ListBulkActionItems(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bulkActionId" -------------
+	var bulkActionId BulkActionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bulkActionId", r.PathValue("bulkActionId"), &bulkActionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bulkActionId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBulkActionItemsParams
+
+	// ------------- Optional query parameter "outcome" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "outcome", r.URL.Query(), &params.Outcome, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "outcome"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "outcome", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBulkActionItems(w, r, orgSlug, bulkActionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartBulkAction operation middleware
+func (siw *ServerInterfaceWrapper) StartBulkAction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bulkActionId" -------------
+	var bulkActionId BulkActionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bulkActionId", r.PathValue("bulkActionId"), &bulkActionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bulkActionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartBulkAction(w, r, orgSlug, bulkActionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopBulkAction operation middleware
+func (siw *ServerInterfaceWrapper) StopBulkAction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bulkActionId" -------------
+	var bulkActionId BulkActionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bulkActionId", r.PathValue("bulkActionId"), &bulkActionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bulkActionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopBulkAction(w, r, orgSlug, bulkActionId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12427,6 +13115,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.RemoveClientSecretExemption)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.SetClientSecretExemption)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired", wrapper.CleanUpExpiredClientSecrets)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions", wrapper.ListBulkActions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions", wrapper.PrepareBulkAction)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", wrapper.GetBulkAction)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", wrapper.ListBulkActionItems)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", wrapper.StartBulkAction)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", wrapper.StopBulkAction)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
@@ -15911,6 +16605,538 @@ func (response ExportOrganizationAudit429JSONResponse) VisitExportOrganizationAu
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActionsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListBulkActionsParams
+}
+
+type ListBulkActionsResponseObject interface {
+	VisitListBulkActionsResponse(w http.ResponseWriter) error
+}
+
+type ListBulkActions200JSONResponse BulkActionList
+
+func (response ListBulkActions200JSONResponse) VisitListBulkActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActions400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListBulkActions400JSONResponse) VisitListBulkActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActions401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListBulkActions401JSONResponse) VisitListBulkActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActions403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListBulkActions403JSONResponse) VisitListBulkActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActions404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListBulkActions404JSONResponse) VisitListBulkActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkActionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *PrepareBulkActionJSONRequestBody
+}
+
+type PrepareBulkActionResponseObject interface {
+	VisitPrepareBulkActionResponse(w http.ResponseWriter) error
+}
+
+type PrepareBulkAction201JSONResponse BulkAction
+
+func (response PrepareBulkAction201JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkAction400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PrepareBulkAction400JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkAction401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PrepareBulkAction401JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkAction403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PrepareBulkAction403JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkAction404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PrepareBulkAction404JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareBulkAction413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response PrepareBulkAction413JSONResponse) VisitPrepareBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBulkActionRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	BulkActionId BulkActionId `json:"bulkActionId"`
+}
+
+type GetBulkActionResponseObject interface {
+	VisitGetBulkActionResponse(w http.ResponseWriter) error
+}
+
+type GetBulkAction200JSONResponse BulkAction
+
+func (response GetBulkAction200JSONResponse) VisitGetBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBulkAction400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetBulkAction400JSONResponse) VisitGetBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBulkAction401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetBulkAction401JSONResponse) VisitGetBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBulkAction404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetBulkAction404JSONResponse) VisitGetBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActionItemsRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	BulkActionId BulkActionId `json:"bulkActionId"`
+	Params       ListBulkActionItemsParams
+}
+
+type ListBulkActionItemsResponseObject interface {
+	VisitListBulkActionItemsResponse(w http.ResponseWriter) error
+}
+
+type ListBulkActionItems200JSONResponse BulkActionItemPage
+
+func (response ListBulkActionItems200JSONResponse) VisitListBulkActionItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActionItems400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListBulkActionItems400JSONResponse) VisitListBulkActionItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActionItems401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListBulkActionItems401JSONResponse) VisitListBulkActionItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBulkActionItems404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListBulkActionItems404JSONResponse) VisitListBulkActionItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkActionRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	BulkActionId BulkActionId `json:"bulkActionId"`
+	Body         *StartBulkActionJSONRequestBody
+}
+
+type StartBulkActionResponseObject interface {
+	VisitStartBulkActionResponse(w http.ResponseWriter) error
+}
+
+type StartBulkAction200JSONResponse BulkAction
+
+func (response StartBulkAction200JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction202JSONResponse BulkAction
+
+func (response StartBulkAction202JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StartBulkAction400JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response StartBulkAction401JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response StartBulkAction403JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response StartBulkAction404JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction409JSONResponse struct{ ConflictJSONResponse }
+
+func (response StartBulkAction409JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction422JSONResponse Error
+
+func (response StartBulkAction422JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBulkAction429JSONResponse Error
+
+func (response StartBulkAction429JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkActionRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	BulkActionId BulkActionId `json:"bulkActionId"`
+}
+
+type StopBulkActionResponseObject interface {
+	VisitStopBulkActionResponse(w http.ResponseWriter) error
+}
+
+type StopBulkAction200JSONResponse BulkAction
+
+func (response StopBulkAction200JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkAction400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StopBulkAction400JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkAction401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response StopBulkAction401JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkAction403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response StopBulkAction403JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkAction404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response StopBulkAction404JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopBulkAction409JSONResponse struct{ ConflictJSONResponse }
+
+func (response StopBulkAction409JSONResponse) VisitStopBulkActionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -24914,6 +26140,24 @@ type StrictServerInterface interface {
 	// ExportOrganizationAudit Download the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit/export)
 	ExportOrganizationAudit(ctx context.Context, request ExportOrganizationAuditRequestObject) (ExportOrganizationAuditResponseObject, error)
+	// ListBulkActions List bulk actions
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions)
+	ListBulkActions(ctx context.Context, request ListBulkActionsRequestObject) (ListBulkActionsResponseObject, error)
+	// PrepareBulkAction Prepare a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions)
+	PrepareBulkAction(ctx context.Context, request PrepareBulkActionRequestObject) (PrepareBulkActionResponseObject, error)
+	// GetBulkAction Read a bulk action
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId})
+	GetBulkAction(ctx context.Context, request GetBulkActionRequestObject) (GetBulkActionResponseObject, error)
+	// ListBulkActionItems List a bulk action's rows
+	// (GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items)
+	ListBulkActionItems(ctx context.Context, request ListBulkActionItemsRequestObject) (ListBulkActionItemsResponseObject, error)
+	// StartBulkAction Start a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start)
+	StartBulkAction(ctx context.Context, request StartBulkActionRequestObject) (StartBulkActionResponseObject, error)
+	// StopBulkAction Stop a bulk action
+	// (POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop)
+	StopBulkAction(ctx context.Context, request StopBulkActionRequestObject) (StopBulkActionResponseObject, error)
 	// ListClaimRequests List claim requests
 	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
 	ListClaimRequests(ctx context.Context, request ListClaimRequestsRequestObject) (ListClaimRequestsResponseObject, error)
@@ -26384,6 +27628,182 @@ func (sh *strictHandler) ExportOrganizationAudit(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ExportOrganizationAuditResponseObject); ok {
 		if err := validResponse.VisitExportOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBulkActions operation middleware
+func (sh *strictHandler) ListBulkActions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListBulkActionsParams) {
+	var request ListBulkActionsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListBulkActions(ctx, request.(ListBulkActionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBulkActions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBulkActionsResponseObject); ok {
+		if err := validResponse.VisitListBulkActionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PrepareBulkAction operation middleware
+func (sh *strictHandler) PrepareBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request PrepareBulkActionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body PrepareBulkActionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PrepareBulkAction(ctx, request.(PrepareBulkActionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PrepareBulkAction")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PrepareBulkActionResponseObject); ok {
+		if err := validResponse.VisitPrepareBulkActionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBulkAction operation middleware
+func (sh *strictHandler) GetBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId) {
+	var request GetBulkActionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.BulkActionId = bulkActionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBulkAction(ctx, request.(GetBulkActionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBulkAction")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBulkActionResponseObject); ok {
+		if err := validResponse.VisitGetBulkActionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBulkActionItems operation middleware
+func (sh *strictHandler) ListBulkActionItems(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId, params ListBulkActionItemsParams) {
+	var request ListBulkActionItemsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.BulkActionId = bulkActionId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListBulkActionItems(ctx, request.(ListBulkActionItemsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBulkActionItems")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBulkActionItemsResponseObject); ok {
+		if err := validResponse.VisitListBulkActionItemsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartBulkAction operation middleware
+func (sh *strictHandler) StartBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId) {
+	var request StartBulkActionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.BulkActionId = bulkActionId
+
+	var body StartBulkActionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartBulkAction(ctx, request.(StartBulkActionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartBulkAction")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartBulkActionResponseObject); ok {
+		if err := validResponse.VisitStartBulkActionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StopBulkAction operation middleware
+func (sh *strictHandler) StopBulkAction(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, bulkActionId BulkActionId) {
+	var request StopBulkActionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.BulkActionId = bulkActionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StopBulkAction(ctx, request.(StopBulkActionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StopBulkAction")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StopBulkActionResponseObject); ok {
+		if err := validResponse.VisitStopBulkActionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

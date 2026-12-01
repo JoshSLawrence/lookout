@@ -37,11 +37,14 @@ ORDER BY s.end_at NULLS LAST, s.key_id;
 -- team_id claims its app registration. One already queued is the latest
 -- asker's from now on, and still one cleanup; one whose last try failed is
 -- queued again, afresh. One a job holds, or has decided to delete, is
--- left to it, and nothing is queued (0 rows).
-INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id)
-VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now(), @team_id)
+-- left to it, and nothing is queued (0 rows). bulk_action_id is the bulk
+-- action that asks, if one does: the latest asker's, so one asked for on its
+-- own is no longer the bulk action's.
+INSERT INTO expired_client_secret_cleanups (app_registration_id, key_id, organization_id, requested_by, requested_at, team_id, bulk_action_id)
+VALUES (@app_registration_id, @key_id, @organization_id, @requested_by, now(), @team_id, sqlc.narg(bulk_action_id))
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
+    bulk_action_id = EXCLUDED.bulk_action_id,
     tries = 0, recoveries = 0, unclear_tries = 0, bad_request_said = NULL, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL;
@@ -70,9 +73,10 @@ WITH taken AS (
     WHERE c.app_registration_id = @app_registration_id AND c.requested_at IS NOT NULL
       AND (c.lease_until IS NULL OR c.lease_until < now())
     RETURNING c.app_registration_id, c.key_id, c.requested_by, c.requested_at, c.team_id, c.tries,
-        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.bad_request_said, c.display_name, c.hint, c.end_at
+        c.deleting_at, c.deleting_role, c.recoveries, c.unclear_tries, c.bad_request_said, c.display_name, c.hint, c.end_at,
+        c.bulk_action_id
 )
-SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries,
+SELECT t.key_id, t.requested_by, t.requested_at::timestamptz AS requested_at, t.team_id, t.tries, t.bulk_action_id,
     t.deleting_at, t.deleting_role, t.recoveries, t.unclear_tries, t.bad_request_said,
     coalesce(s.display_name, t.display_name) AS display_name, coalesce(s.hint, t.hint) AS hint,
     coalesce(s.end_at, t.end_at) AS end_at, (s.key_id IS NOT NULL)::boolean AS mirrored

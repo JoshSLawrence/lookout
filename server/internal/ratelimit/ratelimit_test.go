@@ -83,6 +83,29 @@ func TestBucketClockStepsBack(t *testing.T) {
 	}
 }
 
+// TakeN takes all it asks for or none, waits for as many as it lacks, and
+// takes no more than a full bucket holds.
+func TestBucketTakeN(t *testing.T) {
+	l := ratelimit.PerMinute(300, 300)
+	b, ok, _ := ratelimit.Bucket{}.TakeN(l, 298, start)
+	if !ok {
+		t.Fatal("taking 298 of a full 300 refused")
+	}
+	if _, ok, wait := b.TakeN(l, 5, start); ok || wait != 3*l.Every {
+		t.Fatalf("taking 5 with 2 left = %v, wait %v; want refused, wait for 3", ok, wait)
+	}
+	if b, ok, _ = b.TakeN(l, 2, start); !ok {
+		t.Fatal("taking the last 2 refused")
+	}
+	if _, ok, _ := b.TakeN(l, 1, start); ok {
+		t.Fatal("taking from an empty bucket succeeded")
+	}
+	// More than a bucket holds is a full bucket's worth.
+	if _, ok, _ := (ratelimit.Bucket{}).TakeN(l, 1000, start); !ok {
+		t.Fatal("taking more than the burst from a full bucket refused, want it taken as the burst")
+	}
+}
+
 func TestKeyedSeparatesKeys(t *testing.T) {
 	c := &clock{t: start}
 	k := ratelimit.NewKeyed(ratelimit.PerMinute(10, 2), 100, c.now)

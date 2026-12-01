@@ -12,3 +12,6 @@ func (l *AuditExportLimiter) Hold() (release func()) {
 		}
 	}
 }
+
+// ListQueryOf is listQueryOf, for TestListQueryCoversTheListsParameters.
+var ListQueryOf = listQueryOf

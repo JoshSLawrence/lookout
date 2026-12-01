@@ -18,6 +18,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
@@ -101,6 +102,8 @@ type Server struct {
 	ExtraAddresses *extraaddress.Service
 	// Orphans reads and changes the Organization's Orphan handling.
 	Orphans *orphans.Service
+	// Bulk prepares, starts, stops and reads bulk actions.
+	Bulk *bulk.Service
 	// SignInStarts, if set, rate-limits sign-in starts per client IP; see
 	// NewSignInStartLimiter.
 	SignInStarts *ratelimit.Keyed
