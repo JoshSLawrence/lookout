@@ -45,35 +45,42 @@ func TestEstimate(t *testing.T) {
 }
 
 // No minute ever has more than 300 writes to one Entra tenant (D28), however
-// fast they're asked for, from a full budget on.
+// fast they're asked for, from a full budget on: rows of one write, of 5,
+// or of 50, more than a full budget holds, which it gives as a debt.
 func TestBudgetCapsEveryMinute(t *testing.T) {
 	t.Parallel()
-	start := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
-	var b ratelimit.Bucket
-	var taken []time.Time
-	for now := start; now.Before(start.Add(5 * time.Minute)); now = now.Add(10 * time.Millisecond) {
-		for {
-			next, ok, _ := b.Take(Budget, now)
-			if !ok {
-				break
+	for _, rows := range [][]int{{1}, {5}, {50}, {50, 1, 1, 5}} {
+		start := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+		var b ratelimit.Bucket
+		var taken []time.Time
+		next := 0
+		for now := start; now.Before(start.Add(5 * time.Minute)); now = now.Add(10 * time.Millisecond) {
+			for {
+				n := rows[next%len(rows)]
+				after, ok, _ := b.TakeN(Budget, n, now)
+				if !ok {
+					break
+				}
+				b, next = after, next+1
+				for range n {
+					taken = append(taken, now)
+				}
 			}
-			b = next
-			taken = append(taken, now)
 		}
-	}
-	most := 0
-	for i, at := range taken {
-		j := i
-		for j < len(taken) && taken[j].Sub(at) < time.Minute {
-			j++
+		most := 0
+		for i, at := range taken {
+			j := i
+			for j < len(taken) && taken[j].Sub(at) < time.Minute {
+				j++
+			}
+			most = max(most, j-i)
 		}
-		most = max(most, j-i)
-	}
-	if most > WritesPerMinute {
-		t.Errorf("%d writes in one minute, want at most %d", most, WritesPerMinute)
-	}
-	if most < WritesPerMinute-1 {
-		t.Errorf("at most %d writes in a minute, want about %d: the budget is the most, not much less", most, WritesPerMinute)
+		if most > WritesPerMinute {
+			t.Errorf("rows of %v: %d writes in one minute, want at most %d", rows, most, WritesPerMinute)
+		}
+		if most < WritesPerMinute-50 {
+			t.Errorf("rows of %v: at most %d writes in a minute, want near %d: the budget is the most, not much less", rows, most, WritesPerMinute)
+		}
 	}
 }
 

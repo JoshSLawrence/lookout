@@ -29,32 +29,34 @@ import (
 //   - its Entra tenant's write mode doesn't let Lookout delete client
 //     secrets in it, as bindings.Rotatable says.
 //
-// A row that passes waits, with writes the client secrets to delete, one
-// write to Entra each. The job checks all of it again, as the person, as it
-// does each row.
-const cleanUpExpiredItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, entra_tenant_id, state, reason, message, writes)
+// A row that passes waits, with key_ids the client secrets it counted,
+// which the person confirms, and writes how many, one write to Entra each.
+// The job asks for those only, and checks all of it again, as the person,
+// as it does each row.
+const cleanUpExpiredItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, entra_tenant_id, state, reason, message, writes, key_ids)
 SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, c.display_name, c.entra_tenant_id,
     CASE WHEN c.reason IS NULL THEN 'waiting' ELSE 'skipped' END,
     c.reason,
     CASE c.reason
-        WHEN 'deleted_in_entra' THEN 'Deleted in Entra'
-        WHEN 'connection_app_registration' THEN 'A connection''s app registration: Lookout cleans up its client secrets itself'
-        WHEN 'nothing_expired' THEN 'No expired client secrets'
-        WHEN 'exempt' THEN CASE WHEN c.exempt = 1 THEN 'Its expired client secret is exempt'
-            ELSE format('Its %%s expired client secrets are exempt', c.exempt) END
+        WHEN 'deleted_in_entra' THEN 'Deleted in Entra.'
+        WHEN 'connection_app_registration' THEN 'A connection''s app registration: Lookout cleans up its client secrets itself.'
+        WHEN 'nothing_expired' THEN 'No expired client secrets.'
+        WHEN 'exempt' THEN CASE WHEN c.exempt = 1 THEN 'Its expired client secret is exempt.'
+            ELSE format('Its %%s expired client secrets are exempt.', c.exempt) END
         WHEN 'not_claimed' THEN 'Not claimed by a Team. Claim it first.'
         WHEN 'forbidden' THEN format('Claimed by %%s. Only its Team owners and Organization admins can clean it up.', c.team_name)
         WHEN 'no_write_access' THEN CASE c.write_mode
-            WHEN 'read_only' THEN format('Lookout can only read %%s (Read-only)', c.tenant_name)
-            WHEN 'insufficient' THEN format('Lookout can''t write to %%s: its Entra connection lacks the Microsoft Graph permissions it needs', c.tenant_name)
+            WHEN 'read_only' THEN format('Lookout can only read %%s (Read-only).', c.tenant_name)
+            WHEN 'insufficient' THEN format('Lookout can''t write to %%s: its Entra connection lacks the Microsoft Graph permissions it needs.', c.tenant_name)
             ELSE format('Lookout hasn''t detected the write mode of %%s yet. Ask an Organization admin to test its Entra connection.', c.tenant_name)
             END
-        WHEN 'not_owner' THEN 'Lookout isn''t one of its Entra owners (Owned-only)'
+        WHEN 'not_owner' THEN 'Lookout isn''t one of its Entra owners (Owned-only).'
     END,
-    CASE WHEN c.reason IS NULL THEN c.expired ELSE 0 END
+    CASE WHEN c.reason IS NULL THEN c.expired ELSE 0 END,
+    CASE WHEN c.reason IS NULL THEN c.keys ELSE '{}' END
 FROM (
     SELECT m.position, m.id, m.display_name, m.entra_tenant_id, m.team_name, t.display_name AS tenant_name, t.write_mode,
-        x.expired, x.exempt,
+        x.expired, x.exempt, x.keys,
         CASE
             WHEN m.deleted_in_entra_at IS NOT NULL THEN 'deleted_in_entra'
             WHEN m.is_entra_connection OR m.is_mail_connection OR m.is_key_vault_connection THEN 'connection_app_registration'
@@ -71,9 +73,10 @@ FROM (
     FROM (%s) m
     JOIN entra_tenants t ON t.tenant_id = m.entra_tenant_id
     CROSS JOIN LATERAL (
-        SELECT count(*) FILTER (WHERE NOT e.exempt)::integer AS expired, count(*) FILTER (WHERE e.exempt)::integer AS exempt
+        SELECT count(*) FILTER (WHERE NOT e.exempt)::integer AS expired, count(*) FILTER (WHERE e.exempt)::integer AS exempt,
+            coalesce(array_agg(e.key_id ORDER BY e.end_at, e.key_id) FILTER (WHERE NOT e.exempt), '{}')::uuid[] AS keys
         FROM (
-            SELECT EXISTS (
+            SELECT s.key_id, s.end_at, EXISTS (
                 SELECT 1 FROM exemptions z
                 WHERE z.app_registration_id = s.app_registration_id AND (z.key_id = s.key_id OR z.key_id IS NULL)
             ) AS exempt

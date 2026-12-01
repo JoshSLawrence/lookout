@@ -1891,6 +1891,16 @@ export function slugify(name: string): string {
 }
 
 /** Describes a download of the audit log, as its audit entry records it. */
+function describeExport(d: Record<string, unknown>): string {
+  const format = text(d, "format").toUpperCase() || "a file";
+  const n = typeof d.entries === "number" ? d.entries : 0;
+  const entries = n === 1 ? "1 entry" : `${n.toLocaleString()} entries`;
+  const filters = d.filters;
+  const filtered =
+    typeof filters === "object" && filters !== null && Object.keys(filters).length > 0;
+  return `Exported the audit log as ${format}${filtered ? ", filtered" : ""}: ${entries}`;
+}
+
 /**
  * A bulk action's own entry: what it does, as the result line will say it
  * (bulk-actions.md §9), and how many rows. Each object it changed has an
@@ -1913,14 +1923,4 @@ function describeBulkAction(action: string, d: Record<string, unknown>): string 
         : `Finished a bulk action: ${rows(n("done"))} done${failed}`;
     }
   }
-}
-
-function describeExport(d: Record<string, unknown>): string {
-  const format = text(d, "format").toUpperCase() || "a file";
-  const n = typeof d.entries === "number" ? d.entries : 0;
-  const entries = n === 1 ? "1 entry" : `${n.toLocaleString()} entries`;
-  const filters = d.filters;
-  const filtered =
-    typeof filters === "object" && filters !== null && Object.keys(filters).length > 0;
-  return `Exported the audit log as ${format}${filtered ? ", filtered" : ""}: ${entries}`;
 }

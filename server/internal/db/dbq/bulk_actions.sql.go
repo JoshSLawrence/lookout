@@ -361,9 +361,12 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 }
 
 const getBulkItem = `-- name: GetBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until, outcomes
-FROM bulk_action_items
-WHERE bulk_action_id = $1 AND position = $2
+SELECT i.position, i.object_id, i.name, i.entra_tenant_id, i.state, i.writes, i.attempts, i.lease_until, i.outcomes,
+    (SELECT count(*) FROM expired_client_secret_cleanups c
+     WHERE c.bulk_action_id = i.bulk_action_id AND c.app_registration_id = i.object_id
+       AND c.requested_at IS NOT NULL AND c.deleting_at IS NOT NULL)::integer AS decided
+FROM bulk_action_items i
+WHERE i.bulk_action_id = $1 AND i.position = $2
 `
 
 type GetBulkItemParams struct {
@@ -381,8 +384,11 @@ type GetBulkItemRow struct {
 	Attempts      int32
 	LeaseUntil    *time.Time
 	Outcomes      []byte
+	Decided       int32
 }
 
+// A bulk action's row, and how many of its cleanups a job has decided to
+// delete and not yet settled.
 func (q *Queries) GetBulkItem(ctx context.Context, arg GetBulkItemParams) (GetBulkItemRow, error) {
 	row := q.db.QueryRow(ctx, getBulkItem, arg.BulkActionID, arg.Position)
 	var i GetBulkItemRow
@@ -396,6 +402,7 @@ func (q *Queries) GetBulkItem(ctx context.Context, arg GetBulkItemParams) (GetBu
 		&i.Attempts,
 		&i.LeaseUntil,
 		&i.Outcomes,
+		&i.Decided,
 	)
 	return i, err
 }
@@ -579,40 +586,6 @@ func (q *Queries) ListBulkActions(ctx context.Context, arg ListBulkActionsParams
 	return items, nil
 }
 
-const listExpiredKeyIDs = `-- name: ListExpiredKeyIDs :many
-SELECT key_id FROM client_secrets
-WHERE app_registration_id = $1 AND end_at <= $2
-ORDER BY end_at, key_id
-`
-
-type ListExpiredKeyIDsParams struct {
-	AppRegistrationID uuid.UUID
-	ExpiredBefore     *time.Time
-}
-
-// The key IDs of an app registration's client secrets that expired, by the
-// mirror, at or before expired_before: those Clean up expired asks for in
-// bulk, each then checked as one asked for on its own is.
-func (q *Queries) ListExpiredKeyIDs(ctx context.Context, arg ListExpiredKeyIDsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listExpiredKeyIDs, arg.AppRegistrationID, arg.ExpiredBefore)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var key_id uuid.UUID
-		if err := rows.Scan(&key_id); err != nil {
-			return nil, err
-		}
-		items = append(items, key_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRunningBulkActionIDs = `-- name: ListRunningBulkActionIDs :many
 SELECT id FROM bulk_actions
 WHERE status = 'running' OR (status = 'stopped' AND ended_at IS NULL)
@@ -675,6 +648,20 @@ func (q *Queries) LockBulkAction(ctx context.Context, arg LockBulkActionParams) 
 	return i, err
 }
 
+const lockBulkActionStatus = `-- name: LockBulkActionStatus :one
+SELECT status FROM bulk_actions WHERE id = $1 FOR SHARE
+`
+
+// A bulk action's status, with its row locked for share until the
+// transaction ends, so a Stop waits for a row that's asking, or the row
+// sees it stopped.
+func (q *Queries) LockBulkActionStatus(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockBulkActionStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const lockBulkWriteBudget = `-- name: LockBulkWriteBudget :one
 INSERT INTO bulk_write_budgets (entra_tenant_id, full_at)
 VALUES ($1, clock_timestamp())
@@ -697,10 +684,10 @@ func (q *Queries) LockBulkWriteBudget(ctx context.Context, entraTenantID uuid.UU
 	return i, err
 }
 
-const markBulkItemAsked = `-- name: MarkBulkItemAsked :exec
+const markBulkItemAsked = `-- name: MarkBulkItemAsked :execrows
 UPDATE bulk_action_items
 SET asked_at = now(), outcomes = outcomes || $1::jsonb
-WHERE bulk_action_id = $2 AND object_id = $3
+WHERE bulk_action_id = $2 AND object_id = $3 AND asked_at IS NULL
 `
 
 type MarkBulkItemAskedParams struct {
@@ -711,18 +698,26 @@ type MarkBulkItemAskedParams struct {
 
 // Records that a bulk action's row has asked for its client secrets'
 // cleanups, once only, and what it left and why, by key ID, in the
-// transaction that asks.
-func (q *Queries) MarkBulkItemAsked(ctx context.Context, arg MarkBulkItemAskedParams) error {
-	_, err := q.db.Exec(ctx, markBulkItemAsked, arg.Skipped, arg.BulkActionID, arg.AppRegistrationID)
-	return err
+// transaction that asks. A row that has asked already isn't changed.
+func (q *Queries) MarkBulkItemAsked(ctx context.Context, arg MarkBulkItemAskedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markBulkItemAsked, arg.Skipped, arg.BulkActionID, arg.AppRegistrationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markBulkItemsNotStarted = `-- name: MarkBulkItemsNotStarted :execrows
-UPDATE bulk_action_items SET state = 'not_started', not_before = NULL, finished_at = now()
-WHERE bulk_action_id = $1 AND state = 'waiting'
+UPDATE bulk_action_items SET state = 'not_started', not_before = NULL, lease_until = NULL, finished_at = now()
+WHERE bulk_action_id = $1
+  AND (state = 'waiting' OR (state = 'running' AND asked_at IS NULL AND (lease_until IS NULL OR lease_until < now())))
 `
 
-// Marks a stopped bulk action's rows that hadn't started.
+// Marks a stopped bulk action's rows that hadn't started: those waiting,
+// and those a job took that never asked for anything and that no job holds
+// now, such as one whose job died first, or whose ask failed and waits to
+// try again. A row a job holds that hasn't asked yet finds the bulk action
+// stopped as it asks.
 func (q *Queries) MarkBulkItemsNotStarted(ctx context.Context, bulkActionID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markBulkItemsNotStarted, bulkActionID)
 	if err != nil {
@@ -732,7 +727,7 @@ func (q *Queries) MarkBulkItemsNotStarted(ctx context.Context, bulkActionID uuid
 }
 
 const nextBulkItem = `-- name: NextBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, retries, asked_at,
+SELECT position, object_id, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
     (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = $1
@@ -758,6 +753,7 @@ type NextBulkItemRow struct {
 	EntraTenantID *uuid.UUID
 	State         string
 	Writes        int32
+	KeyIds        []uuid.UUID
 	Attempts      int32
 	Retries       int32
 	AskedAt       *time.Time
@@ -778,6 +774,7 @@ func (q *Queries) NextBulkItem(ctx context.Context, arg NextBulkItemParams) (Nex
 		&i.EntraTenantID,
 		&i.State,
 		&i.Writes,
+		&i.KeyIds,
 		&i.Attempts,
 		&i.Retries,
 		&i.AskedAt,
@@ -859,6 +856,42 @@ func (q *Queries) RecordBulkItemOutcome(ctx context.Context, arg RecordBulkItemO
 		arg.AppRegistrationID,
 	)
 	return err
+}
+
+const releaseBulkCleanups = `-- name: ReleaseBulkCleanups :many
+DELETE FROM expired_client_secret_cleanups
+WHERE bulk_action_id = $1 AND app_registration_id = $2 AND requested_at IS NOT NULL
+  AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+RETURNING key_id
+`
+
+type ReleaseBulkCleanupsParams struct {
+	BulkActionID      *uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// Drops the cleanups a bulk action asked for of an app registration's
+// client secrets that are queued, that no job holds and that no job has
+// decided to delete: its row has given up on them. It returns their key IDs.
+// Those decided are left to settle, as each must be recorded.
+func (q *Queries) ReleaseBulkCleanups(ctx context.Context, arg ReleaseBulkCleanupsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, releaseBulkCleanups, arg.BulkActionID, arg.AppRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var key_id uuid.UUID
+		if err := rows.Scan(&key_id); err != nil {
+			return nil, err
+		}
+		items = append(items, key_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const retryBulkItem = `-- name: RetryBulkItem :execrows

@@ -165,9 +165,6 @@ func (r *Runner) budgetAt() time.Time {
 type row struct {
 	dbq.NextBulkItemRow
 	attempts int32
-	// expiredBefore is the expiry its bulk action's client secrets were
-	// counted by: it asks for none that expired after.
-	expiredBefore time.Time
 }
 
 // Run works a bulk action's rows for r.Window, Parallel at a time, and
@@ -312,7 +309,7 @@ func (r *Runner) take(ctx context.Context, id uuid.UUID, mu *sync.Mutex, spent m
 			if err := sp.Commit(ctx); err != nil {
 				return fmt.Errorf("take the row: %w", err)
 			}
-			out = &row{NextBulkItemRow: next, attempts: next.Attempts + 1, expiredBefore: action.ExpiredBefore}
+			out = &row{NextBulkItemRow: next, attempts: next.Attempts + 1}
 			return nil
 		}
 	})
@@ -329,6 +326,9 @@ type outcome struct {
 	// countRetry says the wait is a retry of a failure that may pass, which
 	// MaxRetries bounds, rather than waiting on the cleanups it asked for.
 	countRetry bool
+	// giveUp says the row has failed in a way that may pass every time it
+	// was tried: it lets go of what it asked for and fails, with message.
+	giveUp bool
 }
 
 // do does one row, as the Account that started the bulk action, and
@@ -369,6 +369,9 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 
 // record records what came of a row, if the job still holds it.
 func (r *Runner) record(ctx context.Context, id uuid.UUID, it row, out outcome) error {
+	if out.giveUp {
+		return r.giveUp(ctx, id, it, out.message)
+	}
 	var message *string
 	if out.message != "" {
 		message = new(cutRunes(out.message, maxMessage))
@@ -388,6 +391,61 @@ func (r *Runner) record(ctx context.Context, id uuid.UUID, it row, out outcome) 
 		BulkActionID: id, Position: it.Position, Attempts: it.attempts, State: string(out.state), Reason: reason, Message: message,
 	})
 	return err
+}
+
+// giveUp fails a row that failed in a way that may pass every time it was
+// tried, in one transaction: it drops the cleanups it asked for that are
+// still queued and that no job has decided to delete, so none is done after
+// the row says it failed, and its result says what it deleted, then why it
+// stopped. One a job has decided to delete must be settled and recorded,
+// so while any is, the row waits for it, as package bindings' recoveries
+// bound.
+func (r *Runner) giveUp(ctx context.Context, id uuid.UUID, it row, why string) error {
+	return inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		released, err := q.ReleaseBulkCleanups(ctx, dbq.ReleaseBulkCleanupsParams{BulkActionID: &id, AppRegistrationID: it.ObjectID})
+		if err != nil {
+			return fmt.Errorf("let go of the row's queued cleanups: %w", err)
+		}
+		cur, err := q.GetBulkItem(ctx, dbq.GetBulkItemParams{BulkActionID: id, Position: it.Position})
+		if err != nil {
+			return fmt.Errorf("read the row: %w", err)
+		}
+		if cur.Decided > 0 {
+			_, err := q.RetryBulkItem(ctx, dbq.RetryBulkItemParams{
+				BulkActionID: id, Position: it.Position, Attempts: it.attempts, NotBefore: new(r.Now().Add(time.Minute)),
+				Message: new("Lookout is finding out whether it deleted some of its expired client secrets, and will look again."),
+			})
+			return err
+		}
+		var outcomes map[string]bindings.BulkKeyOutcome
+		if err := json.Unmarshal(cur.Outcomes, &outcomes); err != nil {
+			return fmt.Errorf("read what came of the row's client secrets: %w", err)
+		}
+		var parts []string
+		if len(outcomes) > 0 {
+			parts = append(parts, summarize(outcomes).message)
+		}
+		if n := len(released); n > 0 {
+			parts = append(parts, fmt.Sprintf("%s weren't deleted.", plural(n, "Its other expired client secret", "Its other %d expired client secrets")))
+			if len(outcomes) == 0 {
+				parts[len(parts)-1] = fmt.Sprintf("%s deleted.", plural(n, "Its expired client secret wasn't", "None of its %d expired client secrets was"))
+			}
+		}
+		parts = append(parts, why)
+		_, err = q.FinishBulkItem(ctx, dbq.FinishBulkItemParams{
+			BulkActionID: id, Position: it.Position, Attempts: it.attempts, State: string(StateFailed),
+			Message: new(cutRunes(strings.Join(parts, " "), maxMessage)),
+		})
+		return err
+	})
+}
+
+// plural is one if n is 1, and otherwise many, with n for its %d.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return fmt.Sprintf(many, n)
 }
 
 // maxMessage is the longest message a row keeps, in characters.
@@ -432,6 +490,10 @@ func (r *Runner) end(ctx context.Context, id uuid.UUID) (bool, error) {
 	return ended, err
 }
 
+// notStarted is the outcome of a row that never asked for anything, as its
+// bulk action had stopped.
+var notStarted = outcome{state: StateNotStarted, message: "Stopped before Lookout started on it."}
+
 // cleanUpExpired cleans up one app registration's Expired client secrets,
 // as the person. The first time the row is taken, it asks, as them, now,
 // for each client secret the mirror says expired by the bound the bulk
@@ -448,6 +510,11 @@ func (r *Runner) end(ctx context.Context, id uuid.UUID) (bool, error) {
 // deletion that wasn't recorded.
 func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
 	if it.AskedAt == nil {
+		// Never asks once its bulk action has stopped: it hasn't started.
+		// The ask checks again, under the bulk action's lock.
+		if cur, err := r.q.GetBulkActionToRun(ctx, action.ID); err == nil && Status(cur.Status) != StatusRunning {
+			return notStarted
+		}
 		if action.AccountID == nil {
 			return outcome{state: StateFailed, message: "The Account that started this bulk action no longer exists, so Lookout left it."}
 		}
@@ -458,8 +525,10 @@ func (r *Runner) cleanUpExpired(ctx context.Context, log *slog.Logger, action db
 			return r.unexpected(ctx, log, it, fmt.Errorf("read the person's membership: %w", err))
 		}
 		m := tenancy.Membership{AccountID: *action.AccountID, OrgID: action.OrganizationID, Slug: mem.Slug, Name: mem.Name, Role: tenancy.Role(mem.Role)}
-		_, err = r.rotator.RequestExpiredForBulk(ctx, m, it.ObjectID, action.ID, it.expiredBefore)
+		_, err = r.rotator.RequestExpiredForBulk(ctx, m, it.ObjectID, action.ID, it.KeyIds)
 		switch {
+		case errors.Is(err, bindings.ErrBulkActionStopped):
+			return notStarted
 		case errors.As(err, new(*bindings.NothingToCleanUpError)):
 			// What it left, and why, is on the row.
 		case err != nil:
@@ -513,13 +582,18 @@ func (r *Runner) settled(ctx context.Context, log *slog.Logger, id uuid.UUID, it
 func summarize(outcomes map[string]bindings.BulkKeyOutcome) outcome {
 	var deleted int
 	var skipped []bindings.ExpiredSkipped
-	var notDeleted []string
+	// notDeleted are why those that failed weren't deleted, and handedOver
+	// what's said of those someone asked for again, whose request does
+	// them: each a sentence of its own.
+	var notDeleted, handedOver []string
 	for _, k := range slices.Sorted(maps.Keys(outcomes)) {
 		o := outcomes[k]
-		switch o.State {
-		case bindings.BulkKeyDeleted:
+		switch {
+		case o.State == bindings.BulkKeyDeleted:
 			deleted++
-		case bindings.BulkKeySkipped:
+		case o.State == bindings.BulkKeySkipped && o.Reason == bindings.BulkReasonAskedAgain:
+			handedOver = append(handedOver, o.Message)
+		case o.State == bindings.BulkKeySkipped:
 			id, _ := uuid.Parse(k)
 			skipped = append(skipped, bindings.ExpiredSkipped{KeyID: id, Reason: bindings.ExpiredSkip(o.Reason)})
 		default:
@@ -533,7 +607,7 @@ func summarize(outcomes map[string]bindings.BulkKeyOutcome) outcome {
 			message: "Lookout deleted none of its expired client secrets: none was left to clean up, or each changed before it could, such as by an exemption or a Rotation binding. Reload the app registration."}
 	case deleted == total:
 		return outcome{state: StateDone, message: deletedCount(deleted)}
-	case deleted == 0 && len(notDeleted) == 0:
+	case deleted == 0 && len(notDeleted) == 0 && len(handedOver) == 0:
 		return outcome{state: StateSkipped, reason: "nothing_to_clean_up", message: (&bindings.NothingToCleanUpError{Skipped: skipped}).Message()}
 	}
 	var parts []string
@@ -541,42 +615,56 @@ func summarize(outcomes map[string]bindings.BulkKeyOutcome) outcome {
 		parts = append(parts, fmt.Sprintf("Deleted %d of %d client secrets.", deleted, total))
 	}
 	if len(skipped) > 0 {
-		if deleted > 0 && len(notDeleted) == 0 {
+		if deleted > 0 && len(notDeleted) == 0 && len(handedOver) == 0 {
 			parts = append(parts, bindings.QueuedSkippedSummary(skipped))
 		} else {
 			parts = append(parts, bindings.SkippedSummary(skipped))
 		}
 	}
-	// Each reason a client secret wasn't deleted once, with how many it's
-	// the reason for.
+	parts = append(parts, counted(handedOver, "were asked for again: ")...)
+	parts = append(parts, counted(notDeleted, "weren't deleted: ")...)
+	state := StateDone
+	switch {
+	case len(notDeleted) > 0:
+		state = StateFailed
+	case deleted == 0 && len(skipped) == 0:
+		// Every one was asked for again: their requests do them.
+		state = StateSkipped
+	}
+	out := outcome{state: state, message: strings.Join(parts, " ")}
+	if state == StateSkipped {
+		out.reason = "nothing_to_clean_up"
+	}
+	return out
+}
+
+// counted is each of sentences once, in order, with how many times it was
+// said before it, after "N " and what for many, if more than once.
+func counted(sentences []string, many string) []string {
 	counts := map[string]int{}
-	var reasons []string
-	for _, m := range notDeleted {
+	var distinct []string
+	for _, m := range sentences {
 		if counts[m] == 0 {
-			reasons = append(reasons, m)
+			distinct = append(distinct, m)
 		}
 		counts[m]++
 	}
-	for _, m := range reasons {
+	out := make([]string, len(distinct))
+	for i, m := range distinct {
+		out[i] = m
 		if counts[m] > 1 {
-			parts = append(parts, fmt.Sprintf("%d weren't deleted: %s", counts[m], m))
-		} else {
-			parts = append(parts, m)
+			out[i] = fmt.Sprintf("%d %s%s", counts[m], many, m)
 		}
 	}
-	state := StateDone
-	if len(notDeleted) > 0 {
-		state = StateFailed
-	}
-	return outcome{state: state, message: strings.Join(parts, " ")}
+	return out
 }
 
 // deletedCount says how many client secrets a row deleted.
 func deletedCount(n int) string {
 	if n == 1 {
-		return "Deleted 1 client secret"
+		return "Deleted 1 client secret."
 	}
-	return fmt.Sprintf("Deleted %d client secrets", n)
+	return fmt.Sprintf("Deleted %d client secrets.", n)
 }
 
 // unexpected is the outcome of an error no case covers: tried again after
@@ -584,7 +672,7 @@ func deletedCount(n int) string {
 func (r *Runner) unexpected(ctx context.Context, log *slog.Logger, it row, err error) outcome {
 	log.ErrorContext(ctx, "a bulk action's row hit an error Lookout didn't expect", "retries", it.Retries, "error", err)
 	if int(it.Retries) >= MaxRetries {
-		return outcome{state: StateFailed, message: "Lookout hit an error it didn't expect, every time it tried. Try again later, or ask an Organization admin to look at the worker's log."}
+		return outcome{giveUp: true, message: "Lookout hit an error it didn't expect each time it tried, so it stopped. Check Lookout's logs."}
 	}
 	return outcome{retry: retryWait(int(it.Retries) + 1), countRetry: true, message: "Lookout hit an error it didn't expect, and will try again."}
 }

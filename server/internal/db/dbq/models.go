@@ -169,6 +169,7 @@ type BulkActionItem struct {
 	Reason        *string
 	Message       *string
 	Writes        int32
+	KeyIds        []uuid.UUID
 	Attempts      int32
 	Retries       int32
 	LeaseUntil    *time.Time

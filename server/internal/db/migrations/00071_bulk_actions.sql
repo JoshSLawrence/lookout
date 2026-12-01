@@ -50,7 +50,9 @@ CREATE INDEX bulk_actions_ended_idx ON bulk_actions (ended_at) WHERE ended_at IS
 -- (position), with its ID and its name as it was, so the result still reads
 -- once the object is gone: no foreign key ties it to the object. Its Entra
 -- tenant is where the action calls Entra, and writes how many writes to
--- Entra it's expected to take from that tenant's bulk write budget.
+-- Entra it's expected to take from that tenant's bulk write budget. key_ids
+-- are the client secrets it counted as it was prepared, which the person
+-- confirmed: it asks for those only, each checked again as it does.
 --
 -- state is skipped (as it was prepared, with reason and message, or found
 -- so as it ran), waiting (not started), running, done, failed or
@@ -74,6 +76,7 @@ CREATE TABLE bulk_action_items (
     reason text,
     message text CHECK (length(message) <= 2000),
     writes integer NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    key_ids uuid[] NOT NULL DEFAULT '{}',
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
     lease_until timestamptz,

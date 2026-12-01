@@ -79,9 +79,14 @@ UPDATE bulk_actions SET status = 'stopped', stopped_at = now(), stopped_by = @st
 WHERE id = @id AND status = 'running';
 
 -- name: MarkBulkItemsNotStarted :execrows
--- Marks a stopped bulk action's rows that hadn't started.
-UPDATE bulk_action_items SET state = 'not_started', not_before = NULL, finished_at = now()
-WHERE bulk_action_id = @bulk_action_id AND state = 'waiting';
+-- Marks a stopped bulk action's rows that hadn't started: those waiting,
+-- and those a job took that never asked for anything and that no job holds
+-- now, such as one whose job died first, or whose ask failed and waits to
+-- try again. A row a job holds that hasn't asked yet finds the bulk action
+-- stopped as it asks.
+UPDATE bulk_action_items SET state = 'not_started', not_before = NULL, lease_until = NULL, finished_at = now()
+WHERE bulk_action_id = @bulk_action_id
+  AND (state = 'waiting' OR (state = 'running' AND asked_at IS NULL AND (lease_until IS NULL OR lease_until < now())));
 
 -- name: DeleteBulkAction :exec
 DELETE FROM bulk_actions WHERE id = @id;
@@ -116,7 +121,7 @@ WHERE id = @id;
 -- the action runs, or one already running whose lease has run out or that
 -- waits for its next try, once it's due, even after a Stop, as a row that
 -- started finishes. Not one of spent_tenants', whose budgets are spent.
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, retries, asked_at,
+SELECT position, object_id, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
     (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id
@@ -158,9 +163,14 @@ VALUES (@entra_tenant_id, coalesce(sqlc.narg(at)::timestamptz, clock_timestamp()
 ON CONFLICT (entra_tenant_id) DO UPDATE SET full_at = greatest(bulk_write_budgets.full_at, EXCLUDED.full_at);
 
 -- name: GetBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, attempts, lease_until, outcomes
-FROM bulk_action_items
-WHERE bulk_action_id = @bulk_action_id AND position = @position;
+-- A bulk action's row, and how many of its cleanups a job has decided to
+-- delete and not yet settled.
+SELECT i.position, i.object_id, i.name, i.entra_tenant_id, i.state, i.writes, i.attempts, i.lease_until, i.outcomes,
+    (SELECT count(*) FROM expired_client_secret_cleanups c
+     WHERE c.bulk_action_id = i.bulk_action_id AND c.app_registration_id = i.object_id
+       AND c.requested_at IS NOT NULL AND c.deleting_at IS NOT NULL)::integer AS decided
+FROM bulk_action_items i
+WHERE i.bulk_action_id = @bulk_action_id AND i.position = @position;
 
 -- name: FinishBulkItem :execrows
 -- Records a row's outcome, if the job that took it, by its attempt, still
@@ -221,21 +231,29 @@ UPDATE bulk_action_items
 SET outcomes = outcomes || jsonb_build_object(@key_id::text, @outcome::jsonb)
 WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id;
 
--- name: MarkBulkItemAsked :exec
+-- name: MarkBulkItemAsked :execrows
 -- Records that a bulk action's row has asked for its client secrets'
 -- cleanups, once only, and what it left and why, by key ID, in the
--- transaction that asks.
+-- transaction that asks. A row that has asked already isn't changed.
 UPDATE bulk_action_items
 SET asked_at = now(), outcomes = outcomes || @skipped::jsonb
-WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id;
+WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id AND asked_at IS NULL;
 
--- name: ListExpiredKeyIDs :many
--- The key IDs of an app registration's client secrets that expired, by the
--- mirror, at or before expired_before: those Clean up expired asks for in
--- bulk, each then checked as one asked for on its own is.
-SELECT key_id FROM client_secrets
-WHERE app_registration_id = @app_registration_id AND end_at <= @expired_before
-ORDER BY end_at, key_id;
+-- name: LockBulkActionStatus :one
+-- A bulk action's status, with its row locked for share until the
+-- transaction ends, so a Stop waits for a row that's asking, or the row
+-- sees it stopped.
+SELECT status FROM bulk_actions WHERE id = @id FOR SHARE;
+
+-- name: ReleaseBulkCleanups :many
+-- Drops the cleanups a bulk action asked for of an app registration's
+-- client secrets that are queued, that no job holds and that no job has
+-- decided to delete: its row has given up on them. It returns their key IDs.
+-- Those decided are left to settle, as each must be recorded.
+DELETE FROM expired_client_secret_cleanups
+WHERE bulk_action_id = @bulk_action_id AND app_registration_id = @app_registration_id AND requested_at IS NOT NULL
+  AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+RETURNING key_id;
 
 -- name: ListRunningBulkActionIDs :many
 -- Every running bulk action, and every stopped one with rows still running:

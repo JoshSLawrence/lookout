@@ -100,9 +100,24 @@ func TestBucketTakeN(t *testing.T) {
 	if _, ok, _ := b.TakeN(l, 1, start); ok {
 		t.Fatal("taking from an empty bucket succeeded")
 	}
-	// More than a bucket holds is a full bucket's worth.
-	if _, ok, _ := (ratelimit.Bucket{}).TakeN(l, 1000, start); !ok {
-		t.Fatal("taking more than the burst from a full bucket refused, want it taken as the burst")
+	// More than a bucket holds comes from a full one as a debt, which its
+	// refill pays back before anything more is taken.
+	b, ok, _ = ratelimit.Bucket{}.TakeN(l, 450, start)
+	if !ok {
+		t.Fatal("taking more than the burst from a full bucket refused, want it taken as a debt")
+	}
+	// The 150 over the burst take 30 seconds to pay back, then the next
+	// token a fifth of a second more.
+	if _, ok, wait := b.Take(l, start.Add(29*time.Second)); ok || wait != time.Second+l.Every {
+		t.Errorf("a take while in debt = %v, wait %v; want refused for %v", ok, wait, time.Second+l.Every)
+	}
+	if _, ok, _ := b.Take(l, start.Add(30*time.Second+l.Every)); !ok {
+		t.Error("a take once the debt is paid back refused")
+	}
+	// More than a bucket holds waits until it's full.
+	part, _, _ := ratelimit.Bucket{}.TakeN(l, 1, start)
+	if _, ok, wait := part.TakeN(l, 450, start); ok || wait != l.Every {
+		t.Errorf("taking more than the burst from a bucket a token short = %v, wait %v; want refused until it's full", ok, wait)
 	}
 }
 

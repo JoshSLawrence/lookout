@@ -46,20 +46,23 @@ func (b Bucket) Take(l Limit, now time.Time) (next Bucket, ok bool, wait time.Du
 	return b.TakeN(l, 1, now)
 }
 
-// TakeN takes n tokens from b at now, all or none, as Take takes one. n is
-// at least 1 and at most l.Burst: more could never be there at once, so
-// it's taken as l.Burst.
+// TakeN takes n tokens from b at now, all or none, as Take takes one. More
+// than l.Burst can never be there at once, so a full bucket gives them all
+// the same, as a debt: it stays empty until its refill has paid them back,
+// so over any span no more go than the burst and that span's refill.
 func (b Bucket) TakeN(l Limit, n int, now time.Time) (next Bucket, ok bool, wait time.Duration) {
-	n = min(max(n, 1), l.Burst)
+	n = max(n, 1)
 	full := b.FullAt
 	if full.Before(now) {
 		full = now
 	}
 	full = full.Add(l.Every * time.Duration(n))
-	if short := full.Sub(now) - l.refillTime(); short > 0 {
-		return b, false, short
+	short := full.Sub(now) - l.refillTime()
+	if short <= 0 || b.Full(now) {
+		return Bucket{FullAt: full}, true, 0
 	}
-	return Bucket{FullAt: full}, true, 0
+	// More than a full bucket holds waits until it's full.
+	return b, false, min(short, b.FullAt.Sub(now))
 }
 
 // Full reports whether b is full at now.

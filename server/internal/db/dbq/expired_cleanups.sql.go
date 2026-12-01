@@ -183,6 +183,18 @@ func (q *Queries) ForgetExpiredCleanup(ctx context.Context, arg ForgetExpiredCle
 	return result.RowsAffected(), nil
 }
 
+const getAccountDisplayName = `-- name: GetAccountDisplayName :one
+SELECT display_name FROM accounts WHERE id = $1
+`
+
+// An Account's display name, for a sentence that names who did something.
+func (q *Queries) GetAccountDisplayName(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getAccountDisplayName, id)
+	var display_name string
+	err := row.Scan(&display_name)
+	return display_name, err
+}
+
 const getExpiredCleanupApp = `-- name: GetExpiredCleanupApp :one
 SELECT a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name, a.team_id, a.team_name,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
@@ -231,6 +243,28 @@ func (q *Queries) GetExpiredCleanupApp(ctx context.Context, id uuid.UUID) (GetEx
 		&i.OrganizationName,
 	)
 	return i, err
+}
+
+const getQueuedExpiredCleanup = `-- name: GetQueuedExpiredCleanup :one
+SELECT c.bulk_action_id
+FROM expired_client_secret_cleanups c
+WHERE c.app_registration_id = $1 AND c.key_id = $2 AND c.requested_at IS NOT NULL
+  AND (c.lease_until IS NULL OR c.lease_until <= now()) AND c.deleting_at IS NULL
+`
+
+type GetQueuedExpiredCleanupParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+}
+
+// The bulk action that has a client secret's cleanup queued, if one has and
+// asking again would take it over: so its row can be told. A cleanup a job
+// holds, or has decided to delete, isn't taken over (RequestExpiredCleanup).
+func (q *Queries) GetQueuedExpiredCleanup(ctx context.Context, arg GetQueuedExpiredCleanupParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getQueuedExpiredCleanup, arg.AppRegistrationID, arg.KeyID)
+	var bulk_action_id *uuid.UUID
+	err := row.Scan(&bulk_action_id)
+	return bulk_action_id, err
 }
 
 const hasWaitingExpiredCleanups = `-- name: HasWaitingExpiredCleanups :one
@@ -483,7 +517,10 @@ VALUES ($1, $2, $3, $4, now(), $5, $6)
 ON CONFLICT (app_registration_id, key_id) DO UPDATE
 SET requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, team_id = EXCLUDED.team_id,
     bulk_action_id = EXCLUDED.bulk_action_id,
-    tries = 0, recoveries = 0, unclear_tries = 0, bad_request_said = NULL, cleanup_error = NULL, failed_at = NULL
+    -- One still queued keeps the tries it has had, whoever asks again; one
+    -- that failed is asked for afresh.
+    tries = CASE WHEN expired_client_secret_cleanups.requested_at IS NOT NULL THEN expired_client_secret_cleanups.tries ELSE 0 END,
+    recoveries = 0, unclear_tries = 0, bad_request_said = NULL, cleanup_error = NULL, failed_at = NULL
 WHERE (expired_client_secret_cleanups.lease_until IS NULL OR expired_client_secret_cleanups.lease_until <= now())
   AND expired_client_secret_cleanups.deleting_at IS NULL
 `
