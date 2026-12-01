@@ -1271,7 +1271,12 @@ function Row({
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}>
+        {/* data-cell names it for the e2e tests, wherever the box and the
+            expander put it, whether or not the name is cut. */}
+        <Cell
+          data-cell="name"
+          className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}
+        >
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
