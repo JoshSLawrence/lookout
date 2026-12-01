@@ -82,10 +82,11 @@ type TeamList struct {
 // search's letters in order: after every tier of the one search.
 const tierLettersOnly = search.TierOther + 1
 
-// teamCursor is where a page ends: the last Team's tier, folded name and
-// ID, and which list it's of, so a cursor from another search or toggle is
-// refused rather than read as a place in this one.
-type teamCursor struct {
+// listCursor is where a page of a paged list ends: the last row's tier,
+// folded name and ID, and which list it's of, so a cursor from another
+// list, search or toggle is refused rather than read as a place in this
+// one. The Teams list and the Members list both page by it.
+type listCursor struct {
 	List uint64    `json:"l"`
 	Tier int       `json:"t,omitempty"`
 	Name string    `json:"n"`
@@ -99,34 +100,38 @@ func listKey(q search.Query, f TeamFilter) uint64 {
 	return h.Sum64()
 }
 
-func (c teamCursor) encode() string {
+func (c listCursor) encode() string {
 	raw, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func decodeTeamCursor(s string, list uint64) (teamCursor, error) {
+// decodeListCursor reads s, a cursor encode gave out for list, whose tier
+// is at most maxTier and whose name has at most maxName bytes. It reports
+// false for anything else.
+func decodeListCursor(s string, list uint64, maxTier, maxName int) (listCursor, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return teamCursor{}, ErrInvalidTeamCursor
+		return listCursor{}, false
 	}
-	var c teamCursor
+	var c listCursor
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list ||
-		c.Tier < search.TierExact || c.Tier > tierLettersOnly || !cursorText(c.Name) {
-		return teamCursor{}, ErrInvalidTeamCursor
+		c.Tier < search.TierExact || c.Tier > maxTier || !cursorText(c.Name, maxName) {
+		return listCursor{}, false
 	}
-	return c, nil
+	return c, true
 }
 
-// maxCursorName is the longest name a cursor may hold, in bytes: well
-// over a Team name's 100 characters, lower-cased.
-const maxCursorName = 1000
+// maxTeamCursorName is the longest name a Teams list cursor may hold, in
+// bytes: well over a Team name's 100 characters, lower-cased.
+const maxTeamCursorName = 1000
 
 // cursorText reports whether s is text a cursor gave out may hold: UTF-8,
-// with no NUL, which PostgreSQL's text can't store, and not too long.
-func cursorText(s string) bool {
-	return len(s) <= maxCursorName && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+// with no NUL, which PostgreSQL's text can't store, and of at most max
+// bytes.
+func cursorText(s string, max int) bool {
+	return len(s) <= max && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // teamListRow is one row of the page query.
@@ -155,11 +160,11 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		return TeamList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamFilter, MaxTeamLimit)
 	}
 	list := listKey(q, f)
-	var after *teamCursor
+	var after *listCursor
 	if f.After != "" {
-		c, err := decodeTeamCursor(f.After, list)
-		if err != nil {
-			return TeamList{}, err
+		c, ok := decodeListCursor(f.After, list, tierLettersOnly, maxTeamCursorName)
+		if !ok {
+			return TeamList{}, ErrInvalidTeamCursor
 		}
 		after = &c
 	}
@@ -189,7 +194,7 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		if !out.CloseMatches && len(rows) > f.Limit {
 			rows = rows[:f.Limit]
 			last := rows[len(rows)-1]
-			out.Next = teamCursor{List: list, Tier: last.Tier, Name: last.SortName, ID: last.ID}.encode()
+			out.Next = listCursor{List: list, Tier: last.Tier, Name: last.SortName, ID: last.ID}.encode()
 		}
 		out.CloseMatches = out.CloseMatches && len(rows) > 0
 		out.Teams = make([]Team, len(rows))
@@ -274,7 +279,7 @@ ORDER BY ` + strings.ReplaceAll(order, "t.", "p.")
 // tier with a search, then by name, then by ID. A Team's lower-case name is
 // unique in its Organization, so the name orders them; the ID makes the
 // order total whatever the collation. It adds its arguments to lq.args.
-func (lq *teamListQuery) pageQuery(after *teamCursor, limit int) string {
+func (lq *teamListQuery) pageQuery(after *listCursor, limit int) string {
 	where := lq.where[:len(lq.where):len(lq.where)]
 	tier := strconv.Itoa(search.TierOther)
 	order := "lower(t.name), t.id"
@@ -296,7 +301,7 @@ func (lq *teamListQuery) pageQuery(after *teamCursor, limit int) string {
 }
 
 // page reads pageQuery's Teams.
-func (lq *teamListQuery) page(ctx context.Context, tx pgx.Tx, after *teamCursor, limit int) ([]teamListRow, error) {
+func (lq *teamListQuery) page(ctx context.Context, tx pgx.Tx, after *listCursor, limit int) ([]teamListRow, error) {
 	rows, err := tx.Query(ctx, lq.pageQuery(after, limit), lq.args)
 	if err != nil {
 		return nil, fmt.Errorf("list Teams: %w", err)

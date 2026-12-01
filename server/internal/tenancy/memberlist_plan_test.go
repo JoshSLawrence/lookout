@@ -1,0 +1,187 @@
+package tenancy
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
+)
+
+// At 10,000 members in each of two Organizations, and 20 in a third, each
+// page of the member directory, its count, a search and close matches read
+// only what they need (lists-at-scale.md §2, §11):
+//
+//   - With no search, or one whose words are all shorter than 3 letters,
+//     the page and its count read the Organization's own memberships and
+//     each one's Account: no more Accounts than it has members, and in the
+//     Organization of 20, no more than 20 memberships either. The count of
+//     the whole list reads no Account.
+//   - A search with a word of 3 letters or more, its count, a later page of
+//     it and close matches use the trigram index on accounts, and never
+//     read every Account.
+//
+// It checks the plans, and counts the rows read with EXPLAIN ANALYZE, not
+// the clock, so it can't flake.
+func TestMemberListPlansReadOnlyTheOrganization(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	var creator uuid.UUID
+	if err := d.App.QueryRow(ctx, `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'Avery') RETURNING id`).Scan(&creator); err != nil {
+		t.Fatal(err)
+	}
+	orgs := map[string]uuid.UUID{}
+	members := map[string]int{"contoso": 10000, "fabrikam": 10000, "tiny": 20}
+	for _, slug := range []string{"contoso", "fabrikam", "tiny"} {
+		var org uuid.UUID
+		if err := d.App.QueryRow(ctx, `INSERT INTO organizations (slug, name, created_by) VALUES ($1, $1, $2) RETURNING id`,
+			slug, creator).Scan(&org); err != nil {
+			t.Fatal(err)
+		}
+		orgs[slug] = org
+		// Names, emails and usernames of random hex digits, which never
+		// spell "and" or "ers", and, in Contoso, 30 Anderssons.
+		if _, err := d.App.Exec(ctx, `
+			WITH made AS (
+				INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name, email, username)
+				SELECT gen_random_uuid(), gen_random_uuid(),
+					CASE WHEN $2 AND n <= 30 THEN 'Ana Andersson ' || n ELSE md5($1::uuid::text || n) END,
+					md5('e' || $1::uuid::text || n) || '@contoso.example',
+					md5('u' || $1::uuid::text || n)
+				FROM generate_series(1, $3::int) n
+				RETURNING id
+			)
+			INSERT INTO organization_members (organization_id, account_id, role)
+			SELECT $1::uuid, id, 'member' FROM made`, org, slug == "contoso", members[slug]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// As autovacuum would; only the owner role may.
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE accounts, organization_members`); err != nil {
+		t.Fatal(err)
+	}
+
+	explain := func(tx pgx.Tx, sql string, args pgx.NamedArgs) string {
+		t.Helper()
+		rows, err := tx.Query(ctx, "EXPLAIN "+sql, args)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(lines, "\n")
+	}
+	// The plan as it ran, for counting what it read.
+	analyze := func(tx pgx.Tx, sql string, args pgx.NamedArgs) planNode {
+		t.Helper()
+		var raw []byte
+		if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, args).Scan(&raw); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		var plans []struct {
+			Plan planNode `json:"Plan"`
+		}
+		if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
+			t.Fatalf("read the plan: %v\n%s", err, raw)
+		}
+		return plans[0].Plan
+	}
+
+	const index = "accounts_search_trgm_idx"
+	later := &listCursor{Name: "8", ID: uuid.New()}
+	for _, tc := range []struct {
+		what  string
+		org   string
+		typed string
+		after *listCursor
+		close bool
+	}{
+		{what: "the first page, by name", org: "contoso"},
+		{what: "a later page, by name", org: "contoso", after: later},
+		{what: "the first page of 20 members, by name", org: "tiny"},
+		{what: "a later page of 20 members, by name", org: "tiny", after: later},
+		{what: "a search for and", org: "contoso", typed: "and"},
+		{what: "a search for two words", org: "contoso", typed: "ana anders"},
+		{what: "a later page of a search", org: "contoso", typed: "and", after: &listCursor{Tier: 1, Name: "ana andersson 2", ID: uuid.New()}},
+		{what: "close matches for andersn", org: "contoso", typed: "andersn", close: true},
+		{what: "a search for an", org: "contoso", typed: "an"},
+		{what: "a later page of a search for an", org: "contoso", typed: "an", after: &listCursor{Tier: 1, Name: "ana andersson 2", ID: uuid.New()}},
+		{what: "a search for e a", org: "contoso", typed: "e a"},
+		{what: "a search for an, of 20 members", org: "tiny", typed: "an"},
+	} {
+		q, err := search.Parse(tc.typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		org := orgs[tc.org]
+		err = pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
+			lq := buildMemberList(org, q)
+			sql := ""
+			if tc.close {
+				sql, err = lq.closeQuery(ctx, tx, q)
+				if err != nil {
+					return err
+				}
+			} else {
+				sql = lq.pageQuery(tc.after, DefaultMemberLimit+1)
+			}
+			queries := map[string]string{"the page": sql}
+			if !tc.close {
+				queries["the count"] = lq.countSQL()
+			}
+			for which, sql := range queries {
+				p := explain(tx, sql, lq.args)
+				if strings.Contains(p, "Seq Scan on accounts") {
+					t.Errorf("%s, %s, reads every Account:\n%s", tc.what, which, p)
+				}
+				if q.Narrows() {
+					if !strings.Contains(p, index) {
+						t.Errorf("%s, %s, doesn't use %s:\n%s", tc.what, which, index, p)
+					}
+					continue
+				}
+				// Read by the Organization's own memberships: no more
+				// Accounts than it has members, and none for the count of
+				// the whole list.
+				ran := analyze(tx, sql, lq.args)
+				most := members[tc.org]
+				if q.Empty() && which == "the count" {
+					most = 0
+				}
+				if n := ran.read("accounts", "accounts_"); n > most {
+					t.Errorf("%s, %s, reads %d Accounts, more than %d:\n%s", tc.what, which, n, most, p)
+				}
+				// Nor more memberships, where the Organization is a few of
+				// them. Where it's half, as Contoso is, the planner may scan
+				// them all, which is no more than the deployment's.
+				if n := ran.read("organization_members", "organization_members_"); tc.org == "tiny" && n > members[tc.org] {
+					t.Errorf("%s, %s, reads %d memberships, more than the Organization's %d:\n%s", tc.what, which, n, members[tc.org], p)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// read is how many rows the scans of relation, and of its indexes, whose
+// names start with indexPrefix, under n read, in all their loops.
+func (n planNode) read(relation, indexPrefix string) int {
+	read := 0.0
+	if n.Relation == relation || strings.HasPrefix(n.Index, indexPrefix) {
+		read = (n.Rows + n.FilterRemoved + n.RecheckGone) * n.Loops
+	}
+	for _, c := range n.Plans {
+		read += float64(c.read(relation, indexPrefix))
+	}
+	return int(read)
+}

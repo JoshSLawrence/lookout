@@ -71,19 +71,6 @@ func (s *Service) ListOrganizations(ctx context.Context, operatorID uuid.UUID) (
 	return rows, nil
 }
 
-// Members lists the Organization's members: the member directory, which
-// only Organization admins see (ADR-0012). Other members use SearchMembers.
-func (s *Service) Members(ctx context.Context, m Membership) ([]dbq.ListMembersRow, error) {
-	if !m.IsAdmin() {
-		return nil, ErrForbidden
-	}
-	rows, err := s.q.ListMembers(ctx, m.OrgID)
-	if err != nil {
-		return nil, fmt.Errorf("list members: %w", err)
-	}
-	return rows, nil
-}
-
 // SetMemberRole promotes or demotes a member. Only Organization admins can,
 // and the Organization must keep at least one Organization admin.
 func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uuid.UUID, role Role) (dbq.GetMemberRow, error) {

@@ -560,13 +560,58 @@ paths:
       description: |
         Organization admins only (ADR-0012). Other members find people with
         GET /api/v1/orgs/{orgSlug}/member-search instead.
+
+        A page of the Organization's members, each with their role and last
+        sign-in. By display name, ignoring case and accents; with `q`, best
+        match first: the display name is `q`, then starts with it, then has
+        a word that starts with it (after a space, `-`, `_`, `.` or `/`),
+        then contains it elsewhere, then the members that match only in
+        their email or username, or word by word, each by display name.
+        `total` counts every member that matches, on every page, and
+        `nextCursor` gets the next page.
+
+        When nothing matches a `q` of 4 characters or more, the members
+        nearest to it are listed instead, up to 20, nearest first, with
+        `closeMatches` true, `total` 0 and no next page.
       tags:
         - organizations
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+          schema:
+            type: string
+            maxLength: 200
+        - name: countOnly
+          in: query
+          description: |
+            Only count the members that match: `total` alone, with `members`
+            empty, no close matches and no next page. `limit` and `cursor`
+            are still checked, so a bad one is a 400, and are then ignored.
+          schema:
+            type: boolean
+            default: false
+        - name: cursor
+          in: query
+          description: |
+            The `nextCursor` of the previous page, requested with the same
+            `q`. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 8192
+        - name: limit
+          in: query
+          description: How many members to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
       responses:
         "200":
-          description: Every member, with their role and last sign-in.
+          description: One page of the members that match `q`, or the closest to it.
           content:
             application/json:
               schema:
@@ -6669,11 +6714,25 @@ components:
       additionalProperties: false
       required:
         - members
+        - total
+        - nextCursor
+        - closeMatches
       properties:
         members:
           type: array
           items:
             $ref: "#/components/schemas/Member"
+        total:
+          type: integer
+          minimum: 0
+          description: How many members match `q`, on all pages together. 0 with close matches.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
+        closeMatches:
+          type: boolean
+          description: Whether `members` are the members nearest to `q`, as none matches it. They aren't counted or paged.
     MemberSearchResults:
       type: object
       additionalProperties: false
