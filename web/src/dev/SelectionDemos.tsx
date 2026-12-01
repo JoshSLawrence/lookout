@@ -21,7 +21,13 @@ import {
 const rows = ["Payroll API", "HR Portal", "Build Pipeline", "Data Export"];
 
 /** The bar, as it says each state, over the status line it covers. */
-const states: { label: string; words: SelectionWords | undefined; actions: string[] }[] = [
+const states: {
+  label: string;
+  words: SelectionWords | undefined;
+  actions: string[];
+  /** A phone's width, where more than two actions are the first, then More (§11.2). */
+  narrow?: boolean;
+}[] = [
   {
     label: "Nothing selected: the status line, in the same 40px row",
     words: undefined,
@@ -51,6 +57,17 @@ const states: { label: string; words: SelectionWords | undefined; actions: strin
     label: "Two actions: Claim, then the one that deletes, last",
     words: { count: 3, before: "", after: " selected" },
     actions: ["Claim 1 of 3…", "Clean up expired on 2 of 3…"],
+  },
+  {
+    label: "Three actions: Claim, Request, then the one that deletes, last",
+    words: { count: 3, before: "", after: " selected" },
+    actions: ["Claim 1 of 3…", "Request 1 of 3…", "Clean up expired on 2 of 3…"],
+  },
+  {
+    label: "Three actions at 390px: the first, then More, with the one that deletes last in it",
+    words: { count: 3, before: "", after: " selected" },
+    actions: ["Claim 1 of 3…", "Request 1 of 3…", "Clean up expired on 2 of 3…"],
+    narrow: true,
   },
 ];
 
@@ -106,6 +123,37 @@ const lines: { label: string; b: BulkAction }[] = [
     ),
   },
   {
+    label: "A bulk Request, running",
+    b: sample(
+      {
+        action: "app_registrations.request",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+      },
+      { total: 6, skipped: 0, waiting: 4, done: 2 },
+    ),
+  },
+  {
+    label: "A bulk Request, done, one the Team had asked for already",
+    b: sample(
+      {
+        action: "app_registrations.request",
+        status: "finished",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+        skipped: [
+          {
+            reason: "request_pending",
+            asItRan: true,
+            message: "The Payments Team already has a pending request for it.",
+            count: 1,
+          },
+        ],
+      },
+      { total: 6, skipped: 1, done: 5 },
+    ),
+  },
+  {
     label: "A Team owner's Claim, some skipped for ownership",
     b: sample(
       {
@@ -138,7 +186,7 @@ export function Selections() {
       description="A table that pages, with a row action that means the same on every row, has a box column. While rows are ticked, the selection bar takes the status line’s place, with Clear and the actions, the one that deletes last, as a red ghost. A bulk action’s line counts its rows as it runs, and becomes its result."
     >
       {states.map((s) => (
-        <div key={s.label} className="mb-4">
+        <div key={s.label} className={s.narrow ? "mb-4 max-w-[390px]" : "mb-4"}>
           <p className="mb-1.5 text-xs text-fg-3">{s.label}</p>
           <SelectionBar
             stick={false}

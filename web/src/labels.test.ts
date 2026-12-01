@@ -1225,4 +1225,31 @@ describe("bulk action labels", () => {
       ),
     ).toBe("Claimed 1 app registration for the Payments Team; 2 failed");
   });
+
+  it("says a bulk Request's Team, and its rows as app registrations", () => {
+    const request = "app_registrations.request";
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: request, rows: 6, skipped: 1, team: "Payments" }),
+      ),
+    ).toBe("Started requesting 6 app registrations for the Payments Team, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: request,
+          done: 2,
+          notStarted: 4,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe(
+      "Stopped requesting for the Payments Team: 2 app registrations requested, 4 not started",
+    );
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: request, done: 6, failed: 0, team: "Payments" }),
+      ),
+    ).toBe("Requested 6 app registrations for the Payments Team");
+  });
 });

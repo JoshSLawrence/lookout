@@ -15,6 +15,8 @@ import {
   timeLeft,
   claim,
   claimConsequence,
+  request,
+  requestConsequence,
   syncAgo,
 } from "./bulkActions";
 
@@ -634,6 +636,119 @@ describe("a bulk Claim", () => {
       "Nothing was claimed.",
       "3 were skipped: you aren’t one of their Entra owners.",
       3,
+    ]);
+  });
+});
+
+describe("a bulk Request's words", () => {
+  const requested = (
+    over: Partial<BulkAction> = {},
+    counts: Partial<BulkAction["counts"]> = {},
+    skipped: BulkAction["skipped"] = [],
+  ) =>
+    action(
+      {
+        action: "app_registrations.request",
+        status: "finished",
+        endedAt: "2026-11-29T14:06:00Z",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        teamName: "Payments",
+        clientSecretsToDelete: 0,
+        clientSecretsDeleted: 0,
+        skipped,
+        ...over,
+      },
+      { total: 6, skipped: 0, waiting: 0, done: 6, failed: 0, ...counts },
+    );
+  const asItRan = (reason: string, count: number) => ({
+    reason,
+    asItRan: true,
+    message: reason,
+    count,
+  });
+
+  it("guesses it applies as the row's Request button does, given a Team to request for", () => {
+    const can = { manage: () => true, claim: true };
+    const row = {
+      teamId: null,
+      isEntraConnection: false,
+      isMailConnection: false,
+      isKeyVaultConnection: false,
+      deletedInEntraAt: null,
+    } as unknown as Parameters<typeof request.applies>[0];
+    expect(request.applies(row, can)).toBe(true);
+    expect(request.applies(row, { ...can, claim: false })).toBe(false);
+    expect(request.applies({ ...row, teamId: "t" }, can)).toBe(false);
+    expect(request.applies({ ...row, deletedInEntraAt: "2026-11-01T00:00:00Z" }, can)).toBe(false);
+    expect(request.some(2, 3)).toBe("Request 2 of 3");
+    expect(request.danger).toBe(false);
+  });
+
+  it("says the Organization admins get one email, and decide each one", () => {
+    expect(requestConsequence(requested({ status: "prepared" }, { waiting: 6, done: 0 }))).toBe(
+      "Organization admins get one email about all 6, and decide each one.",
+    );
+    expect(requestConsequence(requested({ status: "prepared" }, { waiting: 1, done: 0 }))).toBe(
+      "Organization admins get an email about it, and decide it.",
+    );
+    expect(requestConsequence(requested({ status: "prepared" }, { waiting: 2000, done: 0 }))).toBe(
+      "Organization admins get one email about all 2,000, and decide each one.",
+    );
+  });
+
+  it("says it's requesting for the Team while it runs, then what it requested", () => {
+    const running = bulkLine(
+      requested({ status: "running", endedAt: undefined }, { waiting: 4, done: 2 }),
+      // Seconds in: too soon to say how long is left.
+      Date.parse("2026-11-29T14:05:15Z"),
+    );
+    expect([running.lead, running.rest]).toEqual([
+      "Requesting for the Payments Team.",
+      "2 of 6 app registrations done.",
+    ]);
+    const done = bulkLine(requested());
+    expect([done.tone, done.lead, done.rest, done.requestThose, done.openTeam]).toEqual([
+      "success",
+      "Requested 6 app registrations for the Payments Team.",
+      "",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("says what came of rows skipped as it ran, and failures", () => {
+    const some = bulkLine(
+      requested({}, { total: 7, skipped: 4, done: 2, failed: 1 }, [
+        asItRan("request_pending", 2),
+        asItRan("already_claimed", 1),
+        asItRan("deleted_in_entra", 1),
+      ]),
+    );
+    expect([some.tone, some.lead, some.rest, some.see, some.failed]).toEqual([
+      "warning",
+      "Requested 2 app registrations for the Payments Team.",
+      "1 failed. 2 were skipped: the Payments Team already has pending requests for them. 1 was already claimed by the time Lookout came to it. 1 more was skipped as Lookout came to it.",
+      "See the 1 that failed",
+      true,
+    ]);
+    const one = bulkLine(
+      requested({}, { total: 2, skipped: 1, done: 1 }, [asItRan("request_pending", 1)]),
+    );
+    expect(one.rest).toBe("1 was skipped: the Payments Team already has a pending request for it.");
+
+    const none = bulkLine(
+      requested({}, { total: 2, skipped: 2, done: 0 }, [asItRan("request_pending", 2)]),
+    );
+    expect([none.tone, none.lead, none.rest]).toEqual([
+      "info",
+      "Nothing was requested.",
+      "2 were skipped: the Payments Team already has pending requests for them.",
+    ]);
+    const failed = bulkLine(requested({}, { total: 3, done: 0, failed: 3 }));
+    expect([failed.tone, failed.lead, failed.rest]).toEqual([
+      "danger",
+      "Nothing was requested.",
+      "All 3 failed.",
     ]);
   });
 });

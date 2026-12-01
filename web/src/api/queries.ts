@@ -2592,6 +2592,7 @@ export async function startBulkAction(
   bulkActionId: string,
   confirm?: string,
   teamId?: string,
+  justification?: string,
 ) {
   return unwrap(
     "Starting the bulk action",
@@ -2600,6 +2601,7 @@ export async function startBulkAction(
       body: {
         ...(confirm === undefined ? {} : { confirm }),
         ...(teamId === undefined ? {} : { teamId }),
+        ...(justification === undefined ? {} : { justification }),
       },
     }),
   );

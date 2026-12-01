@@ -2575,6 +2575,18 @@ export interface paths {
          *     Organization admin: 403 otherwise, and 404 for a Team the
          *     Organization doesn't have. Each row checks again as it's claimed.
          *
+         *     An `app_registrations.request` takes `teamId` too, the Team it
+         *     requests for, with the same checks, and `justification`, which only
+         *     it takes and which it needs (400 without it): one for every row's
+         *     claim request. Its phrase
+         *     doesn't name the Team: "request 6 app registrations". It counts once
+         *     against the 10 Requests, claim requests and Membership requests
+         *     together, an Account may submit in an hour, however many rows it
+         *     has, as it starts: past them, it answers 429
+         *     `claim_requests_rate_limited`, with `Retry-After`, and starts
+         *     nothing. The Organization admins get one email for all its claim
+         *     requests, once it ends.
+         *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409
          *     `bulk_action_expired`; one with nothing to do, 409 `nothing_to_do`;
@@ -6471,10 +6483,11 @@ export interface components {
          * @description What a bulk action does, named for its list:
          *     `app_registrations.clean_up_expired` deletes each app registration's
          *     Expired client secrets; `app_registrations.claim` claims each app
-         *     registration for a Team.
+         *     registration for a Team; `app_registrations.request` submits a claim
+         *     request for each, for a Team, with one justification.
          * @enum {string}
          */
-        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim";
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request";
         /**
          * @description `prepared`, until it's started; then `running`, until it has no rows
          *     left to do, when it's `finished`; or `stopped`.
@@ -6508,9 +6521,11 @@ export interface components {
             confirm?: string;
             /**
              * Format: uuid
-             * @description The Team an `app_registrations.claim` claims for. Only for that action, which needs it.
+             * @description The Team an `app_registrations.claim` claims for, or an `app_registrations.request` requests for. Only for those actions, which need it.
              */
             teamId?: string;
+            /** @description Why the Team should have them, for an `app_registrations.request`, which needs it. Only for that action. */
+            justification?: string;
         };
         /** @description How many rows are in each state, and in all. */
         BulkActionCounts: {
@@ -6533,7 +6548,10 @@ export interface components {
              *     `connection_app_registration`, `already_claimed`,
              *     `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
              *     when Lookout's copy of its Entra tenant's owners isn't fresh, or
-             *     `not_entra_owner`.
+             *     `not_entra_owner`. For a Request: `connection_app_registration`,
+             *     `already_claimed` or `deleted_in_entra`, as it was prepared or as
+             *     it ran, or as it ran, `request_pending`, when the Team already
+             *     had a pending claim request for it.
              */
             reason: string;
             /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
@@ -6595,10 +6613,10 @@ export interface components {
             estimatedSeconds: number;
             /**
              * Format: uuid
-             * @description The Team a Claim claims for, once it has started. Absent once that Team is deleted.
+             * @description The Team a Claim claims for, or a Request requests for, once it has started. Absent once that Team is deleted.
              */
             teamId?: string;
-            /** @description The name of the Team a Claim claims for, once it has started, which stays once the Team is deleted. */
+            /** @description The name of the Team a Claim claims for, or a Request requests for, once it has started, which stays once the Team is deleted. */
             teamName?: string;
             /**
              * Format: date-time
@@ -10724,9 +10742,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The Account has 3 bulk actions running. Wait for one to finish, or stop one. */
+            /**
+             * @description The Account has 3 bulk actions running, `bulk_actions_running`:
+             *     wait for one to finish, or stop one. Or, for a Request, it has
+             *     submitted 10 Requests in the last hour,
+             *     `claim_requests_rate_limited`, with `Retry-After`.
+             */
             429: {
                 headers: {
+                    /** @description For `claim_requests_rate_limited`, how many seconds until the Account may submit again. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

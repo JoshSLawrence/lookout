@@ -261,6 +261,79 @@ test("the owner's workflow: select all, claim them for a Team, then clean up fro
     .toBe(0);
 });
 
+// Request, in bulk (slice 5): one justification for every row, one Request
+// from the hour's ten, and one email to the Organization admins.
+test("request all that match for a Team, with one justification, counted once", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { o, api } = await setUp(page);
+  await openList(page, o);
+  await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
+  await bar(page).getByRole("button", { name: "Select all 30 app registrations" }).click();
+  // Claim, then Request, then the one that deletes, last.
+  await expect(bar(page).getByRole("button")).toHaveText([
+    "Clear",
+    "Claim…",
+    "Request…",
+    "Clean up expired…",
+  ]);
+  await bar(page).getByRole("button", { name: "Request…" }).click();
+  const request = page.getByRole("dialog", { name: "Request 20 app registrations" });
+  await expect(request).toContainText(
+    "Organization admins get one email about all 20, and decide each one.",
+  );
+  await expect(request).toContainText("10 of the 30 selected are skipped");
+  await expect(request).toContainText("Already claimed by Payments.");
+  await expect(request).toContainText("A connection's app registration can't be claimed.");
+  const team = request.getByRole("combobox", { name: "Team" });
+  await expect(team).toBeFocused();
+  await expect(team).toHaveValue("");
+  const verb = request.getByRole("button", { name: "Request 20 app registrations" });
+  await expect(verb).toHaveAttribute("aria-disabled", "true");
+  await team.fill("Payments");
+  await request.getByRole("option", { name: "Payments" }).click();
+  await request
+    .getByRole("textbox", { name: "Justification" })
+    .fill("Payments runs the Contoso integrations.");
+  // The phrase doesn't name the Team.
+  await request
+    .getByRole("textbox", { name: "Type request 20 app registrations to confirm" })
+    .fill("request 20 app registrations");
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+  await verb.click();
+  await expect(request).toBeHidden();
+  await expect(
+    page.locator("b", { hasText: "Requested 20 app registrations for the Payments Team." }),
+  ).toBeVisible({ timeout: 60_000 });
+
+  // Each is a pending claim request with the one justification.
+  const requests = (await (
+    await page.request.get(`${api}/claim-requests?status=pending&limit=100`)
+  ).json()) as { claimRequests: { justification: string; appRegistration: { id: string } }[] };
+  expect(requests.claimRequests).toHaveLength(20);
+  expect(
+    requests.claimRequests.every(
+      (r) => r.justification === "Payments runs the Contoso integrations.",
+    ),
+  ).toBe(true);
+  // It counted once against the hour's ten: nine single Requests more go,
+  // for another Team, and the tenth doesn't.
+  const headers = await csrf(page);
+  const ops = await page.request.post(`${api}/teams`, { headers, data: { name: "Operations" } });
+  expect(ops.status()).toBe(201);
+  const { id: opsId } = (await ops.json()) as { id: string };
+  const statuses: number[] = [];
+  for (const r of requests.claimRequests.slice(0, 10)) {
+    const res = await page.request.post(
+      `${api}/app-registrations/${r.appRegistration.id}/claim-requests`,
+      { headers, data: { teamId: opsId, justification: "Operations runs it." } },
+    );
+    statuses.push(res.status());
+  }
+  expect(statuses).toEqual([...Array<number>(9).fill(201), 429]);
+});
+
 test("a change of search clears the selection, and Back never brings one back", async ({
   page,
 }) => {
@@ -334,7 +407,16 @@ for (const width of [390, 320]) {
     await expect(bar(page)).toContainText("All 30 app registrations are selected.");
     expect(await pageWidth()).toBe(width);
     expect(await fits()).toBe(true);
-    await bar(page).getByRole("button", { name: "Clean up expired…" }).click();
+    // Three actions on a phone: the first, then More, with the one that
+    // deletes last in it.
+    await expect(bar(page).getByRole("button")).toHaveText(["Clear", "Claim…", "More"]);
+    await bar(page).getByRole("button", { name: "More" }).click();
+    const more = page.getByRole("menu", {
+      name: "More actions for the selected app registrations",
+    });
+    await expect(more.getByRole("menuitem")).toHaveText(["Request…", "Clean up expired…"]);
+    expect(await pageWidth()).toBe(width);
+    await more.getByRole("menuitem", { name: "Clean up expired…" }).click();
     const dialog = page.getByRole("dialog", { name: "Clean up expired client secrets" });
     await expect(dialog.getByRole("textbox")).toBeVisible();
     expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
