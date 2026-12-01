@@ -322,11 +322,22 @@ export const handlers = {
   members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
 
-  /** Answers member searches. Put it before member, whose path also matches. */
+  /**
+   * Answers member searches, with no close matches unless it's given some.
+   * Put it before member, whose path also matches.
+   */
   searchMembers: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>,
+    body: Omit<ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>, "closeMatches"> &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>>,
     onRequest?: (r: Request) => void,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/member-search", 200, body, onRequest),
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/member-search",
+      200,
+      { closeMatches: [], ...body },
+      onRequest,
+    ),
 
   /** Refuses member searches with 429, as once an Account has searched too often. */
   searchMembersRateLimited: (retryAfter: number) =>

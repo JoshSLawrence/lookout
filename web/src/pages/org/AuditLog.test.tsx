@@ -55,15 +55,17 @@ function useAudit(pages: Parameters<typeof handlers.orgAudit>[0], onRequest?: (u
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
-    handlers.members({
-      members: [
-        {
-          account: blake,
-          role: "member",
-          joinedAt: "2026-11-01T00:00:00Z",
-          lastSignInAt: "2026-11-15T00:00:00Z",
-        },
-      ],
+    // The Actor filter searches, and names whoever a link chose: no member
+    // is loaded up front, so a request for them all has no handler.
+    handlers.searchMembers({ accounts: [blake] }),
+    handlers.member({
+      member: {
+        account: blake,
+        role: "member",
+        joinedAt: "2026-11-01T00:00:00Z",
+        lastSignInAt: "2026-11-15T00:00:00Z",
+      },
+      teams: [],
     }),
     handlers.teams({ teams: [payments] }),
     handlers.teamsById([payments]),
@@ -180,12 +182,13 @@ describe("the Organization audit log", () => {
 
     const filters = screen.getByRole("search", { name: "Filter the audit log" });
     expect(within(filters).getByRole("combobox", { name: "Action" })).toHaveValue("group:claims");
-    expect(within(filters).getByRole("combobox", { name: "Actor" })).toHaveValue(blake.id);
     const chips = within(filters).getByRole("list", { name: "Filters" });
-    expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
+    // The actor is named, though no search has found them.
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
     expect(await within(chips).findByText("Team: Payments")).toBeInTheDocument();
-    // Its date range is set, so More filters starts open.
+    // Its date range is set, so More filters starts open, its searches empty.
     expect(within(filters).getByLabelText("From")).toHaveValue("2026-11-01");
+    expect(within(filters).getByRole("combobox", { name: "Actor" })).toHaveValue("");
 
     await userEvent.click(screen.getByRole("button", { name: "Load 25 older" }));
     await screen.findByRole("row", { name: /Released Payroll API/ });
@@ -210,11 +213,16 @@ describe("the Organization audit log", () => {
         "app_registration.claimed",
       );
     });
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Actor" }), "system");
+    await userEvent.click(screen.getByRole("button", { name: "More filters" }));
+    await userEvent.type(screen.getByRole("combobox", { name: "Actor" }), "lookout");
+    await userEvent.click(await screen.findByRole("option", { name: "Lookout (system)" }));
     await waitFor(() => {
       expect(asked.at(-1)?.get("actor")).toBe("system");
     });
     expect(asked.at(-1)?.get("action")).toBe("app_registration.claimed");
+    expect(
+      screen.getByRole("button", { name: "Remove filter: By Lookout (system)" }),
+    ).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Remove filter: Claimed" }));
     await waitFor(() => {
@@ -248,6 +256,79 @@ describe("the Organization audit log", () => {
     expect(new URLSearchParams(window.location.search).get("teamId")).toBe(found.id);
     expect(await within(chips).findByText("Team: Team 0577")).toBeInTheDocument();
     expect(search).toHaveValue("");
+  });
+
+  it("finds the actor with a Member search, and loads nobody up front", async () => {
+    const asked: URLSearchParams[] = [];
+    const searched: (string | null)[] = [];
+    useAudit([{ entries: [claimed], nextCursor: null }], (url) => asked.push(url.searchParams));
+    server.use(
+      handlers.searchMembers({ accounts: [blake] }, (r) => {
+        searched.push(new URL(r.url).searchParams.get("q"));
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+    const filters = screen.getByRole("search", { name: "Filter the audit log" });
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    const actor = within(filters).getByRole("combobox", { name: "Actor" });
+    // Nothing is asked until 2 characters are typed.
+    expect(searched).toEqual([]);
+
+    await userEvent.type(actor, "blake");
+    const option = await within(filters).findByRole("option", { name: /Blake Member/ });
+    // Each word is marked where it matched, by the one search's rules.
+    expect([...option.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+      "Blake",
+      "blake",
+    ]);
+    // Lookout isn't offered, as "blake" isn't in its name.
+    expect(within(filters).queryByRole("option", { name: "Lookout (system)" })).toBeNull();
+    expect(searched).toEqual(["blake"]);
+
+    await userEvent.click(option);
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("actor")).toBe(blake.id);
+    });
+    expect(new URLSearchParams(window.location.search).get("actor")).toBe(blake.id);
+    expect(actor).toHaveValue("");
+    expect(actor).toHaveAttribute("aria-expanded", "false");
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
+  });
+
+  it("says when the actor from a link is no longer a member", async () => {
+    useAudit([{ entries: [], nextCursor: null }]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () =>
+        HttpResponse.json(
+          { code: "member_not_found", message: "No such member." },
+          { status: 404 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/audit?actor=7e7e7e7e-0000-4000-8000-0000000000ee");
+    const chips = await screen.findByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By an Account no longer here")).toBeInTheDocument();
+  });
+
+  it("names Lookout as the actor from a link, asking for no member", async () => {
+    let asked = false;
+    useAudit([{ entries: [], nextCursor: null }]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () => {
+        asked = true;
+        return HttpResponse.json(
+          { code: "member_not_found", message: "No such member." },
+          { status: 404 },
+        );
+      }),
+    );
+    renderApp("/o/contoso/audit?actor=system");
+    const chips = await screen.findByRole("list", { name: "Filters" });
+    expect(within(chips).getByText("By Lookout (system)")).toBeInTheDocument();
+    await screen.findByText("Nothing matches these filters");
+    expect(asked).toBe(false);
   });
 
   it("says when the Team filtered by has been deleted", async () => {
@@ -728,7 +809,10 @@ describe("exporting the Organization audit log", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
 
     // Changing the filters clears it.
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Actor" }), "system");
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Action" }),
+      "action:app_registration.claimed",
+    );
     await waitFor(() => {
       expect(screen.queryByText(message)).not.toBeInTheDocument();
     });

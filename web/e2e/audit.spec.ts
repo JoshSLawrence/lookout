@@ -43,7 +43,9 @@ test("an Organization admin filters the audit log, and the filters stay in the U
   await expect(created).toHaveCount(0);
 
   // Lookout itself changed nothing here.
-  await filters.getByRole("combobox", { name: "Actor" }).selectOption("system");
+  await filters.getByRole("button", { name: "More filters" }).click();
+  await filters.getByRole("combobox", { name: "Actor" }).fill("lookout");
+  await filters.getByRole("option", { name: "Lookout (system)" }).click();
   await expect(page.getByText("Nothing matches these filters")).toBeVisible();
 
   await filters.getByRole("button", { name: "Clear filters" }).click();

@@ -1,6 +1,7 @@
 {
   "a11y.spec.ts": 197,
   "activity.spec.ts": 51,
+  "actor-filter.spec.ts": 24,
   "allowed-domains.spec.ts": 43,
   "ask-first.spec.ts": 83,
   "audit-places.spec.ts": 42,

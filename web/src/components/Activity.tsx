@@ -6,7 +6,6 @@ import {
   activityQuery,
   auditActionsQuery,
   entraTenantsQuery,
-  membersQuery,
   orgQuery,
   type ActivityOf,
 } from "../api/queries";
@@ -64,14 +63,9 @@ export function ActivityLog({
   const shown = open ? filters : kept;
   // The filter's options. Each one that doesn't load just isn't offered.
   const actions = useQuery(auditActionsQuery(orgSlug));
-  // The Actor filter lists every member, which only Organization admins
-  // may see (ADR-0012), so only they get it.
+  // Every member's activity is for Organization admins (ADR-0012), so
+  // only they get the Actor filter.
   const org = useQuery(orgQuery(orgSlug));
-  const members = useQuery({ ...membersQuery(orgSlug), enabled: org.data?.role === "admin" });
-  const actors: FilterOption[] | undefined = members.data && [
-    ...members.data.map((m) => ({ value: m.account.id, label: m.account.displayName })),
-    { value: "system", label: "Lookout (system)" },
-  ];
   const rangeError = auditRangeError(shown);
   const activity = useAuditList((rows) => ({
     ...activityQuery(orgSlug, of, toAuditQuery(shown), rows),
@@ -86,7 +80,7 @@ export function ActivityLog({
         filters={shown}
         onChange={setFilters}
         actionGroups={actions.data ?? []}
-        actors={actors}
+        actors={org.data?.role === "admin"}
         {...options}
       />
       <ErrorAlert error={actions.error} />

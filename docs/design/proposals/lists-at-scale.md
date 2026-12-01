@@ -790,6 +790,23 @@ Slice 3 built §6.3 on the Teams list, the first list on all of it, and did #432
 - **The plans, at 10,000 Teams** in an Organization and as many in another: the first and a later page by name use `teams_organization_lower_name_key`; the count by name uses an index of the Organization's; a search of 3 letters or more, its count, a later page of it and close matches use `teams_search_trgm_idx`. Your Teams, for someone on 50, reads their memberships by `team_members_organization_account_idx`, its count by that or the primary key. The test checks that each plan names the index it expects and has no sequential scan of `teams` or `team_members`; it doesn't check what else a plan reads beside the index.
 - **#432:** the folded term is a scalar subquery, computed once a query; a query that folds to nothing is tier 4 on the server too, with shared cases; `CloseMatch` takes the transaction and pins the threshold itself; the pin test reads the threshold back on the same connection; the self-hosting guide says Compose sets `POSTGRES_USER` and `POSTGRES_DB` in `compose.yaml`, and what `00069` locks.
 
+### As built: slice 4
+
+Slice 4 made the Actor filter of the audit log and each Activity a Member search, and moved Member search onto the one search. Where it departs from the text above, or settles what it left open:
+
+- **Member search stays a picker's endpoint.** `GET /member-search` takes `limit`, 1 to 20 and 20 by default, as before, and has no cursor or total (§9: "Limits unchanged"). The rate limit for members who aren't admins is unchanged.
+- **Its answer gains `closeMatches`**, an array beside `accounts`, rather than the Teams list's boolean, as a picker lists both at once: the matches first, then the members nearest to what was typed, nearest first, filling what's left of the limit, once 4 characters or more were typed (§5.2, "Pickers pad instead"). A match is never also a close match. Both are read in one read-only `REPEATABLE READ` transaction.
+- **`q` takes 200 characters**, the one search's limit, where it took 100. Its 2 at the least count the words with one space between them, as `search.Query.Text` has them.
+- **The ranking** is §5.3's on the display name, then the folded display name, then the ID. An Account's `search_text` is its name, email and username together, so the name is folded on its own, once for each match, in a `MATERIALIZED` CTE, which the tier then reads several times.
+- **The filter is under More filters**, as the Team and app registration searches are, since a Member search is a labelled field and not a chip. Picking empties the box and puts a chip, "By Dana Invitee". More filters opens by itself when a link sets the actor.
+- **The chip names the actor by ID** (`GET /members/{accountId}`), so a link or a reload names the right person whatever a search would find. That's for Organization admins, as the Actor filter is. One who isn't a member any more is "an Account no longer here", as before.
+- **Lookout itself**, the filter's `system`, is found by its name, "Lookout (system)", by the browser's copy of the rules, and listed first while it matches. A link to it asks for no member.
+- **The marks and the narrowing.** Each result marks the words typed in its name and its email or username; close matches aren't marked. While the server answers newer text, the results listed narrow to it by `matches`, so one that no longer matches never stays to be picked by Enter.
+- **The marks' colour.** `--fg-3` on `--surface-3` is checked only as non-text (3:1), and axe found the email line's marks under 4.5:1, so a mark there has `--fg-2`'s text, and a mark in a name has `--fg`'s, as a picked row's `--accent-soft-fg` isn't checked on `--surface-3`. `Highlight` is unchanged: its parent sets the colour. `direction.md` says so.
+- **The status line** counts close matches apart: "2 members match, and 3 more are close."; with only close matches, "No members match “andersn” exactly. These are close."
+- **Unchanged:** the Activity's Actor filter is offered to Organization admins only, as before, though anyone may search members; the search waits 300 ms and asks from 2 characters (§5.5).
+- **The plans, at 10,000 members** in an Organization and as many in another: a search of 3 letters, one of two words, and close matches read accounts by `accounts_search_trgm_idx`, and none reads every Account. Close matches read the Organization's memberships by a sequential scan of `organization_members`, half of whose rows are the Organization's there; the test doesn't forbid that.
+
 ## 11. Tests for the builder
 
 **Go**
