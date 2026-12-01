@@ -181,7 +181,7 @@ func TestMemberListPlansReadOnlyTheOrganization(t *testing.T) {
 	// the term and not by the Organization, so it reads every matching
 	// Account in the deployment, Fabrikam's and the Organization of 20's
 	// too: the planner can't see the folded term, in a subquery, and expects
-	// a few matches. Only what it lists and counts is checked: Contoso's own.
+	// about 100 matches. Only what it lists and counts is checked: Contoso's own.
 	err := pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
 		q, err := search.Parse("contoso")
 		if err != nil {
