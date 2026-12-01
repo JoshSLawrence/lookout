@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"slices"
 	"strconv"
@@ -388,12 +389,26 @@ type listCursor struct {
 	Expiry *time.Time `json:"e,omitempty"`
 	Count  int        `json:"c,omitempty"`
 	// Tier is the last row's tier, in a ranked list.
-	Tier int       `json:"r,omitempty"`
-	ID   uuid.UUID `json:"i"`
+	Tier int `json:"r,omitempty"`
+	// Search is a hash of the search (searchKey), or 0 with none, so a
+	// cursor from another search is refused rather than read as a place
+	// in this one, where it would skip or repeat rows.
+	Search uint64    `json:"q,omitempty"`
+	ID     uuid.UUID `json:"i"`
 	// Now is the time the first page was read as of. Later pages use it
 	// too, so which client secrets count as expired, and so the next
 	// expiry each row sorts by, stay as they were on the first page.
 	Now time.Time `json:"t"`
+}
+
+// searchKey identifies a search, for a cursor: 0 with none.
+func searchKey(q search.Query) uint64 {
+	if q.Empty() {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("app-registrations\x00" + q.Text()))
+	return h.Sum64()
 }
 
 func (c listCursor) encode() string {
@@ -930,8 +945,9 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 		if err != nil {
 			return AppRegistrationPage{}, err
 		}
-		// A cursor only makes sense in the order that made it.
-		if c.Sort != o.Sort || c.Desc != o.Descending {
+		// A cursor only makes sense in the order, and with the search,
+		// that made it.
+		if c.Sort != o.Sort || c.Desc != o.Descending || c.Search != searchKey(o.Filter.query()) {
 			return AppRegistrationPage{}, ErrInvalidCursor
 		}
 		after = &c
@@ -971,7 +987,7 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 			last := items[len(items)-1]
 			page.Next = listCursor{
 				Sort: o.Sort, Desc: o.Descending, Name: last.SortName, Expiry: last.NextExpiry, Count: last.ClientSecretCount,
-				Tier: last.Tier, ID: last.ID, Now: now,
+				Tier: last.Tier, Search: searchKey(q.search), ID: last.ID, Now: now,
 			}.encode()
 		}
 	}

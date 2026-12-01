@@ -6228,8 +6228,9 @@ type ListAppRegistrationsParams struct {
 	// Sort What to sort by: display name ignoring case, when the next
 	// client secret expires (app registrations with none still to
 	// expire come last either way), or how many client secrets each
-	// has. Left out, it's by name, or best match first with `name`
-	// unless `order` is `desc`: a sort chosen wins over the ranking.
+	// has. Left out, it's by name, or, with `name`, no `sort`, and an
+	// `order` that isn't `desc`, best match first: a sort chosen wins
+	// over the ranking.
 	Sort *ListAppRegistrationsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
 
 	// Order Ascending or descending.

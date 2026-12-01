@@ -295,14 +295,29 @@ func TestMasterListSearch(t *testing.T) {
 		}
 	}
 
-	// A ranked list's cursor is only for a ranked list, with a tier the
-	// search has.
+	// A ranked list's cursor is only for a ranked list of the same search,
+	// with a tier the search has. Another search's would skip or repeat
+	// rows: "po"'s, after its first row, would skip most of "con"'s.
 	ranked := list(q("con") + "&limit=2")
 	if ranked.NextCursor == nil {
 		t.Fatal("no next page of a ranked search")
 	}
 	wantStatus(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q("con")+"&limit=2&cursor="+*ranked.NextCursor), http.StatusOK)
+	// The same search, spaced and cased otherwise, is the same list.
+	wantStatus(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q("  con ")+"&limit=2&cursor="+*ranked.NextCursor), http.StatusOK)
+	byName := list(q("con") + "&sort=name&limit=2")
+	if byName.NextCursor == nil {
+		t.Fatal("no next page of a search by name")
+	}
+	po := list(q("po") + "&limit=1")
+	if po.NextCursor == nil {
+		t.Fatal("no next page of a search for po")
+	}
 	for _, query := range []string{
+		q("con") + "&cursor=" + *po.NextCursor,
+		q("po") + "&cursor=" + *ranked.NextCursor,
+		q("co") + "&sort=name&cursor=" + *byName.NextCursor,
+		"sort=name&cursor=" + *byName.NextCursor,
 		q("con") + "&sort=name&cursor=" + *ranked.NextCursor,
 		q("con") + "&order=desc&cursor=" + *ranked.NextCursor,
 		"cursor=" + *ranked.NextCursor,
