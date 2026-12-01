@@ -39,7 +39,9 @@ function useAgo(loaded: PagedListStatus | undefined): string | undefined {
  * §4.5). The age is outside the live region,
  * so it isn't read out each minute. While a search is out (searching), it
  * says what's searched instead, "Searching 300 Teams…", count being the
- * whole list's (§4.7), or "Searching Teams…" until that's known.
+ * whole list's (§4.7), or "Searching Teams…" until that's known. Covered,
+ * by a SelectionBar, it keeps its place but can't be seen or reached, but
+ * for its count, which a screen reader still has (bulk-actions.md §11.1).
  */
 export function ListStatus({
   count,
@@ -49,6 +51,8 @@ export function ListStatus({
   qualifiers = [],
   loaded,
   searching = false,
+  covered = false,
+  className = "mb-2.5",
   children,
 }: {
   count: number | undefined;
@@ -64,13 +68,23 @@ export function ListStatus({
   loaded?: PagedListStatus;
   /** Whether a search of the list is out, when count is how many it searches. */
   searching?: boolean;
+  /** Whether a SelectionBar is over it. */
+  covered?: boolean;
+  /** Its margin, by default the 10px above a table. */
+  className?: string;
   children?: ReactNode;
 }) {
   const ago = useAgo(loaded);
   return (
-    <div className="mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
+    <div
+      className={cx(
+        "flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2",
+        covered && "invisible",
+        className,
+      )}
+    >
       <p>
-        <span role="status" ref={loaded?.ref}>
+        <span role="status" ref={loaded?.ref} className={covered ? "visible sr-only" : undefined}>
           {searching &&
             (count === undefined
               ? `Searching ${plural}…`

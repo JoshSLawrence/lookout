@@ -500,14 +500,16 @@ SELECT position, object_id, name, entra_tenant_id, state, reason, message, write
 FROM bulk_action_items
 WHERE bulk_action_id = $1 AND position > $2
   AND ($3::text IS NULL OR state = $3::text)
+  AND ($4::text IS NULL OR reason = $4::text)
 ORDER BY position
-LIMIT $4
+LIMIT $5
 `
 
 type ListBulkActionItemsParams struct {
 	BulkActionID uuid.UUID
 	After        int32
 	State        *string
+	Reason       *string
 	MaxRows      int32
 }
 
@@ -527,12 +529,14 @@ type ListBulkActionItemsRow struct {
 }
 
 // A page of a bulk action's rows, in the list's order, after position
-// after: those in state, unless it's NULL.
+// after: those in state, unless it's NULL, and with reason, unless it's
+// NULL.
 func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionItemsParams) ([]ListBulkActionItemsRow, error) {
 	rows, err := q.db.Query(ctx, listBulkActionItems,
 		arg.BulkActionID,
 		arg.After,
 		arg.State,
+		arg.Reason,
 		arg.MaxRows,
 	)
 	if err != nil {

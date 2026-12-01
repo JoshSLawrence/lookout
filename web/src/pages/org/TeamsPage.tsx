@@ -269,7 +269,7 @@ export function TeamsPage() {
  * its count. Its name says the count after a comma, "All Teams, 3", as a
  * tab's does (TabCount).
  */
-function ToggleChip({
+export function ToggleChip({
   ref,
   pressed,
   count,

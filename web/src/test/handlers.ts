@@ -693,6 +693,11 @@ export const handlers = {
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
 
+  /** The signed-in Account's own bulk actions, which an app registration list shows the lines of. */
+  myBulkActions: (
+    bulkActions: ResponseBody<"/api/v1/orgs/{orgSlug}/bulk-actions", "get", 200>["bulkActions"],
+  ) => json("get", "/api/v1/orgs/{orgSlug}/bulk-actions", 200, { bulkActions }),
+
   /** Answers the list of Entra tenants with body, but only after ms. */
   entraTenantsAfter: (
     ms: number,
@@ -1886,13 +1891,16 @@ export const handlers = {
 /**
  * What every signed-in page asks for in the background, answered with
  * nothing to show: the Help menu's links, the Requests count in the sidebar
- * and the top bar's sync status. The test server answers these unless a test
- * says otherwise with server.use, so that a test needn't add them to render a
- * page (#375). Anything else without a handler fails the test.
+ * and the top bar's sync status, and the person's own bulk actions, whose
+ * lines each app registration list shows. The test server answers these
+ * unless a test says otherwise with server.use, so that a test needn't add
+ * them to render a page (#375). Anything else without a handler fails the
+ * test.
  */
 export const appShellDefaults = [
   handlers.getMeta(),
   handlers.claimRequests([]),
   handlers.membershipRequests([]),
   handlers.entraTenants({ entraTenants: [] }),
+  handlers.myBulkActions([]),
 ];

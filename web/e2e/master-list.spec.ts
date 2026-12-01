@@ -282,7 +282,8 @@ test.describe("at 1280px", () => {
     // Every name stays readable: whole, or at least 4rem of it. Its pill
     // and +N fit beside it, inside the cell. A name's link is the one with
     // its title; a Partially managed row's count is a link too.
-    const names = table.locator("tbody > tr > td:nth-child(2) a[title]");
+    // The name's cell is marked, wherever the box and the expander put it.
+    const names = table.locator('tbody > tr > td[data-cell="name"] a[title]');
     await expect(names).toHaveCount(9);
     const unreadable = await names.evaluateAll((links) =>
       links
@@ -331,16 +332,23 @@ test.describe("at 1280px", () => {
       // The actions stay put while a table scrolls sideways, so each row's
       // name, and everything under it, is clear of them, with room to spare
       // for fonts that render wider, as Linux's do in CI.
+      // Every row's name cell is found, by its mark, so no row passes for
+      // want of one.
       const covered = () =>
         page
           .getByRole("table")
           .first()
-          .evaluate((t) =>
-            [...t.querySelectorAll(":scope > tbody > tr")]
-              .filter((tr) => tr.children.length >= 3)
-              .flatMap((tr) => {
+          .evaluate((t) => {
+            const rows = [...t.querySelectorAll(":scope > tbody > tr")].filter(
+              (tr) => tr.children.length >= 3,
+            );
+            const names = rows.map((tr) => tr.querySelector(':scope > td[data-cell="name"]'));
+            return {
+              rows: rows.length,
+              names: names.filter((n) => n !== null).length,
+              tight: rows.flatMap((tr, i) => {
                 const actions = (tr.lastElementChild as HTMLElement).getBoundingClientRect().left;
-                return [...(tr.children[1] as HTMLElement).querySelectorAll("a, span, button")]
+                return [...(names[i]?.querySelectorAll("a, span, button") ?? [])]
                   .filter((el) => el.getClientRects().length > 0)
                   .map((el) => ({
                     text: el.textContent,
@@ -348,9 +356,12 @@ test.describe("at 1280px", () => {
                   }))
                   .filter((el) => el.spare < 8);
               }),
-          );
+            };
+          });
       // Polled, as the list lays itself out again for its new width.
-      await expect.poll(covered, { message: `at ${String(width)}px` }).toEqual([]);
+      await expect
+        .poll(covered, { message: `at ${String(width)}px` })
+        .toEqual({ rows: 9, names: 9, tight: [] });
       const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
       await expect(soonest.getByText(`Expires in ${String(days)} days`)).toBeInViewport({
         ratio: 1,
@@ -383,7 +394,11 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
-    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(2) .rounded-pill");
+    // Every row's name cell, by its mark: on a phone the second, as the
+    // expander is under the box (bulk-actions.md §11.2).
+    const nameCells = outer.locator(':scope > tbody > tr > td[data-cell="name"]');
+    await expect(nameCells).toHaveCount(9);
+    const rowPills = nameCells.locator(".rounded-pill");
     expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
     const cutOnPhone = await rowPills.evaluateAll((els) =>
       els

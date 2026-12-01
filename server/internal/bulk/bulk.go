@@ -380,17 +380,26 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, all bool, stat
 	return out, nil
 }
 
+// Reasons are the codes a row is skipped for, as it's prepared
+// (cleanUpExpiredItems) or as it runs (run.go), which the rows endpoint
+// filters by. A row that fails has none: its message says why.
+var Reasons = []string{
+	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
+	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up", bindings.BulkReasonAskedAgain,
+}
+
 // Items returns a page of a bulk action's rows, in the list's order, after
-// position after, those in state, if it's set, and the position to ask for
-// the next page after, or 0 on the last. Who may read them is as for Get.
-func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID, state *State, after, limit int) ([]Item, int, error) {
+// position after, those in state and with reason, each if it's set, and the
+// position to ask for the next page after, or 0 on the last. Who may read
+// them is as for Get.
+func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID, state *State, reason *string, after, limit int) ([]Item, int, error) {
 	if after < 0 || after > math.MaxInt32 || limit < 1 || limit > entra.MaxPageSize {
 		return nil, 0, fmt.Errorf("%w: a page starts after a row's position, and holds 1 to %d rows", ErrInvalidSelection, entra.MaxPageSize)
 	}
 	if _, err := s.Get(ctx, m, id); err != nil {
 		return nil, 0, err
 	}
-	p := dbq.ListBulkActionItemsParams{BulkActionID: id, After: int32(after), MaxRows: int32(limit) + 1}
+	p := dbq.ListBulkActionItemsParams{BulkActionID: id, After: int32(after), MaxRows: int32(limit) + 1, Reason: reason}
 	if state != nil {
 		p.State = new(string(*state))
 	}

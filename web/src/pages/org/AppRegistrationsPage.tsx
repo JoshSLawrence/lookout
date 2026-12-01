@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import {
@@ -14,6 +14,8 @@ import {
 import type {
   AppRegistration,
   AppRegistrationFilters,
+  BulkActionName,
+  BulkSelection,
   EntraTenant,
   Management,
 } from "../../api/client";
@@ -26,6 +28,8 @@ import {
   PopoverButton,
   RowPills,
 } from "../../components/AppRegistrationParts";
+import { cleanUpExpired, matchesWhat, selectionWords } from "../../bulkActions";
+import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
 import {
@@ -43,6 +47,8 @@ import {
   PageHeader,
   Pill,
   Select,
+  SelectCell,
+  SelectionBar,
   SkeletonRows,
   Table,
   buttonStyles,
@@ -55,12 +61,15 @@ import {
   stickyActionsHead,
   type Definition,
   type Column,
+  type SelectionAction,
 } from "../../components/ui";
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
+import { useManageableTeams } from "../../useManageableTeams";
 import { usePagedList } from "../../usePagedList";
+import { useSelection } from "../../useSelection";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
 import { useUrlSearchBox } from "../../useUrlSearchBox";
@@ -205,7 +214,8 @@ function layoutFor(width: number): Layout {
 
 function columnsFor(layout: Layout): Column[] {
   return [
-    { label: "Expand", hidden: true, className: "w-9" },
+    // On a phone the expander is under the row's box, in its column.
+    ...(layout.expiry ? [{ label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" }] : []),
     { label: "Name", className: "w-full" },
     ...(layout.tenant ? ["Entra tenant"] : []),
     ...(layout.team ? ["Team"] : []),
@@ -221,7 +231,10 @@ function columnsFor(layout: Layout): Column[] {
 
 /**
  * A page at a time of the master list, filtered: the master list itself,
- * and a Team's view of the app registrations it claims.
+ * a Team's view of the app registrations it claims, and an Entra tenant's.
+ * Its rows can be selected, and acted on together (bulk-actions.md): the
+ * selection bar takes the status line's place while any are, and the line
+ * of a bulk action the person started is above it.
  */
 export function AppRegistrationList({
   orgSlug,
@@ -264,22 +277,102 @@ export function AppRegistrationList({
   const root = useRef<HTMLDivElement>(null);
   const layout = layoutFor(useWidth(root));
   const columns = columnsFor(layout);
+
+  // Selection (bulk-actions.md §4, §5): any change to the query, its page
+  // size included, starts afresh.
+  const selection = useSelection({
+    key: hashKey(appRegistrationsQuery(orgSlug, filters, paged.foot.rows).queryKey),
+    rows: paged.items?.map((a) => a.id),
+    total,
+  });
+  // Which Teams the person manages, for the count on the bar's buttons,
+  // asked for once a row is ticked.
+  const { canManage } = useManageableTeams(orgSlug, !selection.empty);
+  const [acting, setActing] = useState<BulkActionName>();
+  const [sent, setSent] = useState<BulkSelection>();
+  const words =
+    selection.empty || total === undefined
+      ? undefined
+      : selectionWords({
+          selection: selection.state,
+          selected: selection.selected,
+          total,
+          shown: apps.length,
+          allShownTicked: selection.head === "all",
+          what: filtered ? matchesWhat(filters, {}) : "",
+          plural: "app registrations",
+        });
+  // An action is there only if it applies to a selected row; with all
+  // that match, the browser can't know, so it is, with no count (§3).
+  const actions = [cleanUpExpired].flatMap((a): SelectionAction[] => {
+    let label = a.label;
+    if (selection.state.kind === "ids") {
+      const ticked = apps.filter((app) => selection.isSelected(app.id));
+      const applies = ticked.filter((app) => a.applies(app, canManage)).length;
+      if (applies === 0) return [];
+      if (applies < ticked.length) label = a.some(applies, ticked.length);
+    }
+    return [
+      {
+        label: `${label}…`,
+        danger: a.danger,
+        onClick: () => {
+          setSent(
+            selection.state.kind === "ids"
+              ? { ids: [...selection.state.ids] }
+              : { query: filters, except: [...selection.state.except] },
+          );
+          setActing(a.action);
+        },
+      },
+    ];
+  });
+  const status = (covered: boolean) => (
+    <ListStatus
+      count={total}
+      noun="app registration"
+      qualifiers={[filtered && "matching these filters"]}
+      loaded={paged.status}
+      covered={covered}
+      className=""
+    >
+      {besideCount}
+    </ListStatus>
+  );
   return (
     <div ref={root} className={className}>
       <ErrorAlert error={list.error} />
-      <ListStatus
-        count={total}
-        noun="app registration"
-        qualifiers={[filtered && "matching these filters"]}
-        loaded={paged.status}
-      >
-        {besideCount}
-      </ListStatus>
+      <BulkLines orgSlug={orgSlug} />
+      <SelectionBar
+        status={status}
+        words={words}
+        label="Actions for the selected app registrations"
+        actions={actions}
+        onSelectAll={selection.selectAllMatching}
+        onClear={selection.clear}
+      />
+      {acting && sent && (
+        <BulkConfirmDialog
+          orgSlug={orgSlug}
+          action={acting}
+          selection={sent}
+          onClose={() => {
+            setActing(undefined);
+          }}
+          onStarted={() => {
+            selection.clear();
+          }}
+          afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
+        />
+      )}
       {list.isPending && (
         <>
           <p className="sr-only">Loading app registrations…</p>
-          <Table head={columns} className="relative">
-            <SkeletonRows columns={columns.length} />
+          <Table
+            head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+            className="relative"
+          >
+            <SkeletonRows columns={columns.length + 1} />
           </Table>
         </>
       )}
@@ -303,7 +396,15 @@ export function AppRegistrationList({
           (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
         ))}
       {apps.length > 0 && (
-        <Table head={columns} className="relative">
+        <Table
+          head={columns}
+          className="relative"
+          selection={{
+            head: selection.head,
+            label: `Select all ${apps.length.toLocaleString()} shown`,
+            onToggle: selection.toggleShown,
+          }}
+        >
           {apps.map((a) => (
             <Row
               key={a.id}
@@ -311,6 +412,10 @@ export function AppRegistrationList({
               app={a}
               tenant={tenantsById.get(a.entraTenantId)}
               layout={layout}
+              selected={selection.isSelected(a.id)}
+              onSelect={(on, shift) => {
+                selection.toggle(a.id, on, shift);
+              }}
             />
           ))}
         </Table>
@@ -345,6 +450,30 @@ function NoAppRegistrationsYet({ orgSlug }: { orgSlug: string }) {
         : "Lookout lists app registrations here once an Organization admin registers an Entra tenant and it syncs."}
     </EmptyState>
   );
+}
+
+/**
+ * The filters set, each after " · ", as a bulk action's result page says
+ * what it was started from: " · Contoso · Expired, unmanaged".
+ */
+export function FiltersSaid({
+  orgSlug,
+  filters,
+}: {
+  orgSlug: string;
+  filters: AppRegistrationFilters;
+}) {
+  const tenants = useQuery({
+    ...entraTenantsQuery(orgSlug),
+    enabled: filters.entraTenantId !== undefined,
+  });
+  const team = useQuery({
+    ...teamQuery(orgSlug, filters.teamId ?? ""),
+    enabled: filters.teamId !== undefined,
+    retry: false,
+  });
+  const said = activeFilters(filters, tenants.data ?? [], team.data?.name);
+  return <>{said.map((f) => ` · ${f.label}`).join("")}</>;
 }
 
 /** A filter that's set, as a chip: what it says, and what removing it sets. */
@@ -1082,17 +1211,31 @@ function Row({
   app,
   tenant,
   layout,
+  selected,
+  onSelect,
 }: {
   orgSlug: string;
   app: AppRegistration;
   tenant: EntraTenant | undefined;
   layout: Layout;
+  selected: boolean;
+  onSelect: (on: boolean, shift: boolean) => void;
 }) {
   // Kept with the history entry, so Back opens it again.
   const [open, setOpen] = useEntryOpen(`app-registration ${app.id}`);
   const detailId = useId();
   const phone = !layout.expiry;
   const attention = <BindingsAttention app={app} />;
+  const expander = (
+    <Expander
+      expanded={open}
+      onToggle={() => {
+        setOpen(!open);
+      }}
+      label={`the client secrets of ${app.displayName}`}
+      controls={open ? detailId : undefined}
+    />
+  );
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
   // reads as two rows.
@@ -1105,23 +1248,35 @@ function Row({
   ];
   return (
     <Fragment>
-      <tr className="whitespace-nowrap">
-        <Cell className={cx("w-9 pr-0", phone && "pl-1.5 align-top")}>
-          <Expander
-            expanded={open}
-            onToggle={() => {
-              setOpen(!open);
-            }}
-            label={`the client secrets of ${app.displayName}`}
-            controls={open ? detailId : undefined}
-          />
-        </Cell>
+      <tr className="whitespace-nowrap" data-selected={selected || undefined}>
+        {/* The box column's 40px come from the name's (bulk-actions.md
+            §11.2). Beside the box, the expander needs no padding of its
+            own, and the name less; on a phone, where each row is a block of
+            lines, the expander goes under the box, in its column, so the
+            name keeps the room for its row's counts on the smallest phone.
+            There the name needs no left padding, as the box's column
+            already leaves 12px beside it, and keeps its right padding,
+            clear of the actions beside it. */}
+        <SelectCell
+          checked={selected}
+          label={`Select ${app.displayName}`}
+          onChange={onSelect}
+          top={phone}
+        >
+          {phone ? expander : undefined}
+        </SelectCell>
+        {!phone && <Cell className="w-6 pr-0 pl-0">{expander}</Cell>}
         {/* The name column takes the room the others leave. Short of it,
             the name shortens, with the whole of it on hover and in its
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
+        {/* data-cell names it for the e2e tests, wherever the box and the
+            expander put it, whether or not the name is cut. */}
+        <Cell
+          data-cell="name"
+          className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}
+        >
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -1151,10 +1306,12 @@ function Row({
         </Cell>
         {layout.tenant && (
           <Cell>
-            {/* One line, at most 128px, as before: an exception to the Names
-                rule until slice 3 changes the list's rows (direction.md,
-                Names; ui-review-at-scale.md §5.1). */}
-            <Name lines={1} className="w-max max-w-32">
+            {/* One line, at most 112px: an exception to the Names rule until
+                slice 3 of ui-review-at-scale.md changes the list's rows
+                (direction.md, Names; §5.1). It was 128px until the box
+                column (bulk-actions.md §5) needed 16px of the row at
+                1280px, so a claimed row's line under its name stays one. */}
+            <Name lines={1} className="w-max max-w-28">
               <TenantName tenant={tenant} titled={false} />
             </Name>
           </Cell>
@@ -1205,7 +1362,10 @@ function Row({
       </tr>
       {open && (
         <tr id={detailId}>
-          <td colSpan={columnsFor(layout).length} className="bg-surface-2 py-3 pr-4 pl-12">
+          <td
+            colSpan={columnsFor(layout).length + 1}
+            className={cx("bg-surface-2 py-3 pr-4", phone ? "pl-12" : "pl-[88px]")}
+          >
             {/* Zero wide to the table's layout, and as wide as the cell
                 once laid out, so wide credentials scroll inside their own
                 container rather than widen the table. */}

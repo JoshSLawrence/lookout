@@ -33,6 +33,7 @@ export { Badge, Pill, type PillTone } from "./Pill";
 export { PopoverContainer } from "./popoverContainer";
 export { SaveBar, type SaveBarProblem } from "./SaveBar";
 export { SearchBox } from "./SearchBox";
+export { SelectionBar, type SelectionAction, type SelectionWords } from "./SelectionBar";
 export { SettingsForm } from "./SettingsForm";
 export {
   LeaveGuards,
@@ -63,7 +64,7 @@ export {
   type Tone,
 } from "./styles";
 export { Switch } from "./Switch";
-export { Cell, Expander, Row, Table, type Column } from "./Table";
+export { Cell, Expander, Row, SelectCell, Table, type Column, type TableSelection } from "./Table";
 export { TabCount, TabNav, Tabs, type Tab } from "./Tabs";
 export { ToastProvider } from "./Toast";
 export { Tooltip } from "./Tooltip";

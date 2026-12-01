@@ -6218,7 +6218,10 @@ type ListBulkActionItemsParams struct {
 	// Outcome Only rows in this state.
 	Outcome *BulkActionItemState `form:"outcome,omitempty" json:"outcome,omitempty"`
 
-	// Cursor The `nextCursor` of the previous page, requested with the same `outcome`. Leave it out for the first page.
+	// Reason Only rows skipped for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. Any other value answers 400, naming the codes there are.
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
 	// Limit How many rows to return, 1 to 100.
@@ -9321,6 +9324,19 @@ func (siw *ServerInterfaceWrapper) ListBulkActionItems(w http.ResponseWriter, r 
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "outcome"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "outcome", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "reason" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "reason", r.URL.Query(), &params.Reason, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "reason"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reason", Err: err})
 		}
 		return
 	}

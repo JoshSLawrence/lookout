@@ -642,8 +642,13 @@ describe("the master list", () => {
         );
         renderApp("/o/contoso/app-registrations");
         const row = await screen.findByRole("row", { name: /Payroll API/ });
-        const headings = screen
-          .getAllByRole("columnheader")
+        const [box, ...rest] = screen.getAllByRole("columnheader");
+        // The first is the box column's: the heading's box, and no text (bulk-actions.md §5).
+        expect(box).toHaveTextContent(/^$/);
+        expect(
+          within(box as HTMLElement).getByRole("checkbox", { name: "Select all 1 shown" }),
+        ).toBeInTheDocument();
+        const headings = rest
           .map((h) => h.textContent)
           .filter((t) => t !== "Expand" && t !== "Actions");
         expect(headings).toEqual(shown);
