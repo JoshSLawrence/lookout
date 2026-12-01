@@ -1,0 +1,407 @@
+# UI review at scale
+
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 are new and wait on the owner (§9). Slice 1 is built (§7, As built).** For #395, #396, #397 and #398.
+
+**Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
+
+## 1. Summary
+
+I went through the web app on a demo Organization with about 10,000 members, 300 Teams, 5,000 app registrations, 477 Rotation bindings and 30 Registered vaults, with names up to about 180 characters. I found 31 layout problems (§3). Almost all of them have one of four causes:
+
+1. **A name shares its line with a Pill or sits in a fixed-width box**, so the name is cut to a few characters while other columns have room to spare.
+2. **A long name is handled differently on every page**: cut at one line here, wrapped over nine lines there, cut with no way to read it somewhere else.
+3. **A sentence lists every item**, so it's readable at 3 and a wall at 64.
+4. **A table that's too wide scrolls sideways**, or, on the Overview on a phone, makes the whole page scroll sideways.
+
+**Recommended:**
+
+1. **One rule for names** (§5.4): whole in the page title; everywhere else at most two lines, then an ellipsis, with the whole name in the tooltip and on the page the name links to. The name's column is the one that takes the spare width. One small component, `Name`, does it.
+2. **A Pill never shares a line with a name** (§5.1). On the App registrations list the Pill and the Entra tenant go under the name, which gives the name about 45 characters a line instead of 6 (#395). The phone card gets the Team.
+3. **A number is the last thing in its cell** (§5.2). The Key Vaults table's "8 failing" Pill goes before the count, as the owner suggested (#396).
+4. **A sentence names at most three; more is a count that opens the list** (§5.3). "64 Teams set their own, 6 of them Locked", and the count opens a dialog with a table and a search (#397).
+5. **The breadcrumb keeps the crumbs you can click** and cuts the open page's crumb first, since the title under it has the whole name (#398).
+6. **No table makes the page scroll sideways**, and a test checks it on every page with long names (§8).
+7. **A Rotation binding is named vault first** (§5.8, the owner's change to D7). A Key Vault secret's name is unique only within its vault, so four bindings can all be `test-secret`. The binding's page reads Key Vault, then the secret's name, then the rest; wherever else a binding is named without its vault in view, it's "contoso-prod / test-secret".
+
+Nine small slices, one pull request each (§7). Eleven decisions made, four new ones for the owner (§9).
+
+## 2. How I reviewed
+
+- **Where:** the scale demo, in a browser, at 1280×800 and 390×844.
+- **How:** on each page a script measured the page's sideways overflow, each table's column widths, sideways scroll and row heights, every cut-off text with how much of it shows and whether it has a tooltip, and every paragraph over 300 characters. I read screenshots of the worst pages.
+- **Personas:** Avery Operator (Organization admin), Blake Member (Team owner) and Dana Invitee (plain member).
+
+**What I didn't cover.** Read §3 with these in mind:
+
+- **Light theme in the app.** The browser followed the system's dark theme. The layout doesn't depend on the theme, and the mock is checked in both.
+- **Some admin pages at 1280px:** an Entra tenant's page, a Key Vault connection's page, the Email tabs and the three Platform pages. The browser's session was changed to another persona partway through, by another session sharing the browser profile, and I didn't go back. The Email tabs were measured at 390px and had no problems.
+- **Dana** at 1280px only, on four pages. **Blake** mostly at 390px.
+- **Dialogs, loading states and error states.** I was asked to browse only, so I opened no dialog, ticked no box and broke nothing. §3 has no finding about them because I didn't see them, not because they're fine.
+
+Dates in the demo read "Nov 29, 2026, 4:50 AM" because the browser's locale was US English. That's the browser, not a finding.
+
+## 3. Findings
+
+Kinds: **cut** (truncation hides what matters), **huge row**, **scroll** (a table or the page scrolls sideways), **wall** (of text), **align**, **actions**. Widths are the viewport's. "All" means every persona that can see the page.
+
+| # | Page | Width | Persona | What happens | Kind | Where it goes |
+|---|---|---|---|---|---|---|
+| F1 | Overview, Your Teams | 390 | All | The **page** scrolls sideways by 589px: the table is 1,053px wide and its container doesn't hold it | scroll | §5.5, slice 6 |
+| F2 | Overview, Your Teams | 1280 | Avery, Blake | The table is 1,053px in a 951px page, so it scrolls and **To decide is off the edge**. The headings can't wrap ("Expiring in 30 days, unmanaged" is 208px) | scroll | §5.5, slice 6 |
+| F3 | Overview, Your Teams | Both | All | The Team is cut at 192px of a 622px name, with **no tooltip** | cut | §5.4, slice 6 |
+| F4 | App registrations | 1280 | Avery, Blake | Name column 219px; the name gets 64 to 109px of it beside the Pill: "Adventu…". Three rows in a row read the same (#395) | cut | §5.1, slice 3 |
+| F5 | App registrations | 1280 | All | Entra tenant cut at 128px of 495px; Team cut at 96px ("Payments Pl…") (#395) | cut | §5.1, slice 3 |
+| F6 | App registrations | 1280 | Dana | With no Claim button the Name column is 340px, and the name is still cut (197 of 273px) because the Pill is beside it | cut | §5.1, slice 3 |
+| F7 | App registrations | 390 | All | The card has no Team (#395). The name is one line, so "Adventure Works API Gateway…" three times | cut | §5.1, slice 3 |
+| F8 | Key Vaults, Vaults | 1280 | Avery | "48 ● 8 failing": the count sits left of the plain rows' counts (#396) | align | §5.2, slice 4 |
+| F9 | Key Vaults, Vaults | 390 | Avery | The table is 849px wide and scrolls sideways by 508px. The Connections table collapses on a phone; this one doesn't | scroll | §5.2, slice 4 |
+| F10 | Key Vaults, Vaults | 1280 | Avery | A long connection name wraps to 3 lines, and Shared with to 3 lines before its "+9"; rows up to 98px | huge row | §5.4, slice 4 |
+| F11 | Defaults | 1280 | Avery | "64 Teams set their own: …" is 2,140 characters, 336px tall, under three settings (#397) | wall | §5.3, slice 5 |
+| F12 | Defaults | 390 | Avery | The same paragraph is 1,040px tall, three times: the page is 5,944px | wall | §5.3, slice 5 |
+| F13 | Defaults | Both | Avery | One 343-character policy warning for each Entra tenant under Lifetime: two in the demo, one more for every tenant with a policy | wall | §5.3, slice 5 |
+| F14 | Binding page | 1280 | Avery | Breadcrumb "C. / A… / Litware S… / litware-sharepoint-…": the three crumbs you can click are crushed (#398) | cut | §5.4, slice 2 |
+| F15 | Binding page, Team page | 390 | All | The breadcrumb shows only the open page's name, cut, which the title repeats. There's no way up | actions | §5.4, slice 2 |
+| F16 | Binding page | 1280 | Avery | Details rail: the Key Vault secret's name is 5 lines of mono (105px), and repeats the title above it (#398) | huge row | §5.4, slice 7 |
+| F17 | Binding page | Both | Avery | "Client secrets of this binding": rows of 116 to 166px at 1280 and 177 to 226px at 390 | huge row | §5.4, slice 7 |
+| F18 | App registration, Client secrets | 1280 | Avery | Rows up to 169px: "Current of" then the binding's whole 123-character name, and a cleanup error in full | huge row | §5.4, slice 7 |
+| F19 | App registration, Client secrets | 390 | Avery | One row is 460px tall; the table scrolls sideways by 12px | huge row | §5.4, slice 7 |
+| F20 | Registered vault page | 1280 | Avery | Bindings table: the Key Vault secret wraps to 4 or 5 lines, rows up to 145px. The app registration page cuts the same name to one line | huge row | §5.4, slice 7 |
+| F21 | Registered vault page | 390 | Avery | The same table scrolls sideways by 354px, rows up to 224px | scroll | §5.4, slice 7 |
+| F22 | Registered vault page | Both | Avery | The line under the table lists every Team's count: 842 characters ("Showing 48 of 48 · Payments Platform 12 · …") | wall | §5.3, slice 7 |
+| F23 | Requests, To decide | 1280 | Avery, Blake | The Request column is 176px and Requested by is 679px. A long name wraps over 9 lines (252px row), and the table still scrolls sideways by 312px | huge row | §5.6, slice 8 |
+| F24 | Audit log | 1280 | Avery | A 100-character member name in Who (260px) makes a 119px row | huge row | §5.4, slice 8 |
+| F25 | Notifications, From your Teams | Both | All | A 100-character Team name is 3 lines of bold link at 390px, and one very wide line at 1280 (#398) | huge row | §5.4, slice 8 |
+| F26 | Team page, binding page | 390 | All | The title wraps to 4 or 5 lines (112 to 140px). It's whole, which is right; the mono title is large for a phone | huge row | §5.4, slice 2 |
+| F27 | Key Vaults, Connections | 390 | Avery | The Entra connections table scrolls sideways by 116px | scroll | §5.5, slice 4 |
+| F28 | App registrations, Key Vaults | Both | All | The page description is 2 to 3 lines; §3 says one line about the object, or nothing | wall | §5.7, small |
+| F29 | Teams list | 390 | Avery | Scrolls sideways by 105px; Team owners with long names make a 250px row | scroll | Out of scope (§10) |
+| F30 | Team page, Members | Both | Avery, Blake | Scrolls sideways by 102px at 1280 for an admin, and by 167 to 265px at 390, hiding Make Team owner and Remove | scroll | Out of scope (§10) |
+| F31 | Members | 1280 | Avery | 1,273 rows on one page, 72,000px tall; moving on from it took seconds | huge row | Out of scope (§10) |
+
+**By kind:** cut 6, huge row 11, scroll 7, wall 5, align 1, actions 1.
+
+**The worst:** F1 (the page itself scrolls sideways on a phone, on the first page everyone sees), F2 (a column nobody can see at 1280), F4 (#395), F11 (#397), F23 (a nine-line name beside 679 empty pixels) and F14 (#398).
+
+## 4. What already works
+
+Worth keeping, and the rules in §5 follow them:
+
+- Shared with's **"two names, then +9"** opens the rest in a popover. That's the right shape for a list of names; §5.3 makes it the rule.
+- The app registration page's Rotation bindings table cuts a Key Vault secret's name to one line with the whole name in its tooltip, and the name links to the page that shows it whole.
+- The Connections table, the Entra tenants table and the Email tabs collapse on a phone and don't scroll.
+- The Team and app registration titles wrap rather than being cut.
+
+## 5. The fixes
+
+### 5.1 App registrations list (#395)
+
+**Problem.** The row's name and its management Pill are on one line in a 219px column (F4 to F6). The Pill never shrinks, so the name does. Entra tenant and Team have fixed maximum widths of 128px and 96px. On a phone the card leaves the Team out, and names are one line (F7).
+
+**Options.**
+
+- **A. The Pill goes under the name, and so does the Entra tenant (recommended).** The name has its own line and wraps to two. Under it, one line: the management Pill, the "3 need attention" Pill when there is one, then in 12px the Entra tenant and the Rotation bindings hint ("Contoso · No Rotation bindings · 7 unmanaged"). The Entra tenant column goes; its filter stays. The Name column takes all the spare width, about 330px at 1280, so about 45 characters a line. The Team column is 170px and wraps to two lines. Every row is then two or three lines, about 56 to 76px, where today they're 43 to 75px.
+- **B. A Management column.** The Pill gets a column of its own, which lines the Pills up. But a column costs 132px, so the name ends up narrower than in A, unless Entra tenant and Write access both go.
+- **C. Only move the Pill under the name.** Keep every column. The name gets 219px, about 30 characters a line. Entra tenant and Team stay cut.
+
+**Recommendation: A.** The name is what people scan for, so it should get the most room. The Entra tenant matters less on each row, and the filter above the table already narrows by it.
+
+**On a phone (recommended with any of the above).** The name wraps to two lines. The line under it becomes "Entra tenant · Team", the Team a data link, or "Unclaimed" in words. Nothing else changes.
+
+This applies to all three app registration lists: the master list, a Team's App registrations tab (which has no Team column) and an Entra tenant's (which has no tenant to show).
+
+### 5.2 Key Vaults table (#396)
+
+**Problem.** The Bindings cell is the count, then a Pill. The cell is right-aligned, so the Pill takes the right edge and pushes the count left (F8).
+
+**Options.**
+
+- **A. The Pill goes before the count (recommended; the owner's suggestion).** The count is the last thing in the cell, so every count ends at the same edge.
+- **B. A column for failing.** "8" in a Failing column of its own. It lines up too, but it spends a column on what is empty in most rows.
+- **C. The Pill under the count.** It lines up, and makes those rows taller.
+
+**Recommendation: A**, and make it a rule for every numeric column (§6.2).
+
+**With it, on a phone (F9).** Under 640px of table width the row becomes a block, as the Connections table's does: the name over its host, then the health and "8 failing" Pills, then one 12px line, "Fabrikam · All Teams · 48 Rotation bindings", the count a data link. The Entra connections table on the Connections tab does the same (F27).
+
+**Shared with (F10).** One name on one line, cut if it's long, then "and 10 more Teams", which opens the popover it opens today. Two long names took three lines.
+
+### 5.3 "N Teams set their own" (#397)
+
+**Problem.** Under each unlocked default, the help names every Team that sets its own value. With 64 Teams that's 2,140 characters, three times on the page (F11, F12).
+
+**Options.**
+
+- **A. A count that opens a dialog (recommended).** The help says "64 Teams set their own, 6 of them Locked." The count, "64 Teams", has the dotted underline of "more here" and opens a `Dialog`: "Teams that set their own Lifetime", with "The Organization default is 180 days." under it; a search field, "Team name contains…"; a `ListStatus` ("**64** Teams · 6 Locked", or "**3** of 64 Teams · “commerce”"); and a `Table` that scrolls inside the dialog under a sticky heading: Team (a data link to that Team's Defaults tab), the value, and a lock with "Locked". One button, Close. On a phone the lock goes under the Team's name. With three Teams or fewer the sentence still names them, as links, and there's no dialog: "2 Teams set their own: Payments Platform (14 days) and Analytics (21 days, Locked)."
+- **B. A link to the Teams list, filtered.** "64 Teams set their own" opens Teams filtered to them. It needs a new filter and a new column on a list that #390 to #394 are redesigning, and it takes the admin away from the form they're filling in.
+- **C. Open in place.** A disclosure under the setting with a scrolling list. It keeps the admin on the page, but a 64-row list inside a settings row pushes the next settings away, and three of them can be open at once.
+
+**Recommendation: A.** The admin is deciding whether to change or Lock a default. They need to see who it affects, without leaving the form and without the form moving.
+
+The Teams come with the page's data already (the defaults' overrides), so the search filters them in the browser. If an Organization can have more Teams than that answer holds, the dialog needs a paged request instead; the builder should check the limit (§11).
+
+**The same rule elsewhere.**
+
+- **Locking.** Ticking a Lock lists what it clears in a warning `Callout`, one a line. With 64 Teams that's 64 lines. I didn't tick it, so this is from `direction.md`, not seen. Under the rule it lists five, then "and 59 more", which opens the same dialog.
+- **Policy warnings (F13).** One warning per Entra tenant becomes one warning that names up to three: "The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less, or ask an Entra admin to relax the policies." Tenants with different limits get a warning for each limit.
+- **A Registered vault's bindings (F22).** The line under the table becomes "**48** Rotation bindings · 8 failing · 19 Teams", and "19 Teams" opens a popover of the Teams with their counts.
+
+### 5.4 Long names (#398)
+
+**Problem.** Each page handles a long name its own way (F3, F10, F14 to F21, F24 to F26): cut at a fixed width, wrapped without limit, or cut with nothing to show the rest.
+
+**Options.**
+
+- **A. Two lines, then cut (recommended).** A name wraps to two lines, then ends in an ellipsis. Two lines show about 90 characters in a 330px column, which covers nearly every real name whole, and a row is never more than one line taller than its neighbours.
+- **B. One line, cut.** The densest. But names in this product differ at their ends ("… Importer EU", "… Importer (test)"), and one line cuts exactly that.
+- **C. Wrap without limit.** Nothing is ever hidden. One 180-character name makes a nine-line row (F23), and the table can't be scanned.
+
+**Recommendation: A**, with these parts:
+
+- **The title is whole.** A page title wraps and is never cut, so there's always one place with the whole name. On a phone a Rotation binding's title, a Key Vault secret's name, is 18px rather than 22px (F26).
+- **A `Name` component** (`web/src/components/ui/Name.tsx`) does the two lines, breaks an unbroken string to fit a box that has a width (in a table it widens the column unless the `Name` has a `min-w-*` and `anywhere`; as built, §7), and sets the tooltip only when it's cut. Pages stop setting widths on names.
+- **A cut name is always one click from whole.** A name is cut only where it links to its page, or where the page it's on shows it whole. So the tooltip is a convenience, and a phone or a keyboard doesn't need it.
+- **The name's column takes the spare width.** Other columns are as wide as what's in them.
+- **Key Vault secret names** keep today's rule in the app registration page's table, and the Registered vault page's table follows it (F20, F21): one line with the whole name in its tooltip where the table is wide, three lines at most where it's narrow.
+
+**Breadcrumb (F14, F15).** Today every crumb shrinks, and the open page's shrinks last, so the crumbs you can click are crushed to "C. / A…". Reverse it:
+
+- A crumb you can click keeps its text, up to 26 characters, then is cut.
+- The open page's crumb takes what's left and is cut first. The title under it has the whole name.
+- On a phone the two last crumbs show, as now, and the parent keeps up to 60% of the bar, so there's always a way up.
+
+**Binding page (F16 to F19).**
+
+- **Header and Details rail.** Revised by the owner; see §5.8. The Key Vault secret row still goes from the rail, and the vault's name moves from the rail to the line above the title. The app registration is at most two lines, and its Team gets a row of its own, as a data link.
+- **Client secrets tables**, here and on the app registration page. "Current of" then the binding's name: the name is a link on one line, cut. A cleanup error is two lines at most with the whole text in its tooltip, as a failed rotation's error already is.
+
+**Overview, Notifications, audit log (F3, F24, F25).** Team and member names use `Name`: two lines, then cut.
+
+### 5.5 Tables that scroll sideways (F1, F2, F27)
+
+**Problem.** The Overview's Your Teams table is wider than the page at 1280px because its headings can't wrap, and on a phone it's wider than its container, which then doesn't stop the page scrolling.
+
+**Options.**
+
+- **A. Let headings wrap, and give the phone a block for each Team (recommended).** A numeric column's heading wraps to two lines, so "Expiring in 30 days, unmanaged" is 124px, not 208px, and the table fits at 1280 with room for the name. Under 640px of table width each Team is a block: the name, then "Team owner · 420 app registrations", then the counts as a two-column list with their labels.
+- **B. Shorter headings.** "Expiring", "Unmanaged". Shorter than the cards above the table, which say it in full, so the two would disagree.
+- **C. Leave it scrolling, and fix only the page.** One line of CSS stops the page scrolling. The table still hides To decide.
+
+**Recommendation: A.** Also fix the container, so no table can widen the page whatever is in it.
+
+**Your role.** In the mock the role moves under the Team's name as words, which gives the name about 380px. Keeping it as a Pill in its own column also fits once the headings wrap, with about 300px for the name, and matches the Teams list. Either works; decision 8. (Decided: under the name.)
+
+### 5.6 Requests, To decide (F23)
+
+**Problem.** The Request column, which holds the app registration's name, a Pill and the Team, is 176px. Requested by, which holds a person's name, is 679px.
+
+**One option, recommended.** Give the spare width to Request. Requested by is 170px and Submitted 150px. The name is a `Name`, and the Pill and the Team go on one line under it. The nine-line row becomes three lines, and the table stops scrolling.
+
+This is column sizing only. Pagination and search for Requests are #390 to #394; decision 9 asks whether this goes with them instead.
+
+### 5.7 Small ones
+
+- **Page descriptions (F28).** App registrations and Key Vaults each have two or three lines of what Lookout does. §3 says one line about the object, or nothing. Cut each to one line; the rest is already in the empty states. The owner settles the wording in the pull request.
+
+### 5.8 Naming a Rotation binding: vault first (D7, revised)
+
+**The owner's change.** "A team may manage 4 applications representing 4 different environments and write those values to 4 different key vaults, and the secret name may be the exact same in each of those 4 key vaults… The way people usually think about these objects is: what key vault is it in, and then what's the secret name? I prefer that order."
+
+**The facts.** A Registered vault's name is unique in its Organization, and so is its URI, so "contoso-prod / test-secret" names one binding. A Key Vault secret's name is unique only within one vault: the index is on the Organization, the vault URI and the name, and a test says "The same name in another vault is fine." So four bindings named `test-secret` are allowed today. What's wrong is how they read: a title, a toast or an audit sentence that says only `test-secret` doesn't say which one.
+
+**The binding's page.**
+
+- **A. The vault on a line above the title (recommended).** Above the title, one line: "Key Vault" in `--fg-3`, then the vault's name, 500, a data link to its page for Organization admins and plain text for everyone else. A vault that isn't registered shows its host in mono and the outline Pill "Unregistered vault". Then the title, the Key Vault secret's name, with its state Pills. Then the line under it, "Rotation binding on Payroll API (prod)", which no longer ends "writing to …". So the page reads Key Vault, secret, then the rest.
+- **B. A "vault / secret" title.** One heading, "contoso-prod / test-secret". It reads vault first too. But the two names can be 100 and 120 characters, so the title is often four lines; the vault can't be a link inside a heading without the heading becoming one; and the slash is what the breadcrumb, right above it, uses between crumbs.
+
+**Recommendation: A.** The title stays the object's own name, and the vault sits where the eye starts. Both are in the page's one heading for a screen reader: the vault's line is inside the `h1`, as a dialog's `subject` is inside its heading, so it's heard as "Key Vault contoso-prod, test-secret".
+
+**The rail.** D7's removal of the Key Vault secret row holds: the title has it. The Vault row changes rather than goes. Its name moves to the header, so the row becomes **Vault URI**, the URI in mono with the health Pill beside it for those who see health. The rail then repeats nothing the header says.
+
+**Both names are whole on this page.** The vault's line and the title wrap and are never cut, at any width. That's the Names rule's "whole in the title", for both parts. On a phone the vault's line is 13px and the title 18px.
+
+**Everywhere else a binding is named.** One form in a line of text, "contoso-prod / test-secret": the vault's name (or an unregistered vault's host), a slash with a space each side, the secret's name. One form in a table cell or a card: the vault on a 12px line above the secret's name.
+
+| Where | Today | Can two `test-secret`s be told apart? | Recommended |
+|---|---|---|---|
+| Binding page, header | The secret's name; the vault in the sentence under it and in the rail | Only by reading down | Vault above the title (A) |
+| Breadcrumb, binding page | "… / Payroll API / test-secret" | Yes: the header under it says the vault | No change. The crumb stays the secret's name: a slash inside a crumb would read as two crumbs, the crumb is cut first (D9), and the header is right under it |
+| App registration, Rotation bindings tab | The secret's name over its vault's name | Yes, but secret first | Flip the cell: the vault on the 12px line above, the secret's name as the link under it. Two bindings of one app registration may share a name |
+| App registration, Client secrets tab | "Current of test-secret" | No | "Current of contoso-prod / test-secret", a link, one line, cut |
+| Registered vault page, bindings | The secret's name, beside its app registration | Yes: the page is the vault, and a name is unique in it | No change. The vault is the page |
+| Key Vault connection page; Key Vaults' unregistered vaults | Vaults and counts, no binding named | Not needed | No change |
+| Overview | Counts only ("114", "27 Broken"); no binding is named | Not needed | No change |
+| Requests | Names app registrations and Teams, never a binding | Not needed | No change |
+| App registration lists | "6 Rotation bindings · 1 rotating"; no binding is named | Not needed | No change |
+| Audit log, a Team's and an app registration's Activity | "the Rotation binding test-secret of Payroll API (prod)"; the vault only where the binding is created or moved | By the app registration, when the four are on four app registrations. **Not** when one app registration has two | "the Rotation binding contoso-prod / test-secret of Payroll API (prod)", the pair the link's text. Creating and moving keep their own wording, which already names the vault |
+| A binding's own Activity | The same sentences | Yes: it's the binding's page | No vault: the page says it |
+| Toasts and the line above the table | "Repaired test-secret." | No | "Repaired contoso-prod / test-secret." |
+| Dialogs | "Force a rotation of test-secret?", "Edit test-secret", "Repair test-secret" | No | The kind in the title and the pair as its `subject`, as §Dialogs already says: "Force a rotation" over "contoso-prod / test-secret". The paragraph under it uses the pair too: "writes its value to contoso-prod / test-secret" |
+| Buttons' accessible names in a table | "Edit test-secret", "Write now to test-secret" | No: two rows of one table can have the same name | "Edit contoso-prod / test-secret" |
+| Rotation news for screen readers | "test-secret: rotated" | No | "contoso-prod / test-secret: rotated" |
+| Emails | Not looked at | Unknown | Decision 15 |
+
+**Phone, and the Names rule.**
+
+- On the binding's page both names wrap and neither is cut.
+- In a table cell or a block, the vault is one line, cut, and the secret's name keeps its own rule: one line where the table is wide, three lines at most where it's narrow. A cell is at most four lines.
+- In a line of text the pair wraps as text. Where it's one cut line, as in "Current of …", the vault is cut first and keeps at least 12 characters, as the secret's name is what the cell is about.
+- A cut pair is always a link to the binding's page, which shows both whole.
+
+**A component.** `BindingName` (`web/src/components/BindingName.tsx`) takes a binding and a form, `inline` or `stacked`, and is the only thing that writes the pair, so the order and the slash can't drift. `bindingLabel(b)` gives the same text for an `aria-label` or a toast.
+
+## 6. Rule wording for `direction.md`
+
+Exact text. Each is added to §3 in the slice that first uses it.
+
+### 6.1 Names (a new section, after Links)
+
+> ### Names
+>
+> A name a person chose can be 120 characters or more: an app registration, a Team, a member, a Key Vault secret, a connection. Every page has to stay readable when it is.
+>
+> - **Whole in the title.** A page's title wraps and is never cut, so there's always one place that shows the whole name. A mono title is 18px under 640px.
+> - **Two lines everywhere else.** In a table, a list row, a card or a definition list, a name wraps to at most two lines and then ends in an ellipsis, with the whole name in its `title`. `Name` (`web/src/components/ui/Name.tsx`) does both, breaks a string with no spaces to fit a box that has a width, and sets the `title` only when the name is cut, by a pixel or more: one cut by less can show an ellipsis and no tooltip, which is why a cut name must be one click from whole. In a table a string with no spaces widens its column instead: for a name column in a table that can run short of room, put `min-w-*` on the `Name` and set `anywhere`. A Key Vault secret's name in a bindings table keeps its own rule (§Detail page layout).
+> - **A cut name is one click from whole.** A name is cut only where it's a link to its page, or where the page it's on shows it whole. So nobody needs the tooltip, which a phone and a keyboard don't have.
+> - **The name's column takes the spare width.** Other columns are as wide as their content. A name never gets a fixed or maximum width: ESLint fails on `w-*` or `max-w-*` with `truncate`, `text-ellipsis` or `line-clamp-*` outside `Name`, except on a `select` and its options.
+> - **A Pill never shares a line with a name.** It goes on the line under it, or in a column of its own, so the Pill can't take the name's room.
+
+### 6.2 Tables (added to the Tables paragraph)
+
+> In a numeric column the number is the last thing in its cell, so every row's number ends at the same edge; a Pill about the number, such as "8 failing", goes before it, never after. A numeric column's heading wraps to two lines rather than widening the table. No table makes the page scroll sideways: a table wider than its container scrolls inside it, and a table that would scroll under 640px of its own width shows each row as a block instead, the name first, then its Pills, then one 12px line of the rest, or a list of its counts with their labels.
+
+### 6.3 Counts that stand for a list (a new section, after Pills)
+
+> ### Counts that stand for a list
+>
+> A sentence or a cell names at most three things. More than that is a count, and the count opens the list.
+>
+> - **In a sentence**, such as a setting's help: up to three are named, as links ("2 Teams set their own: Payments Platform (14 days) and Analytics (21 days, Locked)."). With more, the sentence gives the count and what matters about them ("64 Teams set their own, 6 of them Locked."), and the count is a **More here** link (§Links).
+> - **In a cell**: one name on one line, then "and 10 more Teams" as a More here link.
+> - **What it opens.** Up to 10, a popover listing them. More than 10, or anything with a second value to compare, a `Dialog` titled for the list ("Teams that set their own Lifetime") with a search field, a `ListStatus` and a `Table` that scrolls inside the dialog, and one button, Close.
+> - **A list in a `Callout`**, one a line, shows five, then "and 59 more" as the same link.
+
+### 6.4 Top bar (replaces "breadcrumb built from the route tree (each route's `staticData.crumb`)")
+
+> breadcrumb built from the route tree (each route's `staticData.crumb`): a crumb that's a link keeps its text, up to 26 characters, and the open page's crumb takes what's left and is cut first, as the title under it has the whole name; under 860px only the last two show, the parent with up to 60% of the bar
+
+### 6.5 App registration lists (replaces three sentences of that paragraph)
+
+Replace "hints at its Rotation bindings on a 12px line under the name", "beside the name's own Pill where the list is at least 1100px wide, else after that line, and on a phone among the Pills under the name" and "There's no column for them." with:
+
+> has its name on a line of its own (§Names), and under it one line: its management Pill, the danger dot Pill "3 need attention" when some do, then in 12px its Entra tenant and its Rotation bindings ("Contoso · 6 Rotation bindings · 1 rotating"). There's no column for the Entra tenant or the bindings. On a phone the Pills go on a line of their own, under "Entra tenant · Team", the Team a data link, or "Unclaimed".
+
+And remove, from Names, the exception for the App registration lists' Entra tenant and Team (slice 1, as built), as the Entra tenant goes under the name and the Team column is 170px and wraps to two lines (§5.1 A).
+
+### 6.6 Naming a Rotation binding (a new paragraph in §Detail page layout, before "A **Rotation binding's page**")
+
+> A Key Vault secret's name is unique only within its vault, so a **Rotation binding is named by both, vault first**, wherever its vault isn't already in view. In a line of text, a toast, a dialog's `subject`, an audit sentence or an accessible name it's "contoso-prod / test-secret": the Registered vault's name, or an unregistered vault's host, then the Key Vault secret's name (`BindingName`, and `bindingLabel` for plain text). In a table cell or a block, the vault is a 12px `--fg-2` line, one line, above the secret's name, which is the link. On a Registered vault's own page, and in a binding's own Activity, the name alone is enough. The breadcrumb's crumb is the secret's name alone, as the header under it names the vault.
+
+And in "A **Rotation binding's page** is a detail page", replace "the Key Vault secret's name with its state `Pill`s (and, for Organization admins, a warning dot "Vault failing"), a line linking to its app registration" with:
+
+> above its title, inside the same heading, "Key Vault" (`--fg-3`) and the vault's name (500; a data link for Organization admins; an unregistered vault's host in mono with the outline `Pill` "Unregistered vault"); then the title, the Key Vault secret's name, with its state `Pill`s (and, for Organization admins, a warning dot "Vault failing"); then a line linking to its app registration. Neither name is cut on this page. The rail's Details have no row for either name: they start with Vault URI, in mono, with the vault's health
+
+## 7. Build order
+
+One pull request each, in this order. Slice 1 is needed by the rest; after it, 2 to 8 don't depend on each other, and 9 follows 7.
+
+| # | Slice | Issue | What changes |
+|---|---|---|---|
+| 1 | `Name`, and the scale test | #398 | `ui/Name.tsx`, its place in `/dev/components`, §6.1 in `direction.md`, the ESLint rule, and the no-sideways-scroll test of §8 with its known failures listed |
+| 2 | Breadcrumb and titles | #398 | `Breadcrumbs.tsx` (§6.4); the mono title's size on a phone |
+| 3 | App registration lists | #395 | The three lists' rows at 1280 and on a phone (§6.5), and removes direction.md's Names exception for Entra tenant and Team |
+| 4 | Key Vaults tables | #396 | The number last (§6.2); the Vaults and Entra connections tables as blocks on a phone; Shared with |
+| 5 | Defaults | #397 | The count and its dialog (§6.3); one policy warning; the Lock's list of five |
+| 6 | Overview, Your Teams | #398 | Wrapping headings, the Team's `Name`, blocks on a phone, the container fix: `relative` on `Table`'s scroll box always (`web/src/components/ui/Table.tsx`; today only a stacked table's), so absolutely placed text in a cell, such as a share's `sr-only` words, is clipped by it and can't widen the page (F1). With it, the Overview's sideways scroll at 390px is 0 |
+| 7 | Binding and vault pages | #398 | The binding page's header, Key Vault above the title, and its rail (§5.8, §6.6); both Client secrets tables; the Registered vault's bindings table and the line under it |
+| 8 | Requests, audit log, Notifications | #398 | Requests' column widths; `Name` in Who and in From your Teams; the two page descriptions |
+| 9 | Bindings named vault first, everywhere else | #398 | `BindingName` and `bindingLabel`; the Rotation bindings table's cell; "Current of"; toasts, dialogs and accessible names; the audit sentences (§5.8). After slice 7 |
+
+Each slice removes its pages from the scale test's list of known failures, so the list is empty after slice 8, unless #391 and #414 are fixed too: a Team's Members, Team members' choices and Email deliveries are in no slice. Slice 9 may need the API to give each audit entry its vault (§11); if so, that's a server change in the same pull request.
+
+### As built: slice 1
+
+**What `Name` does** (`web/src/components/ui/Name.tsx`):
+
+1. It wraps a name to two lines, or the `lines` given (1, 2 or 3), and ends it in an ellipsis. One line is `truncate`, cut where it runs out of room; a one-line clamp would cut at the last whole word, so "Payments Platform" would read "Payments…". `whole`, for a page's title, never cuts.
+2. It breaks with `overflow-wrap: break-word`, so a table can't squeeze a name narrower than its longest word, and a string with no spaces still breaks to fit a box that has a width. A table cell with a `min-w-*` of its own passes `anywhere`, so a string with no spaces breaks inside the cell instead of widening the table: the Overview's Team and the Teams list's name do.
+3. When what it renders is one element and nothing else, such as a link, it cuts that element, not the box around it. A box that cuts is `overflow: hidden`, which clipped the link's focus ring and scrolled by 2px when the link took focus. The element is as wide as its text, up to the box, so the focus ring and what can be clicked end where the name does. It's decided from what's rendered, again after each render with new children and before it's painted.
+4. It sets the browser's tooltip, `title`, to the name as it's seen, without words only a screen reader hears or an icon's, while the name is cut: while what's cut has `scrollWidth > clientWidth`, or `scrollHeight > clientHeight + 1`. It checks again when its box resizes, when its text changes, and once the fonts have loaded.
+5. The tooltip is a convenience, sure from a pixel over. Those widths are whole pixels, so a name cut by less than a pixel can show an ellipsis and no tooltip. A finer check was built first and dropped: it measured text to 1/128 of a pixel, and still failed in CI, as Chromium on Linux and on macOS draw the same text a fraction of a pixel apart. A cut name is always one click from where it's whole (§5.4), so nothing is lost.
+
+**Where it's used:**
+
+- **Three cells met the rule already**, so slice 1 makes them `Name`s: the Team on the Overview's Your Teams, and Entra tenant and Team on the App registration lists. The Overview's Team has `min-w-48`, as wide as the maximum it had, as that table is wider than the page (F2), and breaks `anywhere`, so a Team's name with no spaces breaks inside it. **On the App registration lists, an exception to the Names rule until slice 3 (#395) changes their rows:** Entra tenant and Team keep their widths from before, one line at `w-max max-w-32` (128px) and `w-max max-w-24` (96px). The list's Name column is `w-full max-w-0` and squeezes every other column to its narrowest, so with two lines and no maximum, "Payments Platform" read "Payments…" and "Contoso Production" "Contoso…". Measured at 1280px: before, Entra tenant 73px and cut, Team 68px and cut, the Team with no spaces 68px; after, "Contoso Production" whole at 127px, "Payments Pl…" and the Team with no spaces cut at 96px, as before this branch. "Unclaimed" isn't a name: it's outside the `Name`, `whitespace-nowrap`, and never cut. The Teams list's name, a name column that ran short of room, is a `Name` with `min-w-48` and `anywhere`.
+- **Not built yet:** the phone's line under an app registration's name still cuts its Entra tenant with `block truncate` and always sets its `title` (slice 3). Of the Names rules in direction.md, the 18px mono title under 640px is slice 2's, and "A Pill never shares a line with a name" slice 3's.
+- **The ESLint rule** fails on one class string with a width or maximum width, `w-*` or `max-w-*`, and `truncate`, `text-ellipsis` or `line-clamp-*` (`line-clamp-[N]` too), in either order, and either with `!` for important. It leaves out `full`, `none`, `0`, `auto`, `fit`, `min`, `max`, `screen`, `px`, `dvw`, `svw` and `lvw`, which aren't a width of a name's own, and a `<select>` and its options, which show one line and aren't a name's place: the filter chips on App registrations and the audit log. A `Name`'s own `w-max max-w-24` has no cut in its class string, so it passes: the rule can't see what `Name` cuts, and the exception below is stated in direction.md rather than in the rule. Whether the rule should catch a `max-w-*` on a `Name` too is #418, for the owner.
+
+**Its tests:** unit tests in `Name.test.tsx`, that a name that fits has no title, a cut one has, resizing adds and removes it, and the clamps and breaks; and in `components.spec.ts`, against the gallery, that two lines and then a cut hold in a narrow and a wide box, that a one-line name 2px short has its title and loses it when it fits again, with words only a screen reader hears too, and that a link's focus ring isn't clipped.
+
+**The scale test:**
+
+- **The scale test** (`web/e2e/scale.spec.ts`) seeds a 100-character Team, another of 100 characters with no spaces (words joined by underscores, which aren't a place to break a line), a 123-character Key Vault secret name in a Registered vault, 64 Teams with their own Lifetime (6 Locked), a claim request and an Invitation through the API. The fake Graph's app registrations and the fake sign-in's people have fixed names, so the test swaps them in the API's answers on their way to the page: app registrations for 180 characters, one with no spaces, and the member for 100. It loads 32 routes and tabs as Avery, at 1280px and 390px. Not the Account page nor the three Platform pages: they list every Organization, operator and audit entry the other end-to-end specs make in the same database, so they differ from run to run, and none has a search to show only this run's.
+- **It runs in the pinned Playwright container's browser**, in a `scale` project, as the screenshot tests do. A row's height depends on the fonts, and the mono font is the system's: on macOS the Client secrets table had a 125px row, and 109px on Linux. `mise run test:e2e` starts the container for it, in CI's shards too.
+- **Its list of known failures** is keyed by page, problem and table, so a second table breaking on a listed page isn't hidden. Measured in the container, it has 15 entries on 11 pages: 13 at 1280px, and two at 390px. At 390px, Notifications: a Team's name with no spaces in From your Teams makes the page scroll sideways (F25). And the Overview (F1): a Team with unmanaged client secrets shows its share with `sr-only` text, which is absolutely placed, and the table's box, which isn't positioned, doesn't clip it, so it widens the page; the test sees it once the Team with no spaces claims an app registration. Three entries aren't findings in §3, and are #414's: Team members' choices on a Team's Notifications tab (a table that scrolls sideways and a row over 120px), and a delivery's subject on Email, Deliveries (a row over 120px), hold a whole long name. A Team's Members (F30) is #391's. So the list isn't empty after slice 8 unless #391 and #414 are fixed too. Three rows are 124px and one table scrolls by 9px, close to the limits; in the container they measure the same each run.
+- **On the Account page**, seen once and not in the test, the row of an Organization names every Team the member owns, so a Team owner of 65 Teams has a 1,118px row (§6.3's rule fits).
+
+**CI:**
+
+1. The Playwright tests run in four e2e shards, not three, as the owner decided. Each file is timed from CI's own results (`mise run ci:shard-seconds RUN...` writes `web/e2e/shard-seconds.json`), as the slowest recent runner would take it, since runners differ by up to 1.8 times on the same tests.
+2. A file runs whole, so `components.spec.ts`, the gallery's, has a shard of its own: it took 12.9 minutes in PR #441's run, and the other three 9.6, 7.8 and 9.6. It grows with every component, so a shard has 20 minutes, not 15. Splitting it is #433.
+3. That shard runs only the gallery's projects, which run against a Vite dev server of their own, so it starts no Compose stack.
+4. CI runs each night at 07:17 UTC on `main`, every job, but only on a night a commit landed on `main` in the last 25 hours (`mise run ci:main-changed`, in the `changes` job). On a quiet night only `changes` and `test-go` run, for seconds each, and the run passes; `secret-scan` is skipped too, as `main` is the tree its pull requests scanned. A re-run of a night's run, and a run started by hand, run everything.
+5. `mise run test:shell` runs the CI helpers' tests again in bash 3.2, macOS's `/bin/bash`, where `/bin/bash` is that, and `mise run lint` fails on `mapfile` or `readarray`, which bash 3.2 doesn't have.
+
+**direction.md** gets §6.1, with its words on a string with no spaces, the tooltip from a pixel over, and the ESLint rule changed to match what's built, and an instruction for a name column that can run short of room: `min-w-*` on the `Name`, and `anywhere`. The Page rules list Names among the rules to read.
+
+## 8. Tests
+
+- **No sideways scroll, at scale (new, slice 1).** `web/e2e/scale.spec.ts` loads every route with fixtures that have a 180-character app registration name, a 100-character Team name, a 123-character Key Vault secret name, a 100-character member name and 64 Teams' defaults. At 1280px and 390px it checks that the page doesn't scroll sideways, that no table scrolls sideways at 1280px, and that no table row is taller than 120px at 1280px. It would have caught F1, F2, F9, F21 and F23. Pages not fixed yet are in a list in the spec, which only shrinks.
+- **`Name` (unit).** Two lines by default; the `title` is there only when the name is cut, by a pixel or more; a string with no spaces breaks.
+- **Component gallery.** `Name` at one, two and three lines, cut and not, in a narrow and a wide box. `components.spec.ts` screenshots it and runs axe, in both themes and every scheme.
+- **Breadcrumbs (unit and e2e).** With a long open page, each link crumb's text is whole or cut at 26 characters, never shorter; at 390px the parent crumb is visible and is a link.
+- **Key Vaults (e2e).** The counts of a row with failing bindings and a row without end at the same x position. At 390px the table doesn't scroll.
+- **Defaults (unit and e2e).** Three Teams are named; four are a count. The dialog opens from the count, filters as you type, its `ListStatus` follows the filter, each name links to the Team's Defaults tab, and Escape returns focus to the count. axe on the open dialog.
+- **App registration lists (e2e).** The phone card has the Team, or "Unclaimed". At 1280px a 60-character name shows whole. The existing `aria-label`s don't change (`direction.md` §10).
+- **Same name, four vaults (slices 7 and 9).** Fixtures with four bindings named `test-secret`, on `contoso-dev`, `contoso-test`, `contoso-staging` and `contoso-prod`, two of them on one app registration. Unit: `bindingLabel` gives "contoso-prod / test-secret", and an unregistered vault's host. e2e: each binding's page has its vault inside its `h1`, before the name; in the Rotation bindings table no two rows' buttons share an accessible name; the toast after Repair names the vault; a Team's Activity shows four different link texts. On a Registered vault's page the name is alone.
+- **Screenshots.** One of each changed page at 1280px and 390px, in light and dark, with the long-name fixtures.
+
+## 9. Decisions for the owner
+
+### Decided, 29 Nov 2026
+
+1. **App registrations: the management Pill goes under the name** (§5.1 A). **Decided: as recommended, to try.** The owner worries about "jamming a ton into that name column" and "really chunky rows", and wondered about a separate column for the Pills and the 12px line, but said "Let's try it." **Look at it again once it's built**, on the scale demo; §5.1 B, a column, is the fallback.
+2. **App registrations: the Entra tenant column goes at desktop**, and the tenant is on the line under the name. **Decided: as recommended.**
+3. **Long names: two lines then cut, everywhere** (§5.4 A). **Decided: as recommended.**
+4. **A cut name's whole text is the browser's own tooltip** (`title`). **Decided: as recommended.**
+5. **Numbers last in their cell, a Pill before them**, in every table. **Decided: as recommended.**
+6. **Defaults: a dialog** (§5.3 A), and **up to three Teams named in the sentence**. **Decided: as recommended.** The owner liked this one.
+7. **Binding page.** I recommended removing the Key Vault secret row from the Details rail. **Decided, changed by the owner: the page reads vault first, then the secret's name, then the rest**, and a binding is named vault first wherever it needs to be. §5.8 is the design; the row's removal holds, and D12 to D15 follow from it.
+8. **Overview: Your role as words under the Team's name.** **Decided: as recommended.** The owner liked this one.
+9. **Breadcrumb: the open page's crumb is cut first**, and a phone shows the parent. **Decided: as recommended.**
+10. **Requests' column widths are fixed here** (slice 8). **Decided: as recommended.** The owner liked this one.
+11. **The scale test** (§8), with a list of known failures that only shrinks. **Decided: as recommended.**
+
+### New, from D7
+
+12. **The binding's page: the vault on a line above the title** (§5.8 A), rather than one "vault / secret" title (B)? With it: the rail drops both names and starts with Vault URI, and the breadcrumb's crumb stays the secret's name alone. **Recommended: the line above the title.** The title stays the binding's own name, the vault can be a link, and neither name is cut.
+13. **In a table: the vault on a small line above the secret's name, in one cell**, rather than a Vault column before it? **Recommended: one cell.** It's the same shape as the page's header and the phone's block, and it costs no width. A column would let the vaults line up and could be sorted later; it costs about 150px, which the Rotation bindings table has at 1280px and not at 1024px.
+14. **In a sentence: "contoso-prod / test-secret"**, rather than "test-secret in contoso-prod"? **Recommended: the slash form.** It's vault first, as you asked, it's one unit a link can cover, and it's the order of the secret's own address in Azure. "In" reads more like a sentence but puts the secret first.
+15. **Emails name a binding the same way**, as a separate issue? Heads-up, Rotated, Rotation failed and the digests name bindings, and I didn't look at them here. **Recommended: yes, a new issue**, designed against `email.md`, after slice 9.
+
+## 10. Out of scope, for the other designers
+
+- **Members (#390 to #394).** 1,273 rows on one page, 72,000px tall, and slow to leave (F31). Long member names make rows of up to 114px; `Name` (slice 1) would fix that part.
+- **A Team's members (#390 to #394).** The table scrolls sideways at 1280px for an Organization admin, by 102px, because of the Last sign-in column; and at 390px by 167 to 265px, which hides Make Team owner and Remove (F30). It needs a phone layout, not only paging.
+- **Teams list (#390 to #394).** Scrolls sideways at 390px. Team owners lists every owner's whole name: a 250px row (F29). §6.3's rule fits: one name, then "and 2 more". For Dana, the Request to join button's column is 262px wide and its row 103px.
+- **Requests (#390 to #394).** 176 rows on one page, 17,800px at 1280 and 22,500px at 390. The column widths are §5.6.
+- **Audit log on a phone (#365).** Not reviewed at 390px. At 1280px, F24.
+- **How settings save (#388).** Nothing found that bears on it. §5.3's dialog only reads.
+
+## 11. What I'm unsure of
+
+- **The issues' text is shifted by one.** #395's body is about the Bindings column, #396's about Defaults, and #397's and #398's are both about long names. I worked from each title, and from the brief for #395, whose own description isn't in any body. The owner may want to fix the bodies.
+- **How many Teams the defaults' overrides answer can hold.** §5.3 filters in the browser. If that answer is capped, the dialog needs paging.
+- **The pages I didn't measure at 1280px** (§2). The Entra tenant's and Key Vault connection's pages have tables and headers of the same shapes, so I expect F10's kind of wrapping and nothing new, but I haven't seen them.
+- **The Lock's list at 64** (§5.3) is read from `direction.md`, not seen.
+- **Whether each audit entry knows its vault.** §5.8 puts the vault in every audit sentence that names a binding. Today the sentence gets the vault only where the binding is created or moved. If the other entries' details don't carry it, the API has to add it, or give it with each page of entries as it gives the objects that still exist. The builder of slice 9 should check first.
+- **Row height.** §5.1 A makes the plainest app registration row 56px where it's 43px today: 50 rows are about 650px taller. I think readable names are worth it. If it feels too loose, option C keeps the rows short at the cost of narrower names.

@@ -20,6 +20,7 @@ import {
   Input,
   ListFoot,
   ListStatus,
+  Name,
   PageHeader,
   Pill,
   SearchBox,
@@ -455,13 +456,16 @@ function TeamTable({
       {teams.map((team) => (
         <tr key={team.id}>
           <Cell className={cx(compact && "w-full")}>
-            <Link
-              to="/o/$orgSlug/teams/$teamId"
-              params={{ orgSlug, teamId: team.id }}
-              className={cx("font-medium", dataLinkStyles)}
-            >
-              <Highlight text={team.name} query={mark ?? ""} />
-            </Link>
+            {/* A name column that can run short of room (direction.md, Names). */}
+            <Name className="min-w-48" anywhere>
+              <Link
+                to="/o/$orgSlug/teams/$teamId"
+                params={{ orgSlug, teamId: team.id }}
+                className={cx("font-medium", dataLinkStyles)}
+              >
+                <Highlight text={team.name} query={mark ?? ""} />
+              </Link>
+            </Name>
             {compact && <CompactLine team={team} />}
           </Cell>
           {!compact && (

@@ -15,13 +15,27 @@ const rawPaletteClass =
 // anyone not hovering.
 const hoverUnderline = "/\\bhover:underline\\b/";
 
+// A name cut at a fixed or maximum width (docs/design/direction.md, Names):
+// a class string with a width or maximum width, w-* or max-w-*, and
+// truncate, text-ellipsis or line-clamp-* (or line-clamp-[N]), in either
+// order, either with ! for important before or after. full, none, 0, auto,
+// fit, min, max, screen, px, dvw, svw and lvw aren't a width of a name's
+// own. It reads the code as written, so it doesn't catch the classes in
+// separate strings, as in cx("max-w-32", "truncate").
+const cutName =
+  "/(?=.*(?:^|[\\s:])!?(?:max-)?w-(?!(?:full|none|0|auto|fit|min|max|screen|px|dvw|svw|lvw)\\b))(?=.*(?:^|[\\s:])!?(?:truncate|text-ellipsis|line-clamp-(?:\\d|\\[))\\b)/";
+
 // The link colour as a class of its own, outside the link styles.
 const linkColour = "/(?:^|\\s)(?:hover:)?text-link\\b/";
 
-/** Restricts a class, as an esquery regex, in strings and in templates. */
-function restrictClass(regex, message) {
+/**
+ * Restricts a class, as an esquery regex, in strings and in templates, but
+ * not inside an element where (an esquery selector) the class is allowed.
+ */
+function restrictClass(regex, message, allowedIn) {
+  const outside = allowedIn ? `:not(${allowedIn} *)` : "";
   return [`Literal[value=${regex}]`, `TemplateElement[value.raw=${regex}]`].map((selector) => ({
-    selector,
+    selector: `${selector}${outside}`,
     message,
   }));
 }
@@ -94,6 +108,13 @@ const restrictedClasses = [
   ...restrictClass(
     rawPaletteClass,
     "Raw palette class: use a semantic token class, such as bg-surface, text-fg-2 or border-border, from docs/design/direction.md.",
+  ),
+  ...restrictClass(
+    cutName,
+    "A width or maximum width (w-*, max-w-*) with truncate, text-ellipsis or line-clamp-* cuts a name at a width of its own. Wrap the name in Name from components/ui, which gives it two lines, then an ellipsis and its title, and give its column the spare width (docs/design/direction.md, Names).",
+    // A select, and each of its options, show one line, and aren't a
+    // name's place.
+    "JSXOpeningElement[name.name=/^(?:select|option)$/]",
   ),
   ...restrictClass(
     hoverUnderline,

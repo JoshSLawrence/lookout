@@ -246,7 +246,7 @@ Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its
 
 ### Page rules
 
-How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Lists and search, Dialogs, Tabs, Saving settings, Back and Forward, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
+How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Names, Page header, Pills, Tables, Lists and search, Dialogs, Tabs, Saving settings, Back and Forward, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
 
 They're defaults. If a feature truly needs something different, its pull request says why, for a reviewer or the owner to judge. If the same exception comes up twice, that pull request changes the rule here rather than working around it.
 
@@ -271,6 +271,17 @@ Anything in the page that opens another page shows it before it's hovered, as a 
 - Focus is the `--ring` outline, as everywhere. Links have no visited colour: they open views, not documents.
 - Buttons, tabs, sidebar items, menu items and breadcrumbs keep their own shapes and aren't underlined. A stat card has an arrow (below).
 - ESLint fails on an underline that only shows on hover (`hover:underline`), and on `text-link` outside these styles.
+
+### Names
+
+A name a person chose can be 120 characters or more: an app registration, a Team, a member, a Key Vault secret, a connection. Every page has to stay readable when it is.
+
+- **Whole in the title.** A page's title wraps and is never cut, so there's always one place that shows the whole name. A mono title is 18px under 640px.
+- **Two lines everywhere else.** In a table, a list row, a card or a definition list, a name wraps to at most two lines and then ends in an ellipsis, with the whole name in its `title`. `Name` (`web/src/components/ui/Name.tsx`) does both, breaks a string with no spaces to fit a box that has a width, and sets the `title` only when the name is cut, by a pixel or more: one cut by less can show an ellipsis and no tooltip, which is why a cut name must be one click from whole. In a table a string with no spaces widens its column instead: for a name column in a table that can run short of room, put `min-w-*` on the `Name` and set `anywhere`. A Key Vault secret's name in a bindings table keeps its own rule (§Detail page layout).
+- **A cut name is one click from whole.** A name is cut only where it's a link to its page, or where the page it's on shows it whole. So nobody needs the tooltip, which a phone and a keyboard don't have.
+- **The name's column takes the spare width.** Other columns are as wide as their content. A name never gets a fixed or maximum width: ESLint fails on `w-*` or `max-w-*` with `truncate`, `text-ellipsis` or `line-clamp-*` outside `Name`, except on a `select` and its options.
+- **Exception, until slice 3 (#395) changes its rows:** on the App registration lists, Entra tenant and Team are one line at most 128px and 96px (`w-max max-w-32` and `w-max max-w-24` on the `Name`), as before, as the Name column squeezes them to their narrowest.
+- **A Pill never shares a line with a name.** It goes on the line under it, or in a column of its own, so the Pill can't take the name's room.
 
 ### Page header
 

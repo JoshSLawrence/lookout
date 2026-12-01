@@ -1,26 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { defaultPalette, palettes, type Palette } from "../src/palettes";
+import { defaultPalette, palettes } from "../src/palettes";
 import { blocksOf, type Theme } from "../src/test/cssTokens";
 import { axeViolations } from "./axe";
+import { openGallery } from "./gallery";
 import { requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
 // variant, in every colour scheme and both themes.
-
-async function openGallery(page: Page, palette: Palette = palettes[0]) {
-  await page.goto("/dev/components");
-  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
-  if (palette.id !== defaultPalette) {
-    await page
-      .getByRole("group", { name: "Colour scheme" })
-      .getByRole("button", { name: palette.name })
-      .click();
-    await expect(page.locator("html")).toHaveAttribute("data-palette", palette.id);
-  }
-  await page.evaluate(() => document.fonts.ready);
-}
 
 /** Opens the list of the gallery's choose-one Combobox, and returns its input. */
 async function openTeams(page: Page) {
@@ -524,6 +512,236 @@ test("a stacked action group is one column of buttons as wide as each other, pri
   expect(request.y).toBeGreaterThanOrEqual(claim.y + claim.height);
   expect(claim.x).toBe(request.x);
   expect(claim.width).toBe(request.width);
+});
+
+test("a name wraps to two lines and is then cut, with its title only when it's cut", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const measure = (box: string) =>
+    page.getByTestId(box).evaluate((list) => {
+      const edge = list.getBoundingClientRect().right;
+      return [...list.querySelectorAll<HTMLElement>("[data-name]")].map((name) => {
+        const lineHeight = parseFloat(getComputedStyle(name).lineHeight);
+        const limit = Number(name.dataset.lines);
+        // What's cut: the one element in it, such as a link, or the name.
+        const c = (name.firstElementChild ?? name) as HTMLElement;
+        // One line is cut at the side: when the text on one line, measured in
+        // a hidden copy beside it, is wider than the box it's in; and how far
+        // from fitting it is, either way. Other names are cut below, at their
+        // lines.
+        const atSide = () => {
+          const copy = c.cloneNode(true) as HTMLElement;
+          copy.style.cssText =
+            "position:absolute;visibility:hidden;display:inline-block;width:max-content;max-width:none;white-space:nowrap;overflow:visible";
+          c.parentElement?.append(copy);
+          const text = copy.getBoundingClientRect().width;
+          copy.remove();
+          const s = getComputedStyle(c);
+          const inner =
+            c.getBoundingClientRect().width -
+            parseFloat(s.paddingLeft) -
+            parseFloat(s.paddingRight) -
+            parseFloat(s.borderLeftWidth) -
+            parseFloat(s.borderRightWidth);
+          return { cut: text > inner, by: Math.abs(text - inner) };
+        };
+        const side = limit === 1 ? atSide() : undefined;
+        return {
+          text: name.textContent,
+          limit,
+          lines: Math.round(name.getBoundingClientRect().height / lineHeight),
+          inside: name.getBoundingClientRect().right <= edge,
+          cut: side ? side.cut : c.scrollHeight > c.clientHeight + 1,
+          by: side?.by,
+          title: name.getAttribute("title"),
+        };
+      });
+    });
+
+  for (const box of ["names-narrow", "names-wide"]) {
+    const names = await measure(box);
+    expect(names.length, box).toBe(7);
+    for (const name of names) {
+      expect(name.lines, `${box}: ${name.text}`).toBeLessThanOrEqual(name.limit);
+      // A string with no spaces breaks, rather than widening its box.
+      expect(name.inside, `${box}: ${name.text}`).toBe(true);
+      // A one-line name is at least a pixel from fitting, either way: Name's
+      // title is sure only from a pixel over.
+      if (name.by !== undefined) expect(name.by, `${box}: ${name.text}`).toBeGreaterThanOrEqual(1);
+      expect(name.title, `${box}: ${name.text}`).toBe(name.cut ? name.text : null);
+    }
+    // One line, whole; and the 123-character Key Vault secret name, cut at
+    // two lines and at one.
+    expect(names[0]).toMatchObject({ limit: 2, lines: 1, cut: false, title: null });
+    expect(names.slice(4, 6)).toMatchObject([
+      { limit: 2, lines: 2, cut: true },
+      { limit: 1, lines: 1, cut: true },
+    ]);
+  }
+  // The narrow box has a name of two lines, whole, and one of more, cut; and
+  // the Key Vault secret name cut at three.
+  const narrow = await measure("names-narrow");
+  expect(narrow.slice(1, 3)).toMatchObject([
+    { lines: 2, cut: false },
+    { lines: 2, cut: true },
+  ]);
+  expect(narrow[6]).toMatchObject({ limit: 3, lines: 3, cut: true });
+
+  // In a table short of room, with a min-w-* and anywhere, a name with no
+  // spaces breaks inside its cell: the table doesn't scroll sideways.
+  const table = page.getByTestId("names-table").getByRole("table");
+  const fits = await table.evaluate((t) => {
+    const box = t.parentElement;
+    return box ? box.scrollWidth <= box.clientWidth : false;
+  });
+  expect(fits).toBe(true);
+  await expect(table.locator("[data-name]")).toHaveAttribute("title", /^ContosoPayroll/);
+
+  // In a page title it's whole: more than two lines, and no title.
+  const whole = page.getByTestId("names-whole").locator("[data-name]");
+  await expect(whole).not.toHaveAttribute("title");
+  const [height, lineHeight, wider] = await whole.evaluate((name) => [
+    name.getBoundingClientRect().height,
+    parseFloat(getComputedStyle(name).lineHeight),
+    name.scrollWidth > name.clientWidth ? 1 : 0,
+  ]);
+  expect(height / lineHeight).toBeGreaterThan(2);
+  expect(wider).toBe(0);
+});
+
+test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing inside the page", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const names = page.getByTestId("names-narrow");
+  for (const [link, cut] of [
+    [names.getByRole("link", { name: "Payments" }), false],
+    [names.getByRole("link", { name: /^Enterprise Site Reliability/ }), true],
+    // One line, as the App registration lists' Team.
+    [page.getByTestId("names-one-line").getByRole("link"), true],
+  ] as const) {
+    // From the keyboard, so the ring is :focus-visible's.
+    await link.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    const ring = await link.evaluate((a) => {
+      const style = getComputedStyle(a);
+      const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = a.getBoundingClientRect();
+      const edges = {
+        left: box.left - out,
+        top: box.top - out,
+        right: box.right + out,
+        bottom: box.bottom + out,
+      };
+      const clippedBy: string[] = [];
+      const scrolled: string[] = a.scrollTop || a.scrollLeft ? ["the link"] : [];
+      // Every box between the link and the page that could clip or scroll.
+      for (let el = a.parentElement; el && el !== document.body; el = el.parentElement) {
+        const what = `${el.tagName.toLowerCase()}.${el.className}`;
+        if (el.scrollTop || el.scrollLeft) scrolled.push(what);
+        const s = getComputedStyle(el);
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        const r = el.getBoundingClientRect();
+        const left = r.left + el.clientLeft;
+        const top = r.top + el.clientTop;
+        if (
+          edges.left < left - 0.5 ||
+          edges.top < top - 0.5 ||
+          edges.right > left + el.clientWidth + 0.5 ||
+          edges.bottom > top + el.clientHeight + 0.5
+        ) {
+          clippedBy.push(what);
+        }
+      }
+      const text = document.createRange();
+      text.selectNodeContents(a);
+      return {
+        style: style.outlineStyle,
+        width: style.outlineWidth,
+        clippedBy,
+        scrolled,
+        link: box.width,
+        text: text.getBoundingClientRect().width,
+        column: a.parentElement?.clientWidth ?? 0,
+      };
+    });
+    expect(ring).toMatchObject({ style: "solid", width: "2px", clippedBy: [], scrolled: [] });
+    // The link is as wide as its text, so the ring and what can be clicked
+    // end where the name does: narrower than its column when the name is
+    // short, and as wide as the column, no wider, when it's cut.
+    if (cut) {
+      expect(Math.abs(ring.link - ring.column)).toBeLessThanOrEqual(1);
+    } else {
+      expect(Math.abs(ring.link - ring.text)).toBeLessThanOrEqual(1);
+      expect(ring.link).toBeLessThan(ring.column - 1);
+    }
+  }
+});
+
+test("a one-line name cut at the side has its title, and loses it when it fits again", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const name = page.getByTestId("names-one-line").locator("[data-name]");
+  const text = await name.getByRole("link").evaluate((a) => {
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    return range.getBoundingClientRect().width;
+  });
+  const fit = (width: number) =>
+    name.evaluate((n, w) => {
+      n.style.width = `${String(w)}px`;
+      n.style.maxWidth = "none";
+    }, width);
+  // Whole, with a pixel to spare: no title. Short of its text by 2px: cut,
+  // with its title. Whole again: the title goes.
+  await fit(text + 1);
+  await expect(name).not.toHaveAttribute("title");
+  await fit(text - 2);
+  await expect(name, "short by 2px").toHaveAttribute("title", "Payments Platform");
+  await fit(text + 1);
+  await expect(name, "whole again").not.toHaveAttribute("title");
+});
+
+test("a one-line name that fits has no title, and one that's cut has, even with words only a screen reader hears", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await page.evaluate(() => document.fonts.ready);
+  for (const [id, seen] of [
+    ["names-one-line-fits", "Payments"],
+    ["names-one-line-sr-only", "Billing"],
+  ] as const) {
+    const name = page.getByTestId(id).locator("[data-name]");
+    // Whole, as it's shown: no title.
+    await expect(name, id).not.toHaveAttribute("title");
+    // The seen text's own width, without the words only a screen reader
+    // hears, which follow it outside the line.
+    const text = await name.getByRole("link").evaluate((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a.firstChild ?? a);
+      return range.getBoundingClientRect().width;
+    });
+    const fit = (width: number) =>
+      name.evaluate((n, w) => {
+        n.style.width = `${String(w)}px`;
+        n.style.maxWidth = "none";
+      }, width);
+    // Short of it by 2px: cut, with the seen text as its title. Then whole
+    // again: the title goes.
+    await fit(text - 2);
+    await expect(name, `${id} short by 2px`).toHaveAttribute("title", seen);
+    await fit(text + 1);
+    await expect(name, `${id} whole again`).not.toHaveAttribute("title");
+  }
+  // The words only a screen reader hears are still in its name. Chromium
+  // puts a space before them, as they're placed outside the line.
+  await expect(page.getByTestId("names-one-line-sr-only").getByRole("link")).toHaveAccessibleName(
+    "Billing , opens the Team’s page",
+  );
 });
 
 test("a link in running text is underlined", async ({ page }) => {

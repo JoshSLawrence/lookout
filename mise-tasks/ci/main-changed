@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Say whether CI's run tests the code: the nightly run on main only if a commit landed in the last 25 hours (mise-tasks/.lib/nightly.sh)"
+#MISE hide=true
+set -euo pipefail
+
+# Prints "run" or "skip", and why, and in GitHub Actions writes run=true or
+# run=false to the step's outputs, always. It decides by GITHUB_EVENT_NAME
+# and GITHUB_RUN_ATTEMPT: a schedule run's first attempt by main's history;
+# its re-runs, and anything else, run. CI's changes job runs it with bash on
+# a checkout of main one commit deep, as main's newest commit is the one
+# that tells; it needs only bash and git.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>', or set MISE_PROJECT_ROOT to the checkout}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/nightly.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/nightly.sh"
+install_traps
+
+main_decide "${GITHUB_EVENT_NAME:-}" "$(project_root)" "${MAIN_CHANGED_HOURS:-25}" "${GITHUB_RUN_ATTEMPT:-1}"
+if [[ "$MAIN_RUN" == true ]]; then
+  log_info "run: $MAIN_WHY"
+else
+  log_info "skip: $MAIN_WHY"
+fi
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "run=$MAIN_RUN" >>"$GITHUB_OUTPUT"
+fi

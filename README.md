@@ -111,14 +111,16 @@ committing them. After a deliberate change to the colour tokens, run
 `mise run test:e2e --update-snapshots --all`, which rewrites every baseline:
 a small change to every colour can stay inside the screenshots' tolerance.
 
-CI runs the Playwright tests in three shards, each with a stack of its own.
-`mise run test:e2e --shard 2/3` runs the second one, and `--workers` sets how
+CI runs the Playwright tests in four shards, each that needs one with a stack
+of its own: a shard of only the component gallery's tests starts none.
+`mise run test:e2e --shard 2/4` runs the second one, and `--workers` sets how
 many tests run at once. Spec files, as in `mise run test:e2e key-vaults`, or
 `--grep` run only what they match. `web/e2e/shard-seconds.json` says how long each spec
 file takes, in seconds, to balance the shards. A file that isn't in it counts
 by its number of tests, so it's safe to leave out, and no entry decides whether
 a test runs: the e2e check fails unless the shards ran every test between them.
-Update the entries when the shards' times drift apart. Tests run beside each
+Update the entries when the shards' times drift apart, from CI's own runs,
+with `mise run ci:shard-seconds`. Tests run beside each
 other, in one file too, so each must make what it uses, with names from
 `unique()`, or be in the visual project, whose tests run one after another.
 

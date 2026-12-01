@@ -1,12 +1,22 @@
 name: CI
 
-# Only pull requests run CI. The ruleset merges a pull request only by
-# squashing it once it's up to date with main and every check has passed, so
-# main always gets the exact tree its pull request tested, and running CI
-# again after the merge would catch nothing new. Run it by hand on main
-# ("Run workflow") to refresh the caches that pull requests restore from main.
+# Pull requests run CI. The ruleset merges a pull request only by squashing
+# it once it's up to date with main and every check has passed, so main
+# always gets the exact tree its pull request tested, and running CI again
+# after each merge would catch nothing new. Each night it runs on main all
+# the same, every job, but only on a night a commit landed on main in the
+# last 25 hours, as the changes job decides. On a quiet night only
+# changes and test-go run, for seconds each, and every other job is skipped,
+# so the run passes. Re-running a night's run tests everything. A failed run
+# emails as usual. Run it by hand on main ("Run workflow") to run
+# everything, and to refresh the caches that pull requests restore from
+# main.
 on:
   pull_request:
+  # 07:17 UTC: a quiet hour, off the top of the hour, when scheduled runs
+  # bunch up. GitHub runs it on the default branch, main.
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,8 +33,10 @@ env:
 jobs:
   # Decides whether the code jobs run. A pull request that only touches docs
   # skips them; skipped jobs still satisfy required checks, where
-  # `paths-ignore` would leave them pending. A run started by hand runs
-  # everything.
+  # `paths-ignore` would leave them pending. The nightly run skips them when
+  # no commit landed on main in the last 25 hours (mise run ci:main-changed),
+  # but not when it's re-run; a run started by hand runs everything. Only an
+  # explicit run=false skips: a missing answer runs them.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -32,7 +44,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' }}
+      code: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.code == 'true') || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
     steps:
       # For pull requests the filter reads the changed files from the API,
       # so no checkout is needed.
@@ -45,6 +57,17 @@ jobs:
             code:
               - "!**/*.md"
               - "!docs/**"
+      # Main's newest commit tells whether anything landed since the last
+      # night: one commit deep is enough.
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: main
+        if: github.event_name != 'pull_request'
+        env:
+          MISE_PROJECT_ROOT: ${{ github.workspace }}
+        run: bash mise-tasks/ci/main-changed
 
   lint:
     needs: changes
@@ -123,7 +146,7 @@ jobs:
         run: |
           case "$CHANGES $CODE $SHARDS" in
             "success true success") echo "Every shard passed." ;;
-            "success false skipped") echo "Only docs changed, so there are no Go tests to run." ;;
+            "success false skipped") echo "No code changed, a docs-only pull request or a quiet night on main, so there are no Go tests to run." ;;
             *)
               echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with code changed '$CODE', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
               exit 1
@@ -229,18 +252,27 @@ jobs:
         run: docker compose logs --no-color
 
   # The Playwright tests, in shards balanced by how long the tests take
-  # (web/e2e/shard-seconds.json), each against a stack of its own. The e2e
-  # job checks that they ran every test between them.
+  # (web/e2e/shard-seconds.json), each against a stack of its own, but for a
+  # shard of only the component gallery's tests, which needs none. The e2e
+  # job checks that they ran every test between them. Four, as each file is
+  # timed as the slowest of CI's recent runs took it, and runners differ by
+  # up to 1.8 times (components.spec.ts took 789 seconds on one and 1,377 on
+  # another). A job takes about 0.507 times its shard's test-seconds, plus
+  # 95 seconds to set up. A file runs whole, so more shards wouldn't make
+  # the longest, components.spec.ts's, shorter: that's splitting it (#433).
+  # Its shard took 12.9 minutes in CI and grows with every component, so a
+  # shard has 20 minutes. To change how many, change only the matrix: each
+  # job runs its own place of as many as there are.
   e2e-shard:
     needs: [changes, images]
     if: needs.changes.outputs.code == 'true'
     name: e2e-shard (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -329,7 +361,8 @@ jobs:
   # The required check for all of the above but contract, by this exact name.
   # It always runs, as a job that's skipped passes, and `mise run ci:e2e-gate`
   # decides: it passes only when images, every shard and emails succeeded.
-  # Only a docs-only pull request skips it, as that skipped the jobs.
+  # Only a docs-only pull request, or a quiet night, skips it, as that
+  # skipped them all, so a quiet night is green.
   e2e:
     needs: [changes, images, e2e-shard, emails]
     if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
@@ -360,8 +393,13 @@ jobs:
           node ../web/scripts/e2e-shards.ts check e2e-results-[0-9]*
           node ../web/scripts/e2e-shards.ts check e2e-results-emails
 
-  # Always runs: a secret in a docs-only change is still a leak.
+  # Runs for every pull request: a secret in a docs-only change is still a
+  # leak. And for every other run but a quiet night's, when main is the
+  # tree its pull requests scanned, so there's nothing new to scan; if the
+  # changes job fails, it scans anyway.
   secret-scan:
+    needs: changes
+    if: ${{ !cancelled() && !(github.event_name == 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

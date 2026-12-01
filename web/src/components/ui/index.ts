@@ -27,6 +27,7 @@ export { PageErrorContext } from "./pageError";
 export { LeaveDialog } from "./LeaveDialog";
 export { ListFoot } from "./ListFoot";
 export { ListStatus } from "./ListStatus";
+export { Name } from "./Name";
 export { Badge, Pill, type PillTone } from "./Pill";
 export { PopoverContainer } from "./popoverContainer";
 export { SaveBar, type SaveBarProblem } from "./SaveBar";
