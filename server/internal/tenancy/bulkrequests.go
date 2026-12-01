@@ -134,12 +134,44 @@ func NewRequestDecidedError(ctx context.Context, q *dbq.Queries, sentinel error,
 	return e
 }
 
+// What a pending request that no one may decide says, in a bulk action's
+// row, as it's prepared or as it's decided: its Team is gone, which a claim
+// request or a Membership request may find; or, for a Membership request,
+// the person who asked to join is.
+const (
+	TeamGone      = "Its Team is gone, so no one can decide it."
+	RequesterGone = "The person who asked to join is gone, so no one can decide it."
+)
+
+// RequestGoneError means a request is pending, but no one may decide it:
+// its Team is gone, or, with RequesterGone, the person who asked to join
+// is. It is its kind's own error, as RequestDecidedError is.
+type RequestGoneError struct {
+	RequesterGone bool
+	// Sentinel is the error it is.
+	Sentinel error
+}
+
+func (e *RequestGoneError) Error() string { return e.Sentinel.Error() }
+
+// Is makes it its kind's sentinel.
+func (e *RequestGoneError) Is(target error) bool { return target == e.Sentinel }
+
+// Message is what a bulk action's row says of it: TeamGone or
+// RequesterGone.
+func (e *RequestGoneError) Message() string {
+	if e.RequesterGone {
+		return RequesterGone
+	}
+	return TeamGone
+}
+
 // decidedMembershipRequest is the error for a Membership request that's
 // no longer pending, or whose Team or requester is gone, which no one may
 // decide.
 func decidedMembershipRequest(ctx context.Context, q *dbq.Queries, r dbq.MembershipRequest) error {
 	if r.Status == RequestPending {
-		return ErrMembershipRequestDecided
+		return &RequestGoneError{RequesterGone: r.TeamID != nil, Sentinel: ErrMembershipRequestDecided}
 	}
 	return NewRequestDecidedError(ctx, q, ErrMembershipRequestDecided, r.Status, r.DecidedBy, r.Automatic, r.Reason)
 }

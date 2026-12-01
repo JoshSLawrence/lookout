@@ -233,8 +233,8 @@ func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, action Action, m 
 //     (own_request), which someone else decides; they may not decide it
 //     (not_decider): a claim request, which only Organization admins
 //     decide, or a Membership request to join a Team they aren't a Team
-//     owner of; or its Team, or the person who asked to join, is gone
-//     (request_gone);
+//     owner of; or its Team is gone, or, for a Membership request, the
+//     person who asked to join is (request_gone, saying which);
 //   - for an Approve of a claim request, what one Approve's claim checks: a
 //     connection's app registration, one a Team claims already, or one
 //     deleted in Entra; and of a Membership request, the person who asked
@@ -254,11 +254,12 @@ SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, 
         WHEN 'already_claimed' THEN format(@claimed_by::text, c.claimed_by)
         WHEN 'not_decider' THEN CASE c.kind WHEN 'claim' THEN @skips::jsonb ->> 'not_decider'
             ELSE format(@not_team_owner::text, c.team_name) END
+        WHEN 'request_gone' THEN CASE WHEN c.team_gone THEN @team_gone::text ELSE @requester_gone::text END
         ELSE @skips::jsonb ->> c.skip
     END
 FROM (
     SELECT m.position, m.id, m.kind, m.status, m.decided_by_name, m.automatic, m.reason AS decision_reason, m.team_name,
-        a.team_name AS claimed_by,
+        m.team_id IS NULL AS team_gone, a.team_name AS claimed_by,
         CASE m.kind
             WHEN 'claim' THEN format(@claim_name::text, m.app_registration_name, m.team_name)
             ELSE format(@membership_name::text, coalesce(m.requested_by_name, @former::text), m.team_name)
@@ -285,14 +286,14 @@ FROM (
 
 // What a request's row says when it's skipped, as it's prepared
 // (decideItems) or as it's decided: the same words, by reason, but for
-// not_pending (tenancy.AlreadyDecided), already_claimed (claimedBy) and a
+// not_pending (tenancy.AlreadyDecided), already_claimed (claimedBy), a
 // Membership request's not_decider (notTeamOwner), which name who or which
-// Team.
+// Team, and request_gone, which says whether its Team or the person who
+// asked to join is gone (tenancy.TeamGone, tenancy.RequesterGone).
 var requestSkips = map[string]string{
 	"not_requester":               "Only the person who asked can cancel it.",
 	"own_request":                 "You asked to join, so one of the Team's Team owners or another Organization admin decides it.",
 	"not_decider":                 "Only Organization admins can approve or deny claim requests.",
-	"request_gone":                "Its Team, or the person who asked, is gone, so no one can decide it.",
 	"connection_app_registration": claimSkips["connection_app_registration"],
 	"deleted_in_entra":            claimSkips["deleted_in_entra"],
 	"already_on_team":             "The person who asked is on the Team already.",
@@ -340,6 +341,7 @@ func insertRequestItems(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.
 		"bulk_action_id": id, "org_id": m.OrgID, "account_id": m.AccountID, "is_admin": m.IsAdmin(), "owned_teams": owned,
 		"approve": action == Approve, "cancel": action == Cancel,
 		"skips": string(skips), "already": tenancy.AlreadyDecidedFormat, "claimed_by": claimedBy, "not_team_owner": notTeamOwner,
+		"team_gone": tenancy.TeamGone, "requester_gone": tenancy.RequesterGone,
 		"claim_name": claimRequestName, "membership_name": membershipRequestName, "former": formerMember,
 	}
 	for k, v := range own {

@@ -829,16 +829,17 @@ func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBul
 	skipped := func(reason string) outcome {
 		return outcome{state: StateSkipped, reason: reason, message: requestSkips[reason]}
 	}
-	switch decidedAlready, claimedByOther := (*tenancy.RequestDecidedError)(nil), (*claims.ClaimedByError)(nil); {
+	decidedAlready, gone, claimedByOther := (*tenancy.RequestDecidedError)(nil), (*tenancy.RequestGoneError)(nil), (*claims.ClaimedByError)(nil)
+	switch {
 	case err == nil:
 		return done
 	case errors.Is(err, tenancy.ErrBulkActionStopped):
 		return notStarted
 	case errors.As(err, &decidedAlready):
 		return outcome{state: StateSkipped, reason: "not_pending", message: decidedAlready.Message()}
-	case errors.Is(err, claims.ErrRequestDecided), errors.Is(err, tenancy.ErrMembershipRequestDecided):
+	case errors.As(err, &gone):
 		// Pending, but its Team, or who asked to join, is gone.
-		return skipped("request_gone")
+		return outcome{state: StateSkipped, reason: "request_gone", message: gone.Message()}
 	case errors.As(err, &claimedByOther):
 		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
 	case errors.Is(err, claims.ErrConnectionApp):

@@ -682,7 +682,8 @@ func (s *Service) decideAsAdminIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 // pending, or whose Team is gone, which no one may decide.
 func decidedRequest(ctx context.Context, q *dbq.Queries, r dbq.ClaimRequest) error {
 	if r.Status == StatusPending {
-		return ErrRequestDecided
+		// A claim request's only other party is its Team.
+		return &tenancy.RequestGoneError{Sentinel: ErrRequestDecided}
 	}
 	return tenancy.NewRequestDecidedError(ctx, q, ErrRequestDecided, r.Status, r.DecidedBy, r.Automatic, r.Reason)
 }

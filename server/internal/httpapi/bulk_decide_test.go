@@ -690,6 +690,43 @@ func TestBulkDecideStopReachesTheDecision(t *testing.T) {
 	}
 }
 
+// TestBulkDecideSaysWhoIsGone: a pending Membership request whose
+// requester's Account is gone can't be decided, and its row says so, as it's
+// prepared and as it's decided. (A pending request always has its Team: a
+// CHECK on each table holds it, so "Its Team is gone" is never reached.)
+func TestBulkDecideSaysWhoIsGone(t *testing.T) {
+	parallel(t)
+	o := newRequestsOrg(t)
+	h := o.h
+	hana := h.browserFor(h.seedAccount("contoso", "Hana Hopeful", "hana@contoso.example", ""))
+	gale := requestID(t, h.askToJoin(o.gale, o.payments.Id, ""), "membership")
+	hanas := requestID(t, h.askToJoin(hana, o.payments.Id, ""), "membership")
+	gone := func(id uuid.UUID) {
+		h.exec(`UPDATE membership_requests SET requested_by = NULL WHERE id = $1`, id)
+	}
+	const line = "The person who asked to join is gone, so no one can decide it."
+
+	// As it's prepared.
+	gone(gale)
+	a := h.prepareDecide(o.blake, bulk.Deny, api.BulkSelection{Ids: &[]uuid.UUID{gale, hanas}})
+	if got := skipsOf(a); got["request_gone: "+line] != 1 || a.Counts.Waiting != 1 {
+		t.Errorf("prepared %v %+v, want Gale's skipped, saying who's gone", got, a.Counts)
+	}
+	// As it's decided.
+	wantStatus(t, h.startDecide(o.blake, a, ""), http.StatusAccepted)
+	r := h.bulkRunner()
+	r.BeforeRow = func(int) { gone(hanas) }
+	h.runBulk(r, a.Id)
+	row := h.rowOf(o.blake, a.Id, hanas)
+	if row.State != api.BulkActionItemState(bulk.StateSkipped) || row.Reason == nil || *row.Reason != "request_gone" ||
+		row.Message == nil || *row.Message != line {
+		t.Errorf("Hana's row: %+v %v, want skipped as it ran, saying who's gone", row, row.Message)
+	}
+	if n := h.count(`SELECT count(*) FROM membership_requests WHERE id = ANY ($1) AND status = 'pending'`, []uuid.UUID{gale, hanas}); n != 2 {
+		t.Errorf("%d still pending, want both: no one decided them", n)
+	}
+}
+
 // TestBulkDecideMigrationGoesDownAndUp covers migration 00076 going down
 // and up again on a database with a bulk Approve, Deny and Cancel, and a
 // bulk Request: going down deletes the actions on requests, which earlier
