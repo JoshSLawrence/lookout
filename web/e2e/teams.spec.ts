@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { axeInEachTheme, axeViolations } from "./axe";
 import {
   createOrganization,
+  csrf,
   expectRailBesideThenAfter,
   inviteDana,
   orgTab,
@@ -11,9 +12,12 @@ import {
   unique,
 } from "./helpers";
 
-/** The Team role cell of the Team member whose row matches who. */
+/**
+ * The Team role of the Team member whose row matches who: its own column,
+ * or the line under the name when the table is under 640px wide.
+ */
 function teamRole(page: Page, who: RegExp) {
-  return page.getByRole("row", { name: who }).getByRole("cell").nth(1);
+  return page.getByRole("row", { name: who }).getByText(/^Team (owner|member)$/);
 }
 
 test("create a Team, add a member, then transfer Team ownership to them", async ({
@@ -40,16 +44,28 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
-  // Beside the sidebar and the rail the members table scrolls sideways, but
-  // each row's menu, the way to Remove or Leave, stays in view.
+  // Beside the sidebar and the rail the members table is under 640px wide,
+  // so it doesn't scroll sideways: each row's role and actions are in view.
+  // Avery's own row has her role change, beside her name or in its ⋯ when
+  // the table is narrower, but no way to leave: that's in the header.
+  const table = page.getByRole("table", { name: `Members of ${team}` });
   for (const width of [1280, 1024]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const who of ["Avery Operator", "Dana Invitee"]) {
-      await expect(page.getByRole("button", { name: `More actions for ${who}` })).toBeInViewport({
-        ratio: 1,
-      });
-    }
+    await expect(
+      page.getByRole("button", { name: "More actions for Dana Invitee" }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+      page
+        .getByRole("button", { name: "Make Team member: Avery Operator" })
+        .or(page.getByRole("button", { name: "More actions for Avery Operator" })),
+    ).toBeInViewport({ ratio: 1 });
+    expect(
+      await table.evaluate(
+        (t) => (t.parentElement?.scrollWidth ?? 0) - (t.parentElement?.clientWidth ?? 0),
+      ),
+    ).toBeLessThanOrEqual(0);
   }
+  await expect(table.getByText(/Leave/)).toHaveCount(0);
   // The rail is beside it, and after it with less room.
   await expectRailBesideThenAfter(page, `About ${team}`);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -377,5 +393,122 @@ test("removing a member and deleting a Team are each the last action in the page
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
     await expect(page.getByRole("link", { name: team })).toHaveCount(0);
+  });
+});
+
+test("Leave Team… is in the header: a member leaves, an owner among several leaves, and the only owner names who takes over (#391)", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const org = unique("E2E Leave");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const created = await page.request.post(`${api}/teams`, {
+    headers: await csrf(page),
+    data: { name: team },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const path = `/o/${org.slug}/teams/${id}`;
+  const found = await page.request.get(`${api}/member-search?q=dana`);
+  const danaId = ((await found.json()) as { accounts: { id: string }[] }).accounts[0]?.id ?? "";
+  const addDana = async (role: "member" | "owner") => {
+    const res = await page.request.post(`${api}/teams/${id}/members`, {
+      headers: await csrf(page),
+      data: { accountId: danaId, role },
+    });
+    expect(res.status()).toBe(201);
+  };
+  await addDana("member");
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  const header = dana.locator("main > header");
+
+  await test.step("a Team member: Leave Team… is the header's last action, and Stay on the Team changes nothing", async () => {
+    await dana.goto(path);
+    await expect(teamRole(dana, /Dana Invitee/)).toHaveText("Team member");
+    await expect(header.locator("button, a[href]")).toHaveText(["Subscribe", "Leave Team…"]);
+    // Her own row has no way to leave.
+    await expect(dana.getByRole("row", { name: /Dana Invitee/ }).getByRole("button")).toHaveCount(
+      0,
+    );
+    await header.getByRole("button", { name: "Leave Team…" }).click();
+    const dialog = dana.getByRole("dialog", { name: `Leave the Team ${team}` });
+    await expect(dialog).toContainText(
+      `You’ll stop getting the ${team} Team’s email, and can’t manage its app registrations. To come back, send a Membership request.`,
+    );
+    expect(await axeInEachTheme(dana, { include: '[role="dialog"]' })).toEqual([]);
+    await dialog.getByRole("button", { name: "Stay on the Team" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(header.getByRole("button", { name: "Leave Team…" })).toBeFocused();
+    await dana.reload();
+    await expect(teamRole(dana, /Dana Invitee/)).toHaveText("Team member");
+  });
+
+  await test.step("a Team member leaves, and the page becomes a non-member's", async () => {
+    await header.getByRole("button", { name: "Leave Team…" }).click();
+    const dialog = dana.getByRole("dialog", { name: `Leave the Team ${team}` });
+    await dialog.getByRole("button", { name: "Leave Team" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(dana.getByRole("region", { name: "Notifications" })).toContainText(
+      `You left the ${team} Team.`,
+    );
+    await expect(dana.getByRole("heading", { level: 1, name: team })).toBeFocused();
+    await expect(header.getByRole("button", { name: "Leave Team…" })).toHaveCount(0);
+    await expect(header.getByRole("button", { name: "Request to join" })).toBeVisible();
+    await expect(dana.getByRole("table", { name: `Team owners of ${team}` })).toBeVisible();
+  });
+
+  await test.step("a Team owner among several leaves, told how many remain", async () => {
+    await addDana("owner");
+    await dana.reload();
+    await expect(teamRole(dana, /Dana Invitee/)).toHaveText("Team owner");
+    // After the primary, before the divider and Subscribe.
+    await expect(header.locator("button, a[href]")).toHaveText([
+      "Add a member",
+      "Leave Team…",
+      "Subscribe",
+      "Delete Team…",
+    ]);
+    await header.getByRole("button", { name: "Leave Team…" }).click();
+    const dialog = dana.getByRole("dialog", { name: `Leave the Team ${team}` });
+    await expect(dialog).toContainText("1 Team owner remains.");
+    await dialog.getByRole("button", { name: "Leave Team" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(dana.getByRole("heading", { level: 1, name: team })).toBeFocused();
+    await expect(header.getByRole("button", { name: "Leave Team…" })).toHaveCount(0);
+    await danaContext.close();
+  });
+
+  await test.step("the only Team owner names who takes over, and keeps the Team as an Organization admin", async () => {
+    await addDana("member");
+    await page.goto(path);
+    const own = page.locator("main > header");
+    await own.getByRole("button", { name: "Leave Team…" }).click();
+    const dialog = page.getByRole("dialog", { name: `Leave the Team ${team}` });
+    await expect(dialog).toContainText("Or delete the Team instead, with Delete Team….");
+    const verb = dialog.getByRole("button", { name: "Leave Team" });
+    await expect(verb).toBeDisabled();
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await pickMember(dialog, "Replacement Team owner", "dana", "Dana Invitee");
+    await verb.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+      "Dana Invitee is a Team owner now.",
+    );
+    await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team owner");
+    await expect(page.getByRole("row", { name: /Avery Operator/ })).toHaveCount(0);
+    // As an Organization admin she still manages it, with no Leave Team….
+    await expect(own.locator("button, a[href]")).toHaveText([
+      "Add a member",
+      "Subscribe",
+      "Delete Team…",
+    ]);
   });
 });
