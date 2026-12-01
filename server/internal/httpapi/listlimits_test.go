@@ -38,7 +38,8 @@ const (
 	// app registrations (§3.4, "small by nature").
 	small
 	// notYet: it can grow with the Organization, and isn't paged yet. It's
-	// a known gap: this list only shrinks, as each is paged.
+	// a known gap, tracked in #478: this list only shrinks, as each is
+	// paged.
 	notYet
 )
 
@@ -101,7 +102,8 @@ var unpagedLists = map[string]unpaged{
 	"listAllOrganizations organizations":  {kind: small, why: "the deployment's Organizations, for Platform operators"},
 	"listPlatformOperators operators":     {kind: small, why: "the deployment's Platform operators"},
 
-	// Not paged yet: each can grow with the Organization (§3.4).
+	// Not paged yet: each can grow with the Organization (§3.4). #478 tracks
+	// all nine.
 	"getTeamEmail choices": {kind: notYet,
 		why: "a Team's Notifications tab: each Team member's choice, a row a member, saved with the page's one Save"},
 	"listMyTeamEmail teams": {kind: notYet,
