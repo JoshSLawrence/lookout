@@ -143,16 +143,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
   };
 }
 
-/**
- * The list's own status line, which counts it: the first, before the
- * selection's, which is empty until a row is ticked (bulk-actions.md §11.1).
- */
-function listStatus(): HTMLElement {
-  const [status] = screen.getAllByRole("status");
-  if (!status) throw new Error("the list has no status line");
-  return status;
-}
-
 function useOrg() {
   server.use(
     handlers.getMe(testMeWithOrgs),
@@ -215,7 +205,9 @@ describe("the master list", () => {
     );
 
     await waitFor(() => {
-      expect(listStatus()).toHaveTextContent(/^2 app registrations · matching these filters$/);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^2 app registrations · matching these filters$/,
+      );
     });
     expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
     expect(Object.fromEntries(asked[0] ?? [])).toEqual({
@@ -438,7 +430,7 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     await waitFor(() => {
-      expect(listStatus()).toHaveTextContent(/^1 app registration$/);
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 app registration$/);
     });
 
     await userEvent.click(screen.getByRole("button", { name: "More filters" }));

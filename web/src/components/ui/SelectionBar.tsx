@@ -30,7 +30,7 @@ export interface SelectionAction {
  * removes last, as a red ghost, and no primary; nothing in it is disabled.
  * It sticks under the top bar as the page scrolls. It's a toolbar, one Tab
  * stop with the arrow keys between its buttons, and focus doesn't move to
- * it when it comes (§11.1). A hidden status line, always there, says what's
+ * it when it comes (§11.1). A hidden live region, always there, says what's
  * selected as it changes, and "Selection cleared".
  */
 export function SelectionBar({
@@ -121,7 +121,9 @@ export function SelectionBar({
           )}
         </Toolbar>
       )}
-      <p role="status" className="sr-only">
+      {/* Polite, as a status line is, without being one: the list's own
+          status line, ListStatus, stays the one that counts it. */}
+      <p aria-live="polite" aria-atomic="true" className="sr-only" data-selection-announcement>
         {announcement}
       </p>
     </div>

@@ -189,6 +189,13 @@ async function listTable(): Promise<HTMLElement> {
   return table;
 }
 
+/** The selection's hidden live region, which says what's selected as it changes. */
+function announcement(): HTMLElement {
+  const el = document.querySelector<HTMLElement>("[data-selection-announcement]");
+  if (!el) throw new Error("no selection announcement");
+  return el;
+}
+
 /** The selection toolbar. */
 const bar = () =>
   screen.getByRole("toolbar", { name: "Actions for the selected app registrations" });
@@ -256,13 +263,11 @@ describe("selecting app registrations", () => {
     const heading = within(table).getByRole("checkbox", { name: "Select all 3 shown" });
     expect(heading).toBePartiallyChecked();
     // The status line is covered, and still says the count to a screen reader.
-    expect(screen.getAllByRole("status").some((s) => s.textContent === "2 selected")).toBe(true);
+    expect(announcement()).toHaveTextContent(/^2 selected$/);
 
     await userEvent.click(within(bar()).getByRole("button", { name: "Clear" }));
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("status").some((s) => s.textContent === "Selection cleared")).toBe(
-      true,
-    );
+    expect(announcement()).toHaveTextContent(/^Selection cleared$/);
   });
 
   it("ticks the rows between with Shift and a click", async () => {
