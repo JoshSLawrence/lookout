@@ -74,15 +74,6 @@ mise run test:e2e --no-build --grep 'rotation' # tests whose titles match, with 
   changing `server/` or `web/src`. Naming specs or `--grep` leaves out the email
   samples.
 - The full runs never skip a test or take a result from a cache.
-- `web/e2e/name-ellipsis.spec.ts` checks a name's title against its
-  ellipsis at three densities and in WebKit and Firefox. It's slow, so CI's
-  e2e shards leave it out, and its `e2e-names` job runs it only when a pull
-  request changes a path in `mise-tasks/.lib/names.sh`. If you change
-  something else that could move a name's width, run it with
-  `mise run test:e2e name-ellipsis.spec.ts`, and add the path there. CI's
-  nightly run on `main` runs it whatever changed, on a night anything
-  landed on `main`. Its tests are tagged `@names`, which CI selects them
-  by, and `mise run test:e2e` refuses the tag on a test in any other file.
 
 ### Several checkouts at once
 

@@ -127,28 +127,23 @@ for image in there missing; do
 done
 
 log_step "ci:e2e-gate"
-# gate WANT CHANGES CODE IMAGES SHARDS EMAILS [NAMES] -> run the gate, in a
-# subshell, with those results and check that it passes or fails. NAMES,
-# e2e-names', is as the other jobs' would be, by CODE, unless given.
+# gate WANT CHANGES CODE IMAGES SHARDS EMAILS -> run the gate, in a subshell,
+# with those results and check that it passes or fails.
 gate() {
   local want="$1" got=pass output
   shift
   output="$(
-    names=success
-    [[ "$2" != false ]] || names=skipped
-    export CHANGES_RESULT="$1" CODE="$2" IMAGES_RESULT="$3" SHARDS_RESULT="$4" EMAILS_RESULT="$5" NAMES_RESULT="${6-$names}"
+    export CHANGES_RESULT="$1" CODE="$2" IMAGES_RESULT="$3" SHARDS_RESULT="$4" EMAILS_RESULT="$5"
     # shellcheck source=mise-tasks/ci/e2e-gate
     source "$root/mise-tasks/ci/e2e-gate" 2>&1
   )" || got=fail
   if [[ "$got" != "$want" ]]; then
-    log_error "gate: changes=$1 code=$2 images=$3 shards=$4 emails=$5 names=${6-as the rest} gave a $got, want a $want. Output: $output"
+    log_error "gate: changes=$1 code=$2 images=$3 shards=$4 emails=$5 gave a $got, want a $want. Output: $output"
     failures=$((failures + 1))
   fi
 }
-# Every combination of results, with e2e-names succeeding when there's code
-# and skipped when there's none: exactly two pass. One is every job
-# succeeding; the other is a docs-only pull request or a quiet night, which
-# skips them all.
+# Every combination of results: exactly two pass. One is every job
+# succeeding; the other is a docs-only pull request, which skips them all.
 combinations=0
 for changes in success failure cancelled skipped ""; do
   for code in true false ""; do
@@ -168,19 +163,9 @@ for changes in success failure cancelled skipped ""; do
 done
 gate fail success yes success success success
 gate fail success true success neutral success
-# e2e-names ends as the rest must: with code, every other result of it
-# fails the gate, and so does any but skipped with none.
-for names in failure cancelled skipped ""; do
-  gate fail success true success success success "$names"
-  combinations=$((combinations + 1))
-done
-for names in success failure cancelled ""; do
-  gate fail success false skipped skipped skipped "$names"
-  combinations=$((combinations + 1))
-done
 log_ok "$combinations combinations of results checked"
 
-for tests in machine affected names nightly shard-seconds e2e-check; do
+for tests in machine affected nightly shard-seconds e2e-check; do
   bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
 done
 
@@ -191,7 +176,7 @@ if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; th
   old_bash="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir old_bash
   ln -s /bin/bash "$old_bash/bash"
-  for tests in names nightly shard-seconds e2e-check; do
+  for tests in nightly shard-seconds e2e-check; do
     PATH="$old_bash:$PATH" /bin/bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
   done
 else

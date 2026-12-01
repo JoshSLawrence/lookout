@@ -138,13 +138,12 @@ shard_args() {
 }
 shard_args "components.spec.ts's shard, components and components-visual, needs no stack" yes \
   --project=components --project=components-visual '/components\.spec\.ts$'
-shard_args "the densities and engines need none either" yes \
-  --project=components-2x --project=components-1.1x --project=engines-webkit --project=engines-firefox '/a\.spec\.ts$'
+shard_args "only components needs none either" yes --project=components '/a\.spec\.ts$'
 shard_args "a shard with chromium too needs the stack" no \
   --project=components --project=chromium '/a\.spec\.ts$'
 shard_args "so does one with visual, or scale" no --project=visual --project=scale '/a\.spec\.ts$'
 shard_args "a project whose name only ends like the gallery's needs it" no --project=xcomponents
-shard_args "and so does one with more after a gallery project's name" no --project=engines-webkit2
+shard_args "and so does one with more after a gallery project's name" no --project=components-2x
 shard_args "arguments with no project need the stack" no '/a\.spec\.ts$'
 
 [[ "$failures" -eq 0 ]] || die "$failures e2e check test(s) failed. See the errors above."

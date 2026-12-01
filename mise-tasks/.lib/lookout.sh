@@ -323,7 +323,7 @@ playwright_results() {
 # The Playwright projects of the component gallery, an extended regex: they
 # need no stack, as they run against a Vite dev server of their own
 # (web/playwright.config.ts).
-GALLERY_PROJECTS='components[a-z0-9.-]*|engines-[a-z]+'
+GALLERY_PROJECTS='components|components-visual'
 
 # gallery_shard ARGS -> whether a shard's Playwright arguments, in the file
 # ARGS one a line, as `e2e-shards.ts plan` prints them, name only the

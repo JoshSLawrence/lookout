@@ -6,7 +6,7 @@
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 #USAGE flag "--all" help="With --update-snapshots: rewrite every baseline, also those that changed only within the tolerance, as after a deliberate change to the colours"
-#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/4, and not the email samples nor the tests tagged @names, as each of CI's e2e-shard jobs does"
+#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/4, and not the email samples, as each of CI's e2e-shard jobs does"
 #USAGE flag "--workers <workers>" help="How many tests run at once. Default: half of the cores, or 2 in CI"
 #USAGE flag "--results <dir>" help="Write which tests there are, and which ran, to this directory for web/scripts/e2e-shards.ts to check"
 set -euo pipefail
@@ -23,10 +23,6 @@ use_worktree_image_tag
 
 shard="${usage_shard:-}"
 playwright_args=()
-# What lists the tests a run is checked against: a shard's, everything but
-# name-ellipsis.spec.ts's, tagged @names, which CI's e2e-names job runs, and
-# only when a pull request changes what they depend on (mise-tasks/.lib/names.sh).
-list_args=()
 specs=() # pre-declare: shellcheck can't see what eval assigns
 eval "specs=(${usage_specs-})"
 selected=false
@@ -39,20 +35,6 @@ cd web
 # The component gallery's projects, which need no stack, as Playwright's
 # list names them.
 gallery="\\[($GALLERY_PROJECTS)\\]"
-# CI's e2e-names job runs the tests tagged @names, without the Compose
-# stack, and the shards leave them out. It runs them for a pull request only
-# when it changes what name-ellipsis.spec.ts depends on (names.sh). So a test
-# tagged @names in another file wouldn't run for the pull request that
-# changes it, and one in a project that needs the stack would run nowhere as
-# it should: refuse both, in every run, so a pull request that does either
-# fails. Playwright's list doesn't print tags, so this lists the tagged ones.
-names_listed="$(pnpm exec playwright test --list --grep @names 2>&1 || true)"
-elsewhere="$(grep ' › ' <<<"$names_listed" | grep -v ' › name-ellipsis\.spec\.ts:' | sed 's/^ *//' || true)"
-[[ -z "$elsewhere" ]] ||
-  die "These tests are tagged @names but aren't in web/e2e/name-ellipsis.spec.ts: $(head -3 <<<"$elsewhere"). CI's e2e-names job runs the tag only when a pull request changes what that file depends on (mise-tasks/.lib/names.sh), so here they'd go unrun. Move them into name-ellipsis.spec.ts, under its describe, or take the tag off."
-stacked="$(grep ' › ' <<<"$names_listed" | grep -vE "$gallery" | sed 's/^ *//' || true)"
-[[ -z "$stacked" ]] ||
-  die "These tests are tagged @names, which CI's e2e-names job runs without the Compose stack, but they're in a project that needs it: $(head -3 <<<"$stacked"). Tag only the component gallery's tests @names (the components and engines projects), or take the tag off."
 # A change to every colour can stay inside the screenshots' tolerance, so
 # =changed keeps those baselines; --all rewrites them too.
 rewrite=changed
@@ -68,15 +50,13 @@ elif [[ -n "$shard" ]]; then
   [[ "$selected" == false ]] || die "--shard runs part of all the tests. Leave it out, or the specs and --grep."
   plan="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir plan
-  list_args=(--grep-invert @names)
-  playwright_args+=("${list_args[@]}")
-  list_tests "$plan/list.json" "${list_args[@]}"
+  list_tests "$plan/list.json"
   node scripts/e2e-shards.ts plan "$shard" "$plan/list.json" >"$plan/args" ||
     die "Couldn't work out which tests shard $shard has (see the error above)."
   while IFS= read -r arg; do playwright_args+=("$arg"); done <"$plan/args"
-  # Only the visual projects' tests, the scale project's and the engines
-  # projects' need the pinned browsers.
-  grep -qE -- '^--project=(.*visual|scale|engines-[a-z]+)$' "$plan/args" || screenshots=false
+  # Only the visual projects' tests and the scale project's need the pinned
+  # browser.
+  grep -qE -- '^--project=(.*visual|scale)$' "$plan/args" || screenshots=false
   # A shard of only the gallery's tests, as components.spec.ts's, needs no
   # stack.
   if gallery_shard "$plan/args"; then gallery_only=true; fi
@@ -86,14 +66,12 @@ elif [[ "$selected" == true ]]; then
   # Playwright says so, and fails, if there are none.
   tests="$(pnpm exec playwright test --list "${playwright_args[@]}" 2>&1)" ||
     die "Couldn't list the tests. $tests"
-  grep -qE '\[([a-z-]*visual|scale|engines-[a-z]+)\]' <<<"$tests" || screenshots=false
+  grep -qE '\[([a-z-]*visual|scale)\]' <<<"$tests" || screenshots=false
   # The gallery's tests need no stack: the components projects run against
   # a Vite dev server of their own (web/playwright.config.ts).
   grep ' › ' <<<"$tests" | grep -qvE "$gallery" || gallery_only=true
 fi
-if [[ -n "${usage_results:-}" ]]; then
-  playwright_results "$usage_results" "${list_args[@]+"${list_args[@]}"}"
-fi
+if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results"; fi
 cd ..
 
 limit_tests "test:e2e"
@@ -107,8 +85,7 @@ require_free_port LOOKOUT_E2E_GALLERY_PORT
 
 # The screenshot tests (tagged @visual) render in a pinned container, so
 # their baselines match on every machine, and the scale test measures there
-# for the same reason, as the engines tests use its WebKit and Firefox; the
-# rest use the local browser.
+# for the same reason; the rest use the local browser.
 if [[ "$screenshots" == "true" ]]; then pull_screenshot_browser; fi
 
 if [[ "$gallery_only" == "true" ]]; then
