@@ -6,6 +6,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+import lookout from "./eslint/noInstantSave.js";
+
 // A Tailwind colour utility with a palette colour, such as bg-stone-100 or
 // text-white, as an esquery regex.
 const rawPaletteClass =
@@ -139,6 +141,13 @@ export default defineConfig([
         tsconfigRootDir: import.meta.dirname,
       },
     },
+  },
+  {
+    // Saving settings (docs/design/direction.md): no control saves as it's
+    // changed. No file is exempt (eslint/noInstantSave.js).
+    files: ["**/*.{ts,tsx}"],
+    plugins: { lookout },
+    rules: { "lookout/no-instant-save": "error" },
   },
   {
     // Colours come from the design tokens (docs/design/direction.md), never

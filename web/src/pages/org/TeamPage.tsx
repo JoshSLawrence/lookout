@@ -443,7 +443,7 @@ export function TeamPage() {
                     orgAdmin={org.data?.role === "admin"}
                     ownerCount={ownerCount}
                     orgSlug={orgSlug}
-                    onChange={change}
+                    changeMember={change}
                     onReload={(teamGone) => {
                       titleOnceGone.current = teamGone;
                       void refresh();
@@ -695,7 +695,7 @@ function MembersPanel({
   orgAdmin,
   ownerCount,
   orgSlug,
-  onChange,
+  changeMember,
   onReload,
 }: {
   team: Team;
@@ -712,7 +712,8 @@ function MembersPanel({
   orgAdmin: boolean;
   ownerCount: number;
   orgSlug: string;
-  onChange: (
+  /** Changes a member's Team role, or removes them, once their dialog is confirmed. */
+  changeMember: (
     accountId: string,
     action: MemberChange,
     replacement: string | undefined,
@@ -874,7 +875,7 @@ function MembersPanel({
           lastOwner={current.role === "owner" && ownerCount === 1}
           orgSlug={orgSlug}
           onConfirm={(replacement) =>
-            onChange(changing.member.account.id, changing.action, replacement)
+            changeMember(changing.member.account.id, changing.action, replacement)
           }
           onClose={() => {
             setChanging(undefined);
