@@ -246,6 +246,8 @@ describe("The Teams list", () => {
     // Clear search, under the message, as the ✕ in the box does, clears the
     // search, and keeps the toggle on Your Teams.
     await userEvent.click(screen.getByText("Clear search", { selector: "button" }));
+    // Its button goes with the message, so focus goes back to the box.
+    expect(screen.getByRole("searchbox", { name: "Search Teams" })).toHaveFocus();
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
     });
@@ -253,6 +255,32 @@ describe("The Teams list", () => {
     expect(screen.getByRole("searchbox", { name: "Search Teams" })).toHaveValue("");
     expect(new URLSearchParams(window.location.search).get("mine")).toBe("true");
     expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  });
+
+  it("offers to search all Teams when none of Your Teams matches, keeping the search", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
+    renderApp("/o/contoso/teams?mine=true&q=roll");
+    expect(await screen.findByText("No Team matches “roll”")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Search all Teams" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 of 3 Teams · All Teams · “roll”$/);
+    });
+    expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search Teams" })).toHaveValue("roll");
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("roll");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("false");
+    // Focus goes to the toggle it set, as its button is gone.
+    expect(toggle(/^All Teams/)).toHaveFocus();
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers only Clear search when nothing in All Teams matches", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso/teams?q=zebra");
+    expect(await screen.findByText("No Team matches “zebra”")).toBeInTheDocument();
+    expect(screen.getByText("The search looks at Team names.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search all Teams" })).toBeNull();
   });
 
   /** Teams 01 to n, each with Blake as its Team owner. */

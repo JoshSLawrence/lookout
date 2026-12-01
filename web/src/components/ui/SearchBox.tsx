@@ -1,5 +1,5 @@
 import { LoaderCircle, Search, X } from "lucide-react";
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 
 import { isComposing } from "../../composing";
 import { MAX_SEARCH_LENGTH } from "../../search";
@@ -25,6 +25,7 @@ export function SearchBox({
   label,
   placeholder,
   searching = false,
+  inputRef,
   className,
 }: {
   box: SearchBoxState;
@@ -32,9 +33,12 @@ export function SearchBox({
   placeholder?: string;
   /** Whether a search is out, which shows the spinner in place of the ✕. */
   searching?: boolean;
+  /** The input, for what else empties it, such as an empty state's Clear search, to give focus back to it. */
+  inputRef?: RefObject<HTMLInputElement | null>;
   className?: string;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
   return (
     <div
       role="search"

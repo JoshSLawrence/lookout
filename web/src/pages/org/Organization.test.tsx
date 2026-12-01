@@ -324,6 +324,8 @@ describe("the Members page", () => {
     expect(screen.getByText("No members match")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");
+    // Its button goes with the message, so focus goes back to the box.
+    expect(search).toHaveFocus();
     expect(within(screen.getByRole("table", { name: "Members" })).getAllByRole("row")).toHaveLength(
       3,
     );

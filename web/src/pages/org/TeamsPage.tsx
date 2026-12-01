@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, SearchX, Users } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type Ref } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
@@ -141,6 +141,8 @@ export function TeamsPage() {
   const mark = narrowed ? typed : closeMatches ? undefined : search.q;
 
   const root = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const allTeams = useRef<HTMLButtonElement>(null);
   const width = useWidth(root);
   const compact = width > 0 && width < compactBelow;
   const columns = columnsFor(compact);
@@ -161,6 +163,7 @@ export function TeamsPage() {
           label="Search Teams"
           placeholder="Search Teams…"
           searching={searching}
+          inputRef={searchInput}
         />
         <div role="group" aria-label="Which Teams" className="flex gap-1.5">
           <ToggleChip
@@ -172,6 +175,7 @@ export function TeamsPage() {
             label="Your Teams"
           />
           <ToggleChip
+            ref={allTeams}
             pressed={!mine}
             count={counts.all}
             onClick={() => {
@@ -219,7 +223,16 @@ export function TeamsPage() {
             <NoTeams
               q={search.q}
               mine={mine}
-              onClearSearch={box.clear}
+              onClearSearch={() => {
+                // Its button goes with the message: focus goes back to the box, as from the ✕.
+                box.clear();
+                searchInput.current?.focus();
+              }}
+              onSearchAll={() => {
+                // The same search, of every Team: focus goes to the toggle it set.
+                setSearch({ ...search, mine: false });
+                allTeams.current?.focus();
+              }}
               onShowAll={() => {
                 setSearch({ mine: false });
               }}
@@ -253,11 +266,13 @@ export function TeamsPage() {
  * tab's does (TabCount).
  */
 function ToggleChip({
+  ref,
   pressed,
   count,
   onClick,
   label,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   pressed: boolean;
   count: number | undefined;
   onClick: () => void;
@@ -265,6 +280,7 @@ function ToggleChip({
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-pressed={pressed}
       aria-label={count === undefined ? undefined : `${label}, ${String(count)}`}
@@ -289,12 +305,15 @@ function NoTeams({
   q,
   mine,
   onClearSearch,
+  onSearchAll,
   onShowAll,
 }: {
   q: string | undefined;
   mine: boolean;
   /** Clears the search, keeping the toggle as it is. */
   onClearSearch: () => void;
+  /** Keeps the search, of All Teams. */
+  onSearchAll: () => void;
   onShowAll: () => void;
 }) {
   if (q !== undefined) {
@@ -303,9 +322,16 @@ function NoTeams({
         icon={SearchX}
         title={`No Team matches “${q}”`}
         action={
-          <Button variant="primary" size="sm" onClick={onClearSearch}>
-            Clear search
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="primary" size="sm" onClick={onClearSearch}>
+              Clear search
+            </Button>
+            {mine && (
+              <Button size="sm" onClick={onSearchAll}>
+                Search all Teams
+              </Button>
+            )}
+          </div>
         }
       >
         {mine ? "The search looks at the names of your Teams." : "The search looks at Team names."}
