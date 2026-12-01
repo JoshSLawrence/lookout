@@ -61,14 +61,15 @@ own() {
 # results -> e2e-results-N for each shard, each listing every test and
 # running its own share, and the email samples', as the jobs upload them.
 results() {
-  local shard titles=() i
+  local shard titles=() i title mine
   mkdir -p "$work/e2e-results"
   find "$work/e2e-results" -mindepth 1 -delete
   for i in $(seq 1 12); do titles+=("test $i"); done
   for shard in $shards; do
     mkdir -p "$work/e2e-results/e2e-results-$shard"
     report "$work/e2e-results/e2e-results-$shard/list.json" chromium skipped "${titles[@]}"
-    mapfile -t mine < <(own "$shard")
+    mine=()
+    while IFS= read -r title; do mine+=("$title"); done < <(own "$shard")
     report "$work/e2e-results/e2e-results-$shard/run.json" chromium expected "${mine[@]}"
   done
   mkdir -p "$work/e2e-results/e2e-results-emails"
@@ -77,14 +78,19 @@ results() {
 }
 
 # run_check -> run the check's commands as the e2e job does: in
-# e2e-results, beside the repository's web.
+# e2e-results, beside the repository's web. Its failing is an answer, not
+# an error: so each call drops the ERR trap, which bash 3.2 runs in a
+# command substitution even where its status is tested.
 run_check() {
   (cd "$work/e2e-results" && bash -euo pipefail -c "$check" 2>&1)
 }
 ln -s "$root/web" "$work/web"
 
 results
-if output="$(run_check)"; then
+if output="$(
+  trap - ERR
+  run_check
+)"; then
   expect_match "with every shard's results, it passes" "12 tests listed; 12 ran in 4 shard" "$output"
 else
   log_error "with every shard's results, it failed: $output"
@@ -93,7 +99,10 @@ fi
 for shard in $shards; do
   results
   find "$work/e2e-results/e2e-results-$shard" -delete
-  if output="$(run_check)"; then
+  if output="$(
+    trap - ERR
+    run_check
+  )"; then
     log_error "without shard $shard's results, it passed: $output"
     failures=$((failures + 1))
   else
@@ -102,9 +111,13 @@ for shard in $shards; do
 done
 # The second shard runs test 1 too, which is the first's.
 results
-mapfile -t mine < <(own 2)
+mine=()
+while IFS= read -r title; do mine+=("$title"); done < <(own 2)
 report "$work/e2e-results/e2e-results-2/run.json" chromium expected "${mine[@]}" "test 1"
-if output="$(run_check)"; then
+if output="$(
+  trap - ERR
+  run_check
+)"; then
   log_error "with a test run in two shards, it passed: $output"
   failures=$((failures + 1))
 else
