@@ -74,6 +74,16 @@ async function openTab() {
   return screen.findByRole("region", { name: "Organization digest" });
 }
 
+/** The tab's one settings form, and its save bar. */
+const theForm = () => screen.getByRole("form", { name: "Extra addresses" });
+const theBar = () => within(theForm()).getByRole("region", { name: "Unsaved changes" });
+/** The form's own status line, which says what each change and Save did. */
+function formStatus() {
+  const status = theForm().querySelector<HTMLElement>(':scope > p[role="status"]');
+  if (!status) throw new Error("no status line");
+  return status;
+}
+
 describe("The Organization digest's extra addresses", () => {
   it("is the Email page's third tab, for Organization admins", async () => {
     useAdmin(extra([]));
@@ -192,16 +202,25 @@ describe("The Organization digest's extra addresses", () => {
     expect(await within(dialog).findByText(/is an Organization member/)).toBeInTheDocument();
   });
 
-  it("changes an address's version and removes it", async () => {
+  it("changes an address's version with the page's Save, warning under the table first, and removes it at once", async () => {
     useAdmin(extra([leadership]));
-    let patched: unknown;
+    const patched: unknown[] = [];
     let removed = false;
+    // What the server holds, which the reload after the save reads.
+    let held = leadership;
     server.use(
-      handlers.setOrganizationDigestExtraAddress({ ...leadership, version: "admin" }, (r) => {
-        void r.json().then((b: unknown) => {
-          patched = b;
-        });
-      }),
+      http.get("*/api/v1/orgs/:orgSlug/organization-digest/extra", () =>
+        HttpResponse.json(extra([held])),
+      ),
+      http.patch(
+        "*/api/v1/orgs/:orgSlug/organization-digest/extra/addresses/:addressId",
+        async ({ request }) => {
+          const body = (await request.json()) as { version: "member" | "admin" };
+          patched.push(body);
+          held = { ...held, version: body.version };
+          return HttpResponse.json(held);
+        },
+      ),
       handlers.removeOrganizationDigestExtraAddress(() => {
         removed = true;
       }),
@@ -210,33 +229,34 @@ describe("The Organization digest's extra addresses", () => {
     const select = await within(card).findByRole("combobox", {
       name: `Version for ${leadership.address}`,
     });
-    // The Admin version waits for a confirmation that warns who will read
-    // it; cancelling saves nothing.
+    // The Admin version doesn't ask in a dialog: a warning under the table
+    // says who will read it, and the Save confirms it.
     await userEvent.selectOptions(select, "admin");
-    let confirm = await screen.findByRole("dialog", {
-      name: `Send ${leadership.address} the Admin version?`,
-    });
-    expect(confirm).toHaveTextContent(
-      "The Admin version names your Entra connections and their problems. Everyone who can read this mailbox will see it.",
-    );
-    await userEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
-    expect(patched).toBeUndefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(select).toHaveAccessibleName(`Version for ${leadership.address} not saved`);
+    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leadership.address} will see it.`;
+    expect(card).toHaveTextContent(warning);
+    expect(select).toHaveAccessibleDescription(warning);
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+    expect(patched).toEqual([]);
+
+    // Discard puts it back, and sends nothing.
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Discard" }));
     expect(select).toHaveValue("member");
+    expect(card).not.toHaveTextContent("Everyone who can read");
+    expect(patched).toEqual([]);
 
     await userEvent.selectOptions(select, "admin");
-    confirm = await screen.findByRole("dialog", {
-      name: `Send ${leadership.address} the Admin version?`,
-    });
-    await userEvent.click(within(confirm).getByRole("button", { name: "Use the Admin version" }));
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(patched).toEqual({ version: "admin" });
+      expect(formStatus()).toHaveTextContent("Saved 1 change.");
     });
-    expect(
-      await screen.findByText(`${leadership.address} gets the Admin version.`),
-    ).toBeInTheDocument();
+    expect(patched).toEqual([{ version: "admin" }]);
+    expect(select).toHaveValue("admin");
+    expect(select).toHaveAccessibleName(`Version for ${leadership.address}`);
+    expect(card).not.toHaveTextContent("Everyone who can read");
+    // The bar says it saved, and nothing else does.
+    expect(screen.queryByText(`${leadership.address} gets the Admin version.`)).toBeNull();
 
     await userEvent.click(
       within(card).getByRole("button", { name: `Remove ${leadership.address}` }),
@@ -247,6 +267,26 @@ describe("The Organization digest's extra addresses", () => {
     await waitFor(() => {
       expect(removed).toBe(true);
     });
+  });
+
+  it("names every address changed to the Admin version in one warning", async () => {
+    const second = {
+      ...leadership,
+      id: "f0f0f0f0-0000-4000-8000-000000000004",
+      address: "ops@contoso.example",
+    };
+    useAdmin(extra([leadership, second]));
+    const card = await openTab();
+    for (const a of [leadership, second]) {
+      await userEvent.selectOptions(
+        await within(card).findByRole("combobox", { name: `Version for ${a.address}` }),
+        "admin",
+      );
+    }
+    expect(card).toHaveTextContent(
+      `Everyone who can read ${leadership.address} or ${second.address} will see it.`,
+    );
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
   });
 
   it("changes the schedule they share", async () => {
@@ -329,77 +369,85 @@ describe("The Organization digest's extra addresses", () => {
     });
   });
 
-  it("puts focus back on the version after the confirmation, or on the card while it saves", async () => {
-    useAdmin(extra([leadership]));
-    let release = () => {};
+  it("says why a version didn't save under its row, keeps it marked, and saves the rest", async () => {
+    useAdmin(extra([leadership, identity]));
+    const patched: string[] = [];
     server.use(
       http.patch(
+        "*/api/v1/orgs/:orgSlug/organization-digest/extra/addresses/:addressId",
+        ({ params }) => {
+          patched.push(String(params.addressId));
+          if (params.addressId === leadership.id) {
+            return HttpResponse.json(
+              { code: "not_found", message: "That extra address was removed. Reload the page." },
+              { status: 404 },
+            );
+          }
+          return HttpResponse.json({ ...identity, version: "member" });
+        },
+      ),
+    );
+    const card = await openTab();
+    const first = await within(card).findByRole("combobox", {
+      name: `Version for ${leadership.address}`,
+    });
+    const second = within(card).getByRole("combobox", { name: `Version for ${identity.address}` });
+    await userEvent.selectOptions(first, "admin");
+    // Back to the Member version: no warning, and nothing asks.
+    await userEvent.selectOptions(second, "member");
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    const alert = await within(theBar()).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      `Saved 1 of 2 changes.The version for ${leadership.address} didn’t save: That extra address was removed. Reload the page.`,
+    );
+    expect(patched.toSorted()).toEqual([leadership.id, identity.id].toSorted());
+    expect(first).toHaveAccessibleName(`Version for ${leadership.address} not saved`);
+    expect(second).toHaveAccessibleName(`Version for ${identity.address}`);
+    const row = first.closest("tr")?.nextElementSibling;
+    expect(row).toHaveTextContent("That extra address was removed. Reload the page.");
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+  });
+
+  it("takes an address being removed out of the form, with its unsaved change", async () => {
+    const second = { ...identity, version: "member" as const };
+    useAdmin(extra([leadership, second]));
+    let release = () => {};
+    server.use(
+      http.delete(
         "*/api/v1/orgs/:orgSlug/organization-digest/extra/addresses/:addressId",
         () =>
           new Promise<Response>((resolve) => {
             release = () => {
-              resolve(HttpResponse.json({ ...leadership, version: "admin" }));
+              resolve(new HttpResponse(null, { status: 204 }));
             };
           }),
       ),
     );
     const card = await openTab();
-    const select = await within(card).findByRole("combobox", {
-      name: `Version for ${leadership.address}`,
-    });
-    const name = `Send ${leadership.address} the Admin version?`;
-
-    // Cancel, and Escape: back on the Select.
-    await userEvent.selectOptions(select, "admin");
-    await userEvent.click(
-      within(await screen.findByRole("dialog", { name })).getByRole("button", { name: "Cancel" }),
+    await userEvent.selectOptions(
+      await within(card).findByRole("combobox", { name: `Version for ${leadership.address}` }),
+      "admin",
     );
-    await waitFor(() => {
-      expect(select).toHaveFocus();
-    });
-    await userEvent.selectOptions(select, "admin");
-    await screen.findByRole("dialog", { name });
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() => {
-      expect(select).toHaveFocus();
-    });
-
-    // Confirmed, the Select is disabled while it saves: the card's heading.
-    await userEvent.selectOptions(select, "admin");
-    await userEvent.click(
-      within(await screen.findByRole("dialog", { name })).getByRole("button", {
-        name: "Use the Admin version",
-      }),
+    await userEvent.selectOptions(
+      within(card).getByRole("combobox", { name: `Version for ${second.address}` }),
+      "admin",
     );
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
+    await userEvent.click(
+      within(card).getByRole("button", { name: `Remove ${leadership.address}` }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: `Remove ${leadership.address}` }),
+    );
+    // Out of the form as it's confirmed: its change neither counts nor warns.
     await waitFor(() => {
-      expect(within(card).getByRole("heading", { name: "Organization digest" })).toHaveFocus();
+      expect(theBar()).toHaveTextContent("1 unsaved change");
     });
-    expect(select).toBeDisabled();
+    expect(card).toHaveTextContent(`Everyone who can read ${second.address} will see it.`);
+    expect(card).not.toHaveTextContent(`read ${leadership.address}`);
     release();
-    expect(
-      await screen.findByText(`${leadership.address} gets the Admin version.`),
-    ).toBeInTheDocument();
-  });
-
-  it("switches an address back to the Member version without asking", async () => {
-    useAdmin(extra([identity]));
-    let patched: unknown;
-    server.use(
-      handlers.setOrganizationDigestExtraAddress({ ...identity, version: "member" }, (r) => {
-        void r.json().then((b: unknown) => {
-          patched = b;
-        });
-      }),
-    );
-    const card = await openTab();
-    const select = await within(card).findByRole("combobox", {
-      name: `Version for ${identity.address}`,
-    });
-    await userEvent.selectOptions(select, "member");
-    await waitFor(() => {
-      expect(patched).toEqual({ version: "member" });
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText(`Removed ${leadership.address}.`)).toBeInTheDocument();
   });
 
   it("is never shown to, or asked of the API for, anyone but an Organization admin", async () => {

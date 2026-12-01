@@ -1,316 +1,219 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
-import { ApiError, type ExtraAddressSettings } from "../../api/client";
-import { extraAddressSettingsQuery, orgQuery, setExtraAddressSettings } from "../../api/queries";
-import { cleanDomain } from "../../extraAddresses";
+import type { ExtraAddressSettings } from "../../api/client";
 import {
   Button,
   Callout,
   Card,
+  ChangedMark,
   Chip,
-  Dialog,
-  DialogClose,
   ErrorAlert,
   Field,
   Input,
+  NotSavedText,
   Pill,
   Skeleton,
   SuggestionChip,
   Switch,
-  useToast,
+  type SettingsFormState,
 } from "../../components/ui";
-
-/**
- * The settings a change saves: all of them, as PUT takes them, and the
- * version they were read at, so a change from a stale copy is refused
- * rather than undoing another admin's.
- */
-interface Draft {
-  anyDomain: boolean;
-  domains: string[];
-  notificationContact: string | null;
-  version: number;
-}
-
-/** A change waiting for its confirmation, because it would block addresses. */
-interface Pending {
-  next: Draft;
-  /** What the dialog asks: "Remove fabrikam.example?" */
-  title: string;
-  /** What the toast says once it's saved. */
-  done: string;
-  wouldBlock: number;
-}
-
-function draftOf(s: ExtraAddressSettings): Draft {
-  return {
-    anyDomain: s.anyDomain,
-    domains: s.domains,
-    notificationContact: s.notificationContact,
-    version: s.version,
-  };
-}
-
-function extraAddresses(n: number): string {
-  return n === 1 ? "1 extra address" : `${String(n)} extra addresses`;
-}
-
-/**
- * Whether err says another Organization admin changed the settings since
- * they were read: the page reloads them, and shows the server's message.
- */
-function settingsChanged(err: unknown): boolean {
-  return err instanceof ApiError && err.code === "settings_changed";
-}
+import { cleanDomain } from "../../extraAddresses";
+import { contactRefused, settingsKeys, settingsOf } from "../../extraAddressSettings";
 
 function members(n: number): string {
   return n === 1 ? "1 member" : `${String(n)} members`;
 }
 
 /**
- * The Email page's Extra addresses tab's settings, for Organization admins
- * only: the Allowed domains every extra address must be in, on Teams, the
- * Organization digest and Rotation bindings, and the Notification contact.
- * Each change saves at once, as a Switch does; one that would stop
- * emailing an extra address asks first, saying how many.
+ * The domains of next in the order they're saved, then any new ones in the
+ * order they were added, so a domain removed and allowed again is no change.
  */
-export function ExtraAddressSettingsCards({ orgSlug }: { orgSlug: string }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const settings = useQuery(extraAddressSettingsQuery(orgSlug));
-  const org = useQuery(orgQuery(orgSlug));
-  const s = settings.data;
-  const orgName = org.data?.name ?? "this Organization";
-  const [pending, setPending] = useState<Pending | null>(null);
+function inSavedOrder(next: string[], saved: string[]): string[] {
+  return [...saved.filter((d) => next.includes(d)), ...next.filter((d) => !saved.includes(d))];
+}
 
-  const save = useMutation({
-    mutationFn: ({ next }: { next: Draft; done: string }) =>
-      setExtraAddressSettings(orgSlug, { ...next, dryRun: false }),
-    onSuccess: (saved, { done }) => {
-      toast.show({
-        title: done,
-        description:
-          saved.wouldBlock > 0
-            ? `${extraAddresses(saved.wouldBlock)} now get nothing until their domains are allowed again.`
-            : undefined,
-        tone: "success",
-      });
-      setPending(null);
-      queryClient.setQueryData<ExtraAddressSettings>(
-        extraAddressSettingsQuery(orgSlug).queryKey,
-        (old) =>
-          old && {
-            ...old,
-            anyDomain: saved.anyDomain,
-            domains: saved.domains,
-            notificationContact: saved.notificationContact,
-            version: saved.version,
-          },
-      );
-      // Which extra addresses are blocked changes with them.
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
-    },
-    onError: (err) => {
-      if (settingsChanged(err)) {
-        // The confirmation was for settings that no longer stand: close
-        // it, reload them, and let the card say why.
-        setPending(null);
-        void settings.refetch();
-      }
-    },
-  });
-  // Only a change that narrows what's allowed can block an address: ask
-  // the server how many it would, and confirm before saving any.
-  const check = useMutation({
-    mutationFn: ({ next }: { next: Draft; title: string; done: string }) =>
-      setExtraAddressSettings(orgSlug, { ...next, dryRun: true }),
-    onSuccess: (result, { next, title, done }) => {
-      if (result.wouldBlock > 0) {
-        setPending({ next, title, done, wouldBlock: result.wouldBlock });
-      } else {
-        save.mutate({ next, done });
-      }
-    },
-    onError: (err) => {
-      if (settingsChanged(err)) void settings.refetch();
-    },
-  });
-  const busy = save.isPending || check.isPending;
-  const narrow = (next: Draft, title: string, done: string) => {
-    save.reset();
-    check.mutate({ next, title, done });
-  };
-  const widen = (next: Draft, done: string) => {
-    check.reset();
-    save.mutate({ next, done });
-  };
-
+/**
+ * The Allowed domains every extra address must be in, on Teams, the
+ * Organization digest and Rotation bindings, and Any domain: settings of
+ * Email › Extra addresses' one form, saved with its Save. A Save that
+ * narrows them asks the server first how many extra addresses it would
+ * block, and asks before blocking any (ExtraAddressesPage).
+ */
+export function AllowedDomainsCard({
+  saved: s,
+  loading,
+  error,
+  failed,
+  form,
+  orgName,
+}: {
+  /** What's saved, once it has loaded. */
+  saved: ExtraAddressSettings | undefined;
+  loading: boolean;
+  /** Why the settings didn't load. */
+  error: Error | null;
+  /** Why its last Save didn't save them, if they changed and didn't. */
+  failed: Error | null;
+  form: SettingsFormState;
+  orgName: string;
+}) {
+  const k = settingsKeys;
+  const { anyDomain, domains } = settingsOf(form.values);
   return (
-    <>
-      <Card
-        region
-        title="Allowed domains"
-        description="Extra addresses on Teams, the Organization digest and Rotation bindings must be at one of these. Lookout checks again each time it sends, so removing a domain stops its email at once."
-      >
-        <ErrorAlert error={settings.error} />
-        {settings.isPending && <Skeleton className="h-24" />}
-        {s && (
-          <div className="flex flex-col gap-4">
-            <Domains
-              settings={s}
-              busy={busy}
-              onAdd={(domain) => {
-                widen({ ...draftOf(s), domains: [...s.domains, domain] }, `Allowed ${domain}.`);
-              }}
-              onRemove={(domain) => {
-                narrow(
-                  { ...draftOf(s), domains: s.domains.filter((d) => d !== domain) },
-                  `Remove ${domain}?`,
-                  `Removed ${domain}.`,
-                );
+    <Card
+      region
+      title="Allowed domains"
+      description="Extra addresses on Teams, the Organization digest and Rotation bindings must be at one of these. Lookout checks again each time it sends, so removing a domain stops its email at once."
+    >
+      <ErrorAlert error={error} />
+      {loading && <Skeleton className="h-24" />}
+      {s && (
+        <div className="flex flex-col gap-4">
+          <Domains
+            saved={s}
+            domains={domains}
+            anyDomain={anyDomain}
+            changed={form.isChanged(k.domains)}
+            onChange={(next) => {
+              form.set(k.domains, inSavedOrder(next, s.domains));
+            }}
+          />
+          <div className="flex flex-col gap-2 border-t border-border pt-4">
+            <Switch
+              label="Any domain"
+              checked={anyDomain}
+              changed={form.isChanged(k.anyDomain)}
+              onCheckedChange={(on) => {
+                form.set(k.anyDomain, on);
               }}
             />
-            <div className="flex flex-col gap-2 border-t border-border pt-4">
-              <Switch
-                label="Any domain"
-                checked={s.anyDomain}
-                disabled={busy}
-                onCheckedChange={(on) => {
-                  if (on) {
-                    widen(
-                      { ...draftOf(s), anyDomain: true },
-                      "Extra addresses may be at any domain.",
-                    );
-                  } else {
-                    narrow(
-                      { ...draftOf(s), anyDomain: false },
-                      "Turn off Any domain?",
-                      "Extra addresses must be at the allowed domains.",
-                    );
-                  }
-                }}
-              />
-              {s.anyDomain ? (
+            {anyDomain ? (
+              <Callout tone="warning">
+                Team owners can send {orgName}’s email, with app registration and vault names and
+                expiry dates, to any address. Allow only the domains you need instead, if you can.
+              </Callout>
+            ) : (
+              domains.length === 0 && (
                 <Callout tone="warning">
-                  Team owners can send {orgName}’s email, with app registration and vault names and
-                  expiry dates, to any address. Allow only the domains you need instead, if you can.
+                  No domain is allowed, so no extra address can be added, and none gets email. Add a
+                  domain, or turn on Any domain.
                 </Callout>
-              ) : (
-                s.domains.length === 0 && (
-                  <Callout tone="warning">
-                    No domain is allowed, so no extra address can be added, and none gets email. Add
-                    a domain, or turn on Any domain.
-                  </Callout>
-                )
-              )}
-            </div>
-            <ErrorAlert error={check.error ?? save.error} />
+              )
+            )}
           </div>
-        )}
-      </Card>
-      {s && <NotificationContact orgSlug={orgSlug} settings={s} />}
-      <Dialog
-        open={pending !== null}
-        onOpenChange={(o) => {
-          if (!o) setPending(null);
-        }}
-        title={pending?.title ?? ""}
-        description="Blocked addresses stay listed, marked Blocked, and get nothing until their domains are allowed again or they're removed."
-        footer={
-          <>
-            <DialogClose>
-              <Button>Cancel</Button>
-            </DialogClose>
-            <Button
-              variant="danger-solid"
-              loading={save.isPending}
-              loadingLabel="Saving…"
-              onClick={() => {
-                if (pending) save.mutate({ next: pending.next, done: pending.done });
-              }}
-            >
-              Block {pending ? extraAddresses(pending.wouldBlock) : ""}
-            </Button>
-          </>
-        }
-      >
-        <Callout tone="warning">
-          This blocks {pending ? extraAddresses(pending.wouldBlock) : ""}, on Teams, the
-          Organization digest or Rotation bindings.
-        </Callout>
-        <ErrorAlert error={save.error} />
-      </Dialog>
-    </>
+          <ErrorAlert error={failed} />
+        </div>
+      )}
+    </Card>
   );
 }
 
 /**
  * The Allowed domains as chips, the sender's marked, each removable; a
- * field to add one; and the domains members use, one press to add.
+ * field to add one; and the domains members use, one press to add. Each
+ * changes the form's list, which saves with its Save.
  */
 function Domains({
-  settings: s,
-  busy,
-  onAdd,
-  onRemove,
+  saved: s,
+  domains,
+  anyDomain,
+  changed,
+  onChange,
 }: {
-  settings: ExtraAddressSettings;
-  busy: boolean;
-  onAdd: (domain: string) => void;
-  onRemove: (domain: string) => void;
+  saved: ExtraAddressSettings;
+  /** The domains as the form has them, changes included. */
+  domains: string[];
+  anyDomain: boolean;
+  changed: boolean;
+  onChange: (domains: string[]) => void;
 }) {
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<string | undefined>();
-  const suggestions = s.suggestions.filter((g) => !s.domains.includes(g.domain));
-  const full = s.domains.length >= 50;
+  const listRef = useRef<HTMLUListElement>(null);
+  const suggestedRef = useRef<HTMLUListElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const suggestions = s.suggestions.filter((g) => !domains.includes(g.domain));
+  const full = domains.length >= 50;
+
+  /**
+   * Changes the list at once, then gives focus to the button at index i of
+   * list, or the one before it, as the button that had it has gone with its
+   * chip; else to the field.
+   */
+  const changeAndRefocus = (
+    next: string[],
+    list: RefObject<HTMLUListElement | null>,
+    i: number,
+  ) => {
+    flushSync(() => {
+      onChange(next);
+    });
+    const buttons =
+      list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [];
+    (buttons[i] ?? buttons[i - 1] ?? fieldRef.current)?.focus();
+  };
+
+  const add = () => {
+    const c = cleanDomain(typed);
+    if ("problem" in c) {
+      setProblem(c.problem);
+      return;
+    }
+    if (domains.includes(c.domain)) {
+      setProblem(`${c.domain} is already allowed.`);
+      return;
+    }
+    setProblem(undefined);
+    setTyped("");
+    onChange([...domains, c.domain]);
+  };
+
   return (
     <>
-      {s.domains.length > 0 && (
-        <ul aria-label="Allowed domains" className="flex flex-wrap gap-1.5">
-          {s.domains.map((d) => (
-            <li key={d} className="max-w-full">
-              <Chip
-                note={d === s.senderDomain ? "sender" : undefined}
-                removeLabel={`Remove ${d}`}
-                disabled={busy}
-                onRemove={() => {
-                  onRemove(d);
-                }}
-              >
-                {d}
-              </Chip>
-            </li>
-          ))}
-        </ul>
+      {(domains.length > 0 || changed) && (
+        <div className="flex flex-wrap items-center">
+          <ChangedMark changed={changed} />
+          {domains.length > 0 ? (
+            <ul
+              ref={listRef}
+              aria-label={changed ? "Allowed domains not saved" : "Allowed domains"}
+              className="flex min-w-0 flex-wrap gap-1.5"
+            >
+              {domains.map((d, i) => (
+                <li key={d} className="max-w-full">
+                  <Chip
+                    note={d === s.senderDomain ? "sender" : undefined}
+                    removeLabel={`Remove ${d}`}
+                    onRemove={() => {
+                      changeAndRefocus(
+                        domains.filter((x) => x !== d),
+                        listRef,
+                        i,
+                      );
+                    }}
+                  >
+                    {d}
+                  </Chip>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-fg-2">
+              No domains listed.
+              <NotSavedText changed={changed} />
+            </p>
+          )}
+        </div>
       )}
-      {s.anyDomain && s.domains.length > 0 && (
+      {anyDomain && domains.length > 0 && (
         <p className="text-xs text-fg-2">
           While Any domain is on, these are kept for when it’s off.
         </p>
       )}
-      <form
-        aria-label="Add an allowed domain"
-        className="flex flex-wrap items-start gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const c = cleanDomain(typed);
-          if ("problem" in c) {
-            setProblem(c.problem);
-            return;
-          }
-          if (s.domains.includes(c.domain)) {
-            setProblem(`${c.domain} is already allowed.`);
-            return;
-          }
-          setProblem(undefined);
-          setTyped("");
-          onAdd(c.domain);
-        }}
-      >
+      {/* Not a form of its own: it's inside the page's. Enter adds. */}
+      <div className="flex flex-wrap items-start gap-2">
         <Field
           label="Add a domain"
           help="The part of an address after the @. Lookout matches it exactly, so a subdomain is a domain of its own."
@@ -318,6 +221,7 @@ function Domains({
           className="w-full max-w-80"
         >
           <Input
+            ref={fieldRef}
             autoComplete="off"
             spellCheck={false}
             placeholder="fabrikam.example"
@@ -327,24 +231,35 @@ function Domains({
               setTyped(e.target.value);
               setProblem(undefined);
             }}
+            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+              // Enter adds what's typed, and doesn't save the page; not the
+              // Enter that confirms IME composition.
+              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              add();
+            }}
           />
         </Field>
-        <Button type="submit" icon={Plus} disabled={busy || full} className="mt-5">
+        <Button type="button" icon={Plus} disabled={full} className="mt-5" onClick={add}>
           Add
         </Button>
-      </form>
+      </div>
       {suggestions.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs text-fg-2">Your members also use:</p>
-          <ul aria-label="Domains your members use" className="flex flex-wrap gap-1.5">
-            {suggestions.map((g) => (
+          <ul
+            ref={suggestedRef}
+            aria-label="Domains your members use"
+            className="flex flex-wrap gap-1.5"
+          >
+            {suggestions.map((g, i) => (
               <li key={g.domain} className="max-w-full">
                 <SuggestionChip
                   note={members(g.members)}
                   action="Allow"
-                  disabled={busy || full}
+                  disabled={full}
                   onAdd={() => {
-                    onAdd(g.domain);
+                    changeAndRefocus([...domains, g.domain], suggestedRef, i);
                   }}
                 >
                   {g.domain}
@@ -358,106 +273,42 @@ function Domains({
   );
 }
 
-/** The Notification contact, with its own Save: one address, or none. */
-function NotificationContact({
-  orgSlug,
-  settings: s,
+/**
+ * The Notification contact: one address, or none, a setting of Email ›
+ * Extra addresses' one form. The API checks it's one email address, and
+ * what it refuses shows under the field.
+ */
+export function NotificationContactCard({
+  form,
+  failed,
 }: {
-  orgSlug: string;
-  settings: ExtraAddressSettings;
+  form: SettingsFormState;
+  /** Why its last Save didn't save it, if it changed and didn't. */
+  failed: Error | null;
 }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const saved = s.notificationContact ?? "";
-  const [contact, setContact] = useState(saved);
-  const [problem, setProblem] = useState<string | undefined>();
-  const save = useMutation({
-    mutationFn: (value: string) =>
-      setExtraAddressSettings(orgSlug, {
-        anyDomain: s.anyDomain,
-        domains: s.domains,
-        notificationContact: value,
-        version: s.version,
-        dryRun: false,
-      }),
-    onSuccess: (result) => {
-      toast.show({
-        title:
-          result.notificationContact === null
-            ? "Removed the Notification contact."
-            : `The Notification contact is ${result.notificationContact}.`,
-        tone: "success",
-      });
-      setContact(result.notificationContact ?? "");
-      queryClient.setQueryData<ExtraAddressSettings>(
-        extraAddressSettingsQuery(orgSlug).queryKey,
-        (old) =>
-          old && {
-            ...old,
-            notificationContact: result.notificationContact,
-            version: result.version,
-          },
-      );
-    },
-    onError: (err) => {
-      if (settingsChanged(err)) {
-        void queryClient.invalidateQueries({
-          queryKey: extraAddressSettingsQuery(orgSlug).queryKey,
-        });
-      }
-    },
-  });
-  const fieldError =
-    problem ??
-    (save.error instanceof ApiError && save.error.code === "invalid_address"
-      ? save.error.message
-      : undefined);
+  const k = settingsKeys;
+  const contact = (form.values[k.contact] as string | undefined) ?? "";
   return (
     <Card region title="Notification contact" pills={<Pill>Optional</Pill>}>
-      <form
-        aria-label="Notification contact"
-        className="flex flex-wrap items-start gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const c = contact.trim();
-          if (c !== "" && !/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(c)) {
-            setProblem("Enter one email address, such as lookout-admins@contoso.example.");
-            return;
-          }
-          setProblem(undefined);
-          save.mutate(c);
-        }}
+      <Field
+        label="Address for readers of extra addresses"
+        help="Where someone who gets an extra address’s email can write to stop it. Use a shared mailbox, not a person. Leave it empty for none."
+        error={contactRefused(failed) ? failed.message : undefined}
+        changed={form.isChanged(k.contact)}
+        className="w-full max-w-96"
       >
-        <Field
-          label="Address for readers of extra addresses"
-          help="Where someone who gets an extra address’s email can write to stop it. Use a shared mailbox, not a person. Leave it empty for none."
-          error={fieldError}
-          className="w-full max-w-96"
-        >
-          <Input
-            inputMode="email"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="lookout-admins@contoso.example"
-            value={contact}
-            onChange={(e) => {
-              setContact(e.target.value);
-              setProblem(undefined);
-              save.reset();
-            }}
-          />
-        </Field>
-        <Button
-          type="submit"
-          disabled={contact.trim() === saved}
-          loading={save.isPending}
-          loadingLabel="Saving…"
-          className="mt-5"
-        >
-          Save
-        </Button>
-      </form>
-      {fieldError === undefined && <ErrorAlert error={save.error} />}
+        <Input
+          inputMode="email"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="lookout-admins@contoso.example"
+          value={contact}
+          onChange={(e) => {
+            form.set(k.contact, e.target.value);
+          }}
+        />
+      </Field>
+      {!contactRefused(failed) && <ErrorAlert error={failed} />}
     </Card>
   );
 }

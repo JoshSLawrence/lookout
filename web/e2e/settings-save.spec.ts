@@ -9,8 +9,8 @@ import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
 // asks first. Each form as its slice moves onto it (#388): Defaults first,
-// then Notifications, a Team's Defaults tab and the Mail connection, and a
-// Team's Notifications tab.
+// then Notifications, a Team's Defaults tab and the Mail connection, a
+// Team's Notifications tab, and Email › Extra addresses.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
@@ -1644,6 +1644,315 @@ test.describe("the Mail connection", () => {
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
+// Email › Extra addresses (#388, slice 5): the addresses' versions, the
+// Allowed domains, Any domain and the Notification contact are one form,
+// whose Save sends the settings if they changed, after a dry run if they
+// narrow, and a request for each address whose version did.
+
+/** The extra-address settings' version now. */
+async function settingsVersion(page: Page, api: string) {
+  const res = await page.request.get(`${api}/extra-address-settings`);
+  expect(res.ok(), await res.text()).toBe(true);
+  return ((await res.json()) as { version: number }).version;
+}
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Mail
+ * connection at contoso.example, fabrikam.example allowed too, and an extra
+ * address on the Organization digest at each, and opens Extra addresses.
+ */
+async function openExtraAddresses(page: Page) {
+  const org = unique("E2E Save Extra");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok(), await mail.text()).toBe(true);
+  const allow = await page.request.put(`${api}/extra-address-settings`, {
+    headers,
+    data: {
+      anyDomain: false,
+      domains: ["contoso.example", "fabrikam.example"],
+      version: await settingsVersion(page, api),
+    },
+  });
+  expect(allow.ok(), await allow.text()).toBe(true);
+  const leaders = `leaders-${org.suffix}@contoso.example`;
+  const vendor = `vendor-${org.suffix}@fabrikam.example`;
+  for (const address of [leaders, vendor]) {
+    const res = await page.request.post(`${api}/organization-digest/extra/addresses`, {
+      headers,
+      data: { address, version: "member" },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+  }
+  await page.goto(`/o/${org.slug}/email/extra-addresses`);
+  const form = page.getByRole("form", { name: "Extra addresses" });
+  const digest = form.getByRole("region", { name: "Organization digest" });
+  const domains = form.getByRole("region", { name: "Allowed domains" });
+  const version = (address: string) =>
+    digest.getByRole("combobox", {
+      name: new RegExp(`^Version for ${address.replaceAll(".", "\\.")}( not saved)?$`),
+    });
+  await expect(version(vendor)).toHaveValue("member");
+  return {
+    org,
+    api,
+    form,
+    digest,
+    domains,
+    leaders,
+    vendor,
+    version,
+    anyDomain: domains.getByRole("switch", { name: /^Any domain/ }),
+    allowed: domains.getByRole("list", { name: /^Allowed domains/ }),
+    contact: form.getByRole("textbox", { name: /^Address for readers of extra addresses/ }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("Email › Extra addresses", () => {
+  for (const width of [1280, 390]) {
+    test(`nothing is sent until Save, which sends the settings and each version changed; Discard sends nothing, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      const x = await openExtraAddresses(page);
+      await page.setViewportSize({ width, height: 760 });
+      const writes = recordWrites(page);
+      await x.version(x.leaders).selectOption("admin");
+      // The Admin version warns under the table, and nothing asks.
+      await expect(x.digest).toContainText(
+        `The Admin version names your Entra connections and their problems. Everyone who can read ${x.leaders} will see it.`,
+      );
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await x.anyDomain.click();
+      await x.contact.fill(`lookout-admins-${x.org.suffix}@contoso.example`);
+      await expect(x.bar).toContainText("3 unsaved changes");
+      await expect(x.version(x.leaders)).toHaveAccessibleName(`Version for ${x.leaders} not saved`);
+      await expect(x.anyDomain).toHaveAccessibleName("Any domain not saved");
+      expect(writes).toEqual([]);
+
+      await x.bar.getByRole("button", { name: "Discard" }).click();
+      await expect(x.status).toHaveText("Discarded 3 changes.");
+      await expect(x.version(x.leaders)).toHaveValue("member");
+      await expect(x.anyDomain).not.toBeChecked();
+      await expect(x.contact).toHaveValue("");
+      await expect(x.digest).not.toContainText("Everyone who can read");
+      expect(writes).toEqual([]);
+
+      await x.version(x.leaders).selectOption("admin");
+      await x.anyDomain.click();
+      await x.contact.fill(`lookout-admins-${x.org.suffix}@contoso.example`);
+      // The last setting, with focus, is clear of the bar.
+      const covered = await x.contact.evaluate((el) => {
+        const bar = document.querySelector("[data-save-bar]");
+        return bar ? el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top : true;
+      });
+      expect(covered).toBe(false);
+      if (width === 390) {
+        // One row: the count, Discard and Save.
+        const rows = await x.bar.evaluate((el) =>
+          [...el.querySelectorAll("p, button")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+          }),
+        );
+        expect(rows).toHaveLength(3);
+        for (const middle of rows) expect(Math.abs(middle - (rows[0] ?? 0))).toBeLessThanOrEqual(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+      await x.bar.getByRole("button", { name: "Save" }).click();
+      await expect(x.status).toHaveText("Saved 3 changes.");
+      // Turning Any domain on narrows nothing: no dry run.
+      expect(writes.toSorted()).toEqual(
+        [
+          expect.stringMatching(/\/organization-digest\/extra\/addresses\/[0-9a-f-]+$/),
+          expect.stringMatching(/\/extra-address-settings$/),
+        ].toSorted(),
+      );
+      expect(writes).toHaveLength(2);
+      await expect(x.digest).not.toContainText("Everyone who can read");
+      await page.reload();
+      await expect(x.version(x.leaders)).toHaveValue("admin");
+      await expect(x.anyDomain).toBeChecked();
+      await expect(x.contact).toHaveValue(`lookout-admins-${x.org.suffix}@contoso.example`);
+    });
+  }
+
+  test("a Save that narrows the domains asks after its dry run; Cancel sends nothing, and Block saves every change", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const settingsPuts: { dryRun?: boolean }[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PUT" && r.url().endsWith("/extra-address-settings")) {
+        settingsPuts.push(r.postDataJSON() as { dryRun?: boolean });
+      }
+    });
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await x.version(x.leaders).selectOption("admin");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(x.bar).toContainText("2 unsaved changes");
+    const save = x.bar.getByRole("button", { name: "Save" });
+    await save.click();
+    const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
+    await expect(confirm).toContainText("This blocks 1 extra address");
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true]);
+    for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
+      expect(violation, "axe, the question").toBeUndefined();
+    }
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toHaveCount(0);
+    // Nothing was sent but the dry run, and the changes are still there.
+    await expect(save).toBeFocused();
+    await expect(x.bar).toContainText("2 unsaved changes");
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true]);
+
+    await save.click();
+    await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
+    await expect(x.status).toHaveText("Saved 2 changes.");
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true, true, false]);
+    const vendorRow = page.getByRole("row").filter({ hasText: x.vendor });
+    await expect(vendorRow).toContainText("Blocked: domain not allowed");
+    await expect(x.version(x.vendor)).toBeDisabled();
+    await page.reload();
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+  });
+
+  test("someone else's save first is a conflict: Discard mine and show theirs shows theirs", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    // Another Organization admin saves after this page opened them.
+    const put = await page.request.put(`${x.api}/extra-address-settings`, {
+      headers: await csrf(page),
+      data: {
+        anyDomain: false,
+        domains: ["contoso.example", "fabrikam.example"],
+        notificationContact: `theirs-${x.org.suffix}@contoso.example`,
+        version: await settingsVersion(page, x.api),
+      },
+    });
+    expect(put.ok(), await put.text()).toBe(true);
+    await x.anyDomain.click();
+    await x.bar.getByRole("button", { name: "Save" }).click();
+    await expect(x.bar.getByRole("alert")).toHaveText(
+      "Someone changed the Allowed domains or the Notification contact after you opened them.Your 1 change wasn’t saved. Discard yours to see theirs, then change what you still need.",
+    );
+    // What this page didn't touch is theirs already.
+    await expect(x.contact).toHaveValue(`theirs-${x.org.suffix}@contoso.example`);
+    await expect(x.anyDomain).toBeChecked();
+    await x.bar.getByRole("button", { name: "Discard mine and show theirs" }).click();
+    await expect(x.anyDomain).not.toBeChecked();
+    await expect(x.bar).toHaveCount(0);
+  });
+
+  test("the API's refusal of the Notification contact goes under it, and the bar links to it", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    await x.contact.fill("two@contoso.example, three@contoso.example");
+    await x.contact.press("Enter");
+    await expect(x.bar.getByRole("alert")).toHaveText(
+      "1 setting needs fixing before this can save.Address for readers of extra addresses",
+    );
+    await expect(x.contact).toHaveAttribute("aria-invalid", "true");
+    await expect(x.contact).toBeFocused();
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the refusal").toBeUndefined();
+    }
+  });
+
+  test("with the keyboard: Enter in Add a domain adds it; Tab from the last setting reaches Discard, then Save", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const writes = recordWrites(page);
+    const add = x.domains.getByRole("textbox", { name: "Add a domain" });
+    await add.fill("tailspin.example");
+    await add.press("Enter");
+    await expect(x.allowed.getByRole("listitem")).toHaveText([
+      "contoso.example · sender",
+      "fabrikam.example",
+      "tailspin.example",
+    ]);
+    await expect(x.bar).toContainText("1 unsaved change");
+    expect(writes).toEqual([]);
+    // Removing a chip gives focus to the next one's ×.
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await expect(x.domains.getByRole("button", { name: "Remove tailspin.example" })).toBeFocused();
+    await x.contact.focus();
+    await page.keyboard.press("Tab");
+    await expect(x.bar.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(x.bar.getByRole("button", { name: "Save" })).toBeFocused();
+    expect(writes).toEqual([]);
+  });
+
+  test("asks before the Email page's other tab, Back, a link and Sign out; Save and leave asks what it blocks first", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const email = page.getByRole("navigation", { name: "Email" });
+    const deliveries = email.getByRole("link", { name: "Deliveries" });
+    // Back is to Deliveries, an entry of the app's own.
+    await deliveries.click();
+    await email.getByRole("link", { name: "Extra addresses" }).click();
+    await x.version(x.leaders).selectOption("admin");
+
+    await deliveries.click();
+    await expect(x.leave).toContainText("You have 1 unsaved change on Extra addresses.");
+    await x.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+
+    await page.goBack();
+    await expect(x.leave).toBeVisible();
+    await x.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+
+    // Save and leave, narrowing the domains: the dry run's question first.
+    // Cancel there stays, with the changes; Block saves, then goes.
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await deliveries.click();
+    await x.leave.getByRole("button", { name: "Save and leave" }).click();
+    const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(x.leave).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+    await expect(x.bar).toContainText("2 unsaved changes");
+    await deliveries.click();
+    await x.leave.getByRole("button", { name: "Save and leave" }).click();
+    await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/deliveries$`));
+    await page.goBack();
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+    await expect(x.bar).toHaveCount(0);
+
+    // Discard changes, by Sign out.
+    await x.anyDomain.click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await x.leave.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   });
 });

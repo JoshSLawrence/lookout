@@ -71,7 +71,18 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
 
   const settingsPath = `/o/${org.slug}/email/extra-addresses`;
   const domains = page.getByRole("region", { name: "Allowed domains" });
-  const allowed = domains.getByRole("list", { name: "Allowed domains" });
+  const allowed = domains.getByRole("list", { name: /^Allowed domains( not saved)?$/ });
+  const settings = page.getByRole("form", { name: "Extra addresses" });
+  /** Presses the page's Save, and waits for its status line to say it saved n changes. */
+  const save = async (n: number) => {
+    await settings
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText(
+      `Saved ${String(n)} change${n === 1 ? "" : "s"}.`,
+    );
+  };
 
   await test.step("they start as the sender's domain; Avery allows fabrikam.example too", async () => {
     await page.goto(settingsPath);
@@ -82,7 +93,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await expect(field).toHaveAccessibleDescription(/no wildcards/);
     await field.fill("Fabrikam.Example");
     await domains.getByRole("button", { name: "Add" }).click();
-    await expect(page.getByText("Allowed fabrikam.example.")).toBeVisible();
+    await save(1);
     await expect(allowed.getByRole("listitem")).toHaveText([
       "contoso.example · sender",
       "fabrikam.example",
@@ -95,34 +106,33 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     // A domain too long for a phone's line wraps, its end in view.
     const long = "payments-and-payroll-notifications.eu-west-1.long-subsidiary.fabrikam.example";
     await field.fill(long);
-    await domains.getByRole("button", { name: "Add" }).click();
-    await expect(page.getByText(`Allowed ${long}.`)).toBeVisible();
+    // Enter adds it, and doesn't save the page.
+    await field.press("Enter");
+    await expect(allowed.getByRole("listitem").filter({ hasText: long })).toBeVisible();
+    await expect(settings.getByRole("region", { name: "Unsaved changes" })).toContainText(
+      "1 unsaved change",
+    );
     await page.setViewportSize({ width: 390, height: 844 });
     const chip = allowed.getByRole("listitem").filter({ hasText: long });
     const box = await chip.boundingBox();
     expect(box && box.x + box.width).toBeLessThanOrEqual(390);
     expect(await chip.evaluate((li) => li.scrollWidth <= li.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1280, height: 720 });
+    // Removed again, it's no change: the bar goes.
     await domains.getByRole("button", { name: `Remove ${long}` }).click();
-    await expect(page.getByText(`Removed ${long}.`)).toBeVisible();
+    await expect(settings.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
 
     const contact = page
       .getByRole("region", { name: "Notification contact" })
       .getByRole("textbox", { name: "Address for readers of extra addresses" });
     await contact.fill(`lookout-admins-${org.suffix}@contoso.example`);
-    await page
-      .getByRole("region", { name: "Notification contact" })
-      .getByRole("button", { name: "Save" })
-      .click();
-    await expect(
-      page.getByText(`The Notification contact is lookout-admins-${org.suffix}@contoso.example.`),
-    ).toBeVisible();
 
     await domains.getByRole("switch", { name: "Any domain" }).click();
     await expect(domains.getByText(/Team owners can send .*’s email/)).toBeVisible();
     expect(await axeViolations(page, "main")).toEqual([]);
-    await domains.getByRole("switch", { name: "Any domain" }).click();
+    await domains.getByRole("switch", { name: "Any domain not saved" }).click();
     await expect(domains.getByRole("switch", { name: "Any domain" })).not.toBeChecked();
+    await save(1);
 
     await page.reload();
     await expect(allowed.getByRole("listitem")).toHaveCount(2);
@@ -179,11 +189,17 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
   await test.step("removing fabrikam.example warns how many it blocks, and blocks them", async () => {
     await page.goto(settingsPath);
     await domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    // Nothing is asked, or blocked, until Save.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await settings
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
     const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
     await expect(confirm).toContainText("This blocks 3 extra addresses");
     expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
     await confirm.getByRole("button", { name: "Block 3 extra addresses" }).click();
-    await expect(page.getByText("Removed fabrikam.example.")).toBeVisible();
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText("Saved 1 change.");
     await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
 
     const row = page.getByRole("row").filter({ hasText: digestAddress });
