@@ -23,23 +23,39 @@ interface Spec {
   tests: { projectName: string; status: string; results?: { duration: number }[] }[];
 }
 
+/** How long a run took for a file, in seconds, and how many of its tests it ran. */
+interface FileTime {
+  seconds: number;
+  tests: number;
+}
+type FileTimes = Map<string, FileTime>;
+
 /**
  * How long each file's tests took, in seconds, from the JSON reports of
  * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in. Then the most it took a test in any run that
- * ran the file, times the number of tests it had in the newest: a run from
- * before a pull request added tests still says how slow a runner can be.
- * The most, not the mean, as CI's runners differ: the same tests have
- * taken 1.8 times as long on one as on another, and a shard must finish
- * within its timeout on the slow one. A file such as components.spec.ts
- * gains tests with most changes to the gallery, so the runs with its
- * newest number of tests are often one, which may have been fast.
+ * in every shard it ran in. Each file is timed as the newest run that ran
+ * it took, as on the slowest runner of the runs.
+ *
+ * CI's runners differ: the same tests have taken 1.8 times as long on one
+ * as on another, and a shard must finish within its timeout on the slow
+ * one. So each run has a speed against the newest: the median, over the
+ * files both ran with the same number of tests, of how long it took them
+ * over how long the newest did. A file's time is the newest run's for it,
+ * times the slowest run's speed, and never less than the newest's. A file
+ * the newest run didn't run takes the time of the newest run that did,
+ * brought to the newest's speed by that run's.
+ *
+ * By runs, not by tests: a file whose tests change, as components.spec.ts
+ * gains tests with most changes to the gallery, is still timed from the
+ * newest run that has them all, and a long test split into ten short ones
+ * is still about as long.
+ *
  * Rounded, and at least 1, so a file that was timed never counts as
  * untimed.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
   const perRun = runs.map((reports) => {
-    const files = new Map<string, { seconds: number; tests: number }>();
+    const files = new Map<string, FileTime>();
     const visit = (suite: Suite) => {
       for (const spec of suite.specs) {
         for (const test of spec.tests) {
@@ -53,18 +69,38 @@ export function fileSeconds(runs: Report[][]): Record<string, number> {
     for (const report of reports) for (const suite of report.suites) visit(suite);
     return files;
   });
+  const newest = perRun[0] ?? new Map<string, FileTime>();
+  const speeds = perRun.map((run) => runSpeed(run, newest));
+  const slowest = Math.max(1, ...speeds.filter((s) => s !== undefined));
   const names = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
   return Object.fromEntries(
     names.map((name) => {
-      const seen = perRun.flatMap((m) => {
-        const file = m.get(name);
-        return file ? [file] : [];
-      });
-      const tests = seen[0]?.tests ?? 0;
-      const seconds = Math.max(0, ...seen.map((f) => (f.seconds / f.tests) * tests));
+      const i = perRun.findIndex((m) => m.has(name));
+      const seconds = ((perRun[i]?.get(name)?.seconds ?? 0) / (speeds[i] ?? 1)) * slowest;
       return [name, Math.max(1, Math.round(seconds))];
     }),
   );
+}
+
+/**
+ * How long a run took against the newest: the median, over the files both
+ * ran with the same number of tests, of the run's time over the newest's.
+ * Undefined when they ran none the same.
+ */
+function runSpeed(run: FileTimes, newest: FileTimes): number | undefined {
+  const ratios = [...run]
+    .flatMap(([name, file]) => {
+      const base = newest.get(name);
+      return base && base.tests === file.tests && base.seconds > 0
+        ? [file.seconds / base.seconds]
+        : [];
+    })
+    .toSorted((a, b) => a - b);
+  if (ratios.length === 0) return undefined;
+  const middle = Math.floor(ratios.length / 2);
+  return ratios.length % 2 === 1
+    ? ratios[middle]
+    : ((ratios[middle - 1] ?? 0) + (ratios[middle] ?? 0)) / 2;
 }
 
 /** A test in a report: what identifies it, and how it ended if it ran. */

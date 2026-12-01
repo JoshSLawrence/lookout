@@ -234,49 +234,96 @@ describe("fileSeconds", () => {
     expect(fileSeconds([run])).toEqual({ "a.spec.ts": 6 });
   });
 
-  it("takes the most a file took over the runs that ran it, as a shard must finish on a slow runner", () => {
+  it("times each file as the newest run, at the slowest run's speed", () => {
+    // Newest first. The second run took twice as long on a.spec.ts, the
+    // only file both ran, so b.spec.ts, which only the newest ran, is timed
+    // at twice its 3s too. The third took 1.2 times as long.
     const one = [timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[3000]] })];
     const two = [timed({ "a.spec.ts": [[20_000]] })];
     const three = [timed({ "a.spec.ts": [[12_000]] })];
-    expect(fileSeconds([one, two, three])).toEqual({ "a.spec.ts": 20, "b.spec.ts": 3 });
+    expect(fileSeconds([one, two, three])).toEqual({ "a.spec.ts": 20, "b.spec.ts": 6 });
   });
 
-  it("scales a run with another number of a file's tests to the newest's, per test", () => {
-    // Newest first: a pull request added a test to a.spec.ts, and none to
-    // b.spec.ts. The older run, slower, took 40s for one test of a.spec.ts,
-    // which is 80s for the newest's two.
-    const newest = [timed({ "a.spec.ts": [[10_000], [20_000]], "b.spec.ts": [[2000]] })];
-    const older = [timed({ "a.spec.ts": [[40_000]], "b.spec.ts": [[4000]] })];
-    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 80, "b.spec.ts": 4 });
+  it("never times a file under the newest run's time, when it's the slowest", () => {
+    const newest = [timed({ "a.spec.ts": [[20_000]], "b.spec.ts": [[4000]] })];
+    const fast = [timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[2000]] })];
+    expect(fileSeconds([newest, fast])).toEqual({ "a.spec.ts": 20, "b.spec.ts": 4 });
   });
 
-  it("lets a slow older run with fewer tests outweigh fast newer ones, once scaled", () => {
+  it("times a long test split into ten short ones at about the newest's, not ten times the old one", () => {
+    // key-vaults.spec.ts's one test of 126s becomes ten of 13s. b.spec.ts,
+    // the same in both, says how fast each runner was.
+    const split = { "k.spec.ts": Array.from({ length: 10 }, () => [13_000]) };
+    const before = [timed({ "k.spec.ts": [[126_000]], "b.spec.ts": [[10_000]] })];
+    const sameSpeed = [timed({ ...split, "b.spec.ts": [[10_000]] })];
+    expect(fileSeconds([sameSpeed, before])).toEqual({ "k.spec.ts": 130, "b.spec.ts": 10 });
+    // And the run before was 1.8 times as slow: 234s, still not 1,260.
+    const fast = [timed({ ...split, "b.spec.ts": [[5000]] })];
+    const slow = [timed({ "k.spec.ts": [[126_000]], "b.spec.ts": [[9000]] })];
+    expect(fileSeconds([fast, slow])).toEqual({ "k.spec.ts": 234, "b.spec.ts": 9 });
+  });
+
+  it("times a file that gained tests on a fast newest run by a slow older run's speed", () => {
     // As components.spec.ts: only the newest run has its 158 tests, on a
-    // fast runner; an older one with 154, on a slow runner, took longer per
-    // test, so it times the newest's 158.
-    const newest = [timed({ "a.spec.ts": Array.from({ length: 158 }, () => [5_000]) })];
-    const older = [timed({ "a.spec.ts": Array.from({ length: 154 }, () => [9_000]) })];
-    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 1422 });
+    // fast runner, 790s; an older one had 154, on a runner 1.8 times as
+    // slow by the files both ran the same: b, c and d.spec.ts.
+    const same = (b: number, c: number, d: number) => ({
+      "b.spec.ts": [[b]],
+      "c.spec.ts": [[c]],
+      "d.spec.ts": [[d]],
+    });
+    const newest = [
+      timed({
+        "a.spec.ts": Array.from({ length: 158 }, () => [5000]),
+        ...same(10_000, 20_000, 40_000),
+      }),
+    ];
+    const older = [
+      timed({
+        "a.spec.ts": Array.from({ length: 154 }, () => [9000]),
+        ...same(18_000, 36_000, 72_000),
+      }),
+    ];
+    expect(fileSeconds([newest, older])).toMatchObject({ "a.spec.ts": 1422, "b.spec.ts": 18 });
   });
 
-  it("takes the most per test of every run, whatever its number of tests", () => {
-    // Newest first: the two newest ran a.spec.ts's three tests, the oldest
-    // its two, from before a pull request added one. The next took longest
-    // per test, 40/3s, so 40s; the oldest's 5s a test is only 15s.
-    const newest = [timed({ "a.spec.ts": [[10_000], [10_000], [10_000]] })];
-    const next = [timed({ "a.spec.ts": [[20_000], [10_000], [10_000]] })];
-    const oldest = [timed({ "a.spec.ts": [[5000], [5000]] })];
-    expect(fileSeconds([newest, next, oldest])).toEqual({ "a.spec.ts": 40 });
-    // But on a slow runner, 50s a test is 150s for the newest's three.
-    const slow = [timed({ "a.spec.ts": [[50_000], [50_000]] })];
-    expect(fileSeconds([newest, next, slow])).toEqual({ "a.spec.ts": 150 });
+  it("takes a run's speed as the median of its files', so one odd file doesn't set it", () => {
+    // The older run took 1.5, 2 and 6 times as long: its speed is 2.
+    const newest = [
+      timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[10_000]], "c.spec.ts": [[10_000]] }),
+    ];
+    const older = [
+      timed({ "a.spec.ts": [[15_000]], "b.spec.ts": [[20_000]], "c.spec.ts": [[60_000]] }),
+    ];
+    expect(fileSeconds([newest, older])).toEqual({
+      "a.spec.ts": 20,
+      "b.spec.ts": 20,
+      "c.spec.ts": 20,
+    });
   });
 
-  it("counts every attempt of a retried test, then scales", () => {
-    // The older run's one test took two attempts, 30s in all.
-    const newest = [timed({ "a.spec.ts": [[1000], [1000]] })];
-    const older = [timed({ "a.spec.ts": [[20_000, 10_000]] })];
-    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 60 });
+  it("times a file the newest run didn't run from the newest that did, at that run's speed", () => {
+    // The second run, twice as slow by a.spec.ts, is the newest with
+    // z.spec.ts, at 40s: 20s at the newest's speed, and 40s at the slowest.
+    // The third run's z.spec.ts, older, doesn't count.
+    const newest = [timed({ "a.spec.ts": [[10_000]] })];
+    const second = [timed({ "a.spec.ts": [[20_000]], "z.spec.ts": [[40_000]] })];
+    const third = [timed({ "a.spec.ts": [[10_000]], "z.spec.ts": [[90_000]] })];
+    expect(fileSeconds([newest, second, third])).toEqual({ "a.spec.ts": 20, "z.spec.ts": 40 });
+  });
+
+  it("leaves out of the speed a run that ran no file the same as the newest", () => {
+    const newest = [timed({ "a.spec.ts": [[10_000], [10_000]] })];
+    const other = [timed({ "a.spec.ts": [[90_000]] })];
+    expect(fileSeconds([newest, other])).toEqual({ "a.spec.ts": 20 });
+  });
+
+  it("counts every attempt of a retried test", () => {
+    // The older run's one test took two attempts, 30s in all, against the
+    // newest's 10s: it was three times as slow.
+    const newest = [timed({ "a.spec.ts": [[10_000]], "b.spec.ts": [[2000]] })];
+    const older = [timed({ "a.spec.ts": [[20_000, 10_000]], "b.spec.ts": [[6000]] })];
+    expect(fileSeconds([newest, older])).toEqual({ "a.spec.ts": 30, "b.spec.ts": 6 });
   });
 
   it("counts a file that took no time at all as 1, so it's timed", () => {
