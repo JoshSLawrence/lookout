@@ -188,7 +188,7 @@ func TestBulkAtTenThousandRows(t *testing.T) {
 
 	var minute atomic.Int64
 	budgetClock := time.Now()
-	runner := bulk.NewRunner(pool, h.rotator, h.claims, h.recorder, nil)
+	runner := bulk.NewRunner(pool, h.rotator, h.claims, h.teams, h.recorder, nil)
 	// Every take finds a full budget: a minute on for each.
 	runner.BudgetAt = func() time.Time { return budgetClock.Add(time.Duration(minute.Add(1)) * time.Minute) }
 	var mu sync.Mutex

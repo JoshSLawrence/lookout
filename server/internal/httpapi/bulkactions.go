@@ -52,6 +52,13 @@ func (s *Server) PrepareBulkAction(ctx context.Context, req api.PrepareBulkActio
 		}
 		sel.Query = &bulk.Query{Filter: lq.filter, Sort: lq.sort, Descending: lq.descending, Raw: raw}
 	}
+	if rq := in.RequestQuery; rq != nil {
+		raw, err := json.Marshal(rq)
+		if err != nil {
+			return nil, err
+		}
+		sel.Requests = &bulk.RequestQuery{Filter: requestTabFilter(rq.Tab, rq.Kind, rq.TeamId, rq.Q), Raw: raw}
+	}
 	b, err := s.Bulk.Prepare(ctx, m, bulk.Action(req.Body.Action), sel)
 	if err != nil {
 		return bulkFailure(err)
@@ -149,6 +156,9 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 			Reason: it.Reason, Message: it.Message, DeletedKeyIds: deleted, Attempts: it.Attempts, NextTryAt: it.NextTryAt,
 			FinishedAt: it.FinishedAt,
 		}
+		if it.ObjectKind != "" {
+			out.Items[i].ObjectKind = new(api.RequestKind(it.ObjectKind))
+		}
 	}
 	if next > 0 {
 		out.NextCursor = new(strconv.Itoa(next))
@@ -169,6 +179,9 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 	if req.Body.Justification != nil {
 		o.Justification = *req.Body.Justification
 	}
+	if req.Body.Reason != nil {
+		o.Reason = *req.Body.Reason
+	}
 	b, started, err := s.Bulk.Start(ctx, m, req.BulkActionId, o)
 	if confirmation, ok := errors.AsType[*bulk.ConfirmationError](err); ok {
 		return apiError{status: http.StatusUnprocessableEntity, code: "confirmation_mismatch", message: confirmation.Error()}, nil
@@ -186,6 +199,10 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 		return badRequest("teamId is only for app_registrations.claim and app_registrations.request. Leave it out."), nil
 	case errors.Is(err, bulk.ErrJustificationNotWanted):
 		return badRequest("justification is only for app_registrations.request. Leave it out."), nil
+	case errors.Is(err, bulk.ErrReasonNotWanted):
+		return badRequest("reason is only for requests.approve and requests.deny. Leave it out."), nil
+	case errors.Is(err, tenancy.ErrInvalidRequestReason):
+		return badRequest(fmt.Sprintf("The reason can't be saved: %v. Use up to %d characters, or leave it out.", err, tenancy.MaxRequestTextLength)), nil
 	case errors.Is(err, claims.ErrInvalidJustification):
 		return badRequest(fmt.Sprintf("The justification can't be saved: %v. Say in up to %d characters why the Team should have these app registrations.", err, claims.MaxTextLength)), nil
 	case errors.Is(err, tenancy.ErrTeamNotFound):
@@ -225,7 +242,7 @@ func cursorPosition(cursor string) (int, bool) {
 func bulkFailure(err error) (apiError, error) {
 	var running *bulk.RunningLimitError
 	switch {
-	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter):
+	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter), errors.Is(err, tenancy.ErrInvalidRequestFilter):
 		return badRequest(err.Error() + ". Check the selection against openapi.yaml."), nil
 	case errors.Is(err, bulk.ErrNoneFound):
 		return apiError{status: http.StatusNotFound, code: "not_found",
@@ -269,14 +286,24 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 		out.Skipped[i] = api.BulkActionSkip{Reason: k.Reason, Message: k.Message, Count: k.Count, AsItRan: k.AsItRan}
 	}
 	out.TeamId, out.TeamName, out.OwnersReadAt = b.TeamID, b.TeamName, b.OwnersReadAt
+	if k := b.WaitingRequests; k != nil {
+		out.WaitingRequests = &api.BulkActionRequestKinds{Claim: k.Claim, Membership: k.Membership}
+	}
 	if b.ConfirmPhrase != "" {
 		out.ConfirmPhrase = &b.ConfirmPhrase
 	}
 	switch b.Selection.Kind {
 	case "query":
-		var q api.AppRegistrationListQuery
-		if json.Unmarshal(b.Selection.Query, &q) == nil {
-			out.Selection.Query = &q
+		if strings.HasPrefix(string(b.Action), "requests.") {
+			var q api.RequestListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.RequestQuery = &q
+			}
+		} else {
+			var q api.AppRegistrationListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.Query = &q
+			}
 		}
 		out.Selection.Except = &b.Selection.Except
 	case "ids":

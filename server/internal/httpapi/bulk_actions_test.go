@@ -115,7 +115,7 @@ func (h *harness) bulkItems(b *browser, id uuid.UUID, outcome string, limit int)
 // bulkRunner is the worker's runner of bulk actions' rows, as the harness's
 // rotator cleans up.
 func (h *harness) bulkRunner() *bulk.Runner {
-	return bulk.NewRunner(h.pool, h.rotator, h.claims, h.recorder, nil)
+	return bulk.NewRunner(h.pool, h.rotator, h.claims, h.teams, h.recorder, nil)
 }
 
 // runBulk runs the job of bulk action id with r until it ends, or it

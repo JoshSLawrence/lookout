@@ -65,6 +65,11 @@ const (
 // RequestTabs are every tab, in the view's order.
 var RequestTabs = []RequestTab{TabDecide, TabYours, TabTeams, TabDecided}
 
+// tabSeen isn't a tab: it's every request the Account sees, pending or
+// not, whichever tab it's on, in To decide's order, which a bulk action's
+// selection by ID is of (RequestsMatchingSQL).
+const tabSeen RequestTab = "seen"
+
 func (t RequestTab) valid() bool {
 	switch t {
 	case TabDecide, TabYours, TabTeams, TabDecided:
@@ -239,7 +244,7 @@ func (s *Service) ListRequests(ctx context.Context, m Membership, f RequestFilte
 	var out RequestList
 	// One snapshot, so the Account's Teams, the total and the page agree.
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		sc, err := s.requestScope(ctx, s.q.WithTx(tx), m)
+		sc, err := readRequestScope(ctx, s.q.WithTx(tx), m)
 		if err != nil {
 			return err
 		}
@@ -299,7 +304,7 @@ func (s *Service) CountRequests(ctx context.Context, m Membership, f RequestFilt
 	}
 	var out RequestCounts
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		sc, err := s.requestScope(ctx, s.q.WithTx(tx), m)
+		sc, err := readRequestScope(ctx, s.q.WithTx(tx), m)
 		if err != nil {
 			return err
 		}
@@ -328,7 +333,7 @@ type requestScope struct {
 	teams, owned []uuid.UUID
 }
 
-func (s *Service) requestScope(ctx context.Context, q *dbq.Queries, m Membership) (requestScope, error) {
+func readRequestScope(ctx context.Context, q *dbq.Queries, m Membership) (requestScope, error) {
 	sc := requestScope{org: m.OrgID, account: m.AccountID, admin: m.IsAdmin(), teams: []uuid.UUID{}, owned: []uuid.UUID{}}
 	if sc.admin {
 		return sc, nil
@@ -514,6 +519,8 @@ func buildRequestList(sc requestScope, tab RequestTab, kind RequestKind, team *u
 			where = append(where, "r.status = 'pending'", visible, "NOT "+decides, "NOT "+mine)
 		case TabDecided:
 			where = append(where, "r.status <> 'pending'", visible)
+		case tabSeen:
+			where = append(where, visible)
 		}
 		if team != nil {
 			lq.args["team"] = *team

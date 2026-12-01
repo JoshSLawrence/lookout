@@ -105,6 +105,8 @@ type Runner struct {
 	q       *dbq.Queries
 	rotator *bindings.Rotator
 	claims  *claims.Service
+	// teams decides and cancels Membership requests.
+	teams *tenancy.Service
 	// emails sends what a bulk action's rows held, once it ends.
 	emails *notify.Recorder
 	log    *slog.Logger
@@ -124,14 +126,18 @@ type Runner struct {
 }
 
 // NewRunner returns a Runner that cleans up Expired client secrets with
-// rotator, claims and requests app registrations with claimer, and sends
-// the emails a bulk action's rows held, once it ends, with emails.
-func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, claimer *claims.Service, emails *notify.Recorder, log *slog.Logger) *Runner {
+// rotator, claims and requests app registrations, and decides and cancels
+// claim requests, with claimer, decides and cancels Membership requests
+// with teams, and sends the emails a bulk action's rows held, once it ends,
+// with emails.
+func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, claimer *claims.Service, teams *tenancy.Service, emails *notify.Recorder,
+	log *slog.Logger,
+) *Runner {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Runner{
-		pool: pool, q: dbq.New(pool), rotator: rotator, claims: claimer, emails: emails, log: log, Now: time.Now,
+		pool: pool, q: dbq.New(pool), rotator: rotator, claims: claimer, teams: teams, emails: emails, log: log, Now: time.Now,
 		Window: Window, Parallel: Parallel, Lease: Lease,
 	}
 }
@@ -367,6 +373,8 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 		out = r.claim(rowCtx, log, action, it)
 	case Request:
 		out = r.request(rowCtx, log, action, it)
+	case Approve, Deny, Cancel:
+		out = r.decide(rowCtx, log, action, it)
 	default:
 		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
 	}
@@ -746,6 +754,104 @@ func (r *Runner) request(ctx context.Context, log *slog.Logger, action dbq.GetBu
 			"The person who started this bulk action is no longer a Team owner of %s Team or an Organization admin, so Lookout left it.", team)}
 	case errors.Is(err, tenancy.ErrNotFound):
 		return outcome{state: StateFailed, message: "Lookout no longer has this app registration: its Entra tenant may have been removed."}
+	}
+	return r.unexpected(ctx, log, it, err)
+}
+
+// decided is what a request's row says once it's done, by action.
+var decided = map[Action]string{Approve: "Approved.", Deny: "Denied.", Cancel: "Cancelled."}
+
+// decide approves, denies or cancels one request, a claim request or a
+// Membership request, as the person, now, through the single decision's or
+// Cancel's own code (claims.Service.DecideForBulk, CancelForBulk;
+// tenancy.Service.DecideMembershipRequestForBulk,
+// CancelMembershipRequestForBulk): a row is decided only if one decision by
+// them would be, at that moment. It decides only while its bulk action
+// runs, checked under the bulk action's lock, and records on its row that it
+// did, in the decision's transaction: so a row taken again, after a crash,
+// knows, and a Stop that came first leaves it not started. A row it can't
+// decide for one of §6.3's reasons is skipped, in the words it was
+// prepared with (requestSkips); one the person may no longer decide at all,
+// as they're no longer an Organization admin or the Team's Team owner, fails,
+// with why. Its emails are held, and sent as one for each Team once the bulk
+// action ends.
+func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
+	a := Action(action.Action)
+	done := outcome{state: StateDone, message: decided[a]}
+	if it.AskedAt != nil {
+		// It decided in a take whose outcome wasn't recorded, as when its job
+		// died.
+		return done
+	}
+	if cur, err := r.q.GetBulkActionToRun(ctx, action.ID); err == nil && Status(cur.Status) != StatusRunning {
+		return notStarted
+	}
+	kind := tenancy.RequestKind(deref(it.ObjectKind))
+	if kind != tenancy.KindClaim && kind != tenancy.KindMembership {
+		return r.unexpected(ctx, log, it, fmt.Errorf("a request's row of kind %q", kind))
+	}
+	if r.claims == nil || r.teams == nil {
+		return r.unexpected(ctx, log, it, errors.New("the worker was started without claims and Teams (worker.WithClaims), so it can't decide requests"))
+	}
+	m, failed := r.member(ctx, log, action, it)
+	if failed != nil {
+		return *failed
+	}
+	reason := deref(action.Reason)
+	var err error
+	switch {
+	case a == Cancel && kind == tenancy.KindClaim:
+		err = r.claims.CancelForBulk(ctx, m, it.ObjectID, action.ID)
+	case a == Cancel:
+		err = r.teams.CancelMembershipRequestForBulk(ctx, m, it.ObjectID, action.ID)
+	case kind == tenancy.KindClaim:
+		status := claims.StatusApproved
+		if a == Deny {
+			status = claims.StatusDenied
+		}
+		err = r.claims.DecideForBulk(ctx, m, it.ObjectID, status, reason, action.ID)
+	default:
+		status := tenancy.RequestApproved
+		if a == Deny {
+			status = tenancy.RequestDenied
+		}
+		err = r.teams.DecideMembershipRequestForBulk(ctx, m, it.ObjectID, status, reason, action.ID)
+	}
+	skipped := func(reason string) outcome {
+		return outcome{state: StateSkipped, reason: reason, message: requestSkips[reason]}
+	}
+	switch decidedAlready, claimedByOther := (*tenancy.RequestDecidedError)(nil), (*claims.ClaimedByError)(nil); {
+	case err == nil:
+		return done
+	case errors.Is(err, tenancy.ErrBulkActionStopped):
+		return notStarted
+	case errors.As(err, &decidedAlready):
+		return outcome{state: StateSkipped, reason: "not_pending", message: decidedAlready.Message()}
+	case errors.Is(err, claims.ErrRequestDecided), errors.Is(err, tenancy.ErrMembershipRequestDecided):
+		// Pending, but its Team, or who asked to join, is gone.
+		return skipped("request_gone")
+	case errors.As(err, &claimedByOther):
+		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
+	case errors.Is(err, claims.ErrConnectionApp):
+		return skipped("connection_app_registration")
+	case errors.Is(err, entra.ErrDeletedInEntra):
+		return skipped("deleted_in_entra")
+	case errors.Is(err, tenancy.ErrAlreadyTeamMember):
+		return skipped("already_on_team")
+	case errors.Is(err, tenancy.ErrOwnMembershipRequest):
+		return skipped("own_request")
+	case errors.Is(err, tenancy.ErrNotRequester), a == Cancel && errors.Is(err, tenancy.ErrForbidden):
+		return skipped("not_requester")
+	case errors.Is(err, tenancy.ErrForbidden):
+		return outcome{state: StateFailed, message: "The person who started this bulk action is no longer an Organization admin, so Lookout left it."}
+	case a != Cancel && errors.Is(err, tenancy.ErrMembershipRequestNotFound):
+		// Its Team owners and Organization admins see a Membership request;
+		// anyone else who may not decide it can't.
+		return outcome{state: StateFailed, message: "The person who started this bulk action is no longer a Team owner of its Team or an Organization admin, so Lookout left it."}
+	case errors.Is(err, claims.ErrRequestNotFound), errors.Is(err, tenancy.ErrMembershipRequestNotFound):
+		return outcome{state: StateFailed, message: "Lookout no longer has this request, or the person who started this bulk action can no longer see it, so Lookout left it."}
+	case errors.Is(err, tenancy.ErrNotFound):
+		return outcome{state: StateFailed, message: "Lookout no longer has its app registration: its Entra tenant may have been removed."}
 	}
 	return r.unexpected(ctx, log, it, err)
 }

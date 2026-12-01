@@ -85,6 +85,9 @@ type harness struct {
 	entra *entra.Service
 	// claims is the API's claims service.
 	claims *claims.Service
+	// teams is the Teams and Requests the API changes, which the worker's
+	// bulk actions decide Membership requests with.
+	teams *tenancy.Service
 	// masterKey is the master key, as configured, and keys the keyring
 	// parsed from it.
 	masterKey string
@@ -292,15 +295,16 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.auditExports == nil {
 		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
 	}
+	teams := tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
+		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base}))
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:        "1.2.3",
-		Log:            log,
-		PublicBaseURL:  base,
-		SignInClientID: uuid.MustParse(cfg.SignInClientID),
-		Identity:       idp,
-		Sessions:       sessions,
-		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
-			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
+		Version:             "1.2.3",
+		Log:                 log,
+		PublicBaseURL:       base,
+		SignInClientID:      uuid.MustParse(cfg.SignInClientID),
+		Identity:            idp,
+		Sessions:            sessions,
+		Tenancy:             teams,
 		Entra:               entraTenants,
 		MailConnections:     conns,
 		Notifications:       notify.NewService(pool, deliverer, conns),
@@ -345,7 +349,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t: t, srv: srv, base: base, pool: pool, db: d, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
-		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
+		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc, teams: teams,
 		selfRotator: selfRotator, jobs: jobs,
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),

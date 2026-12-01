@@ -2536,6 +2536,20 @@ export interface paths {
          *     an Entra tenant whose mirror isn't fresh, are skipped, and
          *     `ownersReadAt` says when the owners it went by were read.
          *
+         *     `requests.approve` and `requests.deny` decide each request, a claim
+         *     request or a Membership request, as one Approve or Deny does, and
+         *     `requests.cancel` withdraws each of the person's own, as one Cancel
+         *     does. They select from the Requests view: `ids`, of the requests the
+         *     person sees, or `requestQuery`, the `GET /requests` list's own
+         *     parameters, whose `tab` must be `decide` for an Approve or a Deny
+         *     and `yours` for a Cancel, so the rows are exactly that tab's, in its
+         *     order. A request the person couldn't decide, or cancel, now is
+         *     skipped with the reason: already decided, their own Membership
+         *     request, one they may not decide, or for an Approve, one whose app
+         *     registration a Team claims already, is a connection's or was deleted
+         *     in Entra, or whose requester is on the Team already.
+         *     `waitingRequests` counts the requests still to do of each kind.
+         *
          *     A prepared bulk action can be started for 15 minutes, by the
          *     Account that prepared it; then it's deleted.
          */
@@ -2632,6 +2646,14 @@ export interface paths {
          *     `claim_requests_rate_limited`, with `Retry-After`, and starts
          *     nothing. The Organization admins get one email for all its claim
          *     requests, once it ends.
+         *
+         *     A `requests.approve` or `requests.deny` takes `reason`, optional, as
+         *     one decision's is: one for every request it decides. No other action
+         *     takes one (400). Its phrase is "approve 40 requests" or "deny 40
+         *     requests", and a `requests.cancel`'s "cancel 5 requests". Each
+         *     Team's owners get one email about their Team's claim requests that
+         *     it decided, and each person who asked to join a Team one about
+         *     theirs, once it ends.
          *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409
@@ -6546,14 +6568,31 @@ export interface components {
             order?: "asc" | "desc";
         };
         /**
+         * @description The Requests view's tab, filters and search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
+         *     `cursor`, `limit` and `countOnly`. Each means what its parameter does
+         *     there, and the server parses both with the same code, so its rows
+         *     are exactly those the tab totals.
+         */
+        RequestListQuery: {
+            tab?: components["schemas"]["RequestTab"];
+            kind?: components["schemas"]["RequestKind"];
+            /** Format: uuid */
+            teamId?: string;
+            q?: string;
+        };
+        /**
          * @description What a bulk action does, named for its list:
          *     `app_registrations.clean_up_expired` deletes each app registration's
          *     Expired client secrets; `app_registrations.claim` claims each app
          *     registration for a Team; `app_registrations.request` submits a claim
-         *     request for each, for a Team, with one justification.
+         *     request for each, for a Team, with one justification;
+         *     `requests.approve` and `requests.deny` decide each request, a claim
+         *     request or a Membership request, with one optional reason; and
+         *     `requests.cancel` withdraws each of the person's own requests.
          * @enum {string}
          */
-        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request";
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel";
         /**
          * @description `prepared`, until it's started; then `running`, until it has no rows
          *     left to do, when it's `finished`; or `stopped`.
@@ -6569,13 +6608,16 @@ export interface components {
          */
         BulkActionItemState: "skipped" | "waiting" | "running" | "done" | "failed" | "not_started";
         /**
-         * @description Which rows: `ids`, those ticked by hand, or `query`, every row of the
-         *     list that matches it, less `except`. Exactly one of `ids` and `query`.
+         * @description Which rows: `ids`, those ticked by hand, or every row of the list
+         *     that matches a query, less `except`: `query` for an app registration
+         *     list, `requestQuery` for the Requests view. Exactly one of `ids`,
+         *     `query` and `requestQuery`, and the query of the action's own list.
          */
         BulkSelection: {
             ids?: string[];
             query?: components["schemas"]["AppRegistrationListQuery"];
-            /** @description Rows the query matches that were unticked, by ID. Only with `query`. */
+            requestQuery?: components["schemas"]["RequestListQuery"];
+            /** @description Rows the query matches that were unticked, by ID. Only with `query` or `requestQuery`. */
             except?: string[];
         };
         PrepareBulkActionRequest: {
@@ -6592,6 +6634,8 @@ export interface components {
             teamId?: string;
             /** @description Why the Team should have them, for an `app_registrations.request`, which needs it. Only for that action. */
             justification?: string;
+            /** @description Why, for a `requests.approve` or a `requests.deny`, one for every request it decides, emailed with each decision. Optional, as one decision's is. Only for those actions. */
+            reason?: string;
         };
         /** @description How many rows are in each state, and in all. */
         BulkActionCounts: {
@@ -6617,7 +6661,15 @@ export interface components {
              *     `not_entra_owner`. For a Request: `connection_app_registration`,
              *     `already_claimed` or `deleted_in_entra`, as it was prepared or as
              *     it ran, or as it ran, `request_pending`, when the Team already
-             *     had a pending claim request for it.
+             *     had a pending claim request for it. For an Approve, a Deny or a
+             *     Cancel, as it was prepared or as it ran: `not_pending`, decided
+             *     or cancelled already, saying how and by whom; for an Approve or
+             *     a Deny, `own_request`, the person's own Membership request,
+             *     `not_decider`, one they may not decide, or `request_gone`, its
+             *     Team, or whoever asked to join, gone; for an Approve, of a claim
+             *     request, `connection_app_registration`, `already_claimed` or
+             *     `deleted_in_entra`, and of a Membership request,
+             *     `already_on_team`; and for a Cancel, `not_requester`.
              */
             reason: string;
             /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
@@ -6692,12 +6744,19 @@ export interface components {
              *     which checks nobody's Entra ownership, and for other actions.
              */
             ownersReadAt?: string;
+            waitingRequests?: components["schemas"]["BulkActionRequestKinds"];
+        };
+        /** @description For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions. */
+        BulkActionRequestKinds: {
+            claim: number;
+            membership: number;
         };
         /** @description What it was prepared from, for its result page's line. */
         BulkActionSelectionSummary: {
             /** @enum {string} */
             kind: "ids" | "query";
             query?: components["schemas"]["AppRegistrationListQuery"];
+            requestQuery?: components["schemas"]["RequestListQuery"];
             /** @description How many IDs were sent, for `ids`. */
             ids?: number;
             /** @description How many rows were unticked, for `query`. */
@@ -6711,7 +6770,8 @@ export interface components {
             position: number;
             /** Format: uuid */
             objectId: string;
-            /** @description The object's name as it was prepared. */
+            objectKind?: components["schemas"]["RequestKind"];
+            /** @description The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team. */
             name: string;
             state: components["schemas"]["BulkActionItemState"];
             /** @description Why it was skipped, as a code (`BulkActionSkip`). */

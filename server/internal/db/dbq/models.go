@@ -162,6 +162,7 @@ type BulkAction struct {
 	TeamName       *string
 	OwnersReadAt   *time.Time
 	Justification  *string
+	Reason         *string
 }
 
 type BulkActionItem struct {
@@ -182,6 +183,7 @@ type BulkActionItem struct {
 	AskedAt       *time.Time
 	Outcomes      []byte
 	FinishedAt    *time.Time
+	ObjectKind    *string
 }
 
 type BulkWriteBudget struct {

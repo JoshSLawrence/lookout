@@ -190,6 +190,27 @@ func (q *Queries) CountBulkActionTenantWrites(ctx context.Context, bulkActionID 
 	return items, nil
 }
 
+const countBulkActionWaitingKinds = `-- name: CountBulkActionWaitingKinds :one
+SELECT count(*) FILTER (WHERE object_kind = 'claim')::integer AS claim,
+    count(*) FILTER (WHERE object_kind = 'membership')::integer AS membership
+FROM bulk_action_items
+WHERE bulk_action_id = $1 AND state = 'waiting'
+`
+
+type CountBulkActionWaitingKindsRow struct {
+	Claim      int32
+	Membership int32
+}
+
+// How many of an action on requests' rows still to do are claim requests,
+// and how many Membership requests: what its dialog says becomes of them.
+func (q *Queries) CountBulkActionWaitingKinds(ctx context.Context, bulkActionID uuid.UUID) (CountBulkActionWaitingKindsRow, error) {
+	row := q.db.QueryRow(ctx, countBulkActionWaitingKinds, bulkActionID)
+	var i CountBulkActionWaitingKindsRow
+	err := row.Scan(&i.Claim, &i.Membership)
+	return i, err
+}
+
 const countRunningBulkActions = `-- name: CountRunningBulkActions :one
 SELECT count(*)::integer
 FROM bulk_actions
@@ -400,7 +421,7 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 }
 
 const getBulkActionToRun = `-- name: GetBulkActionToRun :one
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason
 FROM bulk_actions
 WHERE id = $1
 `
@@ -416,11 +437,12 @@ type GetBulkActionToRunRow struct {
 	TeamID         *uuid.UUID
 	TeamName       *string
 	Justification  *string
+	Reason         *string
 }
 
 // What the job needs of a bulk action: its Organization, the Account it
-// runs as, its action and status, the Team a Claim or a Request is for, and
-// a Request's justification.
+// runs as, its action and status, the Team a Claim or a Request is for, a
+// Request's justification, and an Approve's or a Deny's reason.
 func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulkActionToRunRow, error) {
 	row := q.db.QueryRow(ctx, getBulkActionToRun, id)
 	var i GetBulkActionToRunRow
@@ -435,6 +457,7 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 		&i.TeamID,
 		&i.TeamName,
 		&i.Justification,
+		&i.Reason,
 	)
 	return i, err
 }
@@ -516,7 +539,7 @@ func (q *Queries) InsertBulkAction(ctx context.Context, arg InsertBulkActionPara
 }
 
 const listBulkActionItems = `-- name: ListBulkActionItems :many
-SELECT position, object_id, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
+SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
     outcomes, finished_at
 FROM bulk_action_items
 WHERE bulk_action_id = $1 AND position > $2
@@ -537,6 +560,7 @@ type ListBulkActionItemsParams struct {
 type ListBulkActionItemsRow struct {
 	Position      int32
 	ObjectID      uuid.UUID
+	ObjectKind    *string
 	Name          string
 	EntraTenantID *uuid.UUID
 	State         string
@@ -570,6 +594,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 		if err := rows.Scan(
 			&i.Position,
 			&i.ObjectID,
+			&i.ObjectKind,
 			&i.Name,
 			&i.EntraTenantID,
 			&i.State,
@@ -815,8 +840,30 @@ func (q *Queries) MarkBulkItemsNotStarted(ctx context.Context, bulkActionID uuid
 	return result.RowsAffected(), nil
 }
 
+const markBulkRequestDecided = `-- name: MarkBulkRequestDecided :execrows
+UPDATE bulk_action_items
+SET asked_at = now()
+WHERE bulk_action_id = $1 AND object_id = $2 AND asked_at IS NULL
+`
+
+type MarkBulkRequestDecidedParams struct {
+	BulkActionID uuid.UUID
+	RequestID    uuid.UUID
+}
+
+// Records that a bulk Approve's, Deny's or Cancel's row has decided or
+// cancelled its request, once only, in the transaction that does, so a row
+// taken again after a crash knows. A row that has already isn't changed.
+func (q *Queries) MarkBulkRequestDecided(ctx context.Context, arg MarkBulkRequestDecidedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markBulkRequestDecided, arg.BulkActionID, arg.RequestID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const nextBulkItem = `-- name: NextBulkItem :one
-SELECT position, object_id, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
+SELECT position, object_id, object_kind, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
     (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = $1
@@ -838,6 +885,7 @@ type NextBulkItemParams struct {
 type NextBulkItemRow struct {
 	Position      int32
 	ObjectID      uuid.UUID
+	ObjectKind    *string
 	Name          string
 	EntraTenantID *uuid.UUID
 	State         string
@@ -859,6 +907,7 @@ func (q *Queries) NextBulkItem(ctx context.Context, arg NextBulkItemParams) (Nex
 	err := row.Scan(
 		&i.Position,
 		&i.ObjectID,
+		&i.ObjectKind,
 		&i.Name,
 		&i.EntraTenantID,
 		&i.State,
@@ -1017,25 +1066,27 @@ func (q *Queries) SetBulkWriteBudget(ctx context.Context, arg SetBulkWriteBudget
 
 const startBulkAction = `-- name: StartBulkAction :exec
 UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = $1, team_name = $2,
-    justification = $3
-WHERE id = $4 AND status = 'prepared'
+    justification = $3, reason = $4
+WHERE id = $5 AND status = 'prepared'
 `
 
 type StartBulkActionParams struct {
 	TeamID        *uuid.UUID
 	TeamName      *string
 	Justification *string
+	Reason        *string
 	ID            uuid.UUID
 }
 
 // Starts a prepared bulk action, for team_id's Team, named team_name, if
 // its action is for one (a Claim's or a Request's), with a Request's
-// justification.
+// justification, or an Approve's or a Deny's reason, if it was given one.
 func (q *Queries) StartBulkAction(ctx context.Context, arg StartBulkActionParams) error {
 	_, err := q.db.Exec(ctx, startBulkAction,
 		arg.TeamID,
 		arg.TeamName,
 		arg.Justification,
+		arg.Reason,
 		arg.ID,
 	)
 	return err

@@ -68,6 +68,11 @@ type ClaimRequestDecidedData struct {
 	// the app registration directly, is that Team, which Reason names too:
 	// several such say it once, for them all.
 	ClaimedBy string `json:"claimedBy,omitempty"`
+	// ApprovedFor, for one denied automatically because an Organization
+	// admin approved another Team's request for the app registration, is
+	// that Team, which Reason names too: several such say it once, for
+	// them all.
+	ApprovedFor string `json:"approvedFor,omitempty"`
 	// AppRegistrationURL is the app registration's page, for one.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 	// RequestsURL is the Organization's Requests page, which an email about

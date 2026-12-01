@@ -373,15 +373,15 @@ func (s *Service) decidePending(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 			continue
 		}
 		status, reason := StatusDenied, fmt.Sprintf("The %s Team claimed this app registration.", teamName)
-		claimedBy := teamName
+		email := decideEmail{claimedBy: teamName, bulkActionID: bulkActionID}
 		if approved != nil {
 			reason = fmt.Sprintf("An Organization admin approved the %s Team's claim request for this app registration.", teamName)
-			claimedBy = ""
+			email.claimedBy, email.approvedFor = "", teamName
 		}
 		if r.TeamID != nil && *r.TeamID == teamID {
 			status, reason = StatusCancelled, "The Team claimed this app registration directly."
 		}
-		if err := s.decide(ctx, tx, q, m, app, r, status, reason, true, actor, decideEmail{claimedBy: claimedBy, bulkActionID: bulkActionID}); err != nil {
+		if err := s.decide(ctx, tx, q, m, app, r, status, reason, true, actor, email); err != nil {
 			return err
 		}
 	}
@@ -389,12 +389,13 @@ func (s *Service) decidePending(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 }
 
 // decideEmail is what decide's email says besides the decision: the Team
-// whose direct claim decided it, if one did, and the bulk action, if it's
-// a bulk action's row, which sends its emails once for the whole bulk
-// action.
+// whose direct claim decided it, if one did, or whose request an
+// Organization admin approved, if that did, and the bulk action, if it's a
+// bulk action's row, which sends its emails once for the whole bulk action
+// and whose ID the audit entry gets.
 type decideEmail struct {
-	claimedBy    string
-	bulkActionID *uuid.UUID
+	claimedBy, approvedFor string
+	bulkActionID           *uuid.UUID
 }
 
 // decide decides a pending claim request, audits it and, unless it's
@@ -422,6 +423,9 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 	d["automatic"] = automatic
 	if reason != "" {
 		d["reason"] = reason
+	}
+	if email.bulkActionID != nil {
+		d["bulkActionId"] = email.bulkActionID.String()
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: actor, Action: action,
@@ -452,6 +456,7 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 			DecidedBy:           decidedBy,
 			Reason:              reason,
 			ClaimedBy:           email.claimedBy,
+			ApprovedFor:         email.approvedFor,
 			AppRegistrationURL:  s.appRegistrationURL(m, app.ID),
 			RequestsURL:         s.requestsURL(m),
 		},
@@ -598,40 +603,7 @@ func (s *Service) decideAsAdmin(ctx context.Context, m tenancy.Membership, reque
 		return Request{}, err
 	}
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
-			return err
-		}
-		r, err := q.GetClaimRequestForUpdate(ctx, dbq.GetClaimRequestForUpdateParams{OrganizationID: m.OrgID, ID: requestID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrRequestNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read the claim request: %w", err)
-		}
-		if r.Status != StatusPending || r.TeamID == nil {
-			return ErrRequestDecided
-		}
-		app, err := s.lockAppRegistration(ctx, q, m, r.AppRegistrationID)
-		if err != nil {
-			return err
-		}
-		actor := m.Actor()
-		if status == StatusApproved {
-			if err := claimable(app); err != nil {
-				return err
-			}
-			if err := s.insertClaim(ctx, q, m, app, *r.TeamID, r.TeamName, MethodClaimRequest, actor,
-				map[string]any{"method": string(MethodClaimRequest), "claimRequestId": r.ID.String()}); err != nil {
-				return err
-			}
-		}
-		if err := s.decide(ctx, tx, q, m, app, r, status, reason, false, actor, decideEmail{}); err != nil {
-			return err
-		}
-		if status == StatusApproved {
-			return s.decidePending(ctx, tx, q, m, app, *r.TeamID, r.TeamName, &r.ID, actor, nil)
-		}
-		return nil
+		return s.decideAsAdminIn(ctx, tx, q, m, requestID, reason, status, nil)
 	})
 	if err != nil {
 		return Request{}, err
@@ -639,42 +611,135 @@ func (s *Service) decideAsAdmin(ctx context.Context, m tenancy.Membership, reque
 	return s.getRequest(ctx, m, requestID, false)
 }
 
+// decideAsAdminIn approves or denies a pending claim request in q's
+// transaction, as one Approve or Deny does, with reason, cleaned: for a
+// bulk action's row, bulkActionID, whose status it checks after the
+// Organization's lock and before anything changes
+// (ErrBulkActionStopped), and on whose row it records that it decided, in
+// the same transaction. Its audit entries then name the bulk action, and
+// its emails are held, to go with the bulk action's others once it ends.
+// A claim request no longer pending is a *tenancy.RequestDecidedError,
+// which is ErrRequestDecided; an app registration a Team claims already,
+// approving, a *ClaimedByError.
+func (s *Service) decideAsAdminIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, requestID uuid.UUID,
+	reason, status string, bulkActionID *uuid.UUID,
+) error {
+	if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		if err := tenancy.CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	r, err := q.GetClaimRequestForUpdate(ctx, dbq.GetClaimRequestForUpdateParams{OrganizationID: m.OrgID, ID: requestID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRequestNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read the claim request: %w", err)
+	}
+	if r.Status != StatusPending || r.TeamID == nil {
+		return decidedRequest(ctx, q, r)
+	}
+	app, err := s.lockAppRegistration(ctx, q, m, r.AppRegistrationID)
+	if err != nil {
+		return err
+	}
+	actor := m.Actor()
+	if status == StatusApproved {
+		if err := claimable(app); errors.Is(err, ErrAlreadyClaimed) {
+			return &ClaimedByError{Team: deref(app.TeamName)}
+		} else if err != nil {
+			return err
+		}
+		details := map[string]any{"method": string(MethodClaimRequest), "claimRequestId": r.ID.String()}
+		if bulkActionID != nil {
+			details["bulkActionId"] = bulkActionID.String()
+		}
+		if err := s.insertClaim(ctx, q, m, app, *r.TeamID, r.TeamName, MethodClaimRequest, actor, details); err != nil {
+			return err
+		}
+	}
+	if err := s.decide(ctx, tx, q, m, app, r, status, reason, false, actor, decideEmail{bulkActionID: bulkActionID}); err != nil {
+		return err
+	}
+	if status == StatusApproved {
+		if err := s.decidePending(ctx, tx, q, m, app, *r.TeamID, r.TeamName, &r.ID, actor, bulkActionID); err != nil {
+			return err
+		}
+	}
+	if bulkActionID != nil {
+		return tenancy.MarkBulkRequestDecided(ctx, q, *bulkActionID, r.ID)
+	}
+	return nil
+}
+
+// decidedRequest is the error for a claim request that's no longer
+// pending, or whose Team is gone, which no one may decide.
+func decidedRequest(ctx context.Context, q *dbq.Queries, r dbq.ClaimRequest) error {
+	if r.Status == StatusPending {
+		return ErrRequestDecided
+	}
+	return tenancy.NewRequestDecidedError(ctx, q, ErrRequestDecided, r.Status, r.DecidedBy, r.Automatic, r.Reason)
+}
+
 // Cancel withdraws a pending claim request. Only the Account that
 // submitted it can, as long as it's still an Organization member.
 func (s *Service) Cancel(ctx context.Context, m tenancy.Membership, requestID uuid.UUID) (Request, error) {
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		role, err := tenancy.LockAsMember(ctx, q, m)
-		if err != nil {
-			return err
-		}
-		r, err := q.GetClaimRequestForUpdate(ctx, dbq.GetClaimRequestForUpdateParams{OrganizationID: m.OrgID, ID: requestID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrRequestNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read the claim request: %w", err)
-		}
-		if r.RequestedBy == nil || *r.RequestedBy != m.AccountID {
-			if visible, err := s.canSee(ctx, q, m, r); err != nil {
-				return err
-			} else if !visible {
-				return ErrRequestNotFound
-			}
-			return tenancy.ErrForbidden
-		}
-		if r.Status != StatusPending {
-			return ErrRequestDecided
-		}
-		app, err := s.appRegistration(ctx, q, m, r.AppRegistrationID)
-		if err != nil {
-			return err
-		}
-		return s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, m.MemberActor(role), decideEmail{})
+		return s.cancelIn(ctx, tx, q, m, requestID, nil)
 	})
 	if err != nil {
 		return Request{}, err
 	}
 	return s.getRequest(ctx, m, requestID, false)
+}
+
+// cancelIn withdraws a pending claim request in q's transaction, as one
+// Cancel does: for a bulk action's row, bulkActionID, as decideAsAdminIn
+// has it.
+func (s *Service) cancelIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, requestID uuid.UUID,
+	bulkActionID *uuid.UUID,
+) error {
+	role, err := tenancy.LockAsMember(ctx, q, m)
+	if err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		if err := tenancy.CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	r, err := q.GetClaimRequestForUpdate(ctx, dbq.GetClaimRequestForUpdateParams{OrganizationID: m.OrgID, ID: requestID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRequestNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read the claim request: %w", err)
+	}
+	if r.RequestedBy == nil || *r.RequestedBy != m.AccountID {
+		if visible, err := s.canSee(ctx, q, m, r); err != nil {
+			return err
+		} else if !visible {
+			return ErrRequestNotFound
+		}
+		return tenancy.ErrForbidden
+	}
+	if r.Status != StatusPending {
+		return decidedRequest(ctx, q, r)
+	}
+	app, err := s.appRegistration(ctx, q, m, r.AppRegistrationID)
+	if err != nil {
+		return err
+	}
+	if err := s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, m.MemberActor(role), decideEmail{bulkActionID: bulkActionID}); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return tenancy.MarkBulkRequestDecided(ctx, q, *bulkActionID, r.ID)
+	}
+	return nil
 }
 
 // canSee reports whether the member may see a claim request: Organization

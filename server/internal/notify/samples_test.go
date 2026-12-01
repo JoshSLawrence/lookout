@@ -350,6 +350,15 @@ func samples() []sample {
 	claimsDenied := claimsApproved
 	claimsDenied.Approved, claimsDenied.Reason = false, claimDenied.Reason
 	claimsDenied.setAppRegistrations(bulkNames)
+	// A bulk Approve of the Ledger Team's requests, which denied two of the
+	// Payments Team's for the same app registrations: one email to
+	// Payments for the two, naming the Team approved.
+	claimsDeniedApproved := claimDeniedAuto
+	claimsDeniedApproved.AppRegistrationName, claimsDeniedApproved.AppRegistrationURL = "", ""
+	claimsDeniedApproved.DecidedBy, claimsDeniedApproved.ApprovedFor = "Alex Morgan", "Ledger"
+	claimsDeniedApproved.Reason = "An Organization admin approved the Ledger Team's claim request for this app registration."
+	claimsDeniedApproved.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsDeniedApproved.setAppRegistrations([]string{"Fabrikam Connector", "ledger-sync"})
 
 	membershipSubmitted := MembershipRequestSubmittedData{
 		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
@@ -496,6 +505,7 @@ func samples() []sample {
 		{"claim_requests_denied_claimed_bulk", KindClaimRequestDecided, claimsDeniedClaimed},
 		{"claim_requests_approved_bulk", KindClaimRequestDecided, claimsApproved},
 		{"claim_requests_denied_bulk", KindClaimRequestDecided, claimsDenied},
+		{"claim_requests_denied_approved_bulk", KindClaimRequestDecided, claimsDeniedApproved},
 		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
 		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},

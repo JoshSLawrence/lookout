@@ -401,10 +401,14 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	// Bulk Claims claim as one Claim does, checking a Team owner's Entra
 	// ownership against the mirror, so they never read Entra (ADR-0004), and
-	// bulk Requests request as one Request does. Their rows' emails go once
-	// each ends.
+	// bulk Requests request as one Request does; bulk Approves, Denies and
+	// Cancels decide or cancel claim requests and Membership requests as one
+	// does. Their rows' emails go once each ends.
 	claimer := claims.New(pool, entra.New(pool, cfg.MasterKey, set.Azure.Graph, log), recorder, cfg.PublicBaseURL, log)
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks, worker.WithClaims(claimer, recorder))
+	teams := tenancy.New(pool, nil, log, tenancy.WithTeamReleaser(claimer),
+		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}))
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks,
+		worker.WithClaims(claimer, teams, recorder))
 	if err != nil {
 		return err
 	}
