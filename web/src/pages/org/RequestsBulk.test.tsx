@@ -147,7 +147,7 @@ describe("selecting requests", () => {
       { action: "requests.approve", selection: { requestQuery: { tab: "decide" }, except: [] } },
     ]);
     expect(dialog).toHaveTextContent(
-      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. Each Team’s owners are emailed about their Team’s requests once it’s done.",
     );
     expect(dialog).toHaveTextContent("1 of the 31 selected is skipped");
     expect(dialog).toHaveTextContent("Already denied by Sam Rivera.");

@@ -291,9 +291,11 @@ export function decisionPast(action: BulkActionName): string {
 
 /**
  * An Approve's or a Deny's paragraph of consequence (§7.2): what becomes
- * of the requests of each kind, and who's emailed, once it's done. The
- * Teams' owners get one email for each Team, about their own claim
- * requests; each person who asked to join, one about theirs.
+ * of the requests of each kind, and who's emailed, once it's done: each
+ * Team's owners about their own claim requests, including those an
+ * approval denies, and each person who asked to join about theirs. It
+ * doesn't say once for each Team: a Team gets an email for each thing said
+ * of its requests (§8.12).
  */
 export function decideConsequence(b: BulkAction): string {
   const claim = b.waitingRequests?.claim ?? 0;
@@ -314,14 +316,14 @@ export function decideConsequence(b: BulkAction): string {
   }
   if (claim > 0 && membership > 0) {
     parts.push(
-      "The Teams’ owners are emailed once for each Team, and each person who asked to join is emailed, once it’s done.",
+      "Each Team’s owners are emailed about their Team’s requests, and each person who asked to join about theirs, once it’s done.",
     );
   } else if (claim > 0) {
-    parts.push("The Teams’ owners are emailed once for each Team, once it’s done.");
+    parts.push("Each Team’s owners are emailed about their Team’s requests once it’s done.");
   } else if (membership === 1) {
-    parts.push("The person who asked to join is emailed, once it’s done.");
+    parts.push("The person who asked to join is emailed about it once it’s done.");
   } else if (membership > 1) {
-    parts.push("Each person who asked to join is emailed, once it’s done.");
+    parts.push("Each person who asked to join is emailed about it once it’s done.");
   }
   return parts.join(" ");
 }

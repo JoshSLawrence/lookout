@@ -464,7 +464,7 @@ test("approve requests in bulk from To decide, and cancel your own from Yours", 
   await requestsBar(page).getByRole("button", { name: "Approve…" }).click();
   const dialog = page.getByRole("dialog", { name: "Approve 4 requests" });
   await expect(dialog).toContainText(
-    "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+    "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. Each Team’s owners are emailed about their Team’s requests once it’s done.",
   );
   const reason = dialog.getByRole("textbox", { name: /Reason \(optional\)/ });
   await expect(reason).toBeFocused();

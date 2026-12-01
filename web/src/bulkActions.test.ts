@@ -806,27 +806,27 @@ describe("a bulk Approve's, Deny's and Cancel's words", () => {
     expect(requestsMatchWhat({ q: "payroll", teamId: "t" })).toBe("that match these filters");
   });
 
-  it("says what an Approve does to each kind, and that each Team is emailed once", () => {
+  it("says what an Approve does to each kind, and who's emailed about what", () => {
     expect(decideConsequence(prepared("requests.approve", 40, 0))).toBe(
-      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. Each Team’s owners are emailed about their Team’s requests once it’s done.",
     );
     expect(decideConsequence(prepared("requests.approve", 1, 0))).toBe(
-      "Its Team claims the app registration it asked for, and other Teams’ pending requests for it are denied. The Teams’ owners are emailed once for each Team, once it’s done.",
+      "Its Team claims the app registration it asked for, and other Teams’ pending requests for it are denied. Each Team’s owners are emailed about their Team’s requests once it’s done.",
     );
     expect(decideConsequence(prepared("requests.approve", 0, 3))).toBe(
-      "Each person who asked to join becomes a Team member. Each person who asked to join is emailed, once it’s done.",
+      "Each person who asked to join becomes a Team member. Each person who asked to join is emailed about it once it’s done.",
     );
     expect(decideConsequence(prepared("requests.approve", 2, 1))).toBe(
-      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The person who asked to join becomes a Team member. The Teams’ owners are emailed once for each Team, and each person who asked to join is emailed, once it’s done.",
+      "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. The person who asked to join becomes a Team member. Each Team’s owners are emailed about their Team’s requests, and each person who asked to join about theirs, once it’s done.",
     );
   });
 
   it("says a Deny only emails, and a Cancel emails no one", () => {
     expect(decideConsequence(prepared("requests.deny", 40, 0))).toBe(
-      "The Teams’ owners are emailed once for each Team, once it’s done.",
+      "Each Team’s owners are emailed about their Team’s requests once it’s done.",
     );
     expect(decideConsequence(prepared("requests.deny", 0, 1))).toBe(
-      "The person who asked to join is emailed, once it’s done.",
+      "The person who asked to join is emailed about it once it’s done.",
     );
     expect(cancelConsequence(prepared("requests.cancel", 4, 1))).toBe(
       "No one will decide them any more, and no one is emailed. You can ask again later.",
