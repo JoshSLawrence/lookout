@@ -345,7 +345,14 @@ function BindingsSection({
   const list = paged.query;
   const bindings = paged.items;
   const total = paged.foot.total;
-  const perTeam = detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`);
+  // The count's parts add up to it: those on the vault, each Team's, and
+  // those that reach its URI as an unregistered vault, which the total
+  // counts too.
+  const unregistered = detail.vault.unregisteredBindingCount;
+  const parts = [
+    ...detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`),
+    unregistered > 0 && `${unregistered.toLocaleString()} unregistered`,
+  ];
   return (
     <section aria-labelledby="bindings" className="mt-7">
       <h2
@@ -373,7 +380,7 @@ function BindingsSection({
           <ListStatus
             count={total}
             noun="Rotation binding"
-            qualifiers={perTeam}
+            qualifiers={parts}
             loaded={paged.status}
           />
           <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>

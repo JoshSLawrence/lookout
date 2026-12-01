@@ -813,6 +813,11 @@ describe("A Registered vault", () => {
     );
     expect(screen.getAllByText("Unregistered vault")).toHaveLength(2);
     expect(screen.queryByText(/including/)).not.toBeInTheDocument();
+    // The count's parts add up to it: 38 and 3 on the vault, and 2 that
+    // reach it unregistered.
+    expect(screen.getByText(/Payments 38/)).toHaveTextContent(
+      "43 Rotation bindings · Payments 38 · Platform 3 · 2 unregistered",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Review these bindings" }));
     expect(scrolled).toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: /Rotation bindings/ })).toHaveFocus();
