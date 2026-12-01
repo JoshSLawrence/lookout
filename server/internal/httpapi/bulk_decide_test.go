@@ -10,6 +10,7 @@ package httpapi_test
 
 import (
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -25,8 +26,12 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // prepareDecide prepares, as b, a bulk action on requests of sel, and fails
@@ -153,6 +158,7 @@ func TestBulkApproveClaimRequests(t *testing.T) {
 	if got.Status != api.BulkActionStatus(bulk.StatusFinished) || got.Counts.Done != 4 || got.Counts.Skipped != 1 || got.Counts.Failed != 0 {
 		t.Fatalf("after its run: %+v, want 4 approved and Operations' Payroll API request skipped", got.Counts)
 	}
+	h.wantDecidedMarked(a.Id, 4)
 	row := h.rowOf(o.avery, a.Id, opsPayroll)
 	if row.State != api.BulkActionItemState(bulk.StateSkipped) || row.Reason == nil || *row.Reason != "not_pending" || row.Message == nil ||
 		*row.Message != "Already denied by Avery Operator. An Organization admin approved the Payments Team's claim request for this app registration." {
@@ -264,6 +270,7 @@ func TestBulkDenyMembershipRequests(t *testing.T) {
 	if got := h.bulkAction(o.blake, a.Id); got.Counts.Done != 2 {
 		t.Fatalf("after its run: %+v, want both denied", got.Counts)
 	}
+	h.wantDecidedMarked(a.Id, 2)
 	if n := h.count(`SELECT count(*) FROM membership_requests WHERE status = 'denied' AND reason = 'The Payments Team is full this quarter.'`); n != 2 {
 		t.Errorf("%d denied with the reason, want 2", n)
 	}
@@ -566,6 +573,7 @@ func TestBulkCancel(t *testing.T) {
 	if got.Status != api.BulkActionStatus(bulk.StatusStopped) || got.Counts.Done != 1 || got.Counts.NotStarted != 2 {
 		t.Fatalf("after Stop: %+v, want 1 cancelled and 2 not started", got.Counts)
 	}
+	h.wantDecidedMarked(a.Id, 1)
 	if n := h.count(`SELECT count(*) FROM claim_requests WHERE id = ANY ($1) AND status = 'cancelled'`, []uuid.UUID{payroll, hr}); n != 1 {
 		t.Errorf("%d claim requests cancelled, want only the first", n)
 	}
@@ -599,6 +607,86 @@ func TestBulkCancel(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM claim_requests WHERE requested_by = $1 AND status = 'pending'`, o.blake.accountID); n+
 		h.count(`SELECT count(*) FROM membership_requests WHERE requested_by = $1 AND status = 'pending'`, o.blake.accountID) != 1 {
 		t.Error("want the request the row found done still pending: it wasn't cancelled twice, nor by this run")
+	}
+}
+
+// workerRunner is a runner of bulk actions' rows as the worker is: another
+// process, with a pool of its own, so a row's transaction can be open while
+// the API answers. It decides requests only: it has no rotator.
+func (h *harness) workerRunner() *bulk.Runner {
+	h.t.Helper()
+	pool := dbtest.OtherProcess(h.t, h.pool)
+	claimer := claims.New(pool, nil, h.recorder, h.base, nil)
+	teams := tenancy.New(pool, nil, slog.New(slog.DiscardHandler), tenancy.WithTeamReleaser(claimer),
+		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: h.recorder, PublicBaseURL: h.base}))
+	return bulk.NewRunner(pool, nil, claimer, teams, h.recorder, nil)
+}
+
+// wantDecidedMarked fails the test unless bulk action id has n rows done,
+// each marked as having decided its request (asked_at), in the decision's
+// own transaction, so a job that died after it is found done.
+func (h *harness) wantDecidedMarked(id uuid.UUID, n int) {
+	h.t.Helper()
+	if got := h.count(`SELECT count(*) FROM bulk_action_items WHERE bulk_action_id = $1 AND state = 'done' AND asked_at IS NOT NULL`, id); got != n {
+		h.t.Errorf("%d done rows marked as having decided their request, want %d", got, n)
+	}
+	if got := h.count(`SELECT count(*) FROM bulk_action_items WHERE bulk_action_id = $1 AND state <> 'done' AND asked_at IS NOT NULL`, id); got != 0 {
+		h.t.Errorf("%d rows not done marked as having decided their request, want none", got)
+	}
+}
+
+// TestBulkDecideStopReachesTheDecision: a Stop that lands after the job's
+// own look at the bulk action's status, and before the decision's
+// transaction takes the Organization's lock, still stops the row, as the
+// decision checks again under the lock: the request stays pending, and the
+// row ends not started, not marked as having decided. For a claim request's
+// Approve, and a Membership request's Cancel.
+func TestBulkDecideStopReachesTheDecision(t *testing.T) {
+	parallel(t)
+	o := newRequestsOrg(t)
+	h := o.h
+	payroll := requestID(t, h.requestClaim(o.blake, o.payroll.Id, o.payments.Id, "Payments runs payroll."), "claim")
+	hr := requestID(t, h.requestClaim(o.blake, o.hr.Id, o.payments.Id, "Payments runs HR."), "claim")
+	toPayments := requestID(t, h.askToJoin(o.gale, o.payments.Id, ""), "membership")
+	toOps := requestID(t, h.askToJoin(o.gale, o.ops.Id, ""), "membership")
+
+	for _, c := range []struct {
+		name     string
+		by       *browser
+		action   bulk.Action
+		requests []uuid.UUID
+		pending  string
+	}{
+		{"an Approve of claim requests", o.avery, bulk.Approve, []uuid.UUID{payroll, hr},
+			`SELECT count(*) FROM claim_requests WHERE id = ANY ($1) AND status = 'pending'`},
+		{"a Cancel of Membership requests", o.gale, bulk.Cancel, []uuid.UUID{toPayments, toOps},
+			`SELECT count(*) FROM membership_requests WHERE id = ANY ($1) AND status = 'pending'`},
+	} {
+		a := h.prepareDecide(c.by, c.action, api.BulkSelection{Ids: &c.requests})
+		wantStatus(t, h.startDecide(c.by, a, ""), http.StatusAccepted)
+		// The worker is a process of its own, with connections of its own:
+		// its row's transaction is open while the API stops the bulk action.
+		r := h.workerRunner()
+		r.Parallel = 1
+		stopped := false
+		r.BeforeDecide = func(int) {
+			if !stopped {
+				stopped = true
+				wantStatus(t, h.call(c.by, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusOK)
+			}
+		}
+		h.runBulk(r, a.Id)
+		if !stopped {
+			t.Fatalf("%s: no row came to its decision", c.name)
+		}
+		got := h.bulkAction(c.by, a.Id)
+		if got.Status != api.BulkActionStatus(bulk.StatusStopped) || got.Counts.Done != 0 || got.Counts.NotStarted != 2 {
+			t.Errorf("%s: after a Stop as its first row decided: %+v, want none done and both not started", c.name, got.Counts)
+		}
+		if n := h.count(c.pending, c.requests); n != 2 {
+			t.Errorf("%s: %d of the 2 requests still pending, want both: the row decided after its bulk action stopped", c.name, n)
+		}
+		h.wantDecidedMarked(a.Id, 0)
 	}
 }
 

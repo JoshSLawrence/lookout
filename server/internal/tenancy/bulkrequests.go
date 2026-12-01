@@ -23,6 +23,26 @@ import (
 // bulk action had stopped: it did nothing.
 var ErrBulkActionStopped = errors.New("the bulk action has stopped")
 
+// beforeBulkDecideKey keys a hook in a context (WithBeforeBulkDecide).
+type beforeBulkDecideKey struct{}
+
+// WithBeforeBulkDecide returns ctx carrying fn, which a bulk action's row
+// that decides or cancels a request calls inside the decision's own
+// transaction, before it takes the Organization's lock and checks the bulk
+// action still runs. Tests stop the bulk action there: after the job's own
+// look at its status, and before the check that counts. (After the lock, a
+// Stop would wait for the row's transaction, as it must.)
+func WithBeforeBulkDecide(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, beforeBulkDecideKey{}, fn)
+}
+
+// BeforeBulkDecide runs the hook WithBeforeBulkDecide put in ctx, if any.
+func BeforeBulkDecide(ctx context.Context) {
+	if fn, ok := ctx.Value(beforeBulkDecideKey{}).(func()); ok {
+		fn()
+	}
+}
+
 // CheckBulkActionRunning fails with ErrBulkActionStopped unless bulk action
 // id is running, with its row locked for share until the transaction ends,
 // so a Stop waits for a row that's acting, or the row sees it stopped. The

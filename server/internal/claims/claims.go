@@ -624,6 +624,9 @@ func (s *Service) decideAsAdmin(ctx context.Context, m tenancy.Membership, reque
 func (s *Service) decideAsAdminIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, requestID uuid.UUID,
 	reason, status string, bulkActionID *uuid.UUID,
 ) error {
+	if bulkActionID != nil {
+		tenancy.BeforeBulkDecide(ctx)
+	}
 	if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 		return err
 	}
@@ -702,6 +705,9 @@ func (s *Service) Cancel(ctx context.Context, m tenancy.Membership, requestID uu
 func (s *Service) cancelIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, requestID uuid.UUID,
 	bulkActionID *uuid.UUID,
 ) error {
+	if bulkActionID != nil {
+		tenancy.BeforeBulkDecide(ctx)
+	}
 	role, err := tenancy.LockAsMember(ctx, q, m)
 	if err != nil {
 		return err

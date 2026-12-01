@@ -300,6 +300,9 @@ func (s *Service) decideMembershipRequest(ctx context.Context, m Membership, id 
 func (s *Service) decideMembershipRequestIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, id uuid.UUID,
 	reason, status string, bulkActionID *uuid.UUID,
 ) error {
+	if bulkActionID != nil {
+		BeforeBulkDecide(ctx)
+	}
 	role, err := lockAsMember(ctx, q, m)
 	if err != nil {
 		return err
@@ -385,6 +388,9 @@ func (s *Service) CancelMembershipRequest(ctx context.Context, m Membership, id 
 func (s *Service) cancelMembershipRequestIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, id uuid.UUID,
 	bulkActionID *uuid.UUID,
 ) error {
+	if bulkActionID != nil {
+		BeforeBulkDecide(ctx)
+	}
 	role, err := lockAsMember(ctx, q, m)
 	if err != nil {
 		return err

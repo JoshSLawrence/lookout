@@ -123,6 +123,12 @@ type Runner struct {
 	// BeforeRow, if set, runs as a job starts a row it took, with its
 	// position. Tests change things there.
 	BeforeRow func(position int)
+	// BeforeDecide, if set, runs as a row of an Approve, a Deny or a Cancel
+	// is about to decide its request, inside the decision's transaction,
+	// after the job's own look at the bulk action's status and before the
+	// check under the Organization's lock (tenancy.WithBeforeBulkDecide),
+	// with its position. Tests stop the bulk action there.
+	BeforeDecide func(position int)
 }
 
 // NewRunner returns a Runner that cleans up Expired client secrets with
@@ -798,6 +804,9 @@ func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBul
 		return *failed
 	}
 	reason := deref(action.Reason)
+	if r.BeforeDecide != nil {
+		ctx = tenancy.WithBeforeBulkDecide(ctx, func() { r.BeforeDecide(int(it.Position)) })
+	}
 	var err error
 	switch {
 	case a == Cancel && kind == tenancy.KindClaim:
