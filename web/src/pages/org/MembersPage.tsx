@@ -1034,7 +1034,7 @@ function InvitationRow({
   );
   return (
     <tr>
-      <Cell className={cx("min-w-48 [overflow-wrap:anywhere]", compact && "w-full")}>
+      <Cell className={cx("[overflow-wrap:anywhere]", compact ? "w-full" : "min-w-48")}>
         <span className="font-medium">
           <Highlight text={inv.email} query={mark ?? ""} />
         </span>
