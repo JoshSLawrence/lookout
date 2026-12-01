@@ -2093,45 +2093,43 @@ describe("A Team role change", () => {
     // After the change, the Organization's reload answers at once, saying
     // Avery isn't an Organization admin now, and so does the Team's,
     // saying Dana has left as Team owner, so Avery, still a Team owner in
-    // the rows on screen, would be the last one. The Team's members answer
-    // late, as does the Team digest, whose reload the change waits for, so
-    // the dialog is still sending. (The members are a paged list, whose
-    // reload the change doesn't wait for: lists-at-scale.md §4.5.)
-    let orgReloads = 0;
-    let teamReloads = 0;
+    // the rows on screen, would be the last one. The Team's members, and
+    // the Team digest, whose reload the change waits for, answer only once
+    // released, so the dialog is still sending. (The members are a paged
+    // list, whose reload the change doesn't wait for: lists-at-scale.md
+    // §4.5.)
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     server.use(
-      http.get("*/api/v1/orgs/:orgSlug", () => {
-        orgReloads++;
-        return HttpResponse.json({ ...contoso, role: "member" });
-      }),
-      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () => {
-        teamReloads++;
-        return HttpResponse.json({
-          ...payments,
-          owners: [avery],
-          myRole: "owner",
-          canManage: true,
-        });
-      }),
+      http.get("*/api/v1/orgs/:orgSlug", () => HttpResponse.json({ ...contoso, role: "member" })),
+      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
+        HttpResponse.json({ ...payments, owners: [avery], myRole: "owner", canManage: true }),
+      ),
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await held;
         return HttpResponse.json(paymentsDigest);
       }),
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await held;
       }),
       handlers.teamMembers({ members: [teamMember(avery, "member"), teamMember(dana, "member")] }),
     );
     await userEvent.click(verb);
+    // Both reloads have landed on the page: the header names Avery the only
+    // Team owner, and last sign-ins, an Organization admin's, have gone.
     await waitFor(() => {
-      expect(orgReloads).toBeGreaterThan(0);
-      expect(teamReloads).toBeGreaterThan(0);
+      expect(screen.getByText(/^Team owner: Avery Operator · created/)).toBeInTheDocument();
+      expect(screen.queryByRole("columnheader", { name: "Last sign-in" })).toBeNull();
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(dialog).toBeInTheDocument();
+    expect(verb).toHaveAttribute("aria-busy", "true");
     expect(dialog).toHaveAccessibleDescription(adminDemotion);
     expect(verb).toHaveClass("bg-accent");
     expect(within(dialog).queryByRole("combobox")).toBeNull();
+    release();
     await waitFor(() => {
       expect(dialog).not.toBeInTheDocument();
     });
@@ -2175,6 +2173,25 @@ describe("A Team role change", () => {
     expect(await toasts()).toHaveTextContent("You’re now a Team member of the Payments Team.");
     // Its button has gone, so focus starts again at the page's title.
     expect(screen.getByRole("heading", { level: 1, name: "Payments" })).toHaveFocus();
+  });
+
+  it("words Leave Team… for your Team role as it is now, as the Team reloads (#391)", async () => {
+    // Avery is one of two Team owners, and not an Organization admin.
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "owner")], undefined, "member");
+    await userEvent.click(await screen.findByRole("button", { name: "Leave Team…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Leave the Team Payments" });
+    expect(dialog).toHaveAccessibleDescription(
+      "You’ll stop being a Team owner of the Payments Team, and stop getting its email. 1 Team owner remains. To come back, send a Membership request.",
+    );
+    // Dana makes Avery a Team member, in another tab, and the Team reloads.
+    server.use(handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }));
+    regainFocus();
+    await waitFor(() => {
+      expect(dialog).toHaveAccessibleDescription(
+        "You’ll stop getting the Payments Team’s email, and can’t manage its app registrations. To come back, send a Membership request.",
+      );
+    });
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
   });
 
   /** Reloads what the page shows, as the window regaining focus does. */

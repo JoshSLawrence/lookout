@@ -203,10 +203,14 @@ export function TeamPage() {
     enabled: canSeeMembers && (search.q !== undefined || typed !== undefined),
   });
   const wholeCount = search.q === undefined ? members.foot.total : whole.data;
-  // Leave Team…, from the header: your Team role as it opened, or null
-  // while it's closed. It stays open while it's sent, though a reload
-  // says you've left meanwhile and the button that opened it has gone.
+  // Leave Team…, from the header: your Team role, or null while it's
+  // closed. It stays open while it's sent, though a reload says you've
+  // left meanwhile and the button that opened it has gone.
   const [leaving, setLeaving] = useState<TeamRole | null>(null);
+  // While it's open, it follows your Team role as the Team reloads, and
+  // keeps the last one you had once a reload says you've left.
+  const myRole = team.data?.myRole ?? null;
+  if (leaving !== null && myRole !== null && myRole !== leaving) setLeaving(myRole);
   const leaveButton = useRef<HTMLButtonElement>(null);
   const filters = activityFilters(search);
   // A panel loads once it's first opened, then keeps its state.
@@ -370,7 +374,7 @@ export function TeamPage() {
       {leaving && myAccount && (
         <MemberChangeDialog
           account={myAccount}
-          role={leaving}
+          role={t.myRole ?? leaving}
           team={t}
           self
           orgAdmin={org.data?.role === "admin"}
@@ -851,6 +855,8 @@ function MembersPanel({
       </div>
       {changing && current && (
         <MemberChangeDialog
+          // A fresh dialog for each member.
+          key={changing.member.account.id}
           account={current.account}
           role={current.role}
           team={team}
