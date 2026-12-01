@@ -48,7 +48,11 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
       "aria-selected",
       "true",
     );
-    await expect(page.getByRole("form", { name: "Team digest" })).toBeVisible();
+    await expect(
+      page.getByRole("form", { name: `Team notifications of ${team}` }).getByRole("region", {
+        name: "Team digest",
+      }),
+    ).toBeVisible();
     // A link to the Digest tab, as older emails have, opens it too.
     await page.goto(`${teamPath}?tab=digest`);
     await expect(page.getByRole("tab", { name: "Notifications" })).toHaveAttribute(

@@ -18,7 +18,12 @@ import { trackQueryClient } from "../../test/queryClients";
 import { Field, Input } from "./Field";
 import { SaveBar } from "./SaveBar";
 import { SettingsForm } from "./SettingsForm";
-import { useSettingsForm, type SettingsPart } from "./useSettingsForm";
+import {
+  LeaveGuards,
+  LeaveGuardsContext,
+  useSettingsForm,
+  type SettingsPart,
+} from "./useSettingsForm";
 
 type Values = { a: string; b: string; c: string };
 
@@ -55,6 +60,8 @@ interface Setup {
    * the save under way has ended, as a stop link's Turn off does.
    */
   thenSaveC?: boolean;
+  /** The shell's questions, which Sign out asks, as the app's shell gives them. */
+  guards?: LeaveGuards;
 }
 
 const sampleKey = ["sample"];
@@ -215,9 +222,11 @@ function renderSample(setup: Setup, { browser = false }: { browser?: boolean } =
   trackQueryClient(queryClient);
   const view = (s: Setup) => (
     <QueryClientProvider client={queryClient}>
-      <SetupContext value={s}>
-        <RouterProvider router={router} />
-      </SetupContext>
+      <LeaveGuardsContext value={s.guards ?? null}>
+        <SetupContext value={s}>
+          <RouterProvider router={router} />
+        </SetupContext>
+      </LeaveGuardsContext>
     </QueryClientProvider>
   );
   const result = render(view(setup));
@@ -816,6 +825,160 @@ describe("SettingsForm, with parts that come and go", () => {
       expect(screen.getByRole("status")).toHaveTextContent("Saved 1 change.");
     });
     expect(sent).toEqual([{ part: "c", values: { a: "1", b: "1", c: "2" } }]);
+  });
+
+  it("no longer says why a part that has gone didn't save, and says the rest", async () => {
+    const { parts } = partsFor((key) => Promise.reject(new Error(`${key} is no longer allowed.`)));
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.The a part didn’t save: a is no longer allowed.The b part didn’t save: b is no longer allowed.Your changes are still here.",
+      );
+    });
+
+    // b's part goes, as an extra address being removed does.
+    withParts(parts.filter((p) => !p.keys.includes("b")));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.The a part didn’t save: a is no longer allowed.Your changes are still here.",
+      );
+    });
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+
+    // And a's too: nothing is left to say, or to save.
+    withParts(parts.filter((p) => p.keys.includes("c")));
+    await waitFor(() => {
+      expect(bar()).not.toBeInTheDocument();
+    });
+  });
+
+  it("doesn't say it again when a part holding its settings comes back", async () => {
+    const { parts } = partsFor((key) => Promise.reject(new Error(`${key} is no longer allowed.`)));
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await within(theBar()).findByRole("alert");
+    withParts(parts.filter((p) => !p.keys.includes("b")));
+    await waitFor(() => {
+      expect(theBar()).not.toHaveTextContent("The b part");
+    });
+    // b's part is back, as an extra address whose removal failed is: what
+    // was said of it went with it, for good.
+    withParts(parts);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "Nothing was saved.The a part didn’t save: a is no longer allowed.Your changes are still here.",
+    );
+    expect(input("B")).toHaveAccessibleName("B");
+  });
+
+  it("counts only what's left, once a part that didn't save has gone", async () => {
+    const { parts } = partsFor((key) =>
+      key === "a" ? Promise.resolve() : Promise.reject(new Error(`${key} is no longer allowed.`)),
+    );
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent("Saved 1 of 3 changes.");
+    withParts(parts.filter((p) => !p.keys.includes("c")));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Saved 1 of 2 changes.The b part didn’t save: b is no longer allowed.",
+      );
+    });
+  });
+
+  it("doesn't say nothing was saved when a saveOnly's own part has gone, after a Save that saved some", async () => {
+    const { parts } = partsFor((key) =>
+      key === "a" ? Promise.resolve() : Promise.reject(new Error(`${key} is no longer allowed.`)),
+    );
+    const { withParts } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent("Saved 1 of 2 changes.");
+    // C saved alone, as a stop link's Turn off is, and refused too.
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+        /^The c part didn’t save: c is no longer allowed\./,
+      );
+    });
+    withParts(parts.filter((p) => !p.keys.includes("c")));
+    // A saved: the bar says what's still unsaved, not that nothing was.
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "The b part didn’t save: b is no longer allowed.Your changes are still here.",
+      );
+    });
+  });
+
+  it("stops saying a renamed part didn't save once a saveOnly has saved it", async () => {
+    let refuseC = true;
+    const { parts } = partsFor((key) =>
+      key === "a" || (key === "c" && refuseC)
+        ? Promise.reject(new Error(`${key} is no longer allowed.`))
+        : Promise.resolve(),
+    );
+    const { withParts } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert")).toHaveTextContent("The c part didn’t save");
+    });
+    // c's part is renamed, as a Team on Notifications is by a reload: it
+    // holds the same settings.
+    withParts(parts.map((p) => (p.name === "c part" ? { ...p, name: "c part, renamed" } : p)));
+    // C saved alone, as a stop link's Turn off is, and saved this time.
+    refuseC = false;
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "The a part didn’t save: a is no longer allowed.Your changes are still here.",
+      );
+    });
+    // Saved, C is no longer marked.
+    expect(input("C")).toHaveAccessibleName("C");
+  });
+
+  it("keeps saying a save that threw didn't save, whatever parts come and go", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const cancel = vi
+      .spyOn(QueryClient.prototype, "cancelQueries")
+      .mockRejectedValueOnce(new Error("The cache broke."));
+    try {
+      const { parts } = partsFor();
+      const withQuery = parts.map((p) => ({ ...p, queryKey: [`${p.name} query`] }));
+      const { withParts } = renderSample({ saved, parts: withQuery });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      const said =
+        "Nothing was saved.The settings didn’t save: something went wrong. Try again.Your changes are still here.";
+      await waitFor(() => {
+        expect(within(theBar()).getByRole("alert").textContent).toBe(said);
+      });
+      expect(error).toHaveBeenCalledWith("A settings form's save threw:", expect.any(Error));
+      // It's of no one part, so no part's going takes it away.
+      withParts(withQuery.filter((p) => !p.keys.includes("c")));
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(within(theBar()).getByRole("alert").textContent).toBe(said);
+    } finally {
+      cancel.mockRestore();
+      error.mockRestore();
+    }
   });
 });
 
@@ -1506,18 +1669,19 @@ describe("SettingsForm's Save and leave, with a saveOnly chained onto it", () =>
         expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
       });
       // Something outside the form has focus as the next way out comes.
-      screen.getByRole("button", { name: "Then save C" }).focus();
+      const outside = screen.getByRole("button", { name: "Then save C" });
+      outside.focus();
       router.history.push("/elsewhere");
       releaseC();
       // C ends; A is still unsaved, so the link asks, rather than being dropped.
       const next = await screen.findByRole("dialog", { name: "Leave without saving?" });
       expect(router.state.location.pathname).toBe("/");
       // Keep editing gives focus back to what had it as the question opened:
-      // A, which C's save gave it to as it ended, the button that had it
-      // being outside the form.
+      // the button outside the form, as C's save, ending, left it there
+      // rather than moving it to a setting (#434).
       await userEvent.click(within(next).getByRole("button", { name: "Keep editing" }));
       await waitFor(() => {
-        expect(input("A")).toHaveFocus();
+        expect(outside).toHaveFocus();
       });
       // And the link goes, on Discard changes.
       router.history.push("/elsewhere");
@@ -1744,6 +1908,92 @@ describe("SettingsForm, in the browser's history", () => {
     } finally {
       go.mockRestore();
     }
+  });
+
+  it("lets every way out go once the form has gone while Keep editing brings the browser back (#434)", async () => {
+    const guards = new LeaveGuards();
+    const { parts } = partsFor();
+    const { router } = await formFromLater({ saved, parts, guards });
+    // Sign out asks, then Back joins it, which moves the browser to /later.
+    let signedOut: boolean | undefined;
+    void guards.confirm().then((go) => {
+      signedOut = go;
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/later");
+    });
+    // The browser can't be brought back, so Keep editing waits up to 2 seconds.
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+    try {
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+      expect(go).toHaveBeenCalled();
+      // Meanwhile the session ends: the app goes to sign in, and the form with it.
+      act(() => {
+        router.history.push("/sign-in");
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("form", { name: "Sample settings" })).toBeNull();
+      });
+      // Once the wait is over, Sign out isn't left waiting on the gone form.
+      await waitFor(
+        () => {
+          expect(signedOut).toBe(true);
+        },
+        { timeout: 3000 },
+      );
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    } finally {
+      go.mockRestore();
+    }
+  });
+});
+
+describe("SettingsForm, giving focus back as a save ends", () => {
+  /** A changed, then saved from the bar, its save held until release is called. */
+  async function savingA(fails = false) {
+    let release = () => {};
+    const held = new Promise<void>((resolve, reject) => {
+      release = () => {
+        if (fails) reject(new Error("a is no longer allowed."));
+        else resolve();
+      };
+    });
+    const { parts } = partsFor((key) => (key === "a" ? held : Promise.resolve()));
+    renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(theBar()).toHaveTextContent("Saving 1 change…");
+    return { release };
+  }
+
+  for (const fails of [false, true]) {
+    it(`leaves it on something live outside the form when the save ${fails ? "fails" : "saves"} (#434)`, async () => {
+      const { release } = await savingA(fails);
+      // Someone moves on, such as to a sidebar link, while it saves.
+      const outside = screen.getByRole("button", { name: "Then save C" });
+      outside.focus();
+      release();
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent(fails ? "Nothing was saved." : "Saved 1 change.");
+      });
+      expect(outside).toHaveFocus();
+    });
+  }
+
+  it("gives it to the setting that last had it when what had it has gone", async () => {
+    const { release } = await savingA();
+    // Save had it, and goes with the bar's buttons once it has saved.
+    expect(within(theBar()).getByRole("button", { name: /Sav/ })).toHaveFocus();
+    release();
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(input("A")).toHaveFocus();
   });
 });
 

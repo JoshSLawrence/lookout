@@ -80,13 +80,28 @@ function useTeam(digest: TeamDigest, team: Team = payments, email: TeamEmail = f
   );
 }
 
+/** The Team's Notifications tab's one settings form, which has the Team digest's settings. */
+const teamForm = () => screen.getByRole("form", { name: "Team notifications of Payments" });
+const teamBar = () => within(teamForm()).queryByRole("region", { name: "Unsaved changes" });
+const teamSave = () =>
+  within(within(teamForm()).getByRole("region", { name: "Unsaved changes" })).getByRole("button", {
+    name: "Save",
+  });
+/** A digest's field, by its name, saved or not. */
+const digestField = (card: HTMLElement, name: string) =>
+  within(card).getByRole("combobox", { name: new RegExp(`^${name}( not saved)?$`) });
+
+/** Opens the Notifications tab: the Team digest's card, in the tab's form. */
 async function openDigestTab() {
   await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
-  return screen.findByRole("form", { name: "Team digest" });
+  const form = await screen.findByRole("form", { name: "Team notifications of Payments" });
+  const card = await within(form).findByRole("region", { name: "Team digest" });
+  await within(card).findByText(/Times are in the Organization’s time zone/);
+  return card;
 }
 
 describe("Team digest", () => {
-  it("shows the default and lets a Team owner change it", async () => {
+  it("shows the default and lets a Team owner change it, with the tab's one Save", async () => {
     const sent: unknown[] = [];
     useTeam(weeklyDefault);
     server.use(
@@ -98,51 +113,56 @@ describe("Team digest", () => {
       ),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
-    expect(within(form).getByText("Europe/London")).toBeInTheDocument();
-    const often = within(form).getByRole("combobox", { name: "How often" });
+    const card = await openDigestTab();
+    expect(within(card).getByText("Europe/London")).toBeInTheDocument();
+    const often = digestField(card, "How often");
     expect(often).toHaveValue("weekly");
-    expect(within(form).getByRole("combobox", { name: "Day" })).toHaveValue("monday");
+    expect(digestField(card, "Day")).toHaveValue("monday");
+    // Nothing to save until something changes: no Save at all.
+    expect(within(card).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(teamBar()).toBeNull();
 
     await userEvent.selectOptions(often, "daily");
-    expect(within(form).queryByRole("combobox", { name: "Day" })).not.toBeInTheDocument();
-    const time = within(form).getByLabelText("Time of day");
+    expect(within(card).queryByRole("combobox", { name: /^Day/ })).not.toBeInTheDocument();
+    const time = within(card).getByLabelText(/^Time of day/);
     await userEvent.clear(time);
     await userEvent.type(time, "17:45");
-    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(teamBar()).toHaveTextContent("2 unsaved changes");
+    // Nothing is sent until Save.
+    expect(sent).toEqual([]);
+    await userEvent.click(teamSave());
     await waitFor(() => {
       expect(sent).toEqual([{ cadence: "daily", time: "17:45", weekday: "monday" }]);
     });
+    await waitFor(() => {
+      expect(teamBar()).toHaveTextContent("Saved 2 changes.");
+    });
+    // What's saved now shows, with nothing marked.
+    expect(card.querySelector("[data-changed]")).toBeNull();
+    expect(digestField(card, "How often")).toHaveValue("daily");
+    expect(card).toHaveTextContent("The next one is due");
   });
 
   it("says when a change isn't saved yet, until it is", async () => {
     useTeam(weeklyDefault);
     server.use(handlers.setTeamDigest({ ...weeklyDefault, cadence: "daily" }));
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
-    const save = within(form).getByRole("button", { name: "Save" });
-    expect(within(form).queryByText("Not saved yet.")).toBeNull();
-    expect(save).not.toHaveAccessibleDescription();
+    const card = await openDigestTab();
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
 
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "daily",
-    );
-    expect(within(form).getByText("Not saved yet.")).toBeVisible();
-    expect(save).toHaveAccessibleDescription("Not saved yet.");
+    await userEvent.selectOptions(digestField(card, "How often"), "daily");
+    // Beside what's saved, and on the field.
+    expect(within(card).getByText("Not saved yet.")).toBeVisible();
+    expect(digestField(card, "How often")).toHaveAccessibleName("How often not saved");
+    expect(teamSave()).toHaveAccessibleDescription("1 unsaved change");
 
     // Back as it was, there's nothing to save.
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "weekly",
-    );
-    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+    await userEvent.selectOptions(digestField(card, "How often"), "weekly");
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
+    expect(teamBar()).toBeNull();
 
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "How often" }),
-      "daily",
-    );
-    await userEvent.click(save);
+    await userEvent.selectOptions(digestField(card, "How often"), "daily");
+    await userEvent.click(teamSave());
     await waitFor(() => {
       expect(screen.queryByText("Not saved yet.")).toBeNull();
     });
@@ -158,41 +178,124 @@ describe("Team digest", () => {
       }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
-    const often = within(form).getByRole("combobox", { name: "How often" });
-    const save = within(form).getByRole("button", { name: "Save" });
+    const card = await openDigestTab();
+    const often = digestField(card, "How often");
 
     // A Day picked, then hidden again: what shows is what's saved.
     await userEvent.selectOptions(often, "weekly");
-    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(digestField(card, "Day"), "friday");
+    expect(teamBar()).toHaveTextContent("2 unsaved changes");
     await userEvent.selectOptions(often, "daily");
-    expect(within(form).queryByText("Not saved yet.")).toBeNull();
-    expect(save).toBeDisabled();
+    expect(within(card).queryByText("Not saved yet.")).toBeNull();
+    expect(card.querySelector("[data-changed]")).toBeNull();
+    expect(teamBar()).toBeNull();
 
     // Saving a change sends the saved Day, not the hidden one.
-    const time = within(form).getByLabelText("Time of day");
+    const time = within(card).getByLabelText(/^Time of day/);
     await userEvent.clear(time);
     await userEvent.type(time, "09:15");
-    await userEvent.click(save);
+    await userEvent.click(teamSave());
     await waitFor(() => {
       expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday" }]);
     });
   });
 
-  it("leaves the Team page's one primary to Add a member, on its Notifications tab", async () => {
+  it("can't save without a time, and says so under it", async () => {
+    const sent: unknown[] = [];
+    const daily: TeamDigest = { ...weeklyDefault, cadence: "daily" };
+    useTeam(daily);
+    server.use(
+      handlers.setTeamDigest({ ...daily, time: "09:15" }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await openDigestTab();
+    const time = within(card).getByLabelText(/^Time of day/);
+    await userEvent.clear(time);
+    expect(time).toHaveAccessibleDescription("Enter a time as hours and minutes, such as 08:00.");
+    await userEvent.click(teamSave());
+    // Nothing is sent, and focus goes to it.
+    expect(within(teamForm()).getByRole("alert")).toHaveTextContent(
+      "1 setting needs fixing before this can save.",
+    );
+    expect(within(teamForm()).getByRole("link", { name: "Time of day" })).toBeInTheDocument();
+    expect(time).toHaveFocus();
+    expect(sent).toEqual([]);
+
+    await userEvent.type(time, "09:15");
+    await userEvent.click(teamSave());
+    await waitFor(() => {
+      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday" }]);
+    });
+  });
+
+  it("says why under it, and in the bar, when it doesn't save, and keeps the change", async () => {
+    useTeam(weeklyDefault);
+    server.use(
+      http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await openDigestTab();
+    await userEvent.selectOptions(digestField(card, "How often"), "daily");
+    await userEvent.click(teamSave());
+    expect(
+      await within(within(teamForm()).getByRole("region", { name: "Unsaved changes" })).findByRole(
+        "alert",
+      ),
+    ).toHaveTextContent(
+      "Nothing was saved.The Team digest didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
+    expect(within(card).getByText(/couldn’t reach its database/)).toBeInTheDocument();
+    expect(digestField(card, "How often")).toHaveValue("daily");
+    expect(digestField(card, "How often")).toHaveAccessibleName("How often not saved");
+  });
+
+  it("puts the digest back on Discard, without asking, and sends nothing", async () => {
+    const sent: unknown[] = [];
+    useTeam(weeklyDefault);
+    server.use(
+      handlers.setTeamDigest(weeklyDefault, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await openDigestTab();
+    await userEvent.selectOptions(digestField(card, "How often"), "off");
+    expect(within(card).queryByLabelText(/^Time of day/)).toBeNull();
+    await userEvent.click(
+      within(within(teamForm()).getByRole("region", { name: "Unsaved changes" })).getByRole(
+        "button",
+        { name: "Discard" },
+      ),
+    );
+    expect(teamBar()).toBeNull();
+    expect(within(teamForm()).getByRole("status")).toHaveTextContent("Discarded 1 change.");
+    expect(digestField(card, "How often")).toHaveValue("weekly");
+    expect(digestField(card, "Day")).toHaveValue("monday");
+    expect(sent).toEqual([]);
+  });
+
+  it("leaves the Team page's one primary to Add a member while nothing has changed", async () => {
     useTeam(weeklyDefault);
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
+    const card = await openDigestTab();
     // The rest of the tab, loaded: who gets the Team's email.
     await screen.findAllByLabelText("Team members’ choices");
-    expect(within(form).getByRole("button", { name: "Save" })).toHaveAttribute(
-      "data-variant",
-      "secondary",
-    );
-    const primaries = within(screen.getByRole("main"))
-      .getAllByRole("button")
-      .filter((b) => b.dataset.variant === "primary");
-    expect(primaries).toEqual([screen.getByRole("button", { name: "Add a member" })]);
+    const primaries = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .filter((b) => b.dataset.variant === "primary");
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "Add a member" })]);
+    // The save bar's Save is the tab's primary while it shows (direction.md
+    // §3, Saving settings), beside the header's.
+    await userEvent.selectOptions(digestField(card, "How often"), "daily");
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "Add a member" }), teamSave()]);
   });
 
   it("is read-only for those who can't manage the Team", async () => {
@@ -201,10 +304,11 @@ describe("Team digest", () => {
       { ...payments, myRole: null, canManage: false },
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
-    expect(within(form).getByRole("combobox", { name: "How often" })).toBeDisabled();
-    expect(within(form).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    expect(within(form).getByText(/Only Team owners and Organization admins/)).toBeInTheDocument();
+    const card = await openDigestTab();
+    expect(within(card).getByRole("combobox", { name: "How often" })).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    expect(within(card).getByText(/Only Team owners and Organization admins/)).toBeInTheDocument();
+    expect(teamBar()).toBeNull();
   });
 
   it("is sent now from its card, to everyone who receives it or just you", async () => {
@@ -359,8 +463,8 @@ describe("Team digest", () => {
       timeZone: "Europe/London",
     }).format(new Date(weeklyDefault.nextDigestAt ?? ""));
     expect(card).toHaveTextContent(`Next: ${next} GMT`);
-    const form = await openDigestTab();
-    expect(form).toHaveTextContent(`The next one is due ${next} GMT`);
+    const digest = await openDigestTab();
+    expect(digest).toHaveTextContent(`The next one is due ${next} GMT`);
   });
 
   it("can't be sent now by those who aren't on the Team", async () => {
@@ -455,7 +559,12 @@ describe("Team digest", () => {
     renderApp(`/o/contoso/teams/${payments.id}?tab=digest`);
     const tab = await screen.findByRole("tab", { name: "Notifications" });
     expect(tab).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("form", { name: "Team digest" })).toBeInTheDocument();
+    expect(
+      within(await screen.findByRole("form", { name: "Team notifications of Payments" })).getByRole(
+        "region",
+        { name: "Team digest" },
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Digest" })).not.toBeInTheDocument();
   });
 
@@ -470,15 +579,20 @@ describe("Team digest", () => {
       "aria-selected",
       "true",
     );
-    expect(await screen.findByRole("form", { name: "Team digest" })).toBeInTheDocument();
+    expect(
+      within(await screen.findByRole("form", { name: "Team notifications of Payments" })).getByRole(
+        "region",
+        { name: "Team digest" },
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says when it's off", async () => {
     useTeam({ ...weeklyDefault, cadence: "off", nextDigestAt: null });
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const form = await openDigestTab();
-    expect(within(form).getByText("It’s off.")).toBeInTheDocument();
-    expect(within(form).queryByLabelText("Time of day")).not.toBeInTheDocument();
+    const card = await openDigestTab();
+    expect(within(card).getByText("It’s off.")).toBeInTheDocument();
+    expect(within(card).queryByLabelText("Time of day")).not.toBeInTheDocument();
   });
 });
 

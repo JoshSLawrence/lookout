@@ -583,6 +583,38 @@ describe("From your Teams", () => {
     expect(digestSent).toEqual([]);
   });
 
+  it("still says why a Team didn't save once it's renamed", async () => {
+    usePage();
+    useServerTeamEmail((_body, teamId) =>
+      Promise.resolve(teamId === identity ? refused(ownerMessage) : undefined),
+    );
+    const { queryClient } = renderApp("/o/contoso/notifications");
+    await userEvent.click(switchFrom(await row("Identity"), "Needs attention", "Identity"));
+    await userEvent.click(saveButton());
+    await within(theBar()).findByRole("alert");
+    // A reload brings it with a new name, as someone renamed it elsewhere.
+    act(() => {
+      queryClient.setQueryData<MyTeamEmailList>(["orgs", "contoso", "team-email"], (old) =>
+        old
+          ? {
+              ...old,
+              teams: old.teams.map((t) =>
+                t.team.id === identity ? { ...t, team: { ...t.team, name: "Identity Access" } } : t,
+              ),
+            }
+          : old,
+      );
+    });
+    const renamed = await row("Identity Access");
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(renamed).getByText(ownerMessage)).toBeInTheDocument();
+    expect(switchFrom(renamed, "Needs attention", "Identity Access")).toHaveAccessibleName(
+      "Needs attention from Identity Access not saved",
+    );
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(ownerMessage);
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+  });
+
   it("keeps what saved and what didn't apart, when one Team's save is refused", async () => {
     let refuse = true;
     usePage();

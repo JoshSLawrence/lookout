@@ -403,6 +403,8 @@ export function SettingsForm({
    * makes any before it stale, so it can't answer a later question.
    */
   const leaveToken = useRef(0);
+  /** Whether the form has gone, read afresh, as after an await. */
+  const gone = () => !mounted.current;
   /** Settles every way out waiting, with leave or stay. */
   const answer = async (leave: boolean) => {
     leaveToken.current++;
@@ -425,7 +427,14 @@ export function SettingsForm({
     // nothing moves, and the same ways out wait on the question again, so
     // the page stays on the form, with the changes, and the person chooses
     // again: Discard changes then goes where the browser is.
-    if (!(await returnToForm())) {
+    const returned = await returnToForm();
+    // Gone while it waited, such as on the session ending: the gone form's
+    // queue would never settle them, so each goes, as on unmounting (#434).
+    if (gone()) {
+      for (const { resolve } of waiters) resolve(false);
+      return;
+    }
+    if (!returned) {
       waiting.current = [...waiters, ...waiting.current];
       setGrouped(true);
       setAsking(true);
