@@ -32,10 +32,17 @@ func (h *harness) prepareClaim(b *browser, sel api.BulkSelection) api.BulkAction
 	return decode[api.BulkAction](h.t, res)
 }
 
-// startClaim starts, as b, bulk Claim a for teamID, with its own phrase.
-func (h *harness) startClaim(b *browser, a api.BulkAction, teamID *uuid.UUID) *response {
+// startClaim starts, as b, bulk Claim a for team, with its own phrase,
+// which names the Team.
+func (h *harness) startClaim(b *browser, a api.BulkAction, team *api.Team) *response {
 	h.t.Helper()
-	req := api.StartBulkActionRequest{TeamId: teamID, Confirm: a.ConfirmPhrase}
+	req := api.StartBulkActionRequest{}
+	if team != nil {
+		req.TeamId = &team.Id
+	}
+	if a.ConfirmPhrase != nil && team != nil {
+		req.Confirm = new(*a.ConfirmPhrase + " for " + team.Name)
+	}
 	return h.call(b, http.MethodPost, bulkActionPath(a.Id)+"/start", req)
 }
 
@@ -130,12 +137,17 @@ func TestBulkClaimAsTeamOwner(t *testing.T) {
 
 	// The Team: one they may claim for, which they must give.
 	wantError(t, h.startClaim(o.blake, a, nil), http.StatusBadRequest, "bad_request")
-	wantError(t, h.startClaim(o.blake, a, &o.ops.Id), http.StatusForbidden, "forbidden")
-	wantError(t, h.startClaim(o.blake, a, new(uuid.New())), http.StatusNotFound, "team_not_found")
-	wrong := "claim 4 app registrations"
-	wantError(t, h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/start", api.StartBulkActionRequest{TeamId: &o.payments.Id, Confirm: &wrong}),
-		http.StatusUnprocessableEntity, "confirmation_mismatch")
-	wantStatus(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusAccepted)
+	wantError(t, h.startClaim(o.blake, a, &o.ops), http.StatusForbidden, "forbidden")
+	wantError(t, h.startClaim(o.blake, a, &api.Team{Id: uuid.New(), Name: "Gone"}), http.StatusNotFound, "team_not_found")
+	// The phrase names the Team actually sent: not another, nor none.
+	for _, wrong := range []string{"claim 4 app registrations for Payments", "claim 3 app registrations", "claim 3 app registrations for Operations"} {
+		res := h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/start", api.StartBulkActionRequest{TeamId: &o.payments.Id, Confirm: &wrong})
+		wantStatus(t, res, http.StatusUnprocessableEntity)
+		if e := decode[api.Error](t, res); e.Code != "confirmation_mismatch" || !strings.Contains(e.Message, "“claim 3 app registrations for Payments”") {
+			t.Errorf("start with %q: %+v, want confirmation_mismatch naming the phrase for Payments", wrong, e)
+		}
+	}
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
 	h.runBulk(h.bulkRunner(), a.Id)
 
 	got := h.bulkAction(o.blake, a.Id)
@@ -210,7 +222,7 @@ func TestBulkClaimMirrorFreshness(t *testing.T) {
 			if skipCount(a, "not_entra_owner") == 0 {
 				t.Errorf("skipped %v, want Fabrikam's checked against its fresh mirror", skipsOf(a))
 			}
-			wantError(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusConflict, "nothing_to_do")
+			wantError(t, h.startClaim(o.blake, a, &o.payments), http.StatusConflict, "nothing_to_do")
 			// An Organization admin's claims check nobody's ownership.
 			admin := h.prepareClaim(o.avery, everything())
 			if skipCount(admin, "owners_out_of_date") != 0 || skipCount(admin, "not_entra_owner") != 0 || admin.OwnersReadAt != nil {
@@ -228,7 +240,7 @@ func TestBulkClaimMirrorFreshness(t *testing.T) {
 
 	// A sync that fails after it was prepared stops each row as it's
 	// claimed.
-	wantStatus(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
 	h.exec(`UPDATE entra_tenants SET last_sync_error = 'fake: Graph was down' WHERE tenant_id = $1`, o.contoso)
 	h.runBulk(h.bulkRunner(), a.Id)
 	got := h.bulkAction(o.blake, a.Id)
@@ -254,6 +266,23 @@ func TestBulkClaimMirrorFreshness(t *testing.T) {
 	}
 }
 
+// TestBulkClaimFreshnessGoesByTheClaimsClock covers a row claimed after
+// the mirror's 17 minutes have passed, by the claims service's own clock:
+// it's skipped as out of date as it runs.
+func TestBulkClaimFreshnessGoesByTheClaimsClock(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+	a := h.prepareClaim(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}})
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
+	h.claims.Now = func() time.Time { return time.Now().Add(18 * time.Minute) }
+	t.Cleanup(func() { h.claims.Now = time.Now })
+	h.runBulk(h.bulkRunner(), a.Id)
+	if got := h.bulkAction(o.blake, a.Id); got.Counts.Done != 0 || skipCount(got, "owners_out_of_date") != 2 {
+		t.Errorf("claimed 18 minutes on, by its clock: %+v %v, want both skipped as out of date", got.Counts, skipsOf(got))
+	}
+}
+
 // TestBulkClaimGoesByTheLastSync states the lag the owner accepted (D29):
 // someone removed as an Entra owner after the last sync can still claim in
 // bulk, by the mirror, until the next sync reads the owners again.
@@ -267,7 +296,7 @@ func TestBulkClaimGoesByTheLastSync(t *testing.T) {
 	if a.Counts.Waiting != 1 || a.ConfirmPhrase != nil {
 		t.Fatalf("prepared %+v, phrase %v: want HR Portal waiting, by the last sync's owners, and no phrase for one row", a.Counts, a.ConfirmPhrase)
 	}
-	wantStatus(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
 	h.runBulk(h.bulkRunner(), a.Id)
 	if by := o.claimedBy(o.hr.Id); by != "Payments" {
 		t.Fatalf("HR Portal claimed by %q, want Payments: the mirror still had Blake as an owner", by)
@@ -304,11 +333,16 @@ func TestBulkClaimAsAdmin(t *testing.T) {
 	if skips["already_claimed: Already claimed by Operations."] != 1 || skips["connection_app_registration: A connection's app registration can't be claimed."] != 1 {
 		t.Errorf("skipped %v, want Data Export, claimed by Operations, and the connection's", skips)
 	}
+	// The phrase follows the Team sent: for Operations, it names Operations.
+	other := h.prepareClaim(o.avery, api.BulkSelection{Ids: &[]uuid.UUID{o.payroll.Id, o.hr.Id}})
+	forPayments := *other.ConfirmPhrase + " for Payments"
+	wantError(t, h.call(o.avery, http.MethodPost, bulkActionPath(other.Id)+"/start", api.StartBulkActionRequest{TeamId: &o.ops.Id, Confirm: &forPayments}),
+		http.StatusUnprocessableEntity, "confirmation_mismatch")
 	// A single row asks for no phrase.
 	if one := h.prepareClaim(o.avery, api.BulkSelection{Ids: &[]uuid.UUID{o.payroll.Id}}); one.ConfirmPhrase != nil {
 		t.Errorf("a bulk Claim of one row asks for %q, want no phrase", *one.ConfirmPhrase)
 	}
-	wantStatus(t, h.startClaim(o.avery, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.avery, a, &o.payments), http.StatusAccepted)
 	// Fabrikam Website is claimed for another Team meanwhile.
 	wantStatus(t, h.claim(o.avery, o.website.Id, o.ops.Id), http.StatusOK)
 	h.runBulk(h.bulkRunner(), a.Id)
@@ -358,7 +392,7 @@ func TestBulkClaimRowsRunAsThePersonNow(t *testing.T) {
 	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.dana.accountID, api.TeamRoleOwner), http.StatusCreated)
 	sel := api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id, o.crm.Id}}
 	a := h.prepareClaim(o.blake, sel)
-	wantStatus(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
 	r := h.bulkRunner()
 	r.Parallel = 1
 	var once sync.Once
@@ -384,7 +418,7 @@ func TestBulkClaimRowsRunAsThePersonNow(t *testing.T) {
 	wantStatus(t, h.setTeamRole(o.dana, "contoso", o.payments.Id, o.blake.accountID, api.TeamRoleOwner, nil), http.StatusOK)
 	wantStatus(t, h.release(o.blake, o.build.Id), http.StatusOK)
 	b := h.prepareClaim(o.blake, sel)
-	wantStatus(t, h.startClaim(o.blake, b, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, b, &o.payments), http.StatusAccepted)
 	wantStatus(t, h.call(o.blake, http.MethodPost, teamPath("contoso", o.payments.Id)+"/delete", api.DeleteTeamRequest{ConfirmName: "Payments"}),
 		http.StatusNoContent)
 	h.runBulk(h.bulkRunner(), b.Id)
@@ -407,7 +441,7 @@ func TestBulkClaimRecoversAndStops(t *testing.T) {
 	o := newClaimsOrg(t)
 	h := o.h
 	a := h.prepareClaim(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id, o.build.Id}})
-	wantStatus(t, h.startClaim(o.blake, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, a, &o.payments), http.StatusAccepted)
 	h.runBulk(h.bulkRunner(), a.Id)
 	claimed := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, audit.AppRegistrationClaimed)
 	h.exec(`UPDATE bulk_actions SET status = 'running', ended_at = NULL WHERE id = $1`, a.Id)
@@ -423,7 +457,7 @@ func TestBulkClaimRecoversAndStops(t *testing.T) {
 	}
 
 	b := h.prepareClaim(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.crm.Id, o.payroll.Id}})
-	wantStatus(t, h.startClaim(o.blake, b, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.blake, b, &o.payments), http.StatusAccepted)
 	wantStatus(t, h.call(o.blake, http.MethodPost, bulkActionPath(b.Id)+"/stop", nil), http.StatusOK)
 	h.runBulk(h.bulkRunner(), b.Id)
 	if got := h.bulkAction(o.blake, b.Id); got.Counts.NotStarted != 1 || got.Counts.Done != 0 || o.claimedBy(o.crm.Id) != "" {
@@ -441,7 +475,7 @@ func TestBulkClaimMigrationGoesDownAndUp(t *testing.T) {
 	h := o.h
 	h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id}})
 	a := h.prepareClaim(o.avery, api.BulkSelection{Ids: &[]uuid.UUID{o.payroll.Id, o.website.Id}})
-	wantStatus(t, h.startClaim(o.avery, a, &o.payments.Id), http.StatusAccepted)
+	wantStatus(t, h.startClaim(o.avery, a, &o.payments), http.StatusAccepted)
 	h.runBulk(h.bulkRunner(), a.Id)
 	h.prepareClaim(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.crm.Id}})
 	sqlDB := stdlib.OpenDBFromPool(h.db.Owner)

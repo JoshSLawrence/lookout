@@ -85,7 +85,7 @@ func (s *Service) ClaimForBulk(ctx context.Context, m tenancy.Membership, appReg
 			if err != nil {
 				return fmt.Errorf("read the Entra tenant: %w", err)
 			}
-			if !entra.MirroredOwnersFresh(tenant.LastSyncError, tenant.OwnersRefreshedAt, time.Now()) {
+			if !entra.MirroredOwnersFresh(tenant.LastSyncError, tenant.OwnersRefreshedAt, s.Now()) {
 				return &entra.MirrorStaleError{SyncFailed: tenant.LastSyncError != nil, MirroredAt: tenant.OwnersRefreshedAt}
 			}
 			owners := entra.ClaimOwners{Owners: app.OwnerObjectIds, Source: entra.OwnersMirrored, MirroredAt: tenant.OwnersRefreshedAt}

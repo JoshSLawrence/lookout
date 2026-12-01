@@ -269,7 +269,9 @@ type BulkAction struct {
 	// ClientSecretsDeleted how many the rows deleted, each audited.
 	ClientSecretsToDelete, ClientSecretsDeleted int
 	// ConfirmPhrase is the phrase start asks for, while it's prepared and
-	// acts on more than one row; "" if it needs none.
+	// acts on more than one row; "" if it needs none. A Claim's is followed,
+	// as start checks it, by "for" and the name of the Team it's started
+	// for: "claim 25 app registrations for Payments".
 	ConfirmPhrase string
 	// Estimate is about how long the rows still waiting take at the pace of
 	// the Entra tenants' bulk write budgets, the slowest one's.
@@ -543,8 +545,13 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if cur.Counts.Waiting == 0 {
 			return ErrNothingToDo
 		}
-		if cur.ConfirmPhrase != "" && normalizePhrase(o.Confirm) != normalizePhrase(cur.ConfirmPhrase) {
-			return &ConfirmationError{Phrase: cur.ConfirmPhrase}
+		phrase := cur.ConfirmPhrase
+		if phrase != "" && teamName != nil {
+			// A Claim's phrase names the Team it was started for, as sent.
+			phrase += " for " + *teamName
+		}
+		if phrase != "" && normalizePhrase(o.Confirm) != normalizePhrase(phrase) {
+			return &ConfirmationError{Phrase: phrase}
 		}
 		running, err := q.CountRunningBulkActions(ctx, dbq.CountRunningBulkActionsParams{OrganizationID: m.OrgID, AccountID: &m.AccountID})
 		if err != nil {

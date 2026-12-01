@@ -2239,8 +2239,10 @@ type BulkAction struct {
 	ClientSecretsToDelete int `json:"clientSecretsToDelete"`
 
 	// ConfirmPhrase While it's prepared, the phrase `start` asks for, such as "clean up
-	// 668 expired client secrets". Absent when it acts on one row or
-	// none, which need none.
+	// 668 expired client secrets". A Claim's is followed by "for" and
+	// the name of the Team `start` names: "claim 25 app registrations"
+	// asks for "claim 25 app registrations for Payments". Absent when it
+	// acts on one row or none, which need none.
 	ConfirmPhrase *string `json:"confirmPhrase,omitempty"`
 
 	// Counts How many rows are in each state, and in all.

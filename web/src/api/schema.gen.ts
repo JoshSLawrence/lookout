@@ -2568,7 +2568,9 @@ export interface paths {
          *     row has no phrase, and needs none.
          *
          *     `teamId` is the Team an `app_registrations.claim` claims for, which
-         *     it needs (400 without it), and no other action takes (400). It must
+         *     it needs (400 without it), and no other action takes (400). A
+         *     Claim's phrase names that Team: `confirmPhrase` followed by "for"
+         *     and the Team's name, "claim 25 app registrations for Payments". It must
          *     be a Team the person may claim for, as a Team owner of it or an
          *     Organization admin: 403 otherwise, and 404 for a Team the
          *     Organization doesn't have. Each row checks again as it's claimed.
@@ -6578,8 +6580,10 @@ export interface components {
             clientSecretsDeleted: number;
             /**
              * @description While it's prepared, the phrase `start` asks for, such as "clean up
-             *     668 expired client secrets". Absent when it acts on one row or
-             *     none, which need none.
+             *     668 expired client secrets". A Claim's is followed by "for" and
+             *     the name of the Team `start` names: "claim 25 app registrations"
+             *     asks for "claim 25 app registrations for Payments". Absent when it
+             *     acts on one row or none, which need none.
              */
             confirmPhrase?: string;
             /**
