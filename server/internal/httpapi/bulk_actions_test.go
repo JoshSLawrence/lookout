@@ -235,10 +235,21 @@ func TestBulkCleanUpExpired(t *testing.T) {
 		second.Items[0].ObjectId == first.Items[0].ObjectId || *second.Items[0].Reason != "connection_app_registration" {
 		t.Errorf("the second page of connections' rows: %+v, want the other one, and no more", second)
 	}
-	res = h.get(o.blake.Client, bulkActionPath(a.Id)+"/items?reason=no_such_reason")
+	// A real reason no row has: none. One that isn't a reason, or is too
+	// long to be one, is refused, saying which there are.
+	res = h.get(o.blake.Client, bulkActionPath(a.Id)+"/items?reason=deleted_in_entra")
 	wantStatus(t, res, http.StatusOK)
 	if none := decode[api.BulkActionItemPage](t, res); len(none.Items) != 0 {
 		t.Errorf("rows for a reason no row has: %+v, want none", none)
+	}
+	loose := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	b := loose.browserFor(o.blake.accountID)
+	for _, reason := range []string{"no_such_reason", "Not_Claimed", strings.Repeat("x", 65)} {
+		res := loose.get(b.Client, bulkActionPath(a.Id)+"/items?reason="+reason)
+		wantStatus(t, res, http.StatusBadRequest)
+		if e := decode[api.Error](t, res); e.Code != "bad_request" || !strings.Contains(e.Message, "not_claimed") {
+			t.Errorf("reason=%s: %+v, want bad_request saying the reasons there are", reason, e)
+		}
 	}
 	if h.count(`SELECT count(*) FROM audit_entries WHERE id > $1`, before) != 0 {
 		t.Error("preparing a bulk action wrote to the audit log, want nothing until it starts")

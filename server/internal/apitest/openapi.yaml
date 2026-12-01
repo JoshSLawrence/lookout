@@ -4675,7 +4675,7 @@ paths:
             $ref: "#/components/schemas/BulkActionItemState"
         - name: reason
           in: query
-          description: Only rows skipped or failed for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts.
+          description: Only rows skipped for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. Any other value answers 400, naming the codes there are.
           schema:
             type: string
             maxLength: 64

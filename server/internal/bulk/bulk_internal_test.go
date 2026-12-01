@@ -1,6 +1,9 @@
 package bulk
 
 import (
+	"os"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -114,6 +117,40 @@ func TestRetryWait(t *testing.T) {
 	for attempts, want := range map[int]time.Duration{0: time.Minute, 1: time.Minute, 2: 5 * time.Minute, 3: 15 * time.Minute, 9: 15 * time.Minute} {
 		if got := retryWait(attempts); got != want {
 			t.Errorf("retryWait(%d) = %s, want %s", attempts, got, want)
+		}
+	}
+}
+
+// Reasons names every code a row can be skipped for: each one preparing
+// writes, and each one a run writes, so the rows endpoint refuses no real
+// one.
+func TestReasonsAreEveryReasonWritten(t *testing.T) {
+	t.Parallel()
+	var written []string
+	for _, m := range regexp.MustCompile(`THEN '([a-z_]+)'`).FindAllStringSubmatch(cleanUpExpiredItems, -1) {
+		if m[1] != "waiting" {
+			written = append(written, m[1])
+		}
+	}
+	run, err := os.ReadFile("run.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`reason: "([a-z_]+)"|StateSkipped, "([a-z_]+)"`).FindAllStringSubmatch(string(run), -1) {
+		written = append(written, m[1]+m[2])
+	}
+	written = append(written, "asked_again")
+	if len(written) < 10 {
+		t.Fatalf("found %d reasons written, want at least 10: %v", len(written), written)
+	}
+	for _, r := range written {
+		if !slices.Contains(Reasons, r) {
+			t.Errorf("reason %q is written to a row, but isn't in Reasons", r)
+		}
+	}
+	for _, r := range Reasons {
+		if !slices.Contains(written, r) {
+			t.Errorf("Reasons has %q, which no row is given", r)
 		}
 	}
 }

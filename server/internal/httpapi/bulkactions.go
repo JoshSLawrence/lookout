@@ -6,7 +6,9 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -126,6 +128,9 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 			return badRequest("outcome must be skipped, waiting, running, done, failed or not_started."), nil
 		}
 		state = &st
+	}
+	if p.Reason != nil && !slices.Contains(bulk.Reasons, *p.Reason) {
+		return badRequest("reason must be one of " + strings.Join(bulk.Reasons, ", ") + "."), nil
 	}
 	items, next, err := s.Bulk.Items(ctx, m, req.BulkActionId, state, p.Reason, after, limit)
 	if err != nil {

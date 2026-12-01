@@ -10488,7 +10488,7 @@ export interface operations {
             query?: {
                 /** @description Only rows in this state. */
                 outcome?: components["schemas"]["BulkActionItemState"];
-                /** @description Only rows skipped or failed for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. */
+                /** @description Only rows skipped for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. Any other value answers 400, naming the codes there are. */
                 reason?: string;
                 /** @description The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page. */
                 cursor?: string;

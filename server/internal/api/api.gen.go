@@ -6218,7 +6218,7 @@ type ListBulkActionItemsParams struct {
 	// Outcome Only rows in this state.
 	Outcome *BulkActionItemState `form:"outcome,omitempty" json:"outcome,omitempty"`
 
-	// Reason Only rows skipped or failed for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts.
+	// Reason Only rows skipped for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. Any other value answers 400, naming the codes there are.
 	Reason *string `form:"reason,omitempty" json:"reason,omitempty"`
 
 	// Cursor The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page.
