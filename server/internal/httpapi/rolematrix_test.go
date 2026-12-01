@@ -350,6 +350,10 @@ var roleMatrix = []matrixRow{
 	// does: its Team owners, by the mirror, and Organization admins.
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Claim, for the Team", build: startOwnBulkClaim,
 		expect: teamOwners},
+	// A bulk Request requests for a Team the person may request for, as one
+	// Request does: its Team owners and Organization admins.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Request, for the Team", build: startOwnBulkRequest,
+		expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
 		expect: inOrg(notFound, notFound, allowed, allowed)},
 

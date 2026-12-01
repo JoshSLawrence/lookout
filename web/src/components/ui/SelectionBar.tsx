@@ -1,6 +1,9 @@
+import { ChevronDown } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
+import { useWidth } from "../../useWidth";
 import { Button } from "./Button";
+import { DropdownMenu, DropdownMenuItem } from "./DropdownMenu";
 import { cx, linkStyles } from "./styles";
 
 /** What the bar says of the selection: "All **25** shown are selected.", the count in bold. */
@@ -31,7 +34,10 @@ export interface SelectionAction {
  * It sticks under the top bar as the page scrolls. It's a toolbar, one Tab
  * stop with the arrow keys between its buttons, and focus doesn't move to
  * it when it comes (§11.1). A hidden live region, always there, says what's
- * selected as it changes, and "Selection cleared".
+ * selected as it changes, and "Selection cleared". Below 640px of its own
+ * width its actions take a line of their own; with more than two, the
+ * first is a button and the rest are in a More menu, the one that removes
+ * last (§11.2).
  */
 export function SelectionBar({
   status,
@@ -56,8 +62,15 @@ export function SelectionBar({
 }) {
   const said = words && `${words.before}${words.count.toLocaleString()}${words.after}`;
   const announcement = useAnnouncement(said?.replace(/\.$/, ""));
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Below 640px, more than two actions are the first, then More (§11.2).
+  const [first, ...rest] = actions;
+  const more = width > 0 && width < 640 && actions.length > 2 && first !== undefined;
+  const shown = more ? [first] : actions;
   return (
     <div
+      ref={root}
       className={cx(
         "mb-2 grid min-h-10 items-center *:[grid-area:1/1]",
         words && stick && "sticky top-[60px] z-20",
@@ -67,7 +80,12 @@ export function SelectionBar({
       {words && (
         <Toolbar
           label={label}
-          present={[...(words.link ? [0] : []), 1, ...actions.map((_, i) => 2 + i)]}
+          present={[
+            ...(words.link ? [0] : []),
+            1,
+            ...shown.map((_, i) => 2 + i),
+            ...(more ? [2 + shown.length] : []),
+          ]}
         >
           {(item) => (
             <div className="@container">
@@ -101,7 +119,7 @@ export function SelectionBar({
                 </p>
                 {actions.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 @max-[40rem]:w-full">
-                    {actions.map((a, i) => (
+                    {shown.map((a, i) => (
                       <Button
                         key={a.label}
                         ref={a.ref}
@@ -114,6 +132,29 @@ export function SelectionBar({
                         {a.label}
                       </Button>
                     ))}
+                    {more && (
+                      <DropdownMenu
+                        align="end"
+                        label={`More ${label.charAt(0).toLowerCase()}${label.slice(1)}`}
+                        trigger={
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            {...item(2 + shown.length)}
+                            className="@max-[40rem]:flex-auto"
+                          >
+                            More
+                            <ChevronDown aria-hidden size={14} />
+                          </Button>
+                        }
+                      >
+                        {rest.map((a) => (
+                          <DropdownMenuItem key={a.label} danger={a.danger} onSelect={a.onClick}>
+                            {a.label}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenu>
+                    )}
                   </div>
                 )}
               </div>

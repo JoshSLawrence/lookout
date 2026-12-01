@@ -12,11 +12,15 @@
 // fails doesn't stop the others, and nothing is undone. Writes to Entra are
 // paced by a budget for each Entra tenant (budget.go).
 //
-// It has two actions so far: app_registrations.clean_up_expired, which
-// calls package bindings' Clean up expired (#400), and
-// app_registrations.claim, which calls package claims' Claim, checking a
-// Team owner's Entra ownership against Lookout's mirror (ADR-0004's
-// amendment) and so making no call to Entra.
+// It has three actions so far: app_registrations.clean_up_expired, which
+// calls package bindings' Clean up expired (#400); app_registrations.claim,
+// which calls package claims' Claim, checking a Team owner's Entra ownership
+// against Lookout's mirror (ADR-0004's amendment) and so making no call to
+// Entra; and app_registrations.request, which calls package claims' Request,
+// counting once against the Requests an Account may submit in an hour.
+//
+// A row's emails are held, and sent as one for each kind and recipients
+// once the bulk action ends or stops (notify.Recorder.SendHeld, §8.7).
 package bulk
 
 import (
@@ -39,8 +43,10 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -56,10 +62,19 @@ const (
 	// but checks a Team owner's Entra ownership against Lookout's mirror,
 	// while it's fresh, rather than reading Entra (bulk-actions.md §8.6).
 	Claim Action = "app_registrations.claim"
+	// Request submits a claim request for each app registration, for one
+	// Team, with one justification, as one Request does, but counts once
+	// against the Requests an Account may submit in an hour, as it starts,
+	// and emails the Organization admins once (bulk-actions.md §8.7, D11,
+	// D30).
+	Request Action = "app_registrations.request"
 )
 
 // Valid reports whether a is an Action.
-func (a Action) Valid() bool { return a == CleanUpExpired || a == Claim }
+func (a Action) Valid() bool { return a == CleanUpExpired || a == Claim || a == Request }
+
+// forTeam reports whether a is for one Team, chosen as it starts.
+func (a Action) forTeam() bool { return a == Claim || a == Request }
 
 // writesToEntra reports whether a's rows write to Entra, and so take from
 // their Entra tenant's bulk write budget. A Claim writes nothing to Entra.
@@ -140,18 +155,27 @@ var (
 	// ErrNoneFound: a selection by ID that names none of the Organization's
 	// rows. One that names some has the others left out.
 	ErrNoneFound = errors.New("none of the selected rows is the Organization's")
-	// ErrTeamRequired: starting a Claim without the Team to claim for.
-	ErrTeamRequired = errors.New("a Claim needs the Team to claim for")
+	// ErrTeamRequired: starting a Claim or a Request without its Team.
+	ErrTeamRequired = errors.New("a Claim or a Request needs its Team")
 	// ErrTeamNotWanted: starting an action that isn't for a Team, with one.
-	ErrTeamNotWanted = errors.New("only a Claim is for a Team")
+	ErrTeamNotWanted = errors.New("only a Claim and a Request are for a Team")
+	// ErrJustificationNotWanted: starting an action other than a Request
+	// with a justification. A Request without one is
+	// claims.ErrInvalidJustification.
+	ErrJustificationNotWanted = errors.New("only a Request takes a justification")
 )
 
-// TeamForbiddenError means starting a Claim for a Team the person can't
-// manage: only its Team owners and Organization admins can claim for it.
-type TeamForbiddenError struct{ Team string }
+// TeamForbiddenError means starting a Claim or a Request for a Team the
+// person can't manage: only its Team owners and Organization admins can
+// claim or request for it.
+type TeamForbiddenError struct {
+	Team string
+	// Verb is what the action does for a Team: "claim" or "request".
+	Verb string
+}
 
 func (e *TeamForbiddenError) Error() string {
-	return "Only the " + e.Team + " Team's Team owners and Organization admins can claim for it. Choose one of your own Teams."
+	return "Only the " + e.Team + " Team's Team owners and Organization admins can " + e.Verb + " for it. Choose one of your own Teams."
 }
 
 // ConfirmationError means start was sent without the bulk action's phrase.
@@ -276,8 +300,9 @@ type BulkAction struct {
 	// Estimate is about how long the rows still waiting take at the pace of
 	// the Entra tenants' bulk write budgets, the slowest one's.
 	Estimate time.Duration
-	// TeamID and TeamName are the Team a Claim claims for, once it has
-	// started: TeamID is nil once the Team is deleted, and TeamName stays.
+	// TeamID and TeamName are the Team a Claim claims for, or a Request
+	// requests for, once it has started: TeamID is nil once the Team is
+	// deleted, and TeamName stays.
 	TeamID   *uuid.UUID
 	TeamName *string
 	// OwnersReadAt is, for a Team owner's Claim, when Lookout's last sync
@@ -291,8 +316,12 @@ type BulkAction struct {
 type StartOptions struct {
 	// Confirm is the phrase the person typed.
 	Confirm string
-	// TeamID is the Team a Claim claims for; nil for any other action.
+	// TeamID is the Team a Claim claims for, or a Request requests for; nil
+	// for any other action.
 	TeamID *uuid.UUID
+	// Justification is a Request's, one for every row's claim request; ""
+	// for any other action.
+	Justification string
 }
 
 // ExpiresAt is until when a prepared bulk action can be started.
@@ -320,17 +349,20 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	jobs *river.Client[pgx.Tx]
-	log  *slog.Logger
+	// emails sends a stopped bulk action's held emails.
+	emails *notify.Recorder
+	log    *slog.Logger
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 }
 
-// New returns a Service that queues bulk actions' jobs with jobs.
+// New returns a Service that queues bulk actions' jobs, and the emails a
+// stopped one held, with jobs.
 func New(pool *pgxpool.Pool, jobs *river.Client[pgx.Tx], log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{pool: pool, q: dbq.New(pool), jobs: jobs, log: log, Now: time.Now}
+	return &Service{pool: pool, q: dbq.New(pool), jobs: jobs, emails: notify.NewRecorder(jobs), log: log, Now: time.Now}
 }
 
 // Prepare prepares a bulk action of action on sel, as m: it works out the
@@ -435,7 +467,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, all bool, stat
 var Reasons = []string{
 	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
 	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up", bindings.BulkReasonAskedAgain,
-	"already_claimed", "not_entra_owner", "owners_out_of_date",
+	"already_claimed", "not_entra_owner", "owners_out_of_date", "request_pending",
 }
 
 // Items returns a page of a bulk action's rows, in the list's order, after
@@ -489,11 +521,16 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 // which only it may: an Organization admin who didn't gets ErrNotPreparer,
 // and anyone else tenancy.ErrNotFound. o.Confirm is the phrase the person
 // typed, which must be its ConfirmPhrase (ConfirmationError) if it acts on
-// more than one row. A Claim needs o.TeamID (ErrTeamRequired), a Team the
-// person may claim for (tenancy.ErrTeamNotFound, *TeamForbiddenError), and
-// no other action takes one (ErrTeamNotWanted). started is false if it had
-// already started, when nothing more is started. It queues the one job that
-// does its rows, and audits that it started.
+// more than one row. A Claim and a Request need o.TeamID (ErrTeamRequired),
+// a Team the person may claim or request for (tenancy.ErrTeamNotFound,
+// *TeamForbiddenError), and no other action takes one (ErrTeamNotWanted). A
+// Request needs o.Justification (claims.ErrInvalidJustification), which no
+// other action takes (ErrJustificationNotWanted), and counts once against
+// the Requests the person may submit in an hour, here, under the
+// Organization's lock, so two at once can't both pass the limit
+// (*tenancy.RequestRateLimitedError). started is false if it had already
+// started, when nothing more is started. It queues the one job that does
+// its rows, and audits that it started.
 func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID, o StartOptions) (b BulkAction, started bool, err error) {
 	err = inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		started = false
@@ -519,24 +556,38 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if s.Now().After(row.PreparedAt.Add(PreparedFor)) {
 			return ErrExpired
 		}
+		action := Action(row.Action)
 		var teamID *uuid.UUID
-		var teamName *string
+		var teamName, justification *string
 		switch {
-		case Action(row.Action) == Claim && o.TeamID == nil:
+		case action.forTeam() && o.TeamID == nil:
 			return ErrTeamRequired
-		case Action(row.Action) != Claim && o.TeamID != nil:
+		case !action.forTeam() && o.TeamID != nil:
 			return ErrTeamNotWanted
+		case action != Request && o.Justification != "":
+			return ErrJustificationNotWanted
 		case o.TeamID != nil:
 			// Under the Organization's lock LockAsMember took: each row checks
-			// again, as it's claimed.
+			// again, as it's claimed or requested.
 			access, err := tenancy.LockTeam(ctx, q, m, *o.TeamID)
 			if err != nil {
 				return err
 			}
 			if !access.CanManage() {
-				return &TeamForbiddenError{Team: access.TeamName()}
+				verb := "claim"
+				if action == Request {
+					verb = "request"
+				}
+				return &TeamForbiddenError{Team: access.TeamName(), Verb: verb}
 			}
 			teamID, teamName = new(access.TeamID()), new(access.TeamName())
+		}
+		if action == Request {
+			j, err := claims.CleanJustification(o.Justification)
+			if err != nil {
+				return err
+			}
+			justification = &j
 		}
 		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status, PreparedAt: row.PreparedAt})
 		if err != nil {
@@ -546,7 +597,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			return ErrNothingToDo
 		}
 		phrase := cur.ConfirmPhrase
-		if phrase != "" && teamName != nil {
+		if phrase != "" && action == Claim {
 			// A Claim's phrase names the Team it was started for, as sent.
 			phrase += " for " + *teamName
 		}
@@ -560,7 +611,16 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if int(running) >= MaxRunning {
 			return &RunningLimitError{Running: int(running)}
 		}
-		if err := q.StartBulkAction(ctx, dbq.StartBulkActionParams{ID: id, TeamID: teamID, TeamName: teamName}); err != nil {
+		if action == Request {
+			// It counts once, as it starts, however many rows it has (D11):
+			// the Organization's lock holds the count until it has started.
+			if err := tenancy.CheckRequestBudget(ctx, q, m); err != nil {
+				return err
+			}
+		}
+		if err := q.StartBulkAction(ctx, dbq.StartBulkActionParams{
+			ID: id, TeamID: teamID, TeamName: teamName, Justification: justification,
+		}); err != nil {
 			return fmt.Errorf("start the bulk action: %w", err)
 		}
 		if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{BulkActionID: id}, nil); err != nil {
@@ -606,7 +666,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 // tenancy.ErrNotFound. One that has ended is returned as it is; one only
 // prepared is ErrNotStarted. It audits that it stopped, as m.
 func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) (BulkAction, error) {
-	err := inTx(ctx, s.pool, s.q, func(_ pgx.Tx, q *dbq.Queries) error {
+	err := inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		role, err := tenancy.LockAsMember(ctx, q, m)
 		if err != nil {
 			return err
@@ -636,6 +696,11 @@ func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 		// holds, ends here: only those a job holds or has decided to delete
 		// still finish, as each must be recorded.
 		if err := failCleanups(ctx, q, id, nil, stoppedCleanup, StoppedOutcome); err != nil {
+			return err
+		}
+		// No row records an email once it has stopped: each checks, under
+		// the lock this holds, that it still runs. So its emails go now.
+		if err := s.emails.SendHeld(ctx, tx, m.OrgID, id); err != nil {
 			return err
 		}
 		cur, err := s.read(ctx, q, m.OrgID, id)
@@ -756,6 +821,8 @@ func confirmPhrase(action Action, rows, clientSecrets int) string {
 		return "clean up " + groupDigits(clientSecrets) + " expired client secrets"
 	case Claim:
 		return "claim " + groupDigits(rows) + " app registrations"
+	case Request:
+		return "request " + groupDigits(rows) + " app registrations"
 	}
 	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
 }

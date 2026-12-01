@@ -43,8 +43,9 @@ FOR UPDATE;
 -- name: InsertClaimRequest :one
 -- The unique index on pending requests refuses a Team's second pending
 -- request for the same app registration.
-INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification)
-VALUES (@organization_id, @app_registration_id, @team_id, @team_name, @requested_by, @justification)
+-- bulk_action_id is the bulk Request that submits it, if one does.
+INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification, bulk_action_id)
+VALUES (@organization_id, @app_registration_id, @team_id, @team_name, @requested_by, @justification, sqlc.narg(bulk_action_id))
 RETURNING *;
 
 -- name: GetClaimRequestForUpdate :one
@@ -139,11 +140,18 @@ WHERE app_registrations.organization_id = @organization_id AND app_registrations
 -- How many Requests, claim requests and Membership requests together, an
 -- Account submitted in the Organization in the last window_secs seconds,
 -- and how many whole seconds until the oldest of them leaves the window.
--- Both kinds share one budget.
+-- Both kinds share one budget. A bulk Request counts once, as it started
+-- (D11), and the claim requests its rows submitted not at all.
 WITH recent AS (
     SELECT c.created_at FROM claim_requests c
     WHERE c.organization_id = sqlc.arg(organization_id)::uuid AND c.requested_by = sqlc.arg(requested_by)::uuid
       AND c.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+      AND c.bulk_action_id IS NULL
+    UNION ALL
+    SELECT b.started_at FROM bulk_actions b
+    WHERE b.organization_id = sqlc.arg(organization_id)::uuid AND b.account_id = sqlc.arg(requested_by)::uuid
+      AND b.action = 'app_registrations.request'
+      AND b.started_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
     UNION ALL
     SELECT m.created_at FROM membership_requests m
     WHERE m.organization_id = sqlc.arg(organization_id)::uuid AND m.requested_by = sqlc.arg(requested_by)::uuid

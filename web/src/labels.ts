@@ -1910,7 +1910,21 @@ function describeBulkAction(action: string, d: Record<string, unknown>): string 
   const n = (key: string) => (typeof d[key] === "number" ? d[key] : 0);
   const cleanup = text(d, "action") === "app_registrations.clean_up_expired";
   const claim = text(d, "action") === "app_registrations.claim";
+  const request = text(d, "action") === "app_registrations.request";
   const forTeam = text(d, "team") ? ` for the ${text(d, "team")} Team` : "";
+  if (request) {
+    const apps = (k: number) => counted(k, "app registration");
+    switch (action) {
+      case "bulk_action.started":
+        return `Started requesting ${apps(n("rows"))}${forTeam}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      case "bulk_action.stopped":
+        return `Stopped requesting${forTeam}: ${apps(n("done"))} requested, ${n("notStarted").toLocaleString()} not started`;
+      default: {
+        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+        return `Requested ${apps(n("done"))}${forTeam}${failed}`;
+      }
+    }
+  }
   if (claim) {
     const apps = (k: number) => counted(k, "app registration");
     switch (action) {

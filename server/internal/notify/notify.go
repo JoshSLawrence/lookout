@@ -241,6 +241,11 @@ type Event struct {
 	// Record queues no delivery. Only digest-only kinds take it, and they
 	// always do.
 	DigestOnly bool
+	// BulkActionID, if set, is the bulk action whose row this event is
+	// about (bulk-actions.md §8.7). Record holds it: it queues no delivery
+	// until the bulk action ends or is stopped, when SendHeld sends its held
+	// events of one kind for the same recipients as one email.
+	BulkActionID *uuid.UUID
 }
 
 // DeliverArgs are the arguments of the job that delivers an event.
@@ -274,7 +279,7 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if e.DigestOnly {
+	if e.DigestOnly || ev.Held {
 		return ev.ID, nil
 	}
 	if _, err := r.jobs.InsertTx(ctx, tx, DeliverArgs{EventID: ev.ID}, nil); err != nil {
@@ -283,7 +288,14 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 	return ev.ID, nil
 }
 
+// insertEvent writes e, held if it's a bulk action's (Event.BulkActionID)
+// and someone is emailed about it.
 func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) (dbq.NotificationEvent, error) {
+	return insertEventAs(ctx, q, orgID, e, e.BulkActionID != nil && !e.DigestOnly)
+}
+
+// insertEventAs writes e, held or not.
+func insertEventAs(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event, held bool) (dbq.NotificationEvent, error) {
 	if digestOnlyKinds[e.Kind] != e.DigestOnly {
 		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q is digest-only if and only if Event.DigestOnly is set", e.Kind)
 	}
@@ -312,6 +324,8 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 		ToTeamMembersOf:      e.TeamMembersOf,
 		AppRegistrationID:    e.AppRegistrationID,
 		KeyIds:               keyIDs,
+		BulkActionID:         e.BulkActionID,
+		Held:                 held,
 	})
 	if err != nil {
 		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)

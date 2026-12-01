@@ -270,7 +270,7 @@ func (s *Service) Claim(ctx context.Context, m tenancy.Membership, appRegistrati
 		if err := s.insertClaim(ctx, q, m, app, access.TeamID(), access.TeamName(), out.Method, actor, details); err != nil {
 			return err
 		}
-		return s.decidePending(ctx, tx, q, m, app, access.TeamID(), access.TeamName(), nil, actor)
+		return s.decidePending(ctx, tx, q, m, app, access.TeamID(), access.TeamName(), nil, actor, nil)
 	})
 	if err != nil {
 		return Claimed{}, err
@@ -357,9 +357,10 @@ func (s *Service) insertClaim(ctx context.Context, q *dbq.Queries, m tenancy.Mem
 // now that teamName's Team has claimed it: approved, if set, is the one
 // being approved, which the caller decides. The claiming Team's own other
 // request is cancelled, every other Team's is denied, and the denied
-// Teams' owners are emailed.
+// Teams' owners are emailed: for a bulk action's row, bulkActionID, once
+// for the whole bulk action (notify.Event.BulkActionID).
 func (s *Service) decidePending(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView,
-	teamID uuid.UUID, teamName string, approved *uuid.UUID, actor audit.Actor,
+	teamID uuid.UUID, teamName string, approved *uuid.UUID, actor audit.Actor, bulkActionID *uuid.UUID,
 ) error {
 	pending, err := q.ListPendingClaimRequestsOfAppForUpdate(ctx, dbq.ListPendingClaimRequestsOfAppForUpdateParams{
 		OrganizationID: m.OrgID, AppRegistrationID: app.ID,
@@ -372,23 +373,34 @@ func (s *Service) decidePending(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 			continue
 		}
 		status, reason := StatusDenied, fmt.Sprintf("The %s Team claimed this app registration.", teamName)
+		claimedBy := teamName
 		if approved != nil {
 			reason = fmt.Sprintf("An Organization admin approved the %s Team's claim request for this app registration.", teamName)
+			claimedBy = ""
 		}
 		if r.TeamID != nil && *r.TeamID == teamID {
 			status, reason = StatusCancelled, "The Team claimed this app registration directly."
 		}
-		if err := s.decide(ctx, tx, q, m, app, r, status, reason, true, actor); err != nil {
+		if err := s.decide(ctx, tx, q, m, app, r, status, reason, true, actor, decideEmail{claimedBy: claimedBy, bulkActionID: bulkActionID}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// decideEmail is what decide's email says besides the decision: the Team
+// whose direct claim decided it, if one did, and the bulk action, if it's
+// a bulk action's row, which sends its emails once for the whole bulk
+// action.
+type decideEmail struct {
+	claimedBy    string
+	bulkActionID *uuid.UUID
+}
+
 // decide decides a pending claim request, audits it and, unless it's
 // cancelled, emails its Team's owners the outcome.
 func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView,
-	r dbq.ClaimRequest, status, reason string, automatic bool, actor audit.Actor,
+	r dbq.ClaimRequest, status, reason string, automatic bool, actor audit.Actor, email decideEmail,
 ) error {
 	var why *string
 	if reason != "" {
@@ -439,8 +451,11 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 			Automatic:           automatic,
 			DecidedBy:           decidedBy,
 			Reason:              reason,
+			ClaimedBy:           email.claimedBy,
 			AppRegistrationURL:  s.appRegistrationURL(m, app.ID),
+			RequestsURL:         s.requestsURL(m),
 		},
+		BulkActionID: email.bulkActionID,
 	})
 	return err
 }
@@ -454,12 +469,9 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 // (*RequestRateLimitedError). A Team can have one pending
 // request per app registration (ErrRequestPending).
 func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistrationID, teamID uuid.UUID, justification string) (Request, error) {
-	justification, err := cleanText(justification, ErrInvalidJustification)
+	justification, err := CleanJustification(justification)
 	if err != nil {
 		return Request{}, err
-	}
-	if justification == "" {
-		return Request{}, fmt.Errorf("%w: say why the Team should have it", ErrInvalidJustification)
 	}
 	var id uuid.UUID
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -477,64 +489,93 @@ func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistra
 		if err := claimable(app); err != nil {
 			return err
 		}
-		window := int32(RequestWindow / time.Second)
 		if err := tenancy.CheckRequestBudget(ctx, q, m); err != nil {
 			return err
 		}
-		// A Team asking again for the same app registration within the
-		// window has already emailed the Organization admins.
-		resubmitted, err := q.TeamRequestedRecently(ctx, dbq.TeamRequestedRecentlyParams{
-			OrganizationID: m.OrgID, TeamID: &teamID, AppRegistrationID: app.ID, WindowSecs: window,
-		})
-		if err != nil {
-			return fmt.Errorf("check the Team's recent claim requests: %w", err)
-		}
-		teamName := access.TeamName()
-		r, err := q.InsertClaimRequest(ctx, dbq.InsertClaimRequestParams{
-			OrganizationID: m.OrgID, AppRegistrationID: app.ID, TeamID: &teamID, TeamName: teamName,
-			RequestedBy: &m.AccountID, Justification: justification,
-		})
-		if isUniqueViolation(err, "claim_requests_pending_key") {
-			return ErrRequestPending
-		}
-		if err != nil {
-			return fmt.Errorf("submit the claim request: %w", err)
-		}
-		id = r.ID
-		details := requestDetails(app, r)
-		details["adminsEmailed"] = !resubmitted
-		if err := audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.ClaimRequestSubmitted,
-			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(),
-			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: details,
-		}); err != nil {
-			return err
-		}
-		if resubmitted {
-			return nil
-		}
-		requester, err := displayName(ctx, q, m.AccountID)
-		if err != nil {
-			return err
-		}
-		_, err = s.recorder.Record(ctx, tx, m.OrgID, notify.Event{
-			Kind:               notify.KindClaimRequestSubmitted,
-			OrganizationAdmins: true,
-			Data: notify.ClaimRequestSubmittedData{
-				OrganizationName:    m.Name,
-				TeamName:            teamName,
-				AppRegistrationName: app.DisplayName,
-				RequestedBy:         requester,
-				Justification:       justification,
-				RequestsURL:         s.baseURL + "/o/" + m.Slug + "/requests",
-			},
-		})
+		id, err = s.submit(ctx, tx, q, m, access, app, justification, nil)
 		return err
 	})
 	if err != nil {
 		return Request{}, err
 	}
 	return s.getRequest(ctx, m, id, true)
+}
+
+// CleanJustification is a Request's justification as it's stored, trimmed,
+// or ErrInvalidJustification if it's empty, too long, or isn't valid text.
+func CleanJustification(justification string) (string, error) {
+	justification, err := cleanText(justification, ErrInvalidJustification)
+	if err != nil {
+		return "", err
+	}
+	if justification == "" {
+		return "", fmt.Errorf("%w: say why the Team should have it", ErrInvalidJustification)
+	}
+	return justification, nil
+}
+
+// submit submits, in q's transaction, under the Organization's lock, the
+// claim request of access's Team for app, which the caller has checked may
+// be claimed, audits it and, unless the Team submitted one for it within
+// RequestWindow, emails the Organization admins: for a bulk Request's row,
+// bulkActionID, once for the whole bulk action (notify.Event.BulkActionID).
+func (s *Service) submit(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess,
+	app dbq.AppRegistrationView, justification string, bulkActionID *uuid.UUID,
+) (uuid.UUID, error) {
+	teamID := access.TeamID()
+	window := int32(RequestWindow / time.Second)
+	// A Team asking again for the same app registration within the
+	// window has already emailed the Organization admins.
+	resubmitted, err := q.TeamRequestedRecently(ctx, dbq.TeamRequestedRecentlyParams{
+		OrganizationID: m.OrgID, TeamID: &teamID, AppRegistrationID: app.ID, WindowSecs: window,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("check the Team's recent claim requests: %w", err)
+	}
+	teamName := access.TeamName()
+	r, err := q.InsertClaimRequest(ctx, dbq.InsertClaimRequestParams{
+		OrganizationID: m.OrgID, AppRegistrationID: app.ID, TeamID: &teamID, TeamName: teamName,
+		RequestedBy: &m.AccountID, Justification: justification, BulkActionID: bulkActionID,
+	})
+	if isUniqueViolation(err, "claim_requests_pending_key") {
+		return uuid.Nil, ErrRequestPending
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("submit the claim request: %w", err)
+	}
+	details := requestDetails(app, r)
+	details["adminsEmailed"] = !resubmitted
+	if bulkActionID != nil {
+		details["bulkActionId"] = bulkActionID.String()
+	}
+	if err := audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.ClaimRequestSubmitted,
+		TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(),
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: details,
+	}); err != nil {
+		return uuid.Nil, err
+	}
+	if resubmitted {
+		return r.ID, nil
+	}
+	requester, err := displayName(ctx, q, m.AccountID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = s.recorder.Record(ctx, tx, m.OrgID, notify.Event{
+		Kind:               notify.KindClaimRequestSubmitted,
+		OrganizationAdmins: true,
+		Data: notify.ClaimRequestSubmittedData{
+			OrganizationName:    m.Name,
+			TeamName:            teamName,
+			AppRegistrationName: app.DisplayName,
+			RequestedBy:         requester,
+			Justification:       justification,
+			RequestsURL:         s.requestsURL(m),
+		},
+		BulkActionID: bulkActionID,
+	})
+	return r.ID, err
 }
 
 // Approve approves a pending claim request: its Team claims the app
@@ -584,11 +625,11 @@ func (s *Service) decideAsAdmin(ctx context.Context, m tenancy.Membership, reque
 				return err
 			}
 		}
-		if err := s.decide(ctx, tx, q, m, app, r, status, reason, false, actor); err != nil {
+		if err := s.decide(ctx, tx, q, m, app, r, status, reason, false, actor, decideEmail{}); err != nil {
 			return err
 		}
 		if status == StatusApproved {
-			return s.decidePending(ctx, tx, q, m, app, *r.TeamID, r.TeamName, &r.ID, actor)
+			return s.decidePending(ctx, tx, q, m, app, *r.TeamID, r.TeamName, &r.ID, actor, nil)
 		}
 		return nil
 	})
@@ -628,7 +669,7 @@ func (s *Service) Cancel(ctx context.Context, m tenancy.Membership, requestID uu
 		if err != nil {
 			return err
 		}
-		return s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, m.MemberActor(role))
+		return s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, m.MemberActor(role), decideEmail{})
 	})
 	if err != nil {
 		return Request{}, err
@@ -848,6 +889,11 @@ func (s *Service) getRequest(ctx context.Context, m tenancy.Membership, id uuid.
 
 func (s *Service) appRegistrationURL(m tenancy.Membership, id uuid.UUID) string {
 	return s.baseURL + "/o/" + m.Slug + "/app-registrations/" + id.String()
+}
+
+// requestsURL is the Organization's Requests page.
+func (s *Service) requestsURL(m tenancy.Membership) string {
+	return s.baseURL + "/o/" + m.Slug + "/requests"
 }
 
 // appDetails is an app registration in an audit entry's details.

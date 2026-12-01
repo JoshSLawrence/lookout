@@ -2,11 +2,14 @@
 -- Records an event. If it's about one of the Organization's app
 -- registrations, it records what Subscriptions match on as the app
 -- registration is now: its Entra tenant, claiming Team and display name.
+-- bulk_action_id is the bulk action whose row recorded it, and held whether
+-- its delivery waits for that bulk action to end (§8.7).
 INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of,
-    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name)
+    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held)
 SELECT sqlc.arg(organization_id)::uuid, sqlc.arg(kind)::text, sqlc.arg(addresses)::text[], sqlc.arg(data)::jsonb,
     sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid, sqlc.narg(to_team_members_of)::uuid,
-    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE sqlc.arg(key_ids)::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name
+    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE sqlc.arg(key_ids)::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name,
+    sqlc.narg(bulk_action_id)::uuid, sqlc.arg(held)::boolean
 FROM (SELECT 1) AS one
 LEFT JOIN app_registrations a ON a.id = sqlc.narg(app_registration_id)::uuid AND a.organization_id = sqlc.arg(organization_id)::uuid
 LEFT JOIN claims c ON c.app_registration_id = a.id
@@ -35,6 +38,20 @@ ORDER BY accounts.id;
 
 -- name: GetNotificationEvent :one
 SELECT * FROM notification_events WHERE id = $1;
+
+-- name: ListHeldNotificationEvents :many
+-- The events a bulk action's rows recorded and held, in the order they were
+-- recorded, locked until the transaction ends, so two that send them don't
+-- both.
+SELECT * FROM notification_events
+WHERE organization_id = @organization_id AND bulk_action_id = @bulk_action_id AND held
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: ReleaseHeldNotificationEvents :exec
+-- Lets go of a bulk action's held events, once each is sent, as itself or
+-- as one email with others.
+UPDATE notification_events SET held = false WHERE id = ANY (@ids::uuid[]) AND held;
 
 -- name: GetOrganizationFooter :one
 -- What an email's footer says about its event's Organization, as it is when

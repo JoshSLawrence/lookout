@@ -400,7 +400,7 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 }
 
 const getBulkActionToRun = `-- name: GetBulkActionToRun :one
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification
 FROM bulk_actions
 WHERE id = $1
 `
@@ -415,10 +415,12 @@ type GetBulkActionToRunRow struct {
 	EndedAt        *time.Time
 	TeamID         *uuid.UUID
 	TeamName       *string
+	Justification  *string
 }
 
 // What the job needs of a bulk action: its Organization, the Account it
-// runs as, its action and status, and the Team a Claim claims for.
+// runs as, its action and status, the Team a Claim or a Request is for, and
+// a Request's justification.
 func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulkActionToRunRow, error) {
 	row := q.db.QueryRow(ctx, getBulkActionToRun, id)
 	var i GetBulkActionToRunRow
@@ -432,6 +434,7 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 		&i.EndedAt,
 		&i.TeamID,
 		&i.TeamName,
+		&i.Justification,
 	)
 	return i, err
 }
@@ -1013,20 +1016,28 @@ func (q *Queries) SetBulkWriteBudget(ctx context.Context, arg SetBulkWriteBudget
 }
 
 const startBulkAction = `-- name: StartBulkAction :exec
-UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = $1, team_name = $2
-WHERE id = $3 AND status = 'prepared'
+UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = $1, team_name = $2,
+    justification = $3
+WHERE id = $4 AND status = 'prepared'
 `
 
 type StartBulkActionParams struct {
-	TeamID   *uuid.UUID
-	TeamName *string
-	ID       uuid.UUID
+	TeamID        *uuid.UUID
+	TeamName      *string
+	Justification *string
+	ID            uuid.UUID
 }
 
 // Starts a prepared bulk action, for team_id's Team, named team_name, if
-// its action is for one (a Claim's).
+// its action is for one (a Claim's or a Request's), with a Request's
+// justification.
 func (q *Queries) StartBulkAction(ctx context.Context, arg StartBulkActionParams) error {
-	_, err := q.db.Exec(ctx, startBulkAction, arg.TeamID, arg.TeamName, arg.ID)
+	_, err := q.db.Exec(ctx, startBulkAction,
+		arg.TeamID,
+		arg.TeamName,
+		arg.Justification,
+		arg.ID,
+	)
 	return err
 }
 

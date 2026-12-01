@@ -160,6 +160,7 @@ type BulkAction struct {
 	TeamID         *uuid.UUID
 	TeamName       *string
 	OwnersReadAt   *time.Time
+	Justification  *string
 }
 
 type BulkActionItem struct {
@@ -219,6 +220,7 @@ type ClaimRequest struct {
 	DecidedBy         *uuid.UUID
 	Reason            *string
 	Automatic         bool
+	BulkActionID      *uuid.UUID
 }
 
 type ClientSecret struct {
@@ -542,6 +544,8 @@ type NotificationEvent struct {
 	EntraTenantID        *uuid.UUID
 	TeamID               *uuid.UUID
 	AppRegistrationName  *string
+	BulkActionID         *uuid.UUID
+	Held                 bool
 }
 
 type Organization struct {

@@ -1,1 +1,1 @@
-Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}
+{{if .Count}}Claim requests {{if .Approved}}approved{{else}}denied{{end}}: {{many .Count "app registration"}} for the {{.TeamName}} Team{{else}}Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}{{end}}

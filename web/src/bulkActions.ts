@@ -121,11 +121,11 @@ export function selectionAnnouncement(words: ReturnType<typeof selectionWords>):
 export interface BulkCan {
   /** Whether they manage the Team, as its Team owner or an Organization admin. */
   manage: (teamId: string) => boolean;
-  /** Whether they may claim for any Team: they manage one. */
+  /** Whether they may claim, or request, for any Team: they manage one. */
   claim: boolean;
 }
 
-/** The bulk actions of the app registration lists, in the bar's order (§2): Claim, then Clean up expired, which deletes, last. */
+/** The bulk actions of the app registration lists, in the bar's order (§2): Claim, Request, then Clean up expired, which deletes, last. */
 export interface AppRegistrationBulkAction {
   action: BulkActionName;
   /** The bar's button, before its "…". */
@@ -155,6 +155,21 @@ export const claim: AppRegistrationBulkAction = {
   applies: (app, can) => can.claim && canBeClaimed(app),
 };
 
+/**
+ * Request, in bulk (§7.2, slice 5). The guess is the row's own Request
+ * button's, as Claim's: unclaimed, not a connection's, not deleted in
+ * Entra, and a Team to request for. Whether the Team already asks for it
+ * is the server's to say, as each row is requested.
+ */
+export const request: AppRegistrationBulkAction = {
+  action: "app_registrations.request",
+  label: "Request",
+  some: (applies, selected) =>
+    `Request ${applies.toLocaleString()} of ${selected.toLocaleString()}`,
+  danger: false,
+  applies: (app, can) => can.claim && canBeClaimed(app),
+};
+
 export const cleanUpExpired: AppRegistrationBulkAction = {
   action: "app_registrations.clean_up_expired",
   label: "Clean up expired",
@@ -174,6 +189,7 @@ export const cleanUpExpired: AppRegistrationBulkAction = {
 export const bulkActionTitles: Record<BulkActionName, string> = {
   "app_registrations.clean_up_expired": "Clean up expired client secrets",
   "app_registrations.claim": "Claim app registrations",
+  "app_registrations.request": "Request app registrations",
 };
 
 /** How many rows were skipped for reason, as it was prepared or as it ran, or, given asItRan, only so. */
@@ -196,6 +212,7 @@ function skippedAsItRanOf(b: BulkAction): number {
  */
 function skippedAsItRanWords(b: BulkAction): string[] {
   if (b.action === "app_registrations.claim") return claimSkippedWords(b);
+  if (b.action === "app_registrations.request") return requestSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
   const askedAgain = skippedFor(b, "asked_again");
   return [
@@ -238,7 +255,44 @@ export function claimConsequence(b: BulkAction, now = Date.now()): string {
   return `Lookout’s last sync, ${syncAgo(b.ownersReadAt, now)}, has you as an Entra owner of ${these} claimed for the Team directly.${others}`;
 }
 
-/** The Team a Claim claims for, as the line names it: "the Payments Team", or "its Team" if it hasn't one yet. */
+/**
+ * A Request's paragraph of consequence (§7.2): the Organization admins get
+ * one email about them once it's done, and decide each one. It doesn't
+ * count them: a row the Team requested in the last hour emails no one.
+ */
+export function requestConsequence(b: BulkAction): string {
+  return b.counts.waiting === 1
+    ? "Organization admins get an email about it once it’s done, and decide it."
+    : "Organization admins get one email about them once it’s done, and decide each one.";
+}
+
+/**
+ * What a Request's line says of the rows skipped as it ran, each kind in a
+ * sentence: those the Team already asked for, those claimed by then, and
+ * any other.
+ */
+function requestSkippedWords(b: BulkAction): string[] {
+  const n = (k: number) => k.toLocaleString();
+  const pending = skippedFor(b, "request_pending", true);
+  const claimed = skippedFor(b, "already_claimed", true);
+  const other = skippedAsItRanOf(b) - pending - claimed;
+  return [
+    pending > 0 &&
+      (pending === 1
+        ? `1 was skipped: ${theTeam(b)} already has a pending request for it.`
+        : `${n(pending)} were skipped: ${theTeam(b)} already has pending requests for them.`),
+    claimed > 0 &&
+      (claimed === 1
+        ? "1 was already claimed by the time Lookout came to it."
+        : `${n(claimed)} were already claimed by the time Lookout came to them.`),
+    other > 0 &&
+      (other === 1
+        ? "1 more was skipped as Lookout came to it."
+        : `${n(other)} more were skipped as Lookout came to them.`),
+  ].filter((w): w is string => typeof w === "string");
+}
+
+/** The Team a Claim claims for, or a Request requests for, as the line names it: "the Payments Team", or "its Team" if it hasn't one yet. */
 function theTeam(b: BulkAction): string {
   return b.teamName === undefined ? "its Team" : `the ${b.teamName} Team`;
 }
@@ -375,6 +429,7 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
     };
   }
   if (b.action === "app_registrations.claim") return claimEnding(b);
+  if (b.action === "app_registrations.request") return requestEnding(b);
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
     // Every row failed, or the rest were skipped as it ran: it says which.
@@ -481,6 +536,44 @@ function claimEnding(b: BulkAction): BulkLine {
   };
 }
 
+/**
+ * How a Request ended: "Requested 6 app registrations for the Payments
+ * Team." with what was skipped as it ran; with failures, a warning; nothing
+ * requested, danger if any failed.
+ */
+function requestEnding(b: BulkAction): BulkLine {
+  const failed = b.counts.failed;
+  const n = (k: number) => k.toLocaleString();
+  const skipped = requestSkippedWords(b);
+  const seeFailed = `See the ${n(failed)} that failed`;
+  if (b.counts.done === 0) {
+    const rest =
+      failed === 0
+        ? skipped.join(" ")
+        : skipped.length === 0
+          ? failed === 1
+            ? "It failed."
+            : `All ${n(failed)} failed.`
+          : [`${n(failed)} failed.`, ...skipped].join(" ");
+    return {
+      tone: failed > 0 ? "danger" : "info",
+      running: false,
+      lead: "Nothing was requested.",
+      rest,
+      see: failed > 0 ? seeFailed : "See each result",
+      failed: failed > 0,
+    };
+  }
+  return {
+    tone: failed > 0 ? "warning" : "success",
+    running: false,
+    lead: `Requested ${counted(b.counts.done, "app registration")} for ${theTeam(b)}.`,
+    rest: [failed > 0 && `${n(failed)} failed.`, ...skipped].filter(Boolean).join(" "),
+    see: failed > 0 ? seeFailed : "See each result",
+    failed: failed > 0,
+  };
+}
+
 /** What a running bulk action is doing, as its line's bold part says it. */
 function ing(b: BulkAction): string {
   switch (b.action) {
@@ -488,6 +581,8 @@ function ing(b: BulkAction): string {
       return "Cleaning up expired client secrets";
     case "app_registrations.claim":
       return `Claiming for ${theTeam(b)}`;
+    case "app_registrations.request":
+      return `Requesting for ${theTeam(b)}`;
   }
 }
 

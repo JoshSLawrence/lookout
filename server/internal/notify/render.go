@@ -36,7 +36,8 @@ type TestData struct {
 }
 
 // ClaimRequestSubmittedData is what the email to Organization admins about
-// a new claim request says.
+// a new claim request says, or, with Count, about a bulk Request's claim
+// requests, all for one Team with one justification (bulk-actions.md §8.7).
 type ClaimRequestSubmittedData struct {
 	OrganizationName    string `json:"organizationName"`
 	TeamName            string `json:"teamName"`
@@ -45,10 +46,13 @@ type ClaimRequestSubmittedData struct {
 	Justification       string `json:"justification"`
 	// RequestsURL is the Organization's Requests page.
 	RequestsURL string `json:"requestsUrl"`
+	appRegistrations
 }
 
 // ClaimRequestDecidedData is what the email to the requesting Team's Team
-// owners about a decided claim request says.
+// owners about a decided claim request says, or, with Count, about several
+// of the Team's decided alike in one bulk action, such as a bulk Claim
+// (bulk-actions.md §8.7).
 type ClaimRequestDecidedData struct {
 	OrganizationName    string `json:"organizationName"`
 	TeamName            string `json:"teamName"`
@@ -60,9 +64,32 @@ type ClaimRequestDecidedData struct {
 	// DecidedBy is the Organization admin who decided it.
 	DecidedBy string `json:"decidedBy"`
 	Reason    string `json:"reason,omitempty"`
-	// AppRegistrationURL is the app registration's page.
+	// ClaimedBy, for one denied automatically because another Team claimed
+	// the app registration directly, is that Team, which Reason names too:
+	// several such say it once, for them all.
+	ClaimedBy string `json:"claimedBy,omitempty"`
+	// AppRegistrationURL is the app registration's page, for one.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RequestsURL is the Organization's Requests page, which an email about
+	// several links to.
+	RequestsURL string `json:"requestsUrl,omitempty"`
+	appRegistrations
 }
+
+// MaxListedAppRegistrations is the most app registrations an email about
+// several lists by name; it counts the rest (bulk-actions.md §8.7).
+const MaxListedAppRegistrations = 20
+
+// appRegistrations are the app registrations an email about several of
+// them is about: the first MaxListedAppRegistrations of their names, and
+// how many in all. Count is 0 in an email about one.
+type appRegistrations struct {
+	AppRegistrations []string `json:"appRegistrations,omitempty"`
+	Count            int      `json:"count,omitempty"`
+}
+
+// More is how many of them the email doesn't name.
+func (a appRegistrations) More() int { return max(a.Count-len(a.AppRegistrations), 0) }
 
 // MembershipRequestSubmittedData is what the email to a Team's owners about
 // a new Membership request says.
@@ -634,6 +661,13 @@ var funcs = map[string]any{
 	// exemption is an exempt client secret's line: “Rotated by hand.”,
 	// since 12 Nov 2026.
 	"exemption": formatExemption,
+	// many counts as plural does, with a comma between each group of three
+	// digits: (many .Count "app registration") is "2,000 app
+	// registrations".
+	"many": many,
+	// digits writes a number with a comma between each group of three
+	// digits: "1,980".
+	"digits": groupDigits,
 }
 
 func formatExemption(e *ExemptionNote) string {

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -324,6 +325,32 @@ func samples() []sample {
 		"Our Team owners are Sam Rivera and Blake Chen, and the on-call rota covers it out of hours.\n\n" +
 		"We need it rotated into our vault before the January audit."
 
+	// A bulk Request's one email (bulk-actions.md §8.7): 26 app
+	// registrations, of which it names the first 20.
+	bulkNames := make([]string, 0, 26)
+	for i := range 26 {
+		bulkNames = append(bulkNames, "payments-batch-"+strconv.Itoa(i + 101)[1:])
+	}
+	claimsSubmitted := claimSubmitted
+	claimsSubmitted.AppRegistrationName = ""
+	claimsSubmitted.setAppRegistrations(bulkNames)
+	// A bulk Claim by the Ledger Team, which decided three of the Payments
+	// Team's pending requests: one email to Payments for the three.
+	claimsDeniedClaimed := claimDeniedAuto
+	claimsDeniedClaimed.AppRegistrationName, claimsDeniedClaimed.AppRegistrationURL = "", ""
+	claimsDeniedClaimed.DecidedBy, claimsDeniedClaimed.ClaimedBy = "Alex Morgan", "Ledger"
+	claimsDeniedClaimed.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsDeniedClaimed.setAppRegistrations([]string{"Fabrikam Connector", "ledger-sync", "ledger-reports"})
+	claimsApproved := claimDecided
+	claimsApproved.AppRegistrationName, claimsApproved.AppRegistrationURL = "", ""
+	claimsApproved.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsApproved.setAppRegistrations([]string{"Fabrikam Connector", "payments-batch-01"})
+	// Denied by an admin, as a bulk Deny will (slice 6): 26, of which it
+	// names the first 20.
+	claimsDenied := claimsApproved
+	claimsDenied.Approved, claimsDenied.Reason = false, claimDenied.Reason
+	claimsDenied.setAppRegistrations(bulkNames)
+
 	membershipSubmitted := MembershipRequestSubmittedData{
 		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
 		Message:     "I'm on call for the payroll export from next month.",
@@ -465,6 +492,10 @@ func samples() []sample {
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},
 		{"claim_request_denied", KindClaimRequestDecided, claimDenied},
 		{"claim_request_denied_auto", KindClaimRequestDecided, claimDeniedAuto},
+		{"claim_requests_submitted_bulk", KindClaimRequestSubmitted, claimsSubmitted},
+		{"claim_requests_denied_claimed_bulk", KindClaimRequestDecided, claimsDeniedClaimed},
+		{"claim_requests_approved_bulk", KindClaimRequestDecided, claimsApproved},
+		{"claim_requests_denied_bulk", KindClaimRequestDecided, claimsDenied},
 		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
 		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},

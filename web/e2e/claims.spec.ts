@@ -225,7 +225,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
 // Entra owners Lookout's last sync mirrored, with no call to Entra. Dana is
 // an Entra owner of Fabrikam Website and not of Fabrikam Orders, so Website
 // is claimed, Orders skipped with the reason, and the result line's
-// "Request it…" opens Request for it.
+// "Request it…" requests it in bulk (slice 5).
 test("a Team owner claims in bulk the rows the last sync has them owning, and requests the rest", async ({
   page,
   browser,
@@ -303,19 +303,23 @@ test("a Team owner claims in bulk the rows the last sync has them owning, and re
     );
     await expect(appRow(dana, "Fabrikam Website").getByRole("link", { name: team })).toBeVisible();
 
-    // Request it… opens Request for the row skipped for ownership.
+    // Request it… requests the row skipped for ownership in bulk, for the
+    // Claim's Team: one row, so nothing is typed, as for one Request.
     await dana.getByRole("button", { name: "Request it…" }).click();
-    const request = dana.getByRole("dialog", {
-      name: "Request the app registration Fabrikam Orders",
-    });
+    const request = dana.getByRole("dialog", { name: "Request 1 app registration" });
+    await expect(request).toContainText(
+      "Organization admins get an email about it once it’s done, and decide it.",
+    );
     await expect(request.getByRole("combobox", { name: "Team" })).toHaveValue(team);
+    await expect(request.getByRole("textbox", { name: /to confirm/ })).toHaveCount(0);
     await request
       .getByRole("textbox", { name: "Justification" })
       .fill("Payments runs the order export.");
-    await request.getByRole("button", { name: "Send request" }).click();
-    await expect(notifications(dana)).toContainText(
-      `Requested Fabrikam Orders for the ${team} Team.`,
-    );
+    await request.getByRole("button", { name: "Request 1 app registration" }).click();
+    await expect(request).toBeHidden();
+    await expect(
+      dana.locator("b", { hasText: `Requested 1 app registration for the ${team} Team.` }),
+    ).toBeVisible({ timeout: 30_000 });
     await danaContext.close();
 
     // The claim's entry says the mirror was the check.
@@ -329,6 +333,11 @@ test("a Team owner claims in bulk the rows the last sync has them owning, and re
       page
         .getByRole("row")
         .filter({ hasText: /Started claiming 1 app registration for the .* Team, skipping 2/ }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ hasText: /Started requesting 1 app registration for the .* Team/ }),
     ).toBeVisible();
   } finally {
     await freeFakeFabrikam(page);

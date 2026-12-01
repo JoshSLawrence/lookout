@@ -28,7 +28,7 @@ import {
   PopoverButton,
   RowPills,
 } from "../../components/AppRegistrationParts";
-import { claim, cleanUpExpired, matchesWhat, selectionWords } from "../../bulkActions";
+import { claim, cleanUpExpired, matchesWhat, request, selectionWords } from "../../bulkActions";
 import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
@@ -305,10 +305,11 @@ export function AppRegistrationList({
         });
   // An action is there only if it applies to a selected row; with all
   // that match, the browser can't know, so it is, with no count (§3), but
-  // for Claim, which needs a Team the person may claim for.
-  const actions = [claim, cleanUpExpired].flatMap((a): SelectionAction[] => {
+  // for Claim and Request, which need a Team the person may claim or
+  // request for.
+  const actions = [claim, request, cleanUpExpired].flatMap((a): SelectionAction[] => {
     let label = a.label;
-    if (a === claim && !can.claim) return [];
+    if ((a === claim || a === request) && !can.claim) return [];
     if (selection.state.kind === "ids") {
       const ticked = apps.filter((app) => selection.isSelected(app.id));
       const applies = ticked.filter((app) => a.applies(app, can)).length;

@@ -17,7 +17,7 @@ UPDATE claim_requests
 SET status = $1, decided_at = now(), decided_by = $2::uuid,
     reason = $3::text, automatic = $4
 WHERE organization_id = $5 AND id = $6 AND status = 'pending'
-RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic
+RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id
 `
 
 type DecideClaimRequestParams struct {
@@ -54,6 +54,7 @@ func (q *Queries) DecideClaimRequest(ctx context.Context, arg DecideClaimRequest
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -163,7 +164,7 @@ func (q *Queries) GetClaimForUpdate(ctx context.Context, arg GetClaimForUpdatePa
 }
 
 const getClaimRequestForUpdate = `-- name: GetClaimRequestForUpdate :one
-SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic FROM claim_requests
+SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id FROM claim_requests
 WHERE organization_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -190,6 +191,7 @@ func (q *Queries) GetClaimRequestForUpdate(ctx context.Context, arg GetClaimRequ
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -224,6 +226,12 @@ WITH recent AS (
     SELECT c.created_at FROM claim_requests c
     WHERE c.organization_id = $2::uuid AND c.requested_by = $3::uuid
       AND c.created_at > now() - make_interval(secs => $1::integer)
+      AND c.bulk_action_id IS NULL
+    UNION ALL
+    SELECT b.started_at FROM bulk_actions b
+    WHERE b.organization_id = $2::uuid AND b.account_id = $3::uuid
+      AND b.action = 'app_registrations.request'
+      AND b.started_at > now() - make_interval(secs => $1::integer)
     UNION ALL
     SELECT m.created_at FROM membership_requests m
     WHERE m.organization_id = $2::uuid AND m.requested_by = $3::uuid
@@ -249,7 +257,8 @@ type GetRecentRequestsByRow struct {
 // How many Requests, claim requests and Membership requests together, an
 // Account submitted in the Organization in the last window_secs seconds,
 // and how many whole seconds until the oldest of them leaves the window.
-// Both kinds share one budget.
+// Both kinds share one budget. A bulk Request counts once, as it started
+// (D11), and the claim requests its rows submitted not at all.
 func (q *Queries) GetRecentRequestsBy(ctx context.Context, arg GetRecentRequestsByParams) (GetRecentRequestsByRow, error) {
 	row := q.db.QueryRow(ctx, getRecentRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
 	var i GetRecentRequestsByRow
@@ -294,9 +303,9 @@ func (q *Queries) InsertClaim(ctx context.Context, arg InsertClaimParams) (Claim
 }
 
 const insertClaimRequest = `-- name: InsertClaimRequest :one
-INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic
+INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification, bulk_action_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id
 `
 
 type InsertClaimRequestParams struct {
@@ -306,10 +315,12 @@ type InsertClaimRequestParams struct {
 	TeamName          string
 	RequestedBy       *uuid.UUID
 	Justification     string
+	BulkActionID      *uuid.UUID
 }
 
 // The unique index on pending requests refuses a Team's second pending
 // request for the same app registration.
+// bulk_action_id is the bulk Request that submits it, if one does.
 func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequestParams) (ClaimRequest, error) {
 	row := q.db.QueryRow(ctx, insertClaimRequest,
 		arg.OrganizationID,
@@ -318,6 +329,7 @@ func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequest
 		arg.TeamName,
 		arg.RequestedBy,
 		arg.Justification,
+		arg.BulkActionID,
 	)
 	var i ClaimRequest
 	err := row.Scan(
@@ -334,6 +346,7 @@ func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequest
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -477,7 +490,7 @@ func (q *Queries) ListClaimRequests(ctx context.Context, arg ListClaimRequestsPa
 }
 
 const listPendingClaimRequestsOfAppForUpdate = `-- name: ListPendingClaimRequestsOfAppForUpdate :many
-SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic FROM claim_requests
+SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id FROM claim_requests
 WHERE organization_id = $1 AND app_registration_id = $2 AND status = 'pending'
 ORDER BY created_at, id
 FOR UPDATE
@@ -513,6 +526,7 @@ func (q *Queries) ListPendingClaimRequestsOfAppForUpdate(ctx context.Context, ar
 			&i.DecidedBy,
 			&i.Reason,
 			&i.Automatic,
+			&i.BulkActionID,
 		); err != nil {
 			return nil, err
 		}
@@ -525,7 +539,7 @@ func (q *Queries) ListPendingClaimRequestsOfAppForUpdate(ctx context.Context, ar
 }
 
 const listPendingClaimRequestsOfTeamForUpdate = `-- name: ListPendingClaimRequestsOfTeamForUpdate :many
-SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, a.display_name AS app_registration_name, a.entra_tenant_id
+SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, claim_requests.bulk_action_id, a.display_name AS app_registration_name, a.entra_tenant_id
 FROM claim_requests
 JOIN app_registrations a ON a.id = claim_requests.app_registration_id
 WHERE claim_requests.organization_id = $1 AND claim_requests.team_id = $2
@@ -553,6 +567,7 @@ type ListPendingClaimRequestsOfTeamForUpdateRow struct {
 	DecidedBy           *uuid.UUID
 	Reason              *string
 	Automatic           bool
+	BulkActionID        *uuid.UUID
 	AppRegistrationName string
 	EntraTenantID       uuid.UUID
 }
@@ -582,6 +597,7 @@ func (q *Queries) ListPendingClaimRequestsOfTeamForUpdate(ctx context.Context, a
 			&i.DecidedBy,
 			&i.Reason,
 			&i.Automatic,
+			&i.BulkActionID,
 			&i.AppRegistrationName,
 			&i.EntraTenantID,
 		); err != nil {

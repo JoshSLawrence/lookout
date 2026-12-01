@@ -1,6 +1,30 @@
-{{define "title"}}The {{.TeamName}} Team’s claim request for {{.AppRegistrationName}} was {{if .Approved}}approved{{else}}denied{{end}}{{end}}
+{{define "title"}}{{if .Count}}The {{.TeamName}} Team’s claim requests for {{many .Count "app registration"}} were {{if .Approved}}approved{{else}}denied{{end}}{{else}}The {{.TeamName}} Team’s claim request for {{.AppRegistrationName}} was {{if .Approved}}approved{{else}}denied{{end}}{{end}}{{end}}
 
 {{- define "body" -}}
+{{if .Count -}}
+{{if .Approved -}}
+{{.DecidedBy}} approved the {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}}. The Team now claims them.
+{{- else if .ClaimedBy -}}
+The {{.ClaimedBy}} Team claimed these {{many .Count "app registration"}} directly, so the {{.TeamName}} Team’s requests for them were denied automatically.
+{{- else if .Automatic -}}
+The {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}} were denied automatically.
+{{- else -}}
+{{.DecidedBy}} denied the {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}}.
+{{- end}}
+
+{{deflist (nameRows "App registration" .AppRegistrations)}}
+{{- if .More}}
+…and {{digits .More}} more
+{{- end}}
+{{- if and .Reason (not .ClaimedBy)}}
+
+Reason:
+{{.Reason}}
+{{- end}}
+
+Open the Requests page:
+{{.RequestsURL}}
+{{- else -}}
 {{if .Approved -}}
 {{.DecidedBy}} approved the {{.TeamName}} Team’s request to claim the app registration {{.AppRegistrationName}}. The Team now claims it.
 {{- else if .Automatic -}}
@@ -16,4 +40,5 @@ Reason:
 
 Open the app registration:
 {{.AppRegistrationURL}}
+{{- end}}
 {{- end}}
