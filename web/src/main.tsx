@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { newQueryClient } from "./api/queries";
 import { forgetUnknownPalette } from "./palette";
+import { trackScrollbarWidth } from "./scrollLock";
 import { browser } from "./signIn";
 import { startupRedirect } from "./startup";
 
@@ -18,6 +19,7 @@ if (!root) {
 const queryClient = newQueryClient();
 
 forgetUnknownPalette();
+trackScrollbarWidth();
 
 // Before anything else, move to the public base URL if the app was opened
 // at another origin: sign-in only works there.
