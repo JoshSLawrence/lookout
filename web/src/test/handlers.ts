@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw/http";
 import { delay } from "msw";
 
 import type { paths } from "../api/schema.gen";
+import { closeMatchesAllowed, fold, matches, tier, words } from "../search";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 
@@ -380,29 +381,38 @@ export const handlers = {
     ),
 
   /**
-   * The Organization's Teams, filtered and bounded by the request's q,
-   * match, mine and limit as the API does, with total counting every match.
-   * match=fuzzy also matches q's letters in order, and lists the best
-   * matches first, by the API's tiers.
+   * The Organization's Teams, as the API pages them: limit at a time (25,
+   * 1 to 100), from cursor, with total counting every match and nextCursor
+   * the next page. q matches by the one search's rules (search.ts), best
+   * match first; match=fuzzy also matches q's letters in order, after the
+   * rest. When nothing matches a q of 4 characters or more, close(q), if
+   * given, says which Teams are the closest, listed with closeMatches.
+   * countOnly answers with the total alone.
    */
   teams: (
-    { teams }: { teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"] },
+    {
+      teams,
+      close,
+    }: {
+      teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"];
+      close?: (q: string) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"];
+    },
     onRequest: (request: Request) => void = () => undefined,
   ) =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/teams"), ({ request }) => {
       onRequest(request);
       const search = new URL(request.url).searchParams;
-      const q = (search.get("q") ?? "").trim().toLowerCase();
+      const q = search.get("q") ?? "";
       const mine = search.get("mine") === "true";
-      const limit = Number(search.get("limit") ?? 200);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
         return HttpResponse.json(
-          { code: "bad_request", message: "invalid Team filter: limit must be between 1 and 500." },
+          { code: "bad_request", message: "invalid Team filter: limit must be between 1 and 100." },
           { status: 400 },
         );
       }
       const fuzzy = search.get("match") === "fuzzy";
-      const letters = q.replace(/\s/g, "");
+      const letters = fold(q).replace(/\s/g, "");
       const inOrder = (name: string) => {
         let at = 0;
         for (const c of letters) {
@@ -412,24 +422,44 @@ export const handlers = {
         }
         return true;
       };
-      const tier = (name: string) => {
-        const n = name.toLowerCase();
-        if (!fuzzy || n === q) return 0;
-        if (n.startsWith(q)) return 1;
-        const words = (x: string) => ` ${x.replace(/[-_./]/g, " ")}`;
-        if (words(n).includes(words(q))) return 2;
-        return n.includes(q) ? 3 : 4;
-      };
-      const matches = teams
-        .filter(
-          (t) =>
-            (t.name.toLowerCase().includes(q) || (fuzzy && inOrder(t.name.toLowerCase()))) &&
-            (!mine || t.myRole !== null),
-        )
-        .map((t, i) => ({ t, i, tier: tier(t.name) }))
+      const searched = words(q).length > 0;
+      const rank = (name: string) =>
+        !searched ? 0 : matches([name], q) ? tier(name, q) : fuzzy && inOrder(fold(name)) ? 5 : -1;
+      const mineOnly = teams.filter((t) => !mine || t.myRole !== null);
+      const found = mineOnly
+        .map((t, i) => ({ t, i, tier: rank(t.name) }))
+        .filter((r) => r.tier >= 0)
         .sort((a, b) => a.tier - b.tier || a.i - b.i)
         .map(({ t }) => t);
-      return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !fuzzy && !countOnly && closeMatchesAllowed(q) && close) {
+        const ids = new Set(mineOnly.map((t) => t.id));
+        const near = close(q)
+          .filter((t) => ids.has(t.id))
+          .slice(0, 20);
+        return HttpResponse.json({
+          teams: near,
+          total: 0,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          teams: [],
+          total: found.length,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      const page = found.slice(from, from + limit);
+      return HttpResponse.json({
+        teams: page,
+        total: found.length,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
     }),
 
   /** Looks up each of these Teams by ID, as GET .../teams/{teamId} does; any other is not found. */

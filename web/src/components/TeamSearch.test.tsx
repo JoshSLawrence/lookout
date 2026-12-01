@@ -209,8 +209,63 @@ describe("TeamSearch", () => {
     expect(options()).toEqual(["Team 0001", "Team 0004", "Team 0007", "Team 0010"]);
     expect(screen.getByText("4 Teams match.")).toBeInTheDocument();
     expect(asked.map((q) => [q.get("q"), q.get("mine"), q.get("match"), q.get("limit")])).toEqual([
-      ["team", "true", "fuzzy", "500"],
+      ["team", "true", "fuzzy", "100"],
     ]);
+  });
+
+  it("reads a Team owner's Teams a page at a time, so one they own past the first 100 is offered", async () => {
+    const asked: URLSearchParams[] = [];
+    // On 230 Teams, owning only the last.
+    const on = manyTeams(230).map((t, i) => ({
+      ...t,
+      myRole: i === 229 ? ("owner" as const) : ("member" as const),
+      canManage: i === 229,
+    }));
+    server.use(
+      handlers.getOrganization(fabrikam),
+      handlers.teams({ teams: on }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    renderWithQueries(<ChooseOne manageable />);
+    await userEvent.type(combobox(), "team");
+    expect(await screen.findByRole("option", { name: "Team 0230" })).toBeInTheDocument();
+    await settled();
+    expect(options()).toEqual(["Team 0230"]);
+    expect(asked.map((q) => [q.get("limit"), q.get("cursor")])).toEqual([
+      ["100", null],
+      ["100", "at100"],
+      ["100", "at200"],
+    ]);
+  });
+
+  it("reads past a page of 100 for as many more as it leaves out", async () => {
+    const asked: URLSearchParams[] = [];
+    const teams = manyTeams(150);
+    server.use(
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+    // The first 120 are chosen already.
+    renderWithQueries(
+      <TeamSearch
+        orgSlug="contoso"
+        label="Team"
+        clearOnPick
+        exclude={new Set(teams.slice(0, 120).map((t) => t.id))}
+        onChange={() => undefined}
+      />,
+    );
+    await userEvent.type(combobox(), "team");
+    await screen.findByRole("option", { name: "Team 0121" });
+    await settled();
+    expect(options()).toEqual(
+      ["0121", "0122", "0123", "0124", "0125", "0126", "0127", "0128"].map((n) => `Team ${n}`),
+    );
+    expect(asked.map((q) => [q.get("limit"), q.get("cursor")])).toEqual([
+      ["100", null],
+      ["28", "at100"],
+    ]);
+    // Those left out aren't counted: shown, and announced.
+    expect(screen.getAllByText(/^Showing 8 of 30 Teams/)).not.toHaveLength(0);
   });
 
   it("asks an Organization admin's search for as many more as it leaves out", async () => {

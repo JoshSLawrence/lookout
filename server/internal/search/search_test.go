@@ -2,6 +2,7 @@ package search_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,7 +225,7 @@ func TestQueryIsNeverInTheSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := pgx.NamedArgs{}
-	cond, near := q.CloseMatch("search_text", "close", args)
+	cond, near := search.CloseMatchUnpinned(q, "search_text", "close", args)
 	for _, sql := range []string{q.Match("search_text", "word", args), q.Tier("name_f", "typed", args), cond, near} {
 		if strings.Contains(sql, "ana") || strings.Contains(sql, "DROP") || strings.Contains(sql, `"x"`) {
 			t.Errorf("the SQL has what was typed in it: %s", sql)
@@ -232,24 +233,30 @@ func TestQueryIsNeverInTheSQL(t *testing.T) {
 	}
 }
 
+// closer is where a query runs: a pool, or one connection of it.
+type closer interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // closeMatches returns which of names are close matches for typed, nearest
 // first, as a list asks for them: in a transaction, with the threshold
-// pinned, unless pin is false.
-func closeMatches(t *testing.T, pool *pgxpool.Pool, typed string, names []string, pin bool) []string {
+// pinned by CloseMatch, unless pin is false.
+func closeMatches(t *testing.T, db closer, typed string, names []string, pin bool) []string {
 	t.Helper()
 	q, err := search.Parse(typed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		args := pgx.NamedArgs{"names": names}
+		cond, near := search.CloseMatchUnpinned(q, "c.search_text", "close", args)
 		if pin {
-			if err := search.PinCloseMatchThreshold(t.Context(), tx); err != nil {
+			var err error
+			if cond, near, err = q.CloseMatch(t.Context(), tx, "c.search_text", "close", args); err != nil {
 				return err
 			}
 		}
-		args := pgx.NamedArgs{"names": names}
-		cond, near := q.CloseMatch("c.search_text", "close", args)
 		rows, err := tx.Query(t.Context(), `SELECT name FROM (SELECT name, search_fold(name) AS search_text FROM unnest(@names::text[]) name) c
 			WHERE `+cond+` ORDER BY `+near+` DESC, name`, args)
 		if err != nil {
@@ -308,15 +315,29 @@ func TestCloseMatchThresholdIsPinned(t *testing.T) {
 		if _, err := d.Admin.Exec(t.Context(), "ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" SET pg_trgm.word_similarity_threshold = "+setting); err != nil {
 			t.Fatal(err)
 		}
-		// New connections, which take the database's setting.
-		pool := dbtest.OtherProcess(t, d.App)
+		// A new connection, which takes the database's setting. Each query
+		// runs on it, so the setting read after the pinned one is the
+		// same connection's.
+		conn, err := dbtest.OtherProcess(t, d.App).Acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
 		changed := false
 		for typed, w := range want {
-			if got := closeMatches(t, pool, typed, closeNames, true); !slices.Equal(got, w) {
+			if got := closeMatches(t, conn, typed, closeNames, true); !slices.Equal(got, w) {
 				t.Errorf("with the database's threshold at %s, close matches for %q = %q, want %q", setting, typed, got, w)
 			}
-			changed = changed || !slices.Equal(closeMatches(t, pool, typed, closeNames, false), w)
+			// The pin lasted only as long as its transaction.
+			var after string
+			if err := conn.QueryRow(t.Context(), "SELECT current_setting('pg_trgm.word_similarity_threshold')").Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after != setting {
+				t.Errorf("after a pinned close-match query, the connection's threshold is %s, want the database's %s", after, setting)
+			}
+			changed = changed || !slices.Equal(closeMatches(t, conn, typed, closeNames, false), w)
 		}
+		conn.Release()
 		if !changed {
 			t.Errorf("with the database's threshold at %s, unpinned close matches are as pinned ones: the test can't tell", setting)
 		}
@@ -428,10 +449,10 @@ func TestSearchesUseTheTrigramIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := pgx.NamedArgs{}
-	cond, _ := q.CloseMatch("search_text", "close", args)
 	// As a list asks for them: with the threshold pinned.
 	err = pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
-		if err := search.PinCloseMatchThreshold(ctx, tx); err != nil {
+		cond, _, err := q.CloseMatch(ctx, tx, "search_text", "close", args)
+		if err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `EXPLAIN SELECT id FROM accounts WHERE `+cond, args)
@@ -445,6 +466,54 @@ func TestSearchesUseTheTrigramIndex(t *testing.T) {
 			t.Logf("close matches for andersn, pinned:\n%s", p)
 		}
 		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What was typed is folded once a query, even under a generic plan, which
+// pgx's cached statements come to use: an InitPlan, not a call of
+// search_fold on each row's comparison (#432).
+func TestTermIsFoldedOncePerQuery(t *testing.T) {
+	pool := dbtest.Migrated(t).App
+	q, err := search.Parse("anders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := pgx.NamedArgs{}
+	cond := q.Match("search_text", "word", args) + " AND " + q.Tier("search_text", "typed", args) + " < 4"
+	// As a prepared statement's parameters.
+	cond = strings.NewReplacer("@word_0", "$1", "@typed", "$2").Replace(cond)
+	err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		for _, stmt := range []string{
+			"SET LOCAL plan_cache_mode = force_generic_plan",
+			"PREPARE folded_once(text, text) AS SELECT id FROM accounts WHERE " + cond,
+		} {
+			if _, err := tx.Exec(t.Context(), stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		rows, err := tx.Query(t.Context(), "EXPLAIN (VERBOSE) EXECUTE folded_once('anders', 'anders')")
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		plan := strings.Join(lines, "\n")
+		// What's evaluated for each row: the scan's conditions and filter.
+		perRow := false
+		for _, line := range lines {
+			if strings.Contains(line, "Cond:") || strings.Contains(line, "Filter:") {
+				perRow = perRow || strings.Contains(line, "search_fold(")
+			}
+		}
+		if perRow || !strings.Contains(plan, "InitPlan") {
+			t.Errorf("the generic plan folds what was typed for each row:\n%s", plan)
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -30,6 +30,7 @@ import {
   removeTeamMember,
   setTeamMemberRole,
   teamMembersQuery,
+  patchListedTeam,
   teamQuery,
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
@@ -117,6 +118,14 @@ export function TeamPage() {
   if (teamId === undefined) throw new Error("TeamPage is only for /o/$orgSlug/teams/$teamId");
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
+  // Whatever changes it here, such as its members, is in the list Back
+  // returns to: as it's loaded afresh, not from a cache that may be older
+  // than the list's (lists-at-scale.md §4.5).
+  const queryClient = useQueryClient();
+  const loadedTeam = team.isFetchedAfterMount && !team.isRefetchError ? team.data : undefined;
+  useEffect(() => {
+    if (loadedTeam) patchListedTeam(queryClient, orgSlug, loadedTeam, { own: false });
+  }, [queryClient, orgSlug, loadedTeam]);
   // Set when a dialog found the Team deleted: once the reload says so,
   // focus goes to the page's title, which then says the Team wasn't found.
   const titleOnceGone = useRef(false);
@@ -138,7 +147,6 @@ export function TeamPage() {
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
   const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
-  const queryClient = useQueryClient();
   // The open tab lives in the URL, so Back returns to it, and a link can
   // open one. The Activity's filters do too, so a link can open it filtered.
   const search = validateTeamSearch(useSearch({ strict: false }));

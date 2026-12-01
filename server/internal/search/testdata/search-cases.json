@@ -121,6 +121,9 @@
     { "note": "A digraph folds to its two letters", "query": "dzeko", "name": "ǅeko", "fields": [], "matches": true, "tier": 0 },
 
     { "note": "An application (client) ID is a field", "query": "3f2c", "name": "Payroll API", "fields": ["3f2c9a10-0000-4000-8000-000000000001"], "matches": true, "tier": 4 },
-    { "query": "3F2C9A10-0000-4000-8000-000000000001", "name": "Payroll API", "fields": ["3f2c9a10-0000-4000-8000-000000000001"], "matches": true, "tier": 4 }
+    { "query": "3F2C9A10-0000-4000-8000-000000000001", "name": "Payroll API", "fields": ["3f2c9a10-0000-4000-8000-000000000001"], "matches": true, "tier": 4 },
+
+    { "note": "A search that folds to nothing, such as only a combining accent, matches every row, in the last tier", "query": "\u0301", "name": "Pay", "fields": [], "matches": true, "tier": 4 },
+    { "query": "\u0301 \u0308", "name": "Payments Platform", "fields": ["payroll@fabrikam.example"], "matches": true, "tier": 4 }
   ]
 }

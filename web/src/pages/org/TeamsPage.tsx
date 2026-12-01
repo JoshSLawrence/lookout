@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Plus, Search, SearchX, Users } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { Plus, SearchX, Users } from "lucide-react";
+import { useId, useRef, useState, type Ref } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
+import { PopoverButton } from "../../components/AppRegistrationParts";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import {
   Button,
@@ -15,42 +16,68 @@ import {
   EmptyState,
   ErrorAlert,
   Field,
+  Highlight,
   Input,
+  ListFoot,
   ListStatus,
   PageHeader,
   Pill,
+  SearchBox,
   SkeletonRows,
   TabCount,
   Table,
   cx,
   dataLinkStyles,
+  moreStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
-import { teamRoleLabel } from "../../labels";
+import { counted, teamRoleLabel } from "../../labels";
+import { closeMatchesAllowed, cutToMaxLength, matches } from "../../search";
+import { usePagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
-import { useUrlSearchBox } from "../../useUrlSearchBox";
-import { MAX_TEAM_QUERY_LENGTH, validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
+import { useSearchBox } from "../../useSearchBox";
+import { useWidth } from "../../useWidth";
+import { validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
-const head: Column[] = [
-  "Team",
-  "Team owners",
-  { label: "Members", kind: "num" },
-  "Your role",
-  { label: "Actions", kind: "actions", className: stickyActionsHead },
-];
+/**
+ * Under 640px of the table's own width, the Team owners, members and your
+ * role go under the name, on one line, so the table never scrolls sideways
+ * (lists-at-scale.md §4.6, §6.3).
+ */
+const compactBelow = 640;
 
-/** How long the search waits for typing to pause. */
-const SEARCH_DEBOUNCE_MS = 300;
+function columnsFor(compact: boolean): Column[] {
+  return compact
+    ? ["Team", { label: "Actions", kind: "actions", className: stickyActionsHead }]
+    : [
+        "Team",
+        "Team owners",
+        { label: "Members", kind: "num" },
+        "Your role",
+        { label: "Actions", kind: "actions", className: stickyActionsHead },
+      ];
+}
+
+/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
+interface Drawn {
+  /** Which list they're of: the toggle, the search and how many. */
+  of: string;
+  teams: Team[];
+  mine: boolean;
+}
 
 /**
- * The Organization's Teams, searched by name: the Account's own, or all of
- * them. The search and the toggle live in the URL, so a reload keeps them;
- * the API filters and bounds the list. Any member can create a Team.
+ * The Organization's Teams, a page at a time: the Account's own, or all of
+ * them, searched by name (lists-at-scale.md §6.3). The search and the toggle
+ * live in the URL, so a reload keeps them; the API searches, ranks and pages.
+ * While it answers, the rows on screen narrow at once by the same rules.
+ * Any member can create a Team.
  */
 export function TeamsPage() {
   const orgSlug = useOrgSlug();
@@ -63,14 +90,65 @@ export function TeamsPage() {
   // Without a choice in the URL, All Teams: the Overview lists the
   // Account's own, and an Organization admin manages Teams they aren't on.
   const mine = search.mine ?? false;
-  const list = useQuery(teamListQuery(orgSlug, { q: search.q, mine }));
+  const box = useSearchBox({
+    search: search.q,
+    onSearch: (q) => {
+      setSearch({ ...search, q });
+    },
+  });
+  // What's typed, as it's searched for.
+  const typed = trimmedSearch(cutToMaxLength(box.text));
+  const paged = usePagedList(
+    "teams",
+    (rows) => teamListQuery(orgSlug, { q: search.q, mine }, rows),
+    {
+      items: (p) => p.teams,
+      total: (p) => p.total,
+      describe: (added, shown, total) =>
+        `${counted(added, "more Team")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
+      noun: { one: "Team", many: "Teams" },
+      id: (t) => t.id,
+    },
+  );
+  const list = paged.query;
   // The other side of the toggle, for its count.
   const other = useQuery(teamCountQuery(orgSlug, { q: search.q, mine: !mine }));
-  const total = list.data?.total;
+  // The whole list this side of the toggle, which a search is of.
+  const whole = useQuery({
+    ...teamCountQuery(orgSlug, { mine }),
+    enabled: search.q !== undefined || typed !== undefined,
+  });
+  const total = paged.foot.total;
   const counts = { mine: mine ? total : other.data, all: mine ? other.data : total };
-  const showAll = () => {
-    setSearch({ mine: false });
-  };
+  const wholeCount = search.q === undefined ? total : whole.data;
+  const closeMatches = list.data?.pages[0]?.closeMatches === true;
+
+  // The rows on screen, kept as they change, for a new search to narrow.
+  const shownKey = `${String(mine)} ${search.q ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.id ?? ""} ${paged.items?.at(-1)?.id ?? ""}`;
+  const [drawn, setDrawn] = useState<Drawn>();
+  if (paged.items !== undefined && drawn?.of !== shownKey) {
+    setDrawn({ of: shownKey, teams: paged.items, mine });
+  }
+  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
+  const searching =
+    typed !== undefined && (typed !== search.q || (paged.items === undefined && !list.isError));
+  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
+  const narrowed =
+    searching && drawn?.mine === mine
+      ? drawn.teams.filter((t) => matches([t.name], typed))
+      : undefined;
+  const teams = narrowed ?? paged.items;
+  const mark = narrowed ? typed : closeMatches ? undefined : search.q;
+
+  const root = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const allTeams = useRef<HTMLButtonElement>(null);
+  const width = useWidth(root);
+  const compact = width > 0 && width < compactBelow;
+  const columns = columnsFor(compact);
+  const which = mine ? "Your Teams" : "All Teams";
+  const quoted = search.q !== undefined && `“${search.q}”`;
+  const closest = list.data?.pages[0]?.teams.length ?? 0;
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -79,136 +157,109 @@ export function TeamsPage() {
         description="A Team claims app registrations, gets their expiry emails and rotates their client secrets."
         actions={<CreateTeamDialog orgSlug={orgSlug} />}
       />
-      <Filters search={search} mine={mine} counts={counts} onChange={setSearch} />
-      <ErrorAlert error={list.error} />
-      <div className="mt-4">
-        <ListStatus
-          count={total}
-          noun="Team"
-          qualifiers={[
-            mine ? "Your Teams" : "All Teams",
-            search.q !== undefined && `“${search.q}”`,
-          ]}
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchBox
+          box={box}
+          label="Search Teams"
+          placeholder="Search Teams…"
+          searching={searching}
+          inputRef={searchInput}
         />
+        <div role="group" aria-label="Which Teams" className="flex gap-1.5">
+          <ToggleChip
+            pressed={mine}
+            count={counts.mine}
+            onClick={() => {
+              setSearch({ ...search, mine: true });
+            }}
+            label="Your Teams"
+          />
+          <ToggleChip
+            ref={allTeams}
+            pressed={!mine}
+            count={counts.all}
+            onClick={() => {
+              setSearch({ ...search, mine: false });
+            }}
+            label="All Teams"
+          />
+        </div>
       </div>
-      {list.data === undefined ? (
-        !list.isError && (
+      <div ref={root} className="mt-4">
+        <ErrorAlert error={list.error} />
+        {searching ? (
+          <ListStatus count={wholeCount} noun="Team" searching />
+        ) : closeMatches ? (
+          <ListStatus
+            count={0}
+            of={wholeCount}
+            noun="Team"
+            qualifiers={[
+              which,
+              quoted,
+              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+            ]}
+          />
+        ) : (
+          <ListStatus
+            count={total}
+            of={search.q === undefined ? undefined : wholeCount}
+            noun="Team"
+            qualifiers={[which, quoted]}
+            loaded={paged.status}
+          />
+        )}
+        {teams === undefined ? (
+          !list.isError && (
+            <>
+              <p className="sr-only">Loading Teams…</p>
+              <Table head={columns} label="Teams">
+                <SkeletonRows columns={columns.length} />
+              </Table>
+            </>
+          )
+        ) : teams.length === 0 ? (
+          !narrowed && (
+            <NoTeams
+              q={search.q}
+              mine={mine}
+              allMatch={counts.all}
+              // On Your Teams, All Teams' count is the other side's.
+              allCountFailed={mine && other.isError}
+              onClearSearch={() => {
+                // Its button goes with the message: focus goes back to the box, as from the ✕.
+                box.clear();
+                searchInput.current?.focus();
+              }}
+              onSearchAll={() => {
+                // The same search, of every Team: focus goes to the toggle it set.
+                setSearch({ ...search, mine: false });
+                allTeams.current?.focus();
+              }}
+              onShowAll={() => {
+                setSearch({ mine: false });
+              }}
+            />
+          )
+        ) : (
           <>
-            <p className="sr-only">Loading Teams…</p>
-            <Table head={head} label="Teams">
-              <SkeletonRows columns={head.length} />
-            </Table>
+            {closeMatches && !narrowed && search.q !== undefined && (
+              <Callout tone="info" className="mb-3">
+                <p>Nothing matches “{search.q}” exactly. These are close.</p>
+              </Callout>
+            )}
+            <TeamTable
+              orgSlug={orgSlug}
+              teams={teams}
+              columns={columns}
+              compact={compact}
+              mark={mark}
+            />
           </>
-        )
-      ) : list.data.teams.length === 0 ? (
-        <NoTeams
-          q={search.q}
-          mine={mine}
-          onClearSearch={() => {
-            setSearch({ ...search, q: undefined });
-          }}
-          onShowAll={showAll}
-        />
-      ) : (
-        <>
-          <TeamTable orgSlug={orgSlug} teams={list.data.teams} />
-          {list.data.total > list.data.teams.length && (
-            <Callout tone="info" className="mt-3">
-              <p>
-                Showing {list.data.teams.length} of {list.data.total} Teams. Search by name to
-                narrow the list.
-              </p>
-            </Callout>
-          )}
-        </>
-      )}
+        )}
+        {!narrowed && <ListFoot foot={paged.foot} />}
+      </div>
     </main>
-  );
-}
-
-/**
- * Above the list: the name search, which waits for typing to pause before
- * it changes the URL, and the Your Teams / All Teams toggle, each side with
- * how many Teams it has.
- */
-function Filters({
-  search,
-  mine,
-  counts,
-  onChange,
-}: {
-  search: TeamsSearch;
-  /** Which side of the toggle is on: Your Teams, or All Teams. */
-  mine: boolean;
-  counts: { mine: number | undefined; all: number | undefined };
-  onChange: (s: TeamsSearch) => void;
-}) {
-  const { text: q, setText: setQ, typed, sent, composition } = useUrlSearchBox(search.q);
-  const sendNow = () => {
-    sent(typed);
-    onChange({ ...search, q: typed });
-  };
-  const send = useEffectEvent(sendNow);
-  useEffect(() => {
-    if (typed === search.q) return;
-    const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed, search.q]);
-
-  return (
-    <form
-      role="search"
-      aria-label="Filter Teams"
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-      }}
-    >
-      <div className="relative min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
-        <Search
-          aria-hidden
-          size={15}
-          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
-        />
-        <Input
-          type="search"
-          aria-label="Team name contains"
-          placeholder="Team name contains…"
-          value={q}
-          maxLength={MAX_TEAM_QUERY_LENGTH}
-          onChange={(e) => {
-            setQ(e.target.value);
-          }}
-          {...composition}
-          // Leaving the box, such as for a link, puts what's typed in the URL
-          // at once, so the entry keeps it.
-          onBlur={() => {
-            if (typed !== search.q) sendNow();
-          }}
-          className="pl-8"
-        />
-      </div>
-      <div role="group" aria-label="Which Teams" className="flex gap-1.5">
-        <ToggleChip
-          pressed={mine}
-          count={counts.mine}
-          onClick={() => {
-            onChange({ ...search, mine: true });
-          }}
-          label="Your Teams"
-        />
-        <ToggleChip
-          pressed={!mine}
-          count={counts.all}
-          onClick={() => {
-            onChange({ ...search, mine: false });
-          }}
-          label="All Teams"
-        />
-      </div>
-    </form>
   );
 }
 
@@ -218,11 +269,13 @@ function Filters({
  * tab's does (TabCount).
  */
 function ToggleChip({
+  ref,
   pressed,
   count,
   onClick,
   label,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   pressed: boolean;
   count: number | undefined;
   onClick: () => void;
@@ -230,6 +283,7 @@ function ToggleChip({
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-pressed={pressed}
       aria-label={count === undefined ? undefined : `${label}, ${String(count)}`}
@@ -253,29 +307,53 @@ function ToggleChip({
 function NoTeams({
   q,
   mine,
+  allMatch,
+  allCountFailed,
   onClearSearch,
+  onSearchAll,
   onShowAll,
 }: {
   q: string | undefined;
   mine: boolean;
+  /** How many of All Teams match the search, once counted. */
+  allMatch: number | undefined;
+  /** Whether counting them failed. */
+  allCountFailed: boolean;
   /** Clears the search, keeping the toggle as it is. */
   onClearSearch: () => void;
+  /** Keeps the search, of All Teams. */
+  onSearchAll: () => void;
   onShowAll: () => void;
 }) {
   if (q !== undefined) {
+    // On Your Teams, Search all Teams, where All Teams could show something:
+    // a match, or close matches, which a count doesn't count; or where it
+    // couldn't be counted. Never only to show another empty list.
+    const closeAllowed = closeMatchesAllowed(q);
+    const searchAll =
+      mine && (closeAllowed || allCountFailed || (allMatch !== undefined && allMatch > 0));
+    // Until that's known, no actions, so Clear search doesn't move when it comes.
+    const settled = !mine || closeAllowed || allCountFailed || allMatch !== undefined;
     return (
       <EmptyState
         icon={SearchX}
-        title="Nothing matches"
+        title={`No Team matches “${q}”`}
         action={
-          <Button variant="primary" size="sm" onClick={onClearSearch}>
-            Clear filters
-          </Button>
+          settled ? (
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="primary" size="sm" onClick={onClearSearch}>
+                Clear search
+              </Button>
+              {searchAll && (
+                <Button size="sm" onClick={onSearchAll}>
+                  Search all Teams
+                </Button>
+              )}
+            </div>
+          ) : undefined
         }
       >
-        {mine
-          ? `None of your Teams has a name containing “${q}”.`
-          : `No Team in this Organization has a name containing “${q}”.`}
+        {mine ? "The search looks at the names of your Teams." : "The search looks at Team names."}
       </EmptyState>
     );
   }
@@ -301,31 +379,108 @@ function NoTeams({
   );
 }
 
-function TeamTable({ orgSlug, teams }: { orgSlug: string; teams: Team[] }) {
+/** How many Team owners a row names before "+N" (lists-at-scale.md D8). */
+const OWNERS_SHOWN = 2;
+
+/**
+ * A Team's owners on one line: the first two by name, then "+N", which shows
+ * the rest in a popover named "12 more Team owners of Payments Platform".
+ */
+function Owners({ team }: { team: Team }) {
+  const shown = team.owners.slice(0, OWNERS_SHOWN);
+  const rest = team.owners.slice(OWNERS_SHOWN);
+  const more = `${counted(rest.length, "more Team owner")} of ${team.name}`;
   return (
-    <Table head={head} label="Teams">
+    <>
+      {shown.map((o) => o.displayName).join(", ")}
+      {rest.length > 0 && (
+        <>
+          {" "}
+          <PopoverButton
+            label={more}
+            popoverLabel={more}
+            className={cx("text-fg-2 hover:text-fg", moreStyles)}
+            content={rest.map((o) => (
+              <span key={o.id}>{o.displayName}</span>
+            ))}
+          >
+            +{rest.length}
+          </PopoverButton>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * What a compact row says under the Team's name: its owner's name when it
+ * has one, else how many; its members; your role when you have one.
+ */
+function CompactLine({ team }: { team: Team }) {
+  const owners =
+    team.owners.length === 1
+      ? team.owners[0]?.displayName
+      : team.owners.length > 1
+        ? counted(team.owners.length, "Team owner")
+        : undefined;
+  return (
+    <span className="block text-xs whitespace-normal text-fg-2">
+      {[owners, counted(team.memberCount, "member")].filter(Boolean).join(" · ")}
+      {team.myRole && (
+        <>
+          {" · "}
+          <span className="font-medium">{teamRoleLabel[team.myRole]}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+function TeamTable({
+  orgSlug,
+  teams,
+  columns,
+  compact,
+  mark,
+}: {
+  orgSlug: string;
+  teams: Team[];
+  columns: Column[];
+  compact: boolean;
+  /** What to mark in each name: the search, or nothing for close matches. */
+  mark: string | undefined;
+}) {
+  return (
+    <Table head={columns} label="Teams">
       {teams.map((team) => (
         <tr key={team.id}>
-          <Cell>
+          <Cell className={cx(compact && "w-full")}>
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: team.id }}
               className={cx("font-medium", dataLinkStyles)}
             >
-              {team.name}
+              <Highlight text={team.name} query={mark ?? ""} />
             </Link>
+            {compact && <CompactLine team={team} />}
           </Cell>
-          <Cell className="text-fg-2">{team.owners.map((o) => o.displayName).join(", ")}</Cell>
-          <Cell num>{team.memberCount}</Cell>
-          <Cell>
-            {team.myRole ? (
-              <Pill tone={team.myRole === "owner" ? "accent" : "neutral"}>
-                {teamRoleLabel[team.myRole]}
-              </Pill>
-            ) : (
-              <span className="text-fg-3">—</span>
-            )}
-          </Cell>
+          {!compact && (
+            <>
+              <Cell className="text-fg-2">
+                <Owners team={team} />
+              </Cell>
+              <Cell num>{team.memberCount.toLocaleString()}</Cell>
+              <Cell>
+                {team.myRole ? (
+                  <Pill tone={team.myRole === "owner" ? "accent" : "neutral"}>
+                    {teamRoleLabel[team.myRole]}
+                  </Pill>
+                ) : (
+                  <span className="text-fg-3">—</span>
+                )}
+              </Cell>
+            </>
+          )}
           <Cell actions className={stickyActions}>
             <RequestToJoin orgSlug={orgSlug} team={team} placement="row" />
           </Cell>

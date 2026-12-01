@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -115,102 +113,6 @@ type MemberTeam struct {
 	LastOwner bool
 }
 
-// Bounds on listing Teams.
-const (
-	// DefaultTeamLimit is how many Teams the API lists when the request
-	// doesn't say.
-	DefaultTeamLimit = 200
-	// MaxTeamLimit is the most Teams ListTeams returns at once.
-	MaxTeamLimit = 500
-	// MaxTeamQueryLength is the longest name search, in characters.
-	MaxTeamQueryLength = 100
-)
-
-// ErrInvalidTeamFilter means a TeamFilter is out of bounds.
-var ErrInvalidTeamFilter = errors.New("invalid Team filter")
-
-// TeamFilter chooses which of the Organization's Teams ListTeams returns.
-type TeamFilter struct {
-	// Query keeps the Teams whose name contains it, ignoring case. Empty
-	// keeps every Team.
-	Query string
-	// Fuzzy also keeps the Teams whose name has Query's letters, spaces
-	// left out, in that order, and lists the best matches first: the name
-	// is Query, starts with it, has a word that starts with it, contains it
-	// elsewhere, or only has its letters in order, each by name.
-	Fuzzy bool
-	// Mine keeps only the Teams the asking Account is on.
-	Mine bool
-	// Limit is the most Teams to return, from 1 to MaxTeamLimit.
-	Limit int
-}
-
-// TeamList is one bounded list of Teams.
-type TeamList struct {
-	Teams []Team
-	// Total is how many Teams match the filter, which is more than
-	// len(Teams) when the limit cut the list short.
-	Total int
-}
-
-// ListTeams lists the Organization's Teams that match f, by name, or best
-// match first when f is Fuzzy. It returns ErrInvalidTeamFilter, wrapped with why, for a filter out of
-// bounds.
-func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (TeamList, error) {
-	query, limit := strings.TrimSpace(f.Query), f.Limit
-	switch {
-	case utf8.RuneCountInString(query) > MaxTeamQueryLength:
-		return TeamList{}, fmt.Errorf("%w: q is longer than %d characters; shorten the search", ErrInvalidTeamFilter, MaxTeamQueryLength)
-	case limit < 1 || limit > MaxTeamLimit:
-		return TeamList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamFilter, MaxTeamLimit)
-	}
-	rows, err := s.q.ListTeams(ctx, dbq.ListTeamsParams{
-		OrganizationID: m.OrgID,
-		AccountID:      m.AccountID,
-		NameContains:   query,
-		Fuzzy:          f.Fuzzy,
-		NameLetters:    lettersInOrder(query),
-		OnlyMine:       f.Mine,
-		RowLimit:       int32(limit),
-	})
-	if err != nil {
-		return TeamList{}, fmt.Errorf("list Teams: %w", err)
-	}
-	out := TeamList{Teams: make([]Team, len(rows))}
-	for i, r := range rows {
-		out.Teams[i] = teamFromRow(m, dbq.GetTeamRow{
-			ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, MemberCount: r.MemberCount, MyRole: r.MyRole,
-		})
-		out.Total = int(r.Total)
-	}
-	if err := s.addOwners(ctx, m.OrgID, out.Teams); err != nil {
-		return TeamList{}, err
-	}
-	if err := s.addMyRequests(ctx, m, out.Teams); err != nil {
-		return TeamList{}, err
-	}
-	return out, nil
-}
-
-// lettersInOrder is a LIKE pattern, escaped with \, that matches text
-// with q's characters, spaces left out, in that order, and anything around
-// and between them: "pay" is %p%a%y%.
-func lettersInOrder(q string) string {
-	var b strings.Builder
-	b.WriteByte('%')
-	for _, r := range q {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		if r == '\\' || r == '%' || r == '_' {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-		b.WriteByte('%')
-	}
-	return b.String()
-}
-
 // GetTeam returns one of the Organization's Teams, or ErrTeamNotFound.
 func (s *Service) GetTeam(ctx context.Context, m Membership, teamID uuid.UUID) (Team, error) {
 	row, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
@@ -221,10 +123,10 @@ func (s *Service) GetTeam(ctx context.Context, m Membership, teamID uuid.UUID) (
 		return Team{}, fmt.Errorf("read Team: %w", err)
 	}
 	teams := []Team{teamFromRow(m, row)}
-	if err := s.addOwners(ctx, m.OrgID, teams); err != nil {
+	if err := addOwners(ctx, s.q, m.OrgID, teams); err != nil {
 		return Team{}, err
 	}
-	if err := s.addMyRequests(ctx, m, teams); err != nil {
+	if err := addMyRequests(ctx, s.q, m, teams); err != nil {
 		return Team{}, err
 	}
 	return teams[0], nil
@@ -239,7 +141,8 @@ func teamFromRow(m Membership, r dbq.GetTeamRow) Team {
 	return t
 }
 
-func (s *Service) addOwners(ctx context.Context, orgID uuid.UUID, teams []Team) error {
+// addOwners sets each Team's Owners, read through q.
+func addOwners(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, teams []Team) error {
 	if len(teams) == 0 {
 		return nil
 	}
@@ -249,7 +152,7 @@ func (s *Service) addOwners(ctx context.Context, orgID uuid.UUID, teams []Team) 
 		ids[i] = t.ID
 		index[t.ID] = i
 	}
-	owners, err := s.q.ListTeamOwners(ctx, dbq.ListTeamOwnersParams{OrganizationID: orgID, TeamIds: ids})
+	owners, err := q.ListTeamOwners(ctx, dbq.ListTeamOwnersParams{OrganizationID: orgID, TeamIds: ids})
 	if err != nil {
 		return fmt.Errorf("list Team owners: %w", err)
 	}

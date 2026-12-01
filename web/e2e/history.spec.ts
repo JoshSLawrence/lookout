@@ -249,7 +249,7 @@ test("the Teams page's search and Your Teams change the entry they're on, and co
   await openOverview(page, p.org);
   await orgTab(page, "Teams").click();
   const main = page.getByRole("main");
-  const search = main.getByRole("searchbox", { name: "Team name contains" });
+  const search = main.getByRole("searchbox", { name: "Search Teams" });
   const status = main.getByRole("status");
   await search.fill("PAY");
   await expect(page).toHaveURL(/[?&]q=PAY/);
@@ -258,12 +258,12 @@ test("the Teams page's search and Your Teams change the entry they're on, and co
     .getByRole("button", { name: /^Your Teams/ })
     .click();
   await expect(page).toHaveURL(/[?&]mine=true/);
-  await expect(status).toHaveText("1 Team · Your Teams · “PAY”");
+  await expect(status).toHaveText("1 of 1 Team · Your Teams · “PAY”");
   await main.getByRole("link", { name: "Payments" }).click();
   await expect(heading(page, "Payments")).toBeVisible();
 
   await back(page, /\/teams\?.*mine=true/);
-  await expect(status).toHaveText("1 Team · Your Teams · “PAY”");
+  await expect(status).toHaveText("1 of 1 Team · Your Teams · “PAY”");
   await expect(search).toHaveValue("PAY");
   await back(page, at(p.o));
 });
@@ -861,7 +861,7 @@ test("a search box keeps a space typed before the URL caught up, and what's type
     {
       name: "Teams",
       tab: "Teams",
-      box: "Team name contains",
+      box: "Search Teams",
       key: "q",
       first: "Pay",
       last: "ments",
@@ -907,7 +907,7 @@ test("a search typed just before a link is followed is in the URL Back returns t
       name: "Teams",
       tab: "Teams",
       path: "teams",
-      box: "Team name contains",
+      box: "Search Teams",
       key: "q",
       typed: "Pay",
     },
@@ -1245,25 +1245,30 @@ function copies(page: Page) {
 }
 
 /**
- * Gives the Teams list 20 more Teams, copies of Payments named Payments
- * copy 01 to 20, so its page is taller than the window. It isn't a paged
- * list: it loads with one request. Its answers wait while held.
+ * Gives the Members list 20 more members, copies of Avery named Member copy
+ * 01 to 20, so its page is taller than the window. It isn't a paged list:
+ * it loads with one request. Its answers wait while held.
  */
-async function moreTeams(page: Page, api: string) {
+async function moreMembers(page: Page, api: string) {
   let held: Promise<void> | undefined;
   await page.route(
-    (url) => url.pathname === `${api}/teams` && url.searchParams.get("limit") !== "1",
+    (url) => url.pathname === `${api}/members`,
     async (route) => {
       await held;
       const response = await route.fetch();
-      const body = (await response.json()) as { teams: { id: string; name: string }[] };
-      const first = body.teams[0];
+      const body = (await response.json()) as {
+        members: { account: { id: string; displayName: string } }[];
+      };
+      const first = body.members[0];
       if (first) {
-        body.teams.push(
+        body.members.push(
           ...Array.from({ length: 20 }, (_, i) => ({
             ...first,
-            id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
-            name: `Payments copy ${String(i + 1).padStart(2, "0")}`,
+            account: {
+              ...first.account,
+              id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
+              displayName: `Member copy ${String(i + 1).padStart(2, "0")}`,
+            },
           })),
         );
       }
@@ -1284,9 +1289,14 @@ async function moreTeams(page: Page, api: string) {
   };
 }
 
-/** The Teams list's rows that moreTeams made. */
-function teamCopies(page: Page) {
-  return page.getByRole("main").getByRole("link", { name: /^Payments copy/ });
+/** The Members list's rows that moreMembers made. */
+function memberCopies(page: Page) {
+  return page.getByRole("main").getByRole("link", { name: /^Member copy/ });
+}
+
+/** The Members list's placeholder rows, while it loads. */
+function membersLoading(page: Page) {
+  return page.getByRole("table", { name: "Members" }).locator("tbody tr[aria-hidden]").first();
 }
 
 /** Waits for the page to lay out what it has drawn. */
@@ -1475,53 +1485,54 @@ test.describe("how a page was left comes back with its entry", () => {
   });
 
   // A list that isn't paged loads again with one request, so the window
-  // follows its page as it grows. A paged one opens at the top instead (above).
-  test("the Teams list, once it has gone from the cache: where it was, once it has loaded", async ({
+  // follows its page as it grows. A paged one opens at the top instead
+  // (above). Members is one until it pages (lists-at-scale.md slice 5).
+  test("the Members list, once it has gone from the cache: where it was, once it has loaded", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/teams`);
-    const answers = await moreTeams(page, p.api);
+    const list = at(`${p.o}/members`);
+    const answers = await moreMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 500 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Teams").click();
-    await expect(teamCopies(page)).toHaveCount(20);
+    await orgTab(page, "Members").click();
+    await expect(memberCopies(page)).toHaveCount(20);
     const y = await scrollWindow(page);
     expect(y).toBeGreaterThan(0);
 
-    await orgTab(page, "Members").click();
-    await expect(heading(page, "Members")).toBeVisible();
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
     // Six minutes on, the list has gone from the query cache, and on Back
     // it loads again, slowly: the page is short until it has.
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(page.getByText("Loading Teams…")).toBeAttached();
+    await expect(membersLoading(page)).toBeAttached();
     release();
-    await expect(teamCopies(page)).toHaveCount(20);
+    await expect(memberCopies(page)).toHaveCount(20);
     await expect.poll(() => scrollY(page)).toBe(y);
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Teams list, once it has gone from the cache: moving the window stops it following", async ({
+  test("the Members list, once it has gone from the cache: moving the window stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/teams`);
-    const answers = await moreTeams(page, p.api);
+    const list = at(`${p.o}/members`);
+    const answers = await moreMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Teams").click();
-    await expect(teamCopies(page)).toHaveCount(20);
-    const y = await scrollWindow(page);
     await orgTab(page, "Members").click();
-    await expect(heading(page, "Members")).toBeVisible();
+    await expect(memberCopies(page)).toHaveCount(20);
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(page.getByText("Loading Teams…")).toBeAttached();
+    await expect(membersLoading(page)).toBeAttached();
     // The short page stopped the window short of where it was.
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
@@ -1529,31 +1540,31 @@ test.describe("how a page was left comes back with its entry", () => {
     // Moved without a key, a wheel or a touch, as by dragging the scrollbar.
     const moved = await scrollWindow(page, short - 20);
     release();
-    await expect(teamCopies(page)).toHaveCount(20);
+    await expect(memberCopies(page)).toHaveCount(20);
     // Once the page has laid out what loaded, the window is where it was moved.
     await layout(page);
     expect(await scrollY(page)).toBe(moved);
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Teams list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+  test("the Members list, once it has gone from the cache: a move as the page grows still stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/teams`);
-    const answers = await moreTeams(page, p.api);
+    const list = at(`${p.o}/members`);
+    const answers = await moreMembers(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
     await openOverview(page, p.org);
-    await orgTab(page, "Teams").click();
-    await expect(teamCopies(page)).toHaveCount(20);
-    const y = await scrollWindow(page);
     await orgTab(page, "Members").click();
-    await expect(heading(page, "Members")).toBeVisible();
+    await expect(memberCopies(page)).toHaveCount(20);
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(page.getByText("Loading Teams…")).toBeAttached();
+    await expect(membersLoading(page)).toBeAttached();
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
     // The page grows below the window as it's moved, in one go, as a click
@@ -1577,7 +1588,7 @@ test.describe("how a page was left comes back with its entry", () => {
     );
     expect(moved).toBe(short - 20);
     release();
-    await expect(teamCopies(page)).toHaveCount(20);
+    await expect(memberCopies(page)).toHaveCount(20);
     await layout(page);
     expect(await scrollY(page)).toBe(moved);
     expect(moved).toBeLessThan(y);

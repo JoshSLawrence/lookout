@@ -40,6 +40,12 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if p.Limit != nil {
 		f.Limit = *p.Limit
 	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
 	if p.Match != nil {
 		if !p.Match.Valid() {
 			return badRequest("match must be contains or fuzzy."), nil
@@ -53,7 +59,10 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamList{Teams: make([]api.Team, len(list.Teams)), Total: list.Total}
+	out := api.TeamList{Teams: make([]api.Team, len(list.Teams)), Total: list.Total, CloseMatches: list.CloseMatches}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
 	for i, t := range list.Teams {
 		out.Teams[i] = teamJSON(t)
 	}

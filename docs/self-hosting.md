@@ -1559,6 +1559,13 @@ depends on the setup:
 Both are safe to run twice, and the release you're running now ignores the
 extensions, so run them before you upgrade, while it's still running.
 
+00069 adds a column to `accounts`, `teams` and `app_registrations`, which
+rewrites each table, and builds an index on each, in one transaction. It
+holds an ACCESS EXCLUSIVE lock on all three until it commits, so nothing can
+read or write members, Teams or app registrations meanwhile: sign-in, the
+pages that list them and the sync all wait for it. It takes longer the more
+rows they have, a few seconds at 200,000; plan the downtime accordingly.
+
 The extensions must be in schema `public`. If either is in another, as a
 database administrator may have put it, `migrate` stops and says so; move it,
 as a superuser, with `ALTER EXTENSION unaccent SET SCHEMA public;` (or
@@ -1576,9 +1583,10 @@ docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION 
 
 This runs `psql` inside the `postgres` container, as `lookout`, the
 superuser that Compose's `POSTGRES_USER` names, connected to Lookout's
-database, `lookout` (`POSTGRES_DB`). If you changed either in `.env`, use
-yours. It prints `CREATE EXTENSION` twice, and if they were there already,
-a notice that each is. Then upgrade as usual.
+database, `lookout` (`POSTGRES_DB`). Both are set in `compose.yaml`, not
+`.env`; if you edited them there, use yours. It prints `CREATE EXTENSION`
+twice, and if they were there already, a notice that each is. Then upgrade as
+usual.
 
 #### Search extensions on your own or a managed PostgreSQL
 

@@ -7,43 +7,6 @@ INSERT INTO teams (organization_id, name, created_by)
 VALUES ($1, $2, $3)
 RETURNING *;
 
--- name: ListTeams :many
--- The Organization's Teams, each with its member count and the given
--- Account's role in it, if any. name_contains keeps those whose name
--- contains it, ignoring case (strpos, not LIKE, so % and _ match
--- themselves); only_mine keeps those the Account is on. total counts every
--- Team that matches, before the limit.
---
--- With fuzzy, a name also matches when it's LIKE name_letters: the
--- search's letters in order, each escaped and with % between them, built
--- in Go. The best matches come first, by tier: the name is the search,
--- starts with it, has a word that starts with it (after a space, -, _, .
--- or /), contains it elsewhere, or only has its letters in order. Without
--- fuzzy every Team is tier 0, listed by name as before.
-SELECT teams.id, teams.name, teams.created_at,
-    (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,
-    mine.role AS my_role,
-    count(*) OVER ()::bigint AS total
-FROM teams
-LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = sqlc.arg(account_id)::uuid
-WHERE teams.organization_id = sqlc.arg(organization_id)::uuid
-    AND (strpos(lower(teams.name), lower(sqlc.arg(name_contains)::text)) > 0
-        OR (sqlc.arg(fuzzy)::boolean
-            AND lower(teams.name) LIKE lower(sqlc.arg(name_letters)::text) ESCAPE '\'))
-    AND (NOT sqlc.arg(only_mine)::boolean OR mine.account_id IS NOT NULL)
-ORDER BY
-    CASE
-        WHEN NOT sqlc.arg(fuzzy)::boolean THEN 0
-        WHEN lower(teams.name) = lower(sqlc.arg(name_contains)::text) THEN 0
-        WHEN strpos(lower(teams.name), lower(sqlc.arg(name_contains)::text)) = 1 THEN 1
-        WHEN strpos(' ' || translate(lower(teams.name), '-_./', '    '),
-                    ' ' || translate(lower(sqlc.arg(name_contains)::text), '-_./', '    ')) > 0 THEN 2
-        WHEN strpos(lower(teams.name), lower(sqlc.arg(name_contains)::text)) > 0 THEN 3
-        ELSE 4
-    END,
-    lower(teams.name), teams.id
-LIMIT sqlc.arg(row_limit)::integer;
-
 -- name: GetTeam :one
 SELECT teams.id, teams.name, teams.created_at,
     (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,

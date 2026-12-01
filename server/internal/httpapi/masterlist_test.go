@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -245,6 +246,30 @@ func TestMasterListSortsAndPages(t *testing.T) {
 	}
 	wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=nextExpiry&cursor="+*page.NextCursor),
 		http.StatusBadRequest, "invalid_cursor")
+	// A cursor whose name Lookout couldn't have given out is a 400, never
+	// a 500: sent as anyone may, past the contract test, as one too long
+	// is longer than the API's cursors.
+	crafter := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	b := crafter.signedIn("member")
+	for what, name := range craftedNames {
+		res := crafter.get(b.Client, "/api/v1/orgs/contoso/app-registrations?limit=2&cursor="+withCursorName(t, *page.NextCursor, name))
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("a cursor whose name has %s: status %d, want 400", what, res.StatusCode)
+			continue
+		}
+		wantError(t, res, http.StatusBadRequest, "invalid_cursor")
+	}
+	// Nor one whose client secret count PostgreSQL's integer can't hold.
+	byCount := decode[api.AppRegistrationPage](t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=clientSecretCount&limit=2"))
+	if byCount.NextCursor == nil {
+		t.Fatal("no next page by client secret count")
+	}
+	wantStatus(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=clientSecretCount&limit=2&cursor="+
+		withCursorField(t, *byCount.NextCursor, "c", json.Number("1"), false)), http.StatusOK)
+	for _, count := range []string{"3000000000", "-3000000000", "-1"} {
+		wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=clientSecretCount&limit=2&cursor="+
+			withCursorField(t, *byCount.NextCursor, "c", json.Number(count), false)), http.StatusBadRequest, "invalid_cursor")
+	}
 
 	// Later pages are read as of the first page's time, so a client secret
 	// expiring between pages doesn't reorder them. A week on, Build

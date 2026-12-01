@@ -487,11 +487,18 @@ export interface paths {
         };
         /**
          * List the Organization's Teams
-         * @description Any member. Each Team with its Team owners, its member count and the
-         *     signed-in Account's role in it, by name, or by how well it matches
-         *     `q` with `match=fuzzy`. `q` and `mine` filter the list, and `limit`
-         *     bounds it; `total` counts every Team that matches the filters, so a
-         *     page can say when the list was cut short.
+         * @description Any member. A page of the Organization's Teams, each with its Team
+         *     owners, its member count and the signed-in Account's role in it. By
+         *     name; with `q`, best match first: the name is `q`, then starts with
+         *     it, then has a word that starts with it (after a space, `-`, `_`,
+         *     `.` or `/`), then contains it elsewhere, then has its words in
+         *     another order, each by name. Case and accents are ignored. `q` and
+         *     `mine` filter the list; `total` counts every Team that matches, on
+         *     every page, and `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the Teams
+         *     nearest to it are listed instead, up to 20, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listTeams"];
         put?: never;
@@ -3586,8 +3593,12 @@ export interface components {
         } | null;
         TeamList: {
             teams: components["schemas"]["Team"][];
-            /** @description How many Teams match the filters. It's more than the number listed when `limit` cut the list short. */
+            /** @description How many Teams match the filters, on all pages together. 0 with close matches. */
             total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `teams` are the Teams nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         CreateTeamRequest: {
             /** @example Payments */
@@ -7242,22 +7253,29 @@ export interface operations {
     listTeams: {
         parameters: {
             query?: {
-                /** @description Only Teams whose name matches this, ignoring case and outer spaces, as `match` says. */
+                /** @description Only Teams whose name has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
                 q?: string;
                 /**
-                 * @description How `q` matches a Team's name. `contains`: the name contains `q`,
-                 *     and the Teams are listed by name. `fuzzy`, for a picker: the name
-                 *     contains `q`, or has the letters of `q`, spaces left out, in that
-                 *     order; the best matches come first: the name is `q`, then starts
-                 *     with it, then has a word that starts with it (after a space, `-`,
-                 *     `_`, `.` or `/`), then contains it elsewhere, then has only its
-                 *     letters in order, each by name. An empty `q` lists every Team by
-                 *     name either way.
+                 * @description `contains`, the default, is the search above. `fuzzy`, for a
+                 *     picker: after every Team that matches, the Teams whose name has
+                 *     the letters of `q`, spaces left out, in that order, by name; and
+                 *     never close matches.
                  */
                 match?: "contains" | "fuzzy";
                 /** @description Only Teams the signed-in Account is on. */
                 mine?: boolean;
-                /** @description How many Teams to return. */
+                /**
+                 * @description Only count the Teams that match: `total` alone, with `teams`
+                 *     empty, no close matches and no next page. `limit` and `cursor`
+                 *     are still checked, so a bad one is a 400, and are then ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     `q`, `match` and `mine`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Teams to return, 1 to 100. */
                 limit?: number;
             };
             header?: never;
@@ -7269,7 +7287,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Teams that match the filters, by name or, with `match=fuzzy`, best match first. */
+            /** @description One page of the Teams that match the filters, or the closest to `q`. */
             200: {
                 headers: {
                     [name: string]: unknown;

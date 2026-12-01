@@ -11,8 +11,8 @@
 // A list adds three things to its query: Match in WHERE, Tier first in ORDER
 // BY, unless the person chose a sort, and count(*) OVER () for its total.
 // When nothing matches and CloseMatches allows it, it asks again with
-// CloseMatch instead, for up to CloseMatchLimit rows, which aren't paged or
-// counted.
+// CloseMatch instead, in a transaction whose threshold CloseMatch pins, for
+// up to CloseMatchLimit rows, which aren't paged or counted.
 //
 // web/src/search.ts has the same rules in the browser, and
 // testdata/search-cases.json, in this package, holds both to them.
@@ -100,9 +100,12 @@ func contains(arg string) string {
 	return "'%' || " + folded(arg) + " || '%'"
 }
 
-// folded is arg, in SQL, folded by search_fold, then escaped for LIKE.
+// folded is arg, in SQL, folded by search_fold, then escaped for LIKE. It's
+// a scalar subquery, which PostgreSQL computes once for the query, as an
+// InitPlan, rather than once for each row it compares, as a generic plan
+// would the bare call.
 func folded(arg string) string {
-	return "search_like_escape(search_fold(@" + arg + "::text))"
+	return "(SELECT search_like_escape(search_fold(@" + arg + "::text)))"
 }
 
 // Match returns a condition that searchText, a search_text column, contains
@@ -142,9 +145,13 @@ const (
 const WordSeparators = " -_./"
 
 // Tier returns an expression of a matching row's tier, from foldedName, the
-// row's name folded by search_fold. It compares the whole of what was typed,
-// its words joined by one space, with the name, and adds it to args as name.
-// It's TierOther for an empty query.
+// row's name folded by search_fold. foldedName is read several times, so
+// it's to be a column, such as a Team's search_text, or a lateral join's,
+// which folds the name once a row, never a call of search_fold. It compares
+// the whole of what was typed, its words joined by one space, with the name,
+// and adds it to args as name. It's TierOther for an empty query, and for
+// one that folds to nothing, such as only a combining accent, which matches
+// every row, as the browser has it.
 func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
 	if q.Empty() {
 		return strconv.Itoa(TierOther)
@@ -158,7 +165,8 @@ func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
 		wordStarts = append(wordStarts, foldedName+" LIKE '%"+p+"' || "+e+" || '%'")
 	}
 	// Without a wildcard, LIKE is equality, and the escapes are undone.
-	return fmt.Sprintf("CASE WHEN %[1]s LIKE %[2]s THEN %[3]d"+
+	return fmt.Sprintf("CASE WHEN %[2]s = '' THEN %[8]d"+
+		" WHEN %[1]s LIKE %[2]s THEN %[3]d"+
 		" WHEN %[1]s LIKE %[2]s || '%%' THEN %[4]d"+
 		" WHEN %[5]s THEN %[6]d"+
 		" WHEN %[1]s LIKE '%%' || %[2]s || '%%' THEN %[7]d"+
@@ -167,15 +175,24 @@ func (q Query) Tier(foldedName, name string, args pgx.NamedArgs) string {
 }
 
 // CloseMatch returns a condition that searchText is near what was typed,
-// and an expression of how near, for ordering, nearest first. It adds what
-// was typed to args as name. The condition is pg_trgm's <%, which the
-// trigram index serves, and which takes its threshold from the setting
-// pg_trgm.word_similarity_threshold, so it's to run in a transaction after
-// PinCloseMatchThreshold, which sets that to CloseMatchThreshold whatever
-// the server's is.
-func (q Query) CloseMatch(searchText, name string, args pgx.NamedArgs) (cond, nearness string) {
+// and an expression of how near, for ordering, nearest first, for a query
+// to run in tx. It adds what was typed to args as name. The condition is
+// pg_trgm's <%, which the trigram index serves, and which takes its
+// threshold from the setting pg_trgm.word_similarity_threshold, so it first
+// sets that to CloseMatchThreshold until tx ends (PinCloseMatchThreshold),
+// whatever the server's is: a caller can't have the one without the other.
+func (q Query) CloseMatch(ctx context.Context, tx pgx.Tx, searchText, name string, args pgx.NamedArgs) (cond, nearness string, err error) {
+	if err := PinCloseMatchThreshold(ctx, tx); err != nil {
+		return "", "", err
+	}
+	cond, nearness = q.closeMatch(searchText, name, args)
+	return cond, nearness, nil
+}
+
+// closeMatch is CloseMatch's SQL, without the pin.
+func (q Query) closeMatch(searchText, name string, args pgx.NamedArgs) (cond, nearness string) {
 	args[name] = q.Text()
-	t := "search_fold(@" + name + "::text)"
+	t := "(SELECT search_fold(@" + name + "::text))"
 	return t + " <% " + searchText, "word_similarity(" + t + ", " + searchText + ")"
 }
 

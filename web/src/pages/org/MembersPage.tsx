@@ -203,6 +203,7 @@ function MembersPanel({
     composition,
   } = useUrlSearchBox(q, (text) => trimmedSearch(text.slice(0, MAX_MEMBER_SEARCH_LENGTH)));
   const needle = search.trim().toLocaleLowerCase();
+  const searchInput = useRef<HTMLInputElement>(null);
   const replaceSearch = useReplaceSearch();
   const commitNow = () => {
     sent(typed);
@@ -251,6 +252,7 @@ function MembersPanel({
               className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
             />
             <Input
+              ref={searchInput}
               type="search"
               aria-label="Search members"
               placeholder="Name, email or username…"
@@ -285,7 +287,9 @@ function MembersPanel({
                   variant="primary"
                   size="sm"
                   onClick={() => {
+                    // Its button goes with the message: focus goes back to the box.
                     setSearch("");
+                    searchInput.current?.focus();
                   }}
                 >
                   Clear search

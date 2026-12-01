@@ -88,7 +88,8 @@ export function TeamSearch({
     (open || searchFor !== "") &&
     (!manageable || org.data !== undefined) &&
     !(settled === "" && searchFor !== "");
-  // Enough that the Teams left out don't shorten the list.
+  // Enough that the Teams left out don't shorten the list: read in pages
+  // of 100, the API's most, up to 500.
   const limit = Math.min(TEAM_SEARCH_LIMIT + (exclude?.size ?? 0), MAX_TEAMS);
   const search = useQuery({
     ...teamSearchQuery(orgSlug, settled, limit),

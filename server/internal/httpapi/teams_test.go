@@ -1,9 +1,14 @@
 package httpapi_test
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -245,7 +250,7 @@ func TestListTeamsFilters(t *testing.T) {
 		{o.dana, "mine=true", []string{}, 0},
 		// The limit cuts the list short; total still counts every match.
 		{o.dana, "q=pay&limit=2", []string{"Pay 100%_ups", "Payments"}, 3},
-		{o.dana, "limit=500", everyTeam, 4},
+		{o.dana, "limit=100", everyTeam, 4},
 	} {
 		got := list(tc.who, tc.query)
 		if !slices.Equal(names(got), tc.want) || got.Total != tc.total {
@@ -257,21 +262,22 @@ func TestListTeamsFilters(t *testing.T) {
 		}
 	}
 
-	// The default limit is 200, and a search of 100 characters is allowed.
-	for range 201 - len(everyTeam) {
+	// The default limit is 25, and a search of 200 characters is allowed.
+	for range 26 - len(everyTeam) {
 		h.createTeam(o.avery, "contoso", "Team "+uuid.NewString())
 	}
-	if got := list(o.dana, ""); len(got.Teams) != 200 || got.Total != 201 {
-		t.Errorf("default limit: %d Teams of %d, want 200 of 201", len(got.Teams), got.Total)
+	if got := list(o.dana, ""); len(got.Teams) != 25 || got.Total != 26 || got.NextCursor == nil {
+		t.Errorf("default limit: %d Teams of %d, next %v; want 25 of 26, and a next page", len(got.Teams), got.Total, got.NextCursor)
 	}
-	if got := list(o.dana, "q="+url.QueryEscape(strings.Repeat("é", 100))); len(got.Teams) != 0 || got.Total != 0 {
-		t.Errorf("100-character search: %d Teams of %d, want none", len(got.Teams), got.Total)
+	if got := list(o.dana, "q="+url.QueryEscape(strings.Repeat("é", 200))); len(got.Teams) != 0 || got.Total != 0 {
+		t.Errorf("200-character search: %d Teams of %d, want none", len(got.Teams), got.Total)
 	}
 }
 
 // TestListTeamsFuzzy matches a Team picker's search with match=fuzzy: the
 // name contains it, or has its letters in order, the best matches first.
-// match=contains, the default, stays as it was.
+// match=contains, the default, is the one search, ranked the same way, but
+// without the letters in order.
 func TestListTeamsFuzzy(t *testing.T) {
 	parallel(t)
 	o := newTeamOrg(t)
@@ -301,15 +307,18 @@ func TestListTeamsFuzzy(t *testing.T) {
 		return out
 	}
 	q := func(s string) string { return "q=" + url.QueryEscape(s) }
-	byName := []string{"Core_pay", "Data.Pay", "Partner Payments", "Pay", "Payments", "Payroll", "Prepay", "web/pay-ops"}
+	// Without match=fuzzy, the same ranking, of the Teams whose name
+	// contains it.
+	ranked := []string{"Pay", "Payments", "Payroll", "Core_pay", "Data.Pay", "Partner Payments", "web/pay-ops", "Prepay"}
 	for _, tc := range []struct {
 		query string
 		want  []string
 		total int
 	}{
-		// The five tiers: the name is q; starts with it; has a word that
+		// The tiers: the name is q; starts with it; has a word that
 		// starts with it, after a space, -, _, . or /; contains it
-		// elsewhere; only has its letters in order. Each by name. (The
+		// elsewhere; then, for a picker, only has its letters in order.
+		// Each by name. (The
 		// names differ by their letters, so no collation orders them
 		// differently.)
 		{q("pay") + "&match=fuzzy", []string{
@@ -340,9 +349,10 @@ func TestListTeamsFuzzy(t *testing.T) {
 		{q("pay") + "&match=fuzzy&limit=2", []string{"Pay", "Payments"}, 10},
 		// An empty q lists every Team by name.
 		{"match=fuzzy&limit=3", []string{`Back\slash`, "Core_pay", "Data.Pay"}, 14},
-		// match=contains, and no match at all, are contains, by name.
-		{q("pay") + "&match=contains", byName, 8},
-		{q("pay"), byName, 8},
+		// match=contains, and no match at all, are the one search: ranked,
+		// without the letters in order.
+		{q("pay") + "&match=contains", ranked, 8},
+		{q("pay"), ranked, 8},
 		{q("pmts"), []string{}, 0},
 		// mine still keeps only the Account's own Teams.
 		{q("pay") + "&match=fuzzy&mine=true", []string{}, 0},
@@ -355,8 +365,9 @@ func TestListTeamsFuzzy(t *testing.T) {
 }
 
 // TestTeamsPastTheListLimit reaches every Team of an Organization with more
-// Teams than one list holds: by name, among the asking Account's own Teams,
-// and by ID, each saying whether the Account can manage it. Pickers rely on
+// Teams than one page holds: page by page, by name, among the asking
+// Account's own Teams, and by ID, each saying whether the Account can
+// manage it. Pickers rely on
 // these rather than on one list of every Team.
 func TestTeamsPastTheListLimit(t *testing.T) {
 	parallel(t)
@@ -389,15 +400,25 @@ func TestTeamsPastTheListLimit(t *testing.T) {
 		return slices.ContainsFunc(l.Teams, func(team api.Team) bool { return team.Id == id })
 	}
 
-	// One list holds at most 500 Teams, so Zeta isn't in the first.
-	if got := list(o.dana, "limit=500"); len(got.Teams) != 500 || got.Total != 601 || has(got, zeta.Id) {
-		t.Fatalf("limit=500: %d Teams of %d, Zeta listed %v; want 500 of 601 without Zeta", len(got.Teams), got.Total, has(got, zeta.Id))
+	// One page holds at most 100 Teams, so Zeta isn't in the first; the
+	// pages after it reach it.
+	first := list(o.dana, "limit=100")
+	if len(first.Teams) != 100 || first.Total != 601 || has(first, zeta.Id) || first.NextCursor == nil {
+		t.Fatalf("limit=100: %d Teams of %d, Zeta listed %v; want 100 of 601 without Zeta, and a next page", len(first.Teams), first.Total, has(first, zeta.Id))
+	}
+	pages, last := 1, first
+	for last.NextCursor != nil {
+		last = list(o.dana, "limit=100&cursor="+*last.NextCursor)
+		pages++
+	}
+	if pages != 7 || len(last.Teams) != 1 || last.Teams[0].Id != zeta.Id || last.Total != 601 {
+		t.Errorf("walking the pages: %d pages, the last %+v; want 7, the last only Zeta, of 601", pages, last)
 	}
 	// Blake's own Teams have it, and he can manage it.
-	if got := list(o.blake, "mine=true&limit=500"); len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Id != zeta.Id || !got.Teams[0].CanManage {
+	if got := list(o.blake, "mine=true&limit=100"); len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Id != zeta.Id || !got.Teams[0].CanManage {
 		t.Errorf("Blake's own Teams: %+v, want only Zeta, which he can manage", got)
 	}
-	// A search finds any Team by name, past the first 500.
+	// A search finds any Team by name, past the first page.
 	for _, tc := range []struct {
 		who       *browser
 		query     string
@@ -437,12 +458,280 @@ func TestListTeamsValidation(t *testing.T) {
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")
 	for _, q := range []string{
-		"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes",
+		"q=" + strings.Repeat("x", 201), "limit=0", "limit=101", "limit=ten", "mine=yes",
 		// Text Postgres can't store.
 		"q=%00", "q=pay%FF",
 		"match=nope", "match=FUZZY", "match=",
 	} {
 		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
+	}
+	// countOnly still checks limit and cursor, and then ignores them.
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?countOnly=true&limit=101"), http.StatusBadRequest, "bad_request")
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?countOnly=true&cursor=12345"), http.StatusBadRequest, "invalid_cursor")
+	// A cursor of characters no cursor has is refused as any other that
+	// Lookout didn't give out.
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?cursor="+url.QueryEscape("a b!")), http.StatusBadRequest, "invalid_cursor")
+}
+
+// TestListTeamsPages walks the Teams list page by page, plain and
+// searched: every Team comes once, in order, with the same total on each
+// page; a Team added between two pages neither repeats nor hides one; and a
+// cursor works only for the list that gave it out (lists-at-scale.md §11).
+func TestListTeamsPages(t *testing.T) {
+	parallel(t)
+	o := newTeamOrg(t)
+	h := o.h
+	var all []string
+	for n := 1; n <= 40; n++ {
+		name := fmt.Sprintf("Team %02d", n)
+		all = append(all, name)
+		h.createTeam(o.avery, "contoso", name)
+	}
+	list := func(query string) api.TeamList {
+		t.Helper()
+		res := h.get(o.dana.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	// walk reads every page of query, limit at a time, and returns the
+	// names in order, checking each page's total and that only the last has
+	// no next page. before runs between the first page and the second,
+	// after which the total is then.
+	walk := func(query string, limit, total int, before func(), then int) []string {
+		t.Helper()
+		var names []string
+		cursor := ""
+		for page := 1; ; page++ {
+			// More pages than the Teams could fill: the cursor isn't moving on.
+			if page > total/limit+2 {
+				t.Fatalf("%q: still a next page after %d pages of %d", query, page-1, limit)
+			}
+			got := list(query + "&limit=" + strconv.Itoa(limit) + cursor)
+			if got.Total != total || got.CloseMatches || got.Teams == nil {
+				t.Fatalf("%q, page %d: total %d, closeMatches %v; want %d, false", query, page, got.Total, got.CloseMatches, total)
+			}
+			for _, team := range got.Teams {
+				names = append(names, team.Name)
+			}
+			if got.NextCursor == nil {
+				if len(got.Teams) == 0 || len(got.Teams) > limit {
+					t.Fatalf("%q, page %d: %d Teams on the last page, want 1 to %d", query, page, len(got.Teams), limit)
+				}
+				return names
+			}
+			if len(got.Teams) != limit {
+				t.Fatalf("%q, page %d: %d Teams before the last page, want %d", query, page, len(got.Teams), limit)
+			}
+			cursor = "&cursor=" + *got.NextCursor
+			if page == 1 && before != nil {
+				before()
+				total = then
+			}
+		}
+	}
+
+	// By name, 7 at a time.
+	if got := walk("", 7, 40, nil, 0); !slices.Equal(got, all) {
+		t.Errorf("by name: %q, want %q", got, all)
+	}
+	// Searched, ranked across pages: the names that start with "team 1"
+	// (tier 1), then those that have both words elsewhere (tier 4).
+	ranked := []string{"Team 10", "Team 11", "Team 12", "Team 13", "Team 14", "Team 15", "Team 16", "Team 17", "Team 18", "Team 19",
+		"Team 01", "Team 21", "Team 31"}
+	if got := walk("q="+url.QueryEscape("team 1"), 4, len(ranked), nil, 0); !slices.Equal(got, ranked) {
+		t.Errorf("searched: %q, want %q", got, ranked)
+	}
+	// A Team added after the first page, before where it ends, isn't
+	// listed, and moves nothing; one added after it is, in its place.
+	added := slices.Insert(slices.Clone(all), 8, "Team 08a")
+	got := walk("", 7, 40, func() {
+		h.createTeam(o.avery, "contoso", "Team 00")
+		h.createTeam(o.avery, "contoso", "Team 08a")
+	}, 42)
+	if !slices.Equal(got, added) {
+		t.Errorf("with Teams added after the first page: %q, want %q", got, added)
+	}
+
+	// A cursor is only for the list that gave it out.
+	plain := list("limit=5")
+	searched := list("q=team&limit=5")
+	for _, query := range []string{
+		"q=team&cursor=" + *plain.NextCursor,
+		"mine=true&cursor=" + *plain.NextCursor,
+		"match=fuzzy&cursor=" + *plain.NextCursor,
+		"cursor=" + *searched.NextCursor,
+		"q=teams&cursor=" + *searched.NextCursor,
+		// Changed, and an audit log's.
+		"cursor=" + strings.ToUpper(*plain.NextCursor),
+		"cursor=" + (*plain.NextCursor)[:len(*plain.NextCursor)-4],
+		"cursor=12345",
+	} {
+		wantError(t, h.get(o.dana.Client, "/api/v1/orgs/contoso/teams?"+query), http.StatusBadRequest, "invalid_cursor")
+	}
+}
+
+// withCursorName returns cursor, a cursor Lookout gave out, with the name
+// in it ("n") changed to name, encoded as Lookout encodes it: what someone
+// crafting a cursor could send.
+func withCursorName(t *testing.T, cursor, name string) string {
+	t.Helper()
+	return withCursorField(t, cursor, "n", name, true)
+}
+
+// withCursorField returns cursor with its field key set to value; with
+// must, the cursor must have it already.
+func withCursorField(t *testing.T, cursor, key string, value any, must bool) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Numbers as written, so the list's 64-bit hash keeps every digit.
+	var fields map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields[key]; must && !ok {
+		t.Fatalf("cursor %s has no %q", raw, key)
+	}
+	fields[key] = value
+	raw, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// craftedNames are names no cursor Lookout gives out holds: one with a
+// NUL, which PostgreSQL's text can't store, and one far too long.
+var craftedNames = map[string]string{
+	"a NUL":         "team\u0000 01",
+	"2,000 letters": strings.Repeat("a", 2000),
+}
+
+// TestListTeamsCraftedCursor refuses a cursor whose name Lookout couldn't
+// have given out, with a 400, never a 500.
+func TestListTeamsCraftedCursor(t *testing.T) {
+	parallel(t)
+	o := newTeamOrg(t)
+	h := o.h
+	for n := 1; n <= 3; n++ {
+		h.createTeam(o.avery, "contoso", fmt.Sprintf("Team %02d", n))
+	}
+	// One too long is longer than the API's cursors, which only the
+	// contract test, not the server, refuses: as anyone may send.
+	crafter := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	b := crafter.signedIn("member")
+	page := decode[api.TeamList](t, crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1"))
+	if page.NextCursor == nil {
+		t.Fatal("no next page")
+	}
+	// The same cursor, its name unchanged, is fine.
+	wantStatus(t, crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1&cursor="+withCursorName(t, *page.NextCursor, "team 01")), http.StatusOK)
+	for what, name := range craftedNames {
+		res := crafter.get(b.Client, "/api/v1/orgs/contoso/teams?limit=1&cursor="+withCursorName(t, *page.NextCursor, name))
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("a cursor whose name has %s: status %d, want 400", what, res.StatusCode)
+			continue
+		}
+		wantError(t, res, http.StatusBadRequest, "invalid_cursor")
+	}
+}
+
+// TestListTeamsSearch searches the Teams list by the one search's rules,
+// and, when nothing matches, lists the closest Teams instead.
+func TestListTeamsSearch(t *testing.T) {
+	parallel(t)
+	o := newTeamOrg(t)
+	h := o.h
+	for _, name := range []string{"Équipe Paiement", "Payments Platform", "Mobile Pay", "Data Platform"} {
+		h.createTeam(o.avery, "contoso", name)
+	}
+	for n := 1; n <= 24; n++ {
+		h.createTeam(o.avery, "contoso", fmt.Sprintf("Billing %02d", n))
+	}
+	list := func(b *browser, query string) api.TeamList {
+		t.Helper()
+		res := h.get(b.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	names := func(l api.TeamList) []string {
+		out := make([]string, len(l.Teams))
+		for i, team := range l.Teams {
+			out[i] = team.Name
+		}
+		return out
+	}
+	q := func(s string) string { return "q=" + url.QueryEscape(s) }
+	for _, tc := range []struct {
+		who          *browser
+		query        string
+		want         []string
+		total        int
+		closeMatches bool
+	}{
+		// Accents and case are ignored, on both sides, and words match in
+		// any order.
+		{o.dana, q("EQUIPE"), []string{"Équipe Paiement"}, 1, false},
+		{o.dana, q("paiement équipe"), []string{"Équipe Paiement"}, 1, false},
+		{o.dana, q("plat pay"), []string{"Payments Platform"}, 1, false},
+		// Ranked: starts with it, then a word starts with it.
+		{o.dana, q("pay"), []string{"Payments Platform", "Mobile Pay"}, 2, false},
+		{o.dana, q("platform"), []string{"Data Platform", "Payments Platform"}, 2, false},
+		// Nothing matches 4 characters or more: the closest, not counted
+		// or paged. A letter missing is close; "paymnts", two, isn't, at
+		// the pinned threshold.
+		{o.dana, q("paymens"), []string{"Payments Platform"}, 0, true},
+		{o.dana, q("paymnts"), []string{}, 0, false},
+		// Fewer than 4: none.
+		{o.dana, q("pmt"), []string{}, 0, false},
+		// Nothing close.
+		{o.dana, q("qzxwv"), []string{}, 0, false},
+		// Close matches keep the toggle: Dana is on no Team.
+		{o.dana, q("paymens") + "&mine=true", []string{}, 0, false},
+		{o.avery, q("paymens") + "&mine=true", []string{"Payments Platform"}, 0, true},
+		// A picker's search never has them: "paymentz" is close, but its
+		// letters aren't in the name.
+		{o.dana, q("paymentz"), []string{"Payments Platform"}, 0, true},
+		{o.dana, q("paymentz") + "&match=fuzzy", []string{}, 0, false},
+	} {
+		got := list(tc.who, tc.query)
+		if !slices.Equal(names(got), tc.want) || got.Total != tc.total || got.CloseMatches != tc.closeMatches || got.NextCursor != nil {
+			t.Errorf("as %s, %q: %q (total %d, closeMatches %v, next %v), want %q (total %d, closeMatches %v, no next)",
+				h.meOf(tc.who).Account.DisplayName, tc.query, names(got), got.Total, got.CloseMatches, got.NextCursor,
+				tc.want, tc.total, tc.closeMatches)
+		}
+	}
+	// countOnly counts, and lists nothing: neither the Teams that match nor
+	// close ones.
+	for _, tc := range []struct {
+		who   *browser
+		query string
+		total int
+	}{
+		{o.dana, "countOnly=true", 28},
+		{o.dana, q("pay") + "&countOnly=true", 2},
+		{o.dana, q("paymens") + "&countOnly=true", 0},
+		{o.dana, q("billing") + "&countOnly=true&limit=5", 24},
+		// Your Teams: Avery made, and so owns, every one; Dana is on none.
+		{o.avery, "mine=true&countOnly=true", 28},
+		{o.avery, q("pay") + "&mine=true&countOnly=true", 2},
+		{o.dana, "mine=true&countOnly=true", 0},
+	} {
+		got := list(tc.who, tc.query)
+		if len(got.Teams) != 0 || got.Teams == nil || got.Total != tc.total || got.CloseMatches || got.NextCursor != nil {
+			t.Errorf("%q: %d Teams (total %d, closeMatches %v, next %v), want none, total %d, no close matches, no next",
+				tc.query, len(got.Teams), got.Total, got.CloseMatches, got.NextCursor, tc.total)
+		}
+	}
+
+	// At most 20 close matches, nearest first, whatever the limit.
+	got := list(o.dana, q("billinng")+"&limit=5")
+	if len(got.Teams) != 20 || !got.CloseMatches || got.Total != 0 || got.NextCursor != nil {
+		t.Errorf("close matches for billinng: %d Teams (closeMatches %v, total %d), want 20 close matches", len(got.Teams), got.CloseMatches, got.Total)
 	}
 }
 

@@ -4994,9 +4994,14 @@ type TeamKeyVaultList struct {
 
 // TeamList defines model for TeamList.
 type TeamList struct {
-	Teams []Team `json:"teams"`
+	// CloseMatches Whether `teams` are the Teams nearest to `q`, as none matches it. They aren't counted or paged.
+	CloseMatches bool `json:"closeMatches"`
 
-	// Total How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+	Teams      []Team  `json:"teams"`
+
+	// Total How many Teams match the filters, on all pages together. 0 with close matches.
 	Total int `json:"total"`
 }
 
@@ -5875,23 +5880,28 @@ type ListMembershipRequestsParamsStatus string
 
 // ListTeamsParams defines parameters for ListTeams.
 type ListTeamsParams struct {
-	// Q Only Teams whose name matches this, ignoring case and outer spaces, as `match` says.
+	// Q Only Teams whose name has every word of this, in any order, ignoring case and accents. Only spaces is no search.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// Match How `q` matches a Team's name. `contains`: the name contains `q`,
-	// and the Teams are listed by name. `fuzzy`, for a picker: the name
-	// contains `q`, or has the letters of `q`, spaces left out, in that
-	// order; the best matches come first: the name is `q`, then starts
-	// with it, then has a word that starts with it (after a space, `-`,
-	// `_`, `.` or `/`), then contains it elsewhere, then has only its
-	// letters in order, each by name. An empty `q` lists every Team by
-	// name either way.
+	// Match `contains`, the default, is the search above. `fuzzy`, for a
+	// picker: after every Team that matches, the Teams whose name has
+	// the letters of `q`, spaces left out, in that order, by name; and
+	// never close matches.
 	Match *ListTeamsParamsMatch `form:"match,omitempty" json:"match,omitempty"`
 
 	// Mine Only Teams the signed-in Account is on.
 	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
 
-	// Limit How many Teams to return.
+	// CountOnly Only count the Teams that match: `total` alone, with `teams`
+	// empty, no close matches and no next page. `limit` and `cursor`
+	// are still checked, so a bad one is a 400, and are then ignored.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same
+	// `q`, `match` and `mine`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Teams to return, 1 to 100.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -10955,6 +10965,32 @@ func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mine"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
 		}
 		return
 	}

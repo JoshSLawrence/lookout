@@ -583,9 +583,9 @@ type PendingMembershipRequest struct {
 	CreatedAt time.Time
 }
 
-// addMyRequests sets each Team's MyMembershipRequest.
-func (s *Service) addMyRequests(ctx context.Context, m Membership, teams []Team) error {
-	rows, err := s.q.ListMyPendingMembershipRequests(ctx, dbq.ListMyPendingMembershipRequestsParams{OrganizationID: m.OrgID, RequestedBy: &m.AccountID})
+// addMyRequests sets each Team's MyMembershipRequest, read through q.
+func addMyRequests(ctx context.Context, q *dbq.Queries, m Membership, teams []Team) error {
+	rows, err := q.ListMyPendingMembershipRequests(ctx, dbq.ListMyPendingMembershipRequestsParams{OrganizationID: m.OrgID, RequestedBy: &m.AccountID})
 	if err != nil {
 		return fmt.Errorf("list your pending Membership requests: %w", err)
 	}
