@@ -52,6 +52,21 @@ export interface SettingsPart<V extends SettingValues> {
    * doesn't merge.
    */
   conflict?: (error: Error) => ReactNode;
+  /**
+   * Asked once the settings are valid, before anything of the save is
+   * sent, when this part is to be: such as a dry run that finds the change
+   * would block something, then a question. The save shows as under way
+   * meanwhile, so the settings can't change under it. False sends nothing
+   * of the save, and leaves every change unsaved, and the bar as it was.
+   * If it throws, this part fails with that error and isn't sent; the
+   * others still are.
+   */
+  confirm?: (values: V) => Promise<boolean>;
+  /**
+   * What the bar adds to "Saved 3 changes." once this part has saved, such
+   * as how many extra addresses the save blocked, read as it has.
+   */
+  savedNote?: () => string | null | undefined;
 }
 
 /** A control that can't be saved as it is, for the bar's list of them. */
@@ -79,7 +94,8 @@ export interface PartFailure {
 
 /** What the last press of Save or Discard did, until the next change. */
 export type SaveOutcome =
-  | { kind: "saved"; count: number }
+  /** notes: what the parts that saved add, after "Saved 3 changes." (savedNote). */
+  | { kind: "saved"; count: number; notes?: string[] }
   | { kind: "discarded"; count: number }
   /** Nothing was sent: these settings can't be saved yet. */
   | { kind: "blocked"; fix: SettingToFix[] }
@@ -88,6 +104,8 @@ export type SaveOutcome =
       /** How many changes saved, and how many there were. */
       saved: number;
       total: number;
+      /** What the parts that saved add, after "Saved 2 of 3 changes." (savedNote). */
+      notes?: string[];
       failures: PartFailure[];
       /** The settings the API refused, as the form marks them once it has shown why. */
       fix: SettingToFix[];
@@ -192,11 +210,28 @@ function nameOf(el: HTMLElement): string {
   return text.replace(/ ?not saved$/, "").trim();
 }
 
-/** The form's controls that are marked invalid, in the order they're on the page. */
-function invalidControls(form: HTMLFormElement | null): SettingToFix[] {
+/**
+ * Marks what in a settings form isn't a setting, such as a field that adds a
+ * domain to a list: what it says is wrong is no setting to fix, and Save
+ * neither names it nor moves focus to it.
+ */
+export const notASetting = { "data-not-a-setting": "" } as const;
+
+/**
+ * The form's settings that are marked invalid, in the order they're on the
+ * page: not a control inside what isn't a setting (notASetting).
+ */
+function invalidSettings(form: HTMLFormElement | null): HTMLElement[] {
   if (!form) return [];
+  return [...form.querySelectorAll<HTMLElement>('[aria-invalid="true"]')].filter(
+    (el) => !el.closest("[data-not-a-setting]"),
+  );
+}
+
+/** The form's settings that are marked invalid, for the bar's list of them. */
+function invalidControls(form: HTMLFormElement | null): SettingToFix[] {
   const seen = new Set<string>();
-  return [...form.querySelectorAll<HTMLElement>('[aria-invalid="true"]')].flatMap((el) => {
+  return invalidSettings(form).flatMap((el) => {
     if (!el.id || seen.has(el.id)) return [];
     seen.add(el.id);
     return [{ id: el.id, label: nameOf(el) }];
@@ -278,6 +313,9 @@ export function useSettingsForm<V extends SettingValues>({
   const queryClient = useQueryClient();
   const [edits, setEdits] = useState<Partial<V>>({});
   const [saving, setSaving] = useState(false);
+  // Whether the save under way is still asking its parts' confirm, before
+  // anything is sent: the bar says "Checking 3 changes…".
+  const [checking, setChecking] = useState(false);
   // How many changes the save under way sends, which may be fewer than
   // are unsaved, as for saveOnly.
   const [savingCount, setSavingCount] = useState(0);
@@ -446,6 +484,9 @@ export function useSettingsForm<V extends SettingValues>({
   ): Promise<{ clean: boolean; done: boolean }> => {
     if (savingNow.current) return { clean: false, done: false };
     const now = latest.current;
+    // What the bar said before, which a save its part's confirm calls off
+    // puts back.
+    const prior = outcomeNow.current;
     const changed = (Object.keys(now.edits) as (keyof V & string)[]).filter(
       (k) => !alike(k, now.edits[k], now.saved[k]),
     );
@@ -551,17 +592,45 @@ export function useSettingsForm<V extends SettingValues>({
       return { clean: false, done: false };
     } finally {
       savingNow.current = false;
+      setChecking(false);
       setSaving(false);
       setSavingCount(0);
     }
 
     async function sendParts(): Promise<boolean> {
+      // Each part's confirm first, one at a time, before anything is sent:
+      // one called off sends nothing, and the bar goes back to what it said.
+      const refusedFirst = new Map<string, Error>();
+      if (todo.some(({ part }) => part.confirm)) setChecking(true);
+      for (const { part } of todo) {
+        if (!part.confirm) continue;
+        let go: boolean;
+        try {
+          go = await part.confirm(toSend);
+        } catch (reason) {
+          refusedFirst.set(part.name, reason instanceof Error ? reason : new Error(String(reason)));
+          continue;
+        }
+        if (!go) {
+          savingNow.current = false;
+          flushSync(() => {
+            setChecking(false);
+            setSaving(false);
+            setOutcome(prior);
+          });
+          restoreFocus();
+          return false;
+        }
+      }
+      setChecking(false);
       // No reload that started before the save may answer after it.
       const cancel = (queryKey: QueryKey | undefined) =>
         queryKey ? queryClient.cancelQueries({ queryKey, exact: true }) : Promise.resolve();
       await Promise.all(todo.map(({ part }) => cancel(part.queryKey)));
       const results = await settleAtMost(
         todo.map(({ part }) => async () => {
+          const refused = refusedFirst.get(part.name);
+          if (refused) throw refused;
           const answer = await part.save(toSend);
           // Cancel, then write: a reload that started during the save may
           // have read what was saved before.
@@ -573,11 +642,20 @@ export function useSettingsForm<V extends SettingValues>({
         AT_ONCE,
       );
       const failures: PartFailure[] = [];
+      // What the parts that saved add to the bar's line.
+      const notes: string[] = [];
       let conflict: { part: string; message: ReactNode } | undefined;
       todo.forEach(({ part, held }, i) => {
         const result = results[i];
         if (result?.status === "fulfilled") {
           for (const key of held) savedKeys.add(key);
+          try {
+            const note = part.savedNote?.();
+            if (note) notes.push(note);
+          } catch (thrown) {
+            // A note that can't be read is left out: the part saved.
+            console.error(`The ${part.name} part's saved note threw:`, thrown);
+          }
           return;
         }
         const error =
@@ -641,7 +719,7 @@ export function useSettingsForm<V extends SettingValues>({
                     // Its parts have saved: nothing of it is the bar's to say.
                     only: undefined,
                   }
-                : { kind: "saved", count: total },
+                : { kind: "saved", count: total, ...(notes.length > 0 ? { notes } : {}) },
           );
         });
         if (kept.length > 0 || keptBlocked) {
@@ -666,6 +744,7 @@ export function useSettingsForm<V extends SettingValues>({
           kind: "failed",
           saved: savedKeys.size,
           total,
+          ...(notes.length > 0 ? { notes } : {}),
           failures: [...failures, ...kept],
           fix: keptFix,
           unshown: keptUnshown,
@@ -820,8 +899,7 @@ export function useSettingsForm<V extends SettingValues>({
     lastFocused.current = el;
   }, []);
   /** The first of the form's settings that can't be saved as it is. */
-  const firstInvalid = (): HTMLElement | null =>
-    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? null;
+  const firstInvalid = (): HTMLElement | null => invalidSettings(formRef.current)[0] ?? null;
 
   return {
     values,
@@ -829,6 +907,7 @@ export function useSettingsForm<V extends SettingValues>({
     isChanged,
     count,
     saving,
+    checking,
     savingCount,
     outcome,
     errorOf,

@@ -37,6 +37,7 @@ export { SettingsForm } from "./SettingsForm";
 export {
   LeaveGuards,
   LeaveGuardsContext,
+  notASetting,
   useSettingsForm,
   type SettingValues,
   type SettingsFormState,

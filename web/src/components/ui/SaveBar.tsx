@@ -29,7 +29,9 @@ export interface SaveBarProblem {
 export function SaveBar({
   count,
   saving = false,
+  checking = false,
   saved,
+  savedNote,
   problem,
   conflict,
   onDiscard,
@@ -40,8 +42,15 @@ export function SaveBar({
   /** How many settings differ from what's saved. */
   count: number;
   saving?: boolean;
+  /**
+   * Whether the save is still checking before it sends anything, such as
+   * while a dry run's question is open: "Checking 3 changes…".
+   */
+  checking?: boolean;
   /** How many changes the last Save saved, while it says so. */
   saved?: number;
+  /** What follows "Saved 3 changes.", such as how many extra addresses it blocked. */
+  savedNote?: string;
   problem?: SaveBarProblem;
   /** Someone else saved first: the problem says who, and this is the one way on. */
   conflict?: boolean;
@@ -81,7 +90,9 @@ export function SaveBar({
           className="flex min-h-[34px] min-w-0 flex-auto items-center gap-2 text-[13.5px] font-medium text-success-soft-fg"
         >
           <CircleCheck aria-hidden size={16} className="shrink-0" />
-          Saved {changes(saved)}.
+          <span>
+            Saved {changes(saved)}.{savedNote ? ` ${savedNote}` : ""}
+          </span>
         </p>
       ) : (
         <>
@@ -90,7 +101,7 @@ export function SaveBar({
             className="flex min-w-0 flex-auto items-center text-[13.5px] font-medium text-fg"
           >
             {saving ? (
-              `Saving ${changes(count)}…`
+              `${checking ? "Checking" : "Saving"} ${changes(count)}…`
             ) : (
               <>
                 <span
@@ -113,7 +124,8 @@ export function SaveBar({
                   type="submit"
                   variant="primary"
                   loading={saving}
-                  loadingLabel="Saving…"
+                  // Nothing is sent while it checks, so it doesn't say it's saving.
+                  loadingLabel={checking ? "Checking…" : "Saving…"}
                   keepFocus
                   aria-describedby={messageId}
                 >

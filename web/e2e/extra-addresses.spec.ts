@@ -168,8 +168,12 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     await contactCard
       .getByRole("textbox", { name: "Address for readers of extra addresses" })
       .fill(contact);
-    await contactCard.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText(`The Notification contact is ${contact}.`)).toBeVisible();
+    const settings = page.getByRole("form", { name: "Extra addresses" });
+    await settings
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText("Saved 1 change.");
     await page.goto(`${teamPath}?tab=notifications`);
 
     await page
