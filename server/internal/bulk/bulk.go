@@ -511,7 +511,9 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 }
 
 // Stop stops a running bulk action at once: rows not started are marked
-// so, rows done stay done, and those running finish. The Account that
+// so, rows done stay done, and the cleanups its rows asked for that no job
+// holds or has decided to delete end, as stopped; those running finish what
+// a job holds or has decided. The Account that
 // started it and Organization admins may stop it; anyone else gets
 // tenancy.ErrNotFound. One that has ended is returned as it is; one only
 // prepared is ErrNotStarted. It audits that it stopped, as m.
@@ -541,6 +543,12 @@ func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 		}
 		if _, err := q.MarkBulkItemsNotStarted(ctx, id); err != nil {
 			return fmt.Errorf("mark the rows not started: %w", err)
+		}
+		// What its rows asked for and nothing has decided to delete, or
+		// holds, ends here: only those a job holds or has decided to delete
+		// still finish, as each must be recorded.
+		if err := failCleanups(ctx, q, id, nil, stoppedCleanup, StoppedOutcome); err != nil {
+			return err
 		}
 		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: string(StatusStopped), PreparedAt: row.PreparedAt})
 		if err != nil {

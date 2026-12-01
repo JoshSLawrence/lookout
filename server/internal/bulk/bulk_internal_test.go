@@ -45,18 +45,39 @@ func TestEstimate(t *testing.T) {
 }
 
 // No minute ever has more than 300 writes to one Entra tenant (D28), however
-// fast they're asked for, from a full budget on: rows of one write, of 5,
-// or of 50, more than a full budget holds, which it gives as a debt.
+// fast they're asked for, from a full budget on: rows of one write, of 5, of
+// 50, more than a full budget holds, a mix, or many singles and then a large
+// row just as the budget fills again. Rows of one reach the cap exactly.
 func TestBudgetCapsEveryMinute(t *testing.T) {
 	t.Parallel()
-	for _, rows := range [][]int{{1}, {5}, {50}, {50, 1, 1, 5}} {
+	singlesThen := func(singles, big int) []int {
+		rows := make([]int, 0, singles+1)
+		for range singles {
+			rows = append(rows, 1)
+		}
+		return append(rows, big)
+	}
+	for _, c := range []struct {
+		rows   []int
+		repeat bool
+		least  int
+	}{
+		{rows: []int{1}, repeat: true, least: WritesPerMinute - 1},
+		{rows: []int{5}, repeat: true, least: WritesPerMinute - 50},
+		// A row over the burst waits, from full, for the writes it's over
+		// by: rows of 50 alone go at 50 every 70 writes' time, 193 a minute.
+		{rows: []int{50}, repeat: true, least: 190},
+		{rows: []int{50, 1, 1, 5}, repeat: true, least: 220},
+		{rows: singlesThen(250, 50)}, {rows: singlesThen(260, 50)}, {rows: singlesThen(265, 50)},
+		{rows: singlesThen(260, 40)}, {rows: singlesThen(250, 100)},
+	} {
 		start := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 		var b ratelimit.Bucket
 		var taken []time.Time
 		next := 0
-		for now := start; now.Before(start.Add(5 * time.Minute)); now = now.Add(10 * time.Millisecond) {
-			for {
-				n := rows[next%len(rows)]
+		for now := start; now.Before(start.Add(5*time.Minute)) && (c.repeat || next < len(c.rows)); now = now.Add(10 * time.Millisecond) {
+			for c.repeat || next < len(c.rows) {
+				n := c.rows[next%len(c.rows)]
 				after, ok, _ := b.TakeN(Budget, n, now)
 				if !ok {
 					break
@@ -67,6 +88,9 @@ func TestBudgetCapsEveryMinute(t *testing.T) {
 				}
 			}
 		}
+		if !c.repeat && next < len(c.rows) {
+			t.Errorf("rows of %d: only %d taken in 5 minutes", len(c.rows), next)
+		}
 		most := 0
 		for i, at := range taken {
 			j := i
@@ -76,10 +100,10 @@ func TestBudgetCapsEveryMinute(t *testing.T) {
 			most = max(most, j-i)
 		}
 		if most > WritesPerMinute {
-			t.Errorf("rows of %v: %d writes in one minute, want at most %d", rows, most, WritesPerMinute)
+			t.Errorf("rows of %d (%d, …, %d): %d writes in one minute, want at most %d", len(c.rows), c.rows[0], c.rows[len(c.rows)-1], most, WritesPerMinute)
 		}
-		if most < WritesPerMinute-50 {
-			t.Errorf("rows of %v: at most %d writes in a minute, want near %d: the budget is the most, not much less", rows, most, WritesPerMinute)
+		if most < c.least {
+			t.Errorf("rows of %v: at most %d writes in a minute, want at least %d: the budget is the most, not much less", c.rows, most, c.least)
 		}
 	}
 }

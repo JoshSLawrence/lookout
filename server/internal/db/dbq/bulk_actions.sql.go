@@ -242,6 +242,52 @@ func (q *Queries) EndBulkAction(ctx context.Context, id uuid.UUID) (EndBulkActio
 	return i, err
 }
 
+const failBulkCleanups = `-- name: FailBulkCleanups :many
+UPDATE expired_client_secret_cleanups
+SET requested_at = NULL, cleanup_error = $1, failed_at = now()
+WHERE bulk_action_id = $2
+  AND ($3::uuid IS NULL OR app_registration_id = $3::uuid)
+  AND requested_at IS NOT NULL AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+RETURNING app_registration_id, key_id
+`
+
+type FailBulkCleanupsParams struct {
+	CleanupError      *string
+	BulkActionID      *uuid.UUID
+	AppRegistrationID *uuid.UUID
+}
+
+type FailBulkCleanupsRow struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+}
+
+// Ends, as failed with why, the cleanups a bulk action asked for, of one app
+// registration's client secrets or with it NULL of every one's, that are
+// still queued, that no job holds and that no job has decided to delete:
+// the bulk action stopped, or its row gave up. They stay on the app
+// registration's page, saying why. Those a job holds or has decided to
+// delete are left to settle, as each must be recorded. It returns which.
+func (q *Queries) FailBulkCleanups(ctx context.Context, arg FailBulkCleanupsParams) ([]FailBulkCleanupsRow, error) {
+	rows, err := q.db.Query(ctx, failBulkCleanups, arg.CleanupError, arg.BulkActionID, arg.AppRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FailBulkCleanupsRow
+	for rows.Next() {
+		var i FailBulkCleanupsRow
+		if err := rows.Scan(&i.AppRegistrationID, &i.KeyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishBulkItem = `-- name: FinishBulkItem :execrows
 UPDATE bulk_action_items
 SET state = $1, reason = $2, message = $3, lease_until = NULL, not_before = NULL,
@@ -330,7 +376,7 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 }
 
 const getBulkActionToRun = `-- name: GetBulkActionToRun :one
-SELECT id, organization_id, account_id, action, status, expired_before
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at
 FROM bulk_actions
 WHERE id = $1
 `
@@ -342,6 +388,7 @@ type GetBulkActionToRunRow struct {
 	Action         string
 	Status         string
 	ExpiredBefore  time.Time
+	EndedAt        *time.Time
 }
 
 // What the job needs of a bulk action: its Organization, the Account it
@@ -356,6 +403,7 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 		&i.Action,
 		&i.Status,
 		&i.ExpiredBefore,
+		&i.EndedAt,
 	)
 	return i, err
 }
@@ -856,42 +904,6 @@ func (q *Queries) RecordBulkItemOutcome(ctx context.Context, arg RecordBulkItemO
 		arg.AppRegistrationID,
 	)
 	return err
-}
-
-const releaseBulkCleanups = `-- name: ReleaseBulkCleanups :many
-DELETE FROM expired_client_secret_cleanups
-WHERE bulk_action_id = $1 AND app_registration_id = $2 AND requested_at IS NOT NULL
-  AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
-RETURNING key_id
-`
-
-type ReleaseBulkCleanupsParams struct {
-	BulkActionID      *uuid.UUID
-	AppRegistrationID uuid.UUID
-}
-
-// Drops the cleanups a bulk action asked for of an app registration's
-// client secrets that are queued, that no job holds and that no job has
-// decided to delete: its row has given up on them. It returns their key IDs.
-// Those decided are left to settle, as each must be recorded.
-func (q *Queries) ReleaseBulkCleanups(ctx context.Context, arg ReleaseBulkCleanupsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, releaseBulkCleanups, arg.BulkActionID, arg.AppRegistrationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var key_id uuid.UUID
-		if err := rows.Scan(&key_id); err != nil {
-			return nil, err
-		}
-		items = append(items, key_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const retryBulkItem = `-- name: RetryBulkItem :execrows

@@ -476,6 +476,14 @@ type BulkKeyOutcome struct {
 	State   string `json:"state"`
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
+	// By is who asked for it again, for one BulkReasonAskedAgain.
+	By string `json:"by,omitempty"`
+}
+
+// RecordBulkOutcome records, in q's transaction, what came of keyID on the
+// row of bulkActionID, replacing what was recorded of it before.
+func RecordBulkOutcome(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActionID, keyID uuid.UUID, o BulkKeyOutcome) error {
+	return recordBulkOutcome(ctx, q, appRegistrationID, &bulkActionID, keyID, o)
 }
 
 // recordBulkOutcome records, in q's transaction, what came of keyID on the
@@ -497,9 +505,14 @@ func recordBulkOutcome(ctx context.Context, q *dbq.Queries, appRegistrationID uu
 	return nil
 }
 
-// BulkReasonAskedAgain is the reason of a client secret a bulk action's row
-// asked for that someone then asked for again: their request does it.
-const BulkReasonAskedAgain = "asked_again"
+// Why a client secret a bulk action's row asked for wasn't deleted by it,
+// though nothing went wrong: someone asked for it again, and their request
+// does it (BulkReasonAskedAgain); or the bulk action was stopped before
+// Lookout deleted it (BulkReasonStopped).
+const (
+	BulkReasonAskedAgain = "asked_again"
+	BulkReasonStopped    = "stopped"
+)
 
 // takenOver records, in q's transaction, on the row of the bulk action that
 // had keyID's cleanup queued, that accountID has asked for it again, so
@@ -512,8 +525,8 @@ func takenOver(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActio
 		return fmt.Errorf("read who asked again: %w", err)
 	}
 	return recordBulkOutcome(ctx, q, appRegistrationID, &bulkActionID, keyID, BulkKeyOutcome{
-		State: BulkKeySkipped, Reason: BulkReasonAskedAgain,
-		Message: who + " asked for it to be cleaned up again, so Lookout does it for them. Reload the app registration to see how it went.",
+		State: BulkKeySkipped, Reason: BulkReasonAskedAgain, By: who,
+		Message: who + " asked for it to be cleaned up again, so Lookout cleans it up for them. Reload the app registration to see how it went.",
 	})
 }
 

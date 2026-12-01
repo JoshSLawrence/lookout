@@ -6414,7 +6414,8 @@ export interface components {
              * @description Why, as a code: `nothing_expired`, `exempt`, `not_claimed`,
              *     `forbidden`, `no_write_access`, `not_owner`, `deleted_in_entra`
              *     or `connection_app_registration` as it was prepared, or as it
-             *     ran, `nothing_to_clean_up`.
+             *     ran, `nothing_to_clean_up`, or `asked_again` when someone asked for
+             *     each of its client secrets again, whose request does them.
              */
             reason: string;
             /** @description Why, for the person, saying what to do where there's something to do. */

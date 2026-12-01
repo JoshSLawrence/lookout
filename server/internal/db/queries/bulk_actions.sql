@@ -112,7 +112,7 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
 -- runs as, its action and status.
-SELECT id, organization_id, account_id, action, status, expired_before
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at
 FROM bulk_actions
 WHERE id = @id;
 
@@ -245,15 +245,19 @@ WHERE bulk_action_id = @bulk_action_id AND object_id = @app_registration_id AND 
 -- sees it stopped.
 SELECT status FROM bulk_actions WHERE id = @id FOR SHARE;
 
--- name: ReleaseBulkCleanups :many
--- Drops the cleanups a bulk action asked for of an app registration's
--- client secrets that are queued, that no job holds and that no job has
--- decided to delete: its row has given up on them. It returns their key IDs.
--- Those decided are left to settle, as each must be recorded.
-DELETE FROM expired_client_secret_cleanups
-WHERE bulk_action_id = @bulk_action_id AND app_registration_id = @app_registration_id AND requested_at IS NOT NULL
-  AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
-RETURNING key_id;
+-- name: FailBulkCleanups :many
+-- Ends, as failed with why, the cleanups a bulk action asked for, of one app
+-- registration's client secrets or with it NULL of every one's, that are
+-- still queued, that no job holds and that no job has decided to delete:
+-- the bulk action stopped, or its row gave up. They stay on the app
+-- registration's page, saying why. Those a job holds or has decided to
+-- delete are left to settle, as each must be recorded. It returns which.
+UPDATE expired_client_secret_cleanups
+SET requested_at = NULL, cleanup_error = @cleanup_error, failed_at = now()
+WHERE bulk_action_id = @bulk_action_id
+  AND (sqlc.narg(app_registration_id)::uuid IS NULL OR app_registration_id = sqlc.narg(app_registration_id)::uuid)
+  AND requested_at IS NOT NULL AND deleting_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+RETURNING app_registration_id, key_id;
 
 -- name: ListRunningBulkActionIDs :many
 -- Every running bulk action, and every stopped one with rows still running:
