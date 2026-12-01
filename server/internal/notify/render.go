@@ -665,6 +665,9 @@ var funcs = map[string]any{
 	// digits: (many .Count "app registration") is "2,000 app
 	// registrations".
 	"many": many,
+	// digits writes a number with a comma between each group of three
+	// digits: "1,980".
+	"digits": groupDigits,
 }
 
 func formatExemption(e *ExemptionNote) string {

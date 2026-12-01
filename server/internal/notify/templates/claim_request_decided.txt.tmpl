@@ -12,7 +12,10 @@ The {{.TeamName}} Team’s requests to claim these {{many .Count "app registrati
 {{.DecidedBy}} denied the {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}}.
 {{- end}}
 
-{{deflist (nameRows "App registration" .AppRegistrations .More)}}
+{{deflist (nameRows "App registration" .AppRegistrations)}}
+{{- if .More}}
+…and {{digits .More}} more
+{{- end}}
 {{- if and .Reason (not .ClaimedBy)}}
 
 Reason:

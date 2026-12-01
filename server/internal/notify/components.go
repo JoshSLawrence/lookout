@@ -316,9 +316,9 @@ func componentFuncs() map[string]any {
 		// bindingRows is a definition table row per Rotation binding:
 		// (deftable "c" (bindingRows "Rotation binding" .Bindings)).
 		"bindingRows": bindingRows,
-		// nameRows is a definition table row per name, then one that counts
-		// those not named: (nameRows "App registration" .AppRegistrations
-		// .More).
+		// nameRows is a definition table row per name: (nameRows "App
+		// registration" .AppRegistrations). A detail line under the table
+		// counts those not named.
 		"nameRows": nameRows,
 		// plural counts: (plural .Failures "attempt") is "1 attempt", or
 		// "3 attempts".
@@ -503,15 +503,11 @@ func newItemTable(caption string, args ...any) (itemTableView, error) {
 }
 
 // nameRows makes a definition table row, labelled label, for each of
-// names, then, if more isn't 0, one that says how many more there are:
-// "and 14 more".
-func nameRows(label string, names []string, more int) []defRow {
-	rows := make([]defRow, 0, len(names)+1)
+// names.
+func nameRows(label string, names []string) []defRow {
+	rows := make([]defRow, 0, len(names))
 	for _, n := range names {
 		rows = append(rows, defRow{Label: label, Kind: rowText, Value: n})
-	}
-	if more > 0 {
-		rows = append(rows, defRow{Label: label, Kind: rowText, Value: "and " + groupDigits(more) + " more"})
 	}
 	return rows
 }

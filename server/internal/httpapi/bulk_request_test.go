@@ -285,8 +285,8 @@ func TestBulkRequestAtTwoThousandRows(t *testing.T) {
 		t.Fatalf("emails %v, want one to the Organization admin, about 2,000", subjects(emails))
 	}
 	if !strings.Contains(emails[0].Text, "app 0020") || strings.Contains(emails[0].Text, "app 0021") ||
-		!strings.Contains(emails[0].Text, "and 1,980 more") {
-		t.Errorf("the email lists:\n%s\nwant the first 20, then and 1,980 more", emails[0].Text)
+		!strings.Contains(emails[0].Text, "\n…and 1,980 more\n") {
+		t.Errorf("the email lists:\n%s\nwant the first 20, then …and 1,980 more under them", emails[0].Text)
 	}
 	m := membershipOf(t, h, avery)
 	if n := h.requestsCounted(m.OrgID, avery.accountID); n != 1 {

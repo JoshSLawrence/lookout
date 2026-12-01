@@ -281,7 +281,7 @@ test("request all that match for a Team, with one justification, counted once", 
   await bar(page).getByRole("button", { name: "Request…" }).click();
   const request = page.getByRole("dialog", { name: "Request 20 app registrations" });
   await expect(request).toContainText(
-    "Organization admins get one email about all 20, and decide each one.",
+    "Organization admins get one email about them once it’s done, and decide each one.",
   );
   await expect(request).toContainText("10 of the 30 selected are skipped");
   await expect(request).toContainText("Already claimed by Payments.");

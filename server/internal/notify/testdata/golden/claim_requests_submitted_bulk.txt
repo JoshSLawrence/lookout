@@ -6,7 +6,7 @@ The Payments Team wants to claim 26 app registrations
 Requests pending · Payments Team · 26 app registrations
 
 Sam Rivera asked for the Payments Team to claim these 26 app
-registrations, in one request. An Organization admin approves or denies
+registrations, all at once. An Organization admin approves or denies
 each one.
 
   Team              Payments
@@ -31,7 +31,7 @@ each one.
   App registration  payments-batch-18
   App registration  payments-batch-19
   App registration  payments-batch-20
-  App registration  and 6 more
+…and 6 more
 
 Justification:
 Payments runs the nightly Fabrikam reconciliation job that signs in with

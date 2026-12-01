@@ -345,8 +345,11 @@ func samples() []sample {
 	claimsApproved.AppRegistrationName, claimsApproved.AppRegistrationURL = "", ""
 	claimsApproved.RequestsURL = sampleBaseURL + "/o/contoso/requests"
 	claimsApproved.setAppRegistrations([]string{"Fabrikam Connector", "payments-batch-01"})
+	// Denied by an admin, as a bulk Deny will (slice 6): 26, of which it
+	// names the first 20.
 	claimsDenied := claimsApproved
 	claimsDenied.Approved, claimsDenied.Reason = false, claimDenied.Reason
+	claimsDenied.setAppRegistrations(bulkNames)
 
 	membershipSubmitted := MembershipRequestSubmittedData{
 		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",

@@ -308,7 +308,7 @@ test("a Team owner claims in bulk the rows the last sync has them owning, and re
     await dana.getByRole("button", { name: "Request it…" }).click();
     const request = dana.getByRole("dialog", { name: "Request 1 app registration" });
     await expect(request).toContainText(
-      "Organization admins get an email about it, and decide it.",
+      "Organization admins get an email about it once it’s done, and decide it.",
     );
     await expect(request.getByRole("combobox", { name: "Team" })).toHaveValue(team);
     await expect(request.getByRole("textbox", { name: /to confirm/ })).toHaveCount(0);

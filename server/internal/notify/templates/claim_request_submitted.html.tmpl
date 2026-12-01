@@ -8,11 +8,14 @@
 {{- if .Count -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Requests pending") (printf "%s Team · %s" .TeamName (many .Count "app registration")))}}
 {{template "title" (printf "The %s Team wants to claim %s" .TeamName (many .Count "app registration"))}}
-{{template "lede" (rich (printf "%s asked for the %s Team to claim these %s, in one request. An Organization admin approves or denies each one." .RequestedBy .TeamName (many .Count "app registration")))}}
+{{template "lede" (rich (printf "%s asked for the %s Team to claim these %s,, all at once. An Organization admin approves or denies each one." .RequestedBy .TeamName (many .Count "app registration")))}}
 {{template "deftable" (deftable "Claim requests"
   (row "Team" "text" .TeamName)
   (row "Requested by" "text" .RequestedBy)
-  (nameRows "App registration" .AppRegistrations .More))}}
+  (nameRows "App registration" .AppRegistrations))}}
+{{- if .More}}
+{{template "detail" (printf "…and %s more" (digits .More))}}
+{{- end}}
 {{- else -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "The %s Team wants to claim %s" .TeamName .AppRegistrationName)}}

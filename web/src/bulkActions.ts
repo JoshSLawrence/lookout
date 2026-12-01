@@ -257,13 +257,13 @@ export function claimConsequence(b: BulkAction, now = Date.now()): string {
 
 /**
  * A Request's paragraph of consequence (§7.2): the Organization admins get
- * one email about all of them, and decide each one.
+ * one email about them once it's done, and decide each one. It doesn't
+ * count them: a row the Team requested in the last hour emails no one.
  */
 export function requestConsequence(b: BulkAction): string {
-  const k = b.counts.waiting;
-  return k === 1
-    ? "Organization admins get an email about it, and decide it."
-    : `Organization admins get one email about all ${k.toLocaleString()}, and decide each one.`;
+  return b.counts.waiting === 1
+    ? "Organization admins get an email about it once it’s done, and decide it."
+    : "Organization admins get one email about them once it’s done, and decide each one.";
 }
 
 /**

@@ -684,15 +684,12 @@ describe("a bulk Request's words", () => {
     expect(request.danger).toBe(false);
   });
 
-  it("says the Organization admins get one email, and decide each one", () => {
+  it("says the Organization admins get one email once it's done, and decide each one", () => {
     expect(requestConsequence(requested({ status: "prepared" }, { waiting: 6, done: 0 }))).toBe(
-      "Organization admins get one email about all 6, and decide each one.",
+      "Organization admins get one email about them once it’s done, and decide each one.",
     );
     expect(requestConsequence(requested({ status: "prepared" }, { waiting: 1, done: 0 }))).toBe(
-      "Organization admins get an email about it, and decide it.",
-    );
-    expect(requestConsequence(requested({ status: "prepared" }, { waiting: 2000, done: 0 }))).toBe(
-      "Organization admins get one email about all 2,000, and decide each one.",
+      "Organization admins get an email about it once it’s done, and decide it.",
     );
   });
 

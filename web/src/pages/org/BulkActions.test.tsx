@@ -1258,7 +1258,7 @@ describe("claiming in bulk", () => {
       { action: "app_registrations.request", selection: { ids: notOwners.map((r) => r.objectId) } },
     ]);
     expect(dialog).toHaveTextContent(
-      "Organization admins get one email about all 3, and decide each one.",
+      "Organization admins get one email about them once it’s done, and decide each one.",
     );
     expect(dialog).not.toHaveTextContent("10 an hour");
     // The Team the Claim was for; focus on the justification.
@@ -1409,7 +1409,7 @@ describe("requesting in bulk", () => {
       { action: "app_registrations.request", selection: { ids: [unclaimed.id] } },
     ]);
     expect(dialog).toHaveTextContent(
-      "Organization admins get one email about all 6, and decide each one.",
+      "Organization admins get one email about them once it’s done, and decide each one.",
     );
     expect(dialog).toHaveTextContent("1 of the 7 selected is skipped");
     expect(dialog).not.toHaveTextContent("About");
@@ -1471,7 +1471,9 @@ describe("requesting in bulk", () => {
     await userEvent.click(within(table).getByRole("checkbox", { name: "Select hr-portal" }));
     await userEvent.click(await within(bar()).findByRole("button", { name: "Request…" }));
     const dialog = await screen.findByRole("dialog", { name: "Request 1 app registration" });
-    expect(dialog).toHaveTextContent("Organization admins get an email about it, and decide it.");
+    expect(dialog).toHaveTextContent(
+      "Organization admins get an email about it once it’s done, and decide it.",
+    );
     // One row: no phrase, and no "for all of them".
     expect(within(dialog).queryByRole("textbox", { name: /to confirm/ })).not.toBeInTheDocument();
     const why = within(dialog).getByRole("textbox", { name: "Justification" });

@@ -1,15 +1,34 @@
 Lookout · Contoso
 
-The Payments Team’s claim requests for 2 app registrations were denied
-======================================================================
+The Payments Team’s claim requests for 26 app registrations were denied
+=======================================================================
 
-Denied · Payments Team · 2 app registrations
+Denied · Payments Team · 26 app registrations
 
-Alex Morgan denied the Payments Team’s requests to claim these 2 app
+Alex Morgan denied the Payments Team’s requests to claim these 26 app
 registrations.
 
-  App registration  Fabrikam Connector
   App registration  payments-batch-01
+  App registration  payments-batch-02
+  App registration  payments-batch-03
+  App registration  payments-batch-04
+  App registration  payments-batch-05
+  App registration  payments-batch-06
+  App registration  payments-batch-07
+  App registration  payments-batch-08
+  App registration  payments-batch-09
+  App registration  payments-batch-10
+  App registration  payments-batch-11
+  App registration  payments-batch-12
+  App registration  payments-batch-13
+  App registration  payments-batch-14
+  App registration  payments-batch-15
+  App registration  payments-batch-16
+  App registration  payments-batch-17
+  App registration  payments-batch-18
+  App registration  payments-batch-19
+  App registration  payments-batch-20
+…and 6 more
 
 Reason:
 Platform owns this one; ask them to add you as an Entra owner instead.
