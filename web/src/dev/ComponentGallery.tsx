@@ -18,6 +18,7 @@ import { PaletteToggle, ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
   Avatar,
+  Breadcrumb,
   Button,
   Callout,
   Card,
@@ -66,6 +67,7 @@ import {
   Tooltip,
   cx,
   dataLinkStyles,
+  type Crumb,
   linkStyles,
   moreStyles,
   pillLinkStyles,
@@ -130,6 +132,7 @@ export function ComponentGallery() {
       <Buttons />
       <Links />
       <Names />
+      <Breadcrumbs />
       <Pills />
       <Tables />
       <ListFoots />
@@ -431,6 +434,57 @@ function Names() {
           </Table>
         </div>
       </div>
+    </Section>
+  );
+}
+
+// Where the gallery's crumbs lead.
+const orgLink = { to: "/o/$orgSlug", params: { orgSlug: "contoso" } } as const;
+const crumbLink = { to: "/o/$orgSlug/app-registrations", params: { orgSlug: "contoso" } } as const;
+
+/** A trail to a Rotation binding with long names, and a short one to a Team. */
+const longTrail: Crumb[] = [
+  { id: "org", label: "Contoso", link: orgLink },
+  { id: "apps", label: "App registrations", link: crumbLink },
+  { id: "app", label: "Litware SharePoint Migration Function App (legacy)", link: crumbLink },
+  {
+    id: "binding",
+    label:
+      "litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901",
+  },
+];
+const shortTrail: Crumb[] = [
+  { id: "org", label: "Contoso", link: orgLink },
+  { id: "teams", label: "Teams", link: crumbLink },
+  { id: "team", label: "Payments" },
+];
+
+function Breadcrumbs() {
+  return (
+    <Section
+      title="Breadcrumbs"
+      description="A crumb you can click keeps up to 26 characters; the open page takes what’s left and is cut first."
+    >
+      {(
+        [
+          ["As wide as the top bar at 1280px", "w-[50rem]", longTrail],
+          ["In a narrow bar, where the crumbs you can click are cut too", "w-96", longTrail],
+          ["With short names, whole", "w-[50rem]", shortTrail],
+        ] as const
+      ).map(([where, width, crumbs], i) => (
+        <div key={where} className="mt-3">
+          <span className="text-xs text-fg-3">{where}</span>
+          <div
+            data-testid={`breadcrumb-${String(i + 1)}`}
+            className={cx(
+              "mt-1.5 flex h-[52px] max-w-full items-center rounded-lg border border-border px-4",
+              width,
+            )}
+          >
+            <Breadcrumb crumbs={crumbs} />
+          </div>
+        </div>
+      ))}
     </Section>
   );
 }
@@ -1049,6 +1103,18 @@ function Layouts() {
         pills={<Pill>Platform operator</Pill>}
         description="avery@contoso.example"
         actions={<Button icon={LogOut}>Sign out</Button>}
+      />
+      {/* A title that's an identifier, as a Rotation binding's: it breaks
+          anywhere, and is 18px on a phone. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        title={unbrokenName}
+        identifier
+        pills={
+          <Pill tone="success" dot>
+            Active
+          </Pill>
+        }
       />
       {/* A page header while what the page belongs to couldn't be reloaded,
           such as its Organization: the error goes under it. */}

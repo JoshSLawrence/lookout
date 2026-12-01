@@ -1,6 +1,6 @@
 # UI review at scale
 
-**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 are new and wait on the owner (§9). Slice 1 is built (§7, As built).** For #395, #396, #397 and #398.
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 are new and wait on the owner (§9). Slices 1 and 2 are built (§7, As built).** For #395, #396, #397 and #398.
 
 **Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
 
@@ -355,6 +355,12 @@ Each slice removes its pages from the scale test's list of known failures, so th
 5. `mise run test:shell` runs the CI helpers' tests again in bash 3.2, macOS's `/bin/bash`, where `/bin/bash` is that, and `mise run lint` fails on `mapfile` or `readarray`, which bash 3.2 doesn't have.
 
 **direction.md** gets §6.1, with its words on a string with no spaces, the tooltip from a pixel over, and the ESLint rule changed to match what's built, and an instruction for a name column that can run short of room: `min-w-*` on the `Name`, and `anywhere`. The Page rules list Names among the rules to read.
+
+### As built: slice 2
+
+- **`Breadcrumb`** (`web/src/components/ui/Breadcrumb.tsx`) lays out the top bar's trail; `Breadcrumbs.tsx` builds it from the route tree, as before. Each crumb is a one-line `Name`, so a cut crumb has its whole name in its tooltip. A crumb you can click is at most `26ch` wide, the CSS for 26 characters; the open page's crumb is `flex-1` from nothing, so it takes what's left and no more, and is cut first. Where even the crumbs you can click don't fit, as between 860px and about 1000px with long names, the open page keeps `6ch`, so the trail doesn't end in a slash, and the links are cut after it. The breadcrumb's `nav` fills the bar, so under 860px the parent's 60% is of the bar.
+- **The title.** No page had a mono title: the Rotation binding's title, the Key Vault secret's name, was the sans title font, as in the mock. So the rule is for a title that's an identifier: `PageHeader`'s `identifier` breaks it anywhere and makes it 18px on 24px under 640px. Only the binding's page sets it. direction.md says so in Names and in the type scale, in place of "a mono title".
+- **The scale test** had no known failures of this slice's: F14, F15 and F26 are about a crumb's width and a title's size, which it doesn't measure. A second test in it opens the Rotation binding's page with the long names: at 1280px the two short crumbs are whole, the 180-character app registration's is cut after at least its first 26 characters, with its tooltip, and the open page is cut and wider than it; at 390px only the parent, a link, and the open page show, the parent with 50% to 60% of the bar, and the title is 18px (22px at 1280px). The gallery's Breadcrumbs, in three bars, are checked in `components.spec.ts`.
 
 ## 8. Tests
 

@@ -759,6 +759,71 @@ test("a one-line name that fits has no title, and one that's cut has, even with 
   );
 });
 
+test("a breadcrumb keeps a crumb you can click to 26 characters, and cuts the open page first", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openGallery(page);
+  /** Each crumb in the bar: its text, whether it's cut, its tooltip, and where it ends. */
+  const crumbs = (bar: string) =>
+    page.getByTestId(bar).evaluate((box) => {
+      // The bar's inner edge, where the trail can end.
+      const style = getComputedStyle(box);
+      const inner =
+        box.getBoundingClientRect().right -
+        parseFloat(style.borderRightWidth) -
+        parseFloat(style.paddingRight);
+      return [...box.querySelectorAll<HTMLElement>("[data-name]")].map((name) => {
+        const c = name.firstElementChild as HTMLElement;
+        const text = c.firstChild as Text;
+        const first = document.createRange();
+        first.setStart(text, 0);
+        first.setEnd(text, Math.min(26, text.length));
+        const { width, right } = c.getBoundingClientRect();
+        return {
+          text: c.textContent,
+          cut: c.scrollWidth > c.clientWidth,
+          title: name.getAttribute("title"),
+          width,
+          // How wide its first 26 characters are.
+          first26: first.getBoundingClientRect().width,
+          // How far short of the bar's inner edge its li ends.
+          short: inner - (name.closest("li")?.getBoundingClientRect().right ?? 0),
+          inBar: right <= inner + 0.5,
+        };
+      });
+    });
+
+  // As wide as the top bar at 1280px.
+  type Crumb = Awaited<ReturnType<typeof crumbs>>[number];
+  const wide = await crumbs("breadcrumb-1");
+  expect(wide).toHaveLength(4);
+  const [org, apps, app, open] = wide as [Crumb, Crumb, Crumb, Crumb];
+  for (const c of [org, apps]) {
+    expect(c, `${c.text} is whole`).toMatchObject({ cut: false, title: null });
+  }
+  expect(app, "a long crumb you can click is cut").toMatchObject({ cut: true, title: app.text });
+  expect(app.width, "after 26 characters").toBeGreaterThanOrEqual(app.first26);
+  expect(open, "the open page is cut").toMatchObject({ cut: true, title: open.text });
+  expect(Math.abs(open.short), "the open page takes what's left").toBeLessThan(1);
+
+  // In a narrow bar, the open page has given way first, to a few
+  // characters, and then the crumbs you can click.
+  const narrow = await crumbs("breadcrumb-2");
+  expect(narrow).toHaveLength(4);
+  const [, , parent, last] = narrow as [Crumb, Crumb, Crumb, Crumb];
+  expect(last.cut).toBe(true);
+  expect(last.width, "the open page keeps a few characters").toBeGreaterThan(10);
+  expect(last.width, "the open page gave way first").toBeLessThan(60);
+  expect(parent.cut, "then the crumbs you can click").toBe(true);
+  expect(narrow.every((c) => c.inBar)).toBe(true);
+
+  // Short names are whole, with no tooltip.
+  for (const c of await crumbs("breadcrumb-3")) {
+    expect(c, `${c.text} is whole`).toMatchObject({ cut: false, title: null });
+  }
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

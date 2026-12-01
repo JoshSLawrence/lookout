@@ -113,6 +113,9 @@ interface Scale {
 
 let scale: Scale;
 
+// Each test in turn, in one worker, so the names are set up once.
+test.describe.configure({ mode: "default" });
+
 /** Fails unless the test runs in the pinned container's browser. */
 function requirePinnedBrowser(project: { use: { connectOptions?: unknown } }) {
   if (!project.use.connectOptions) {
@@ -418,4 +421,90 @@ test("no page scrolls sideways, and no table is too wide or too tall, with long 
   expect
     .soft(fixed, "These pass now: remove them from knownFailures, which only shrinks.")
     .toEqual([]);
+});
+
+// The breadcrumb keeps a way up, and the crumbs you can click keep their
+// words; the open page's crumb is cut first, as the title under it has its
+// whole name (direction.md, Top bar). A Rotation binding's title, a Key
+// Vault secret's name, is 18px on a phone (direction.md, Names).
+test("on a Rotation binding's page, the breadcrumb keeps a way up, and the title is smaller on a phone", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  await lengthenNames(page);
+  await signIn(page, /Avery Operator/);
+  const path = scale.paths.find(([name]) => name === "Rotation binding")?.[1] ?? "";
+  const appName = scale.names.find(([fake]) => fake === "Contoso HR Portal")?.[1] ?? "";
+  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+  const title = page.getByRole("main").getByRole("heading", { level: 1 });
+
+  /** Each crumb that shows: its text, whether it's a link and cut, its tooltip and its width. */
+  const shown = () =>
+    crumbs.evaluate((nav) => {
+      const bar = nav.getBoundingClientRect();
+      return [...nav.querySelectorAll<HTMLElement>("[data-name]")]
+        .filter((name) => name.getClientRects().length > 0)
+        .map((name) => {
+          const c = name.firstElementChild as HTMLElement;
+          const text = c.firstChild as Text;
+          const first = document.createRange();
+          first.setStart(text, 0);
+          first.setEnd(text, Math.min(26, text.length));
+          const box = c.getBoundingClientRect();
+          return {
+            text: c.textContent,
+            link: c.tagName === "A",
+            cut: c.scrollWidth > c.clientWidth,
+            title: name.getAttribute("title"),
+            width: box.width,
+            // How wide its first 26 characters are.
+            first26: first.getBoundingClientRect().width,
+            // Its share of the bar.
+            share: box.width / bar.width,
+            inBar: box.left >= bar.left && box.right <= bar.right + 0.5,
+          };
+        });
+    });
+
+  type Shown = Awaited<ReturnType<typeof shown>>[number];
+
+  await test.step("at 1280px", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(path);
+    await expect(title).toHaveText(secretName, pageReady);
+    await page.evaluate(() => document.fonts.ready);
+    const all = await shown();
+    expect(all).toHaveLength(4);
+    const [org, apps, app, open] = all as [Shown, Shown, Shown, Shown];
+    // The crumbs you can click: short ones whole, a long one cut after at
+    // least its first 26 characters, with its whole name in its tooltip.
+    for (const c of [org, apps]) {
+      expect(c, `${c.text} is whole`).toMatchObject({ link: true, cut: false, title: null });
+    }
+    expect(app).toMatchObject({ text: appName, link: true, cut: true, title: appName });
+    expect(app.width, "the app registration's crumb shows 26 characters").toBeGreaterThanOrEqual(
+      app.first26,
+    );
+    // The open page takes what's left, and is cut.
+    expect(open).toMatchObject({ text: secretName, link: false, cut: true, title: secretName });
+    expect(open.width, "the open page takes what's left").toBeGreaterThan(app.width);
+    expect([org, apps, app, open].every((c) => c.inBar)).toBe(true);
+    await expect(title).toHaveCSS("font-size", "22px");
+  });
+
+  await test.step("at 390px", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(title).toHaveCSS("font-size", "18px");
+    // Only the parent, which is a link, and the open page.
+    const all = await shown();
+    expect(all).toHaveLength(2);
+    const [parent, open] = all as [Shown, Shown];
+    expect(parent).toMatchObject({ text: appName, link: true, cut: true, title: appName });
+    expect(parent.share, "the parent has up to 60% of the bar").toBeLessThanOrEqual(0.6 + 0.005);
+    expect(parent.share, "the parent isn't crushed").toBeGreaterThanOrEqual(0.5);
+    expect(open).toMatchObject({ text: secretName, link: false, cut: true });
+    expect(open.width, "the open page shows").toBeGreaterThan(50);
+    expect(parent.inBar && open.inBar).toBe(true);
+    await expect(crumbs.getByRole("link", { name: appName })).toBeVisible();
+  });
 });
