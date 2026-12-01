@@ -222,6 +222,24 @@ func TestBulkCleanUpExpired(t *testing.T) {
 			t.Errorf("skipped %q: %d rows, want %d (all: %v)", want, skips[want], n, skips)
 		}
 	}
+	// Each count's rows, by its reason, for the dialog to name them.
+	res := h.get(o.blake.Client, bulkActionPath(a.Id)+"/items?outcome=skipped&reason=connection_app_registration&limit=1")
+	wantStatus(t, res, http.StatusOK)
+	first := decode[api.BulkActionItemPage](t, res)
+	if len(first.Items) != 1 || first.NextCursor == nil || first.Items[0].Reason == nil || *first.Items[0].Reason != "connection_app_registration" {
+		t.Fatalf("the first page of connections' rows: %+v, want 1 of 2, with its reason", first)
+	}
+	res = h.get(o.blake.Client, bulkActionPath(a.Id)+"/items?outcome=skipped&reason=connection_app_registration&limit=1&cursor="+*first.NextCursor)
+	wantStatus(t, res, http.StatusOK)
+	if second := decode[api.BulkActionItemPage](t, res); len(second.Items) != 1 || second.NextCursor != nil ||
+		second.Items[0].ObjectId == first.Items[0].ObjectId || *second.Items[0].Reason != "connection_app_registration" {
+		t.Errorf("the second page of connections' rows: %+v, want the other one, and no more", second)
+	}
+	res = h.get(o.blake.Client, bulkActionPath(a.Id)+"/items?reason=no_such_reason")
+	wantStatus(t, res, http.StatusOK)
+	if none := decode[api.BulkActionItemPage](t, res); len(none.Items) != 0 {
+		t.Errorf("rows for a reason no row has: %+v, want none", none)
+	}
 	if h.count(`SELECT count(*) FROM audit_entries WHERE id > $1`, before) != 0 {
 		t.Error("preparing a bulk action wrote to the audit log, want nothing until it starts")
 	}

@@ -4673,9 +4673,15 @@ paths:
           description: Only rows in this state.
           schema:
             $ref: "#/components/schemas/BulkActionItemState"
+        - name: reason
+          in: query
+          description: Only rows skipped or failed for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts.
+          schema:
+            type: string
+            maxLength: 64
         - name: cursor
           in: query
-          description: The `nextCursor` of the previous page, requested with the same `outcome`. Leave it out for the first page.
+          description: The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page.
           schema:
             type: string
             pattern: "^[0-9]{1,9}$"

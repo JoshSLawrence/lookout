@@ -127,7 +127,7 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 		}
 		state = &st
 	}
-	items, next, err := s.Bulk.Items(ctx, m, req.BulkActionId, state, after, limit)
+	items, next, err := s.Bulk.Items(ctx, m, req.BulkActionId, state, p.Reason, after, limit)
 	if err != nil {
 		return bulkFailure(err)
 	}

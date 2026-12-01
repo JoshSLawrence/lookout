@@ -129,7 +129,7 @@ func TestBulkAtTenThousandRows(t *testing.T) {
 	// index, never all of them.
 	h.exec(`ANALYZE bulk_action_items`)
 	state := bulk.StateWaiting
-	if _, _, err := svc.Items(ctx, m, a.ID, &state, bulkScaleRows/2, 25); err != nil {
+	if _, _, err := svc.Items(ctx, m, a.ID, &state, nil, bulkScaleRows/2, 25); err != nil {
 		t.Fatal(err)
 	}
 	sent = traced.take()
@@ -160,7 +160,7 @@ func TestBulkAtTenThousandRows(t *testing.T) {
 	seen := map[uuid.UUID]bool{}
 	after, pages := 0, 0
 	for {
-		items, next, err := svc.Items(ctx, m, a.ID, nil, after, 100)
+		items, next, err := svc.Items(ctx, m, a.ID, nil, nil, after, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

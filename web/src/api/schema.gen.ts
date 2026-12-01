@@ -10488,7 +10488,9 @@ export interface operations {
             query?: {
                 /** @description Only rows in this state. */
                 outcome?: components["schemas"]["BulkActionItemState"];
-                /** @description The `nextCursor` of the previous page, requested with the same `outcome`. Leave it out for the first page. */
+                /** @description Only rows skipped or failed for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. */
+                reason?: string;
+                /** @description The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page. */
                 cursor?: string;
                 /** @description How many rows to return, 1 to 100. */
                 limit?: number;
