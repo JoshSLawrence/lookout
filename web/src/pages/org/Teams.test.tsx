@@ -313,12 +313,14 @@ describe("The Teams list", () => {
       handlers.getOrganization(contoso),
       handlers.teams({ teams: [billing, payments, payroll], close: () => [payments] }),
     );
-    renderApp("/o/contoso/teams?q=paymens");
+    // "pay" is in a close match's name, and still isn't marked: the row
+    // isn't what was typed.
+    renderApp(`/o/contoso/teams?q=${encodeURIComponent("pay qzx")}`);
     expect(
-      await screen.findByText("Nothing matches “paymens” exactly. These are close."),
+      await screen.findByText("Nothing matches “pay qzx” exactly. These are close."),
     ).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      /^0 of 3 Teams · All Teams · “paymens” · showing the closest$/,
+      /^0 of 3 Teams · All Teams · “pay qzx” · showing the closest$/,
     );
     const link = screen.getByRole("link", { name: "Payments" });
     expect(link.querySelector("mark")).toBeNull();
