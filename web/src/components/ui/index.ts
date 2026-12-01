@@ -1,6 +1,7 @@
 // The UI components, on the design tokens of docs/design/direction.md.
 // /dev/components, in development, shows each of them in every variant.
 export { Avatar } from "./Avatar";
+export { Breadcrumb, type Crumb } from "./Breadcrumb";
 export { ActionGroup, Button, type ButtonProps } from "./Button";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
 export { Chip, SuggestionChip } from "./Chip";

@@ -187,7 +187,8 @@ function BindingView({
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
-        title={<span className="[overflow-wrap:anywhere]">{b.keyVaultSecretName}</span>}
+        title={b.keyVaultSecretName}
+        identifier
         pills={
           <>
             <BindingStatePills binding={b} />

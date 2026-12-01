@@ -10,9 +10,15 @@ import { cx, pageWidth } from "./styles";
  * page's one action group on the right. On a phone the actions wrap under
  * the title, with the primary stretched. Leading, such as a person's
  * Avatar, sits before the title and description, centred beside them.
+ *
+ * The title wraps and is never cut. `identifier` is for a title that's an
+ * identifier with no spaces, such as a Key Vault secret's name, which can be
+ * 127 characters: it breaks anywhere, and is 18px rather than 22px under
+ * 640px, so on a phone it takes fewer lines.
  */
 export function PageHeader({
   title,
+  identifier = false,
   pills,
   description,
   actions,
@@ -20,6 +26,7 @@ export function PageHeader({
   className,
 }: {
   title: ReactNode;
+  identifier?: boolean;
   pills?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -29,7 +36,14 @@ export function PageHeader({
   const heading = (
     <>
       <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="text-title">{title}</h1>
+        <h1
+          className={cx(
+            "text-title",
+            identifier && "min-w-0 [overflow-wrap:anywhere] max-[640px]:text-lg/6",
+          )}
+        >
+          {title}
+        </h1>
         {pills}
       </div>
       {description !== undefined && <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>}
