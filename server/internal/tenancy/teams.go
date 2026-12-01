@@ -163,28 +163,6 @@ func addOwners(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, teams []Tea
 	return nil
 }
 
-// TeamMembers lists a Team's members, by name. Only its own Team members
-// and Organization admins may: anyone else gets ErrTeamMemberRequired, and
-// sees only the Team's owners, in the Team (ADR-0012).
-func (s *Service) TeamMembers(ctx context.Context, m Membership, teamID uuid.UUID) ([]dbq.GetTeamMemberRow, error) {
-	team, err := s.GetTeam(ctx, m, teamID)
-	if err != nil {
-		return nil, err
-	}
-	if team.MyRole == "" && !m.IsAdmin() {
-		return nil, ErrTeamMemberRequired
-	}
-	rows, err := s.q.ListTeamMembers(ctx, dbq.ListTeamMembersParams{OrganizationID: m.OrgID, TeamID: teamID})
-	if err != nil {
-		return nil, fmt.Errorf("list Team members: %w", err)
-	}
-	out := make([]dbq.GetTeamMemberRow, len(rows))
-	for i, r := range rows {
-		out[i] = dbq.GetTeamMemberRow(r)
-	}
-	return out, nil
-}
-
 // MemberTeams returns an Organization member and the Teams they're on. Only
 // Organization admins may see it (ADR-0012).
 func (s *Service) MemberTeams(ctx context.Context, m Membership, accountID uuid.UUID) (dbq.GetMemberRow, []MemberTeam, error) {

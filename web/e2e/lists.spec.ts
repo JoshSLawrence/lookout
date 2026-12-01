@@ -6,8 +6,8 @@ import { createOrganization, csrf, inviteDana, orgTab, signIn, unique } from "./
 // Lists at scale (lists-at-scale.md §4, §5, §11), list by list: each opens
 // with 25 rows, pages with Show more, searches on the server with the one
 // search's rules, fits a phone, and comes back exactly on Back while it's
-// cached. Teams is the first (slice 3), then Members (slice 5); the others
-// join as they're built.
+// cached. Teams is the first (slice 3), then Members (slice 5), then a
+// Team's Members tab (slice 6); the others join as they're built.
 
 /** The Teams a new Organization gets: four to search for, and Team 01 to 56. */
 const named = ["Payments Platform", "Mobile Pay", "Prepayment", "Équipe Paiement"];
@@ -296,14 +296,14 @@ async function membersOrg(page: Page, browser: Parameters<typeof inviteDana>[1])
 }
 
 /**
- * Gives the member directory 58 more members, Member 01 to Member 58, after
- * its real ones, as the API pages them: the fake sign-in has only its few
- * people, and an Organization this test makes can't have 60. A search goes
- * to the API itself. The paging on the server is the Go tests'
- * (TestListMembersPages); this is the page's.
+ * Gives a list of members at path, the member directory or a Team's, 58
+ * more members, Member 01 to Member 58, after its real ones, as the API
+ * pages them: the fake sign-in has only its few people, and an
+ * Organization this test makes can't have 60. A search goes to the API
+ * itself. The paging on the server is the Go tests' (TestListMembersPages,
+ * TestListTeamMembersPages); this is the page's.
  */
-async function sixtyMembers(page: Page, slug: string) {
-  const path = `/api/v1/orgs/${slug}/members`;
+async function sixtyMembers(page: Page, path: string) {
   // The answers being made, each from a request to the API itself, which
   // fails the test if it's still out when the test ends.
   const answering = new Set<Promise<void>>();
@@ -325,7 +325,7 @@ async function sixtyMembers(page: Page, slug: string) {
   };
 }
 
-/** Answers one request for the member directory from the real one, padded to 60. */
+/** Answers one request for a list of members from the real one, padded to 60. */
 async function answerSixty(route: Route, path: string) {
   const url = new URL(route.request().url());
   const real = await route.fetch({ url: `${url.origin}${path}?limit=100` });
@@ -370,7 +370,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    const sixty = await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, `/api/v1/orgs/${org.slug}/members`);
     await page.setViewportSize({ width: 1280, height: 700 });
     const asked: URL[] = [];
     page.on("request", (r) => {
@@ -473,7 +473,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    const sixty = await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, `/api/v1/orgs/${org.slug}/members`);
     await page.setViewportSize({ width: 390, height: 844 });
     const menu = page.getByRole("button", { name: "Open navigation" });
     if (await menu.isVisible()) await menu.click();
@@ -525,7 +525,7 @@ test.describe("the Members list", () => {
     browser,
   }) => {
     const org = await membersOrg(page, browser);
-    const sixty = await sixtyMembers(page, org.slug);
+    const sixty = await sixtyMembers(page, `/api/v1/orgs/${org.slug}/members`);
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.clock.install();
     await page.goto(`/o/${org.slug}`);
@@ -568,6 +568,226 @@ test.describe("the Members list", () => {
     await page.goBack();
     await expect(page).toHaveURL(list);
     await expect(memberRows(page)).toHaveCount(25);
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await sixty.settled();
+  });
+});
+
+/** Whether a request is for a Team's member list's rows, rather than its count. */
+const isTeamMemberList = (api: string) => (r: Request) => {
+  const url = new URL(r.url());
+  return url.pathname === `${api}/members` && url.searchParams.get("countOnly") !== "true";
+};
+
+const teamMemberRows = (page: Page) =>
+  page.getByRole("table", { name: "Members of Payments" }).locator(":scope > tbody > tr");
+
+/**
+ * Signs in as Avery, an Organization admin of a new Organization, whose
+ * Team Payments has Avery as its Team owner and Dana Invitee as a Team
+ * member. Returns the Team's page and its API path.
+ */
+async function teamMembersOrg(page: Page, browser: Parameters<typeof inviteDana>[1]) {
+  const org = unique("E2E Team Members");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const created = await page.request.post(`${api}/teams`, {
+    headers,
+    data: { name: "Payments" },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const found = await page.request.get(`${api}/member-search?q=dana`);
+  const { accounts } = (await found.json()) as { accounts: { id: string }[] };
+  const added = await page.request.post(`${api}/teams/${id}/members`, {
+    headers,
+    data: { accountId: accounts[0]?.id, role: "member" },
+  });
+  expect(added.status()).toBe(201);
+  return { org, path: `/o/${org.slug}/teams/${id}`, api: `${api}/teams/${id}` };
+}
+
+test.describe("a Team's Members tab", () => {
+  test("opens with 25, Team owners first, fetches the next 25 ahead, and Show 25 more shows them at once", async ({
+    page,
+    browser,
+  }) => {
+    const team = await teamMembersOrg(page, browser);
+    const sixty = await sixtyMembers(page, `${team.api}/members`);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    const asked: URL[] = [];
+    page.on("request", (r) => {
+      if (isTeamMemberList(team.api)(r)) asked.push(new URL(r.url()));
+    });
+    await page.goto(team.path);
+    await expect(teamMemberRows(page)).toHaveCount(25);
+    await expect(status(page)).toHaveText("60 members");
+    await expect(page.getByRole("tab", { name: "Members, 60", exact: true })).toBeVisible();
+    await expect(shownLine(page)).toHaveText("Showing 25 of 60");
+    // One request opens it.
+    expect(asked.map((u) => u.search)).toEqual(["?limit=25"]);
+    // The Team owner first, marked as you.
+    await expect(teamMemberRows(page).first()).toContainText("Avery Operator You");
+    await expect(teamMemberRows(page).first()).toContainText("Team owner");
+
+    const more = page.getByRole("button", { name: "Show 25 more" });
+    await more.scrollIntoViewIfNeeded();
+    await expect.poll(() => asked.filter((u) => u.searchParams.has("cursor")).length).toBe(1);
+    await more.click();
+    await expect(teamMemberRows(page)).toHaveCount(50);
+    await expect(shownLine(page)).toHaveText("Showing 50 of 60");
+    // The rows have no link, so the first new one takes focus itself.
+    await expect(teamMemberRows(page).nth(25)).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: /more members shown/ })).toHaveText(
+      "25 more members shown. Showing 50 of 60.",
+    );
+
+    // Rows at a time is every Team's Members tab's own.
+    const control = page.getByRole("combobox", { name: "Rows at a time" });
+    await control.focus();
+    await control.selectOption("50");
+    await expect(teamMemberRows(page)).toHaveCount(50);
+    await expect(control).toBeFocused();
+    expect(await page.evaluate(() => localStorage.getItem("lookout-rows:team-members"))).toBe("50");
+    expect(await page.evaluate(() => localStorage.getItem("lookout-rows:members"))).toBeNull();
+    await control.selectOption("25");
+    await expect(teamMemberRows(page)).toHaveCount(25);
+    expect(await page.evaluate(() => localStorage.length)).toBe(0);
+    await sixty.settled();
+  });
+
+  test("searches on the server: marked, accents folded, close matches, and nothing", async ({
+    page,
+    browser,
+  }) => {
+    const team = await teamMembersOrg(page, browser);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const asked: URL[] = [];
+    page.on("request", (r) => {
+      if (isTeamMemberList(team.api)(r)) asked.push(new URL(r.url()));
+    });
+    await page.goto(team.path);
+    const main = page.getByRole("main");
+    await expect(status(page)).toHaveText("2 members");
+    const search = main.getByRole("searchbox", { name: "Search this Team’s members" });
+    await expect(main.getByRole("search", { name: "Search this Team’s members" })).toBeVisible();
+
+    // By email, on the server, and marked where it matched.
+    await search.fill("FABRIKAM");
+    await expect(page).toHaveURL(/[?&]q=FABRIKAM(&|$)/);
+    await expect(status(page)).toHaveText("1 of 2 members · “FABRIKAM”");
+    await expect(teamMemberRows(page)).toHaveCount(1);
+    await expect(teamMemberRows(page)).toContainText("Dana Invitee");
+    expect(asked.some((u) => u.searchParams.get("q") === "FABRIKAM")).toBe(true);
+    await expect(teamMemberRows(page).locator("mark")).toHaveText(/^fabrikam$/i);
+    // The tab counts the whole Team.
+    await expect(page.getByRole("tab", { name: "Members, 2", exact: true })).toBeVisible();
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    // Accents and case are ignored, and words match in any order.
+    await search.fill("INVITÉE dana");
+    await expect(status(page)).toHaveText("1 of 2 members · “INVITÉE dana”");
+
+    // A letter wrong: the closest, said to be close, not marked or paged.
+    await search.fill("operater");
+    await expect(
+      main.getByText("Nothing matches “operater” exactly. These are close."),
+    ).toBeVisible();
+    await expect(status(page)).toHaveText("0 of 2 members · “operater” · showing the closest");
+    await expect(teamMemberRows(page)).toHaveCount(1);
+    await expect(teamMemberRows(page)).toContainText("Avery Operator");
+    await expect(main.locator("mark")).toHaveCount(0);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    // Nothing near: say so, and Clear search brings the list back.
+    await search.fill("qzxwvk");
+    await expect(main.getByText("No member matches “qzxwvk”")).toBeVisible();
+    await main.locator("button", { hasText: "Clear search" }).click();
+    await expect(status(page)).toHaveText("2 members");
+    await expect(search).toHaveValue("");
+    await expect(page).not.toHaveURL(/[?&]q=/);
+  });
+
+  test("fits a phone: no sideways scroll, the Team role under the name, and Leave Team… in the header", async ({
+    page,
+    browser,
+  }) => {
+    const team = await teamMembersOrg(page, browser);
+    const sixty = await sixtyMembers(page, `${team.api}/members`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(team.path);
+    await expect(teamMemberRows(page)).toHaveCount(25);
+    const table = page.getByRole("table", { name: "Members of Payments" });
+    await expect(table.getByRole("columnheader", { name: "Team role" })).toHaveCount(0);
+    await expect(table.getByRole("columnheader", { name: "Last sign-in" })).toHaveCount(0);
+    const dana = teamMemberRows(page).filter({ hasText: "Dana Invitee" });
+    await expect(dana).toContainText("Team member · Last sign-in");
+    // The row keeps only its ⋯.
+    await expect(dana.getByRole("button", { name: "Make Team owner: Dana Invitee" })).toHaveCount(
+      0,
+    );
+    await expect(dana.getByRole("button", { name: "More actions for Dana Invitee" })).toBeVisible();
+    expect(await noSidewaysScroll(page)).toBe(true);
+    // The header's group, Leave Team… after the primary, fits.
+    await expect(
+      page.locator("main > header").getByRole("button", { name: "Leave Team…" }),
+    ).toBeInViewport();
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await page.getByRole("searchbox", { name: "Search this Team’s members" }).fill("dana");
+    await expect(status(page)).toHaveText("1 of 60 members · “dana”");
+    expect(await noSidewaysScroll(page)).toBe(true);
+    await page.setViewportSize({ width: 320, height: 700 });
+    expect(await noSidewaysScroll(page)).toBe(true);
+    await sixty.settled();
+  });
+
+  test("Back comes to every row shown, and the window where it was, without asking; once uncached, the first page at the top", async ({
+    page,
+    browser,
+  }) => {
+    const team = await teamMembersOrg(page, browser);
+    const sixty = await sixtyMembers(page, `${team.api}/members`);
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.clock.install();
+    await page.goto(`/o/${team.org.slug}`);
+    const list = new RegExp(`${team.path}$`);
+    const asked: string[] = [];
+    page.on("request", (r) => {
+      if (isTeamMemberList(team.api)(r)) asked.push(r.url());
+    });
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments", exact: true }).click();
+    await expect(teamMemberRows(page)).toHaveCount(25);
+    const more = page.getByRole("button", { name: "Show 25 more" });
+    await more.scrollIntoViewIfNeeded();
+    await more.click();
+    await expect(teamMemberRows(page)).toHaveCount(50);
+    await teamMemberRows(page).filter({ hasText: "Member 40" }).scrollIntoViewIfNeeded();
+    const y = await scrollY(page);
+    expect(y).toBeGreaterThan(0);
+
+    // Leave by the sidebar, as the window stays where it is.
+    await orgTab(page, "Teams").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Teams" })).toBeVisible();
+    const before = asked.length;
+    await page.goBack();
+    await expect(page).toHaveURL(list);
+    await expect(teamMemberRows(page)).toHaveCount(50);
+    await expect.poll(() => scrollY(page)).toBe(y);
+    // Under a minute old, nothing is asked.
+    expect(asked.slice(before)).toEqual([]);
+
+    // Once the cache has let it go, the first page, at the top.
+    await orgTab(page, "Teams").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Teams" })).toBeVisible();
+    await page.clock.fastForward("31:00");
+    await page.goBack();
+    await expect(page).toHaveURL(list);
+    await expect(teamMemberRows(page)).toHaveCount(25);
     await expect.poll(() => scrollY(page)).toBe(0);
     await sixty.settled();
   });

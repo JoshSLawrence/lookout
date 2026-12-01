@@ -63,7 +63,7 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}": true,
 	// A Team's member list is for its own Team members and Organization
 	// admins: package tenancy answers anyone else ErrTeamMemberRequired
-	// (TeamMembers there).
+	// (ListTeamMembers there).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// So are the Registered vaults shared with a Team, without their
 	// connections (package keyvaults, SharedWith).

@@ -40,6 +40,8 @@ import {
   type TeamEmailReceives,
   type TeamList,
   type TeamListFilters,
+  type TeamMember,
+  type TeamMemberList,
   type TeamRole,
   type Violation,
 } from "./client";
@@ -654,17 +656,98 @@ export const teamQuery = (orgSlug: string, teamId: string) =>
       ),
   });
 
-export const teamMembersQuery = (orgSlug: string, teamId: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", teamId, "members"],
-    queryFn: async () =>
+/** A Team's Members tab's search, as GET .../teams/{teamId}/members takes it. */
+export interface TeamMemberFilters {
+  q?: string;
+}
+
+/**
+ * A Team's members, limit at a time, for its own members and Organization
+ * admins (ADR-0012): the Team members that match, Team owners first and
+ * then by name, or best match first with a search, and how many match; or,
+ * when nothing matches, the closest (closeMatches).
+ */
+export const teamMemberListQuery = (
+  orgSlug: string,
+  teamId: string,
+  filters: TeamMemberFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<TeamMemberList> =>
       unwrap(
         "Loading the Team’s members",
         await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
-          params: { path: { orgSlug, teamId } },
+          params: {
+            path: { orgSlug, teamId },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
-      ).members,
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many of a Team's members match the search: the count alone, with no rows or close matches. */
+export const teamMemberCountQuery = (orgSlug: string, teamId: string, filters: TeamMemberFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting the Team’s members",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+          params: { path: { orgSlug, teamId }, query: { ...filters, countOnly: true } },
+        }),
+      ).total,
+  });
+
+/** How patchPagedLists finds a Team member in a Team's member list's pages. */
+const teamMemberRows: PagedRows<TeamMemberList, TeamMember> = {
+  items: (page) => page.members,
+  withItems: (page, members) => ({ ...page, members }),
+  id: (member) => member.account.id,
+};
+
+/**
+ * Puts a Team member, as the API answered it, in place in every cached
+ * page of the Team's member list that has them (patchPagedLists): after a
+ * change made from the list, such as a Team role change, which is the
+ * person's own (lists-at-scale.md §4.5).
+ */
+export function patchListedTeamMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+  member: TeamMember,
+) {
+  patchPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "teams", teamId, "members", "list"],
+    member,
+    teamMemberRows,
+    { own: true },
+  );
+}
+
+/**
+ * Takes someone who left the Team, or was removed from it, out of every
+ * cached page of its member list at once (removeFromPagedLists), so they go
+ * though more than one page is shown.
+ */
+export function removeListedTeamMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+) {
+  removeFromPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "teams", teamId, "members", "list"],
+    accountId,
+    { ...teamMemberRows, total: (page) => page.total },
+  );
+}
 
 export async function createTeam(orgSlug: string, name: string) {
   return unwrap(

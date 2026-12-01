@@ -117,7 +117,7 @@ func (s *Service) ListMembers(ctx context.Context, m Membership, f MemberFilter)
 	list := memberListKey(q)
 	var after *listCursor
 	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, search.TierOther, maxMemberCursorName)
+		c, ok := decodeListCursor(f.After, list, search.TierOther, 0, maxMemberCursorName)
 		if !ok {
 			return MemberList{}, ErrInvalidMemberCursor
 		}

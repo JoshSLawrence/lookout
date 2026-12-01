@@ -619,9 +619,24 @@ export interface paths {
         /**
          * List a Team's members
          * @description The Team's own Team members and Team owners, and Organization
-         *     admins. Every Team member and Team owner, with their last sign-in
-         *     for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
-         *     they see only the Team's owners, in the Team's `owners` (ADR-0012).
+         *     admins. Anyone else in the Organization gets 403
+         *     `team_member_required`, whatever they ask: they see only the Team's
+         *     owners, in the Team's `owners` (ADR-0012).
+         *
+         *     A page of the Team's members, each with their Team role, and their
+         *     last sign-in for Organization admins only. Team owners first, then
+         *     everyone else, each by display name, ignoring case and accents;
+         *     with `q`, best match first: the display name is `q`, then starts
+         *     with it, then has a word that starts with it (after a space, `-`,
+         *     `_`, `.` or `/`), then contains it elsewhere, then the members that
+         *     match only in their email or username, or word by word; within
+         *     each, Team owners first, then by display name. `total` counts every
+         *     Team member that matches, on every page, and `nextCursor` gets the
+         *     next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the Team
+         *     members nearest to it are listed instead, up to 20, nearest first,
+         *     with `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listTeamMembers"];
         put?: never;
@@ -3808,6 +3823,12 @@ export interface components {
         };
         TeamMemberList: {
             members: components["schemas"]["TeamMember"][];
+            /** @description How many of the Team's members match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `members` are the Team members nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         AddTeamMemberRequest: {
             /**
@@ -7834,7 +7855,24 @@ export interface operations {
     };
     listTeamMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Team members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the Team members that match: `total` alone, with
+                 *     `members` empty, no close matches and no next page. `limit` and
+                 *     `cursor` are still checked, so a bad one is a 400, and are then
+                 *     ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested for the same
+                 *     Team with the same `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Team members to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -7845,7 +7883,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Team's members, by name. */
+            /** @description One page of the Team's members that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;

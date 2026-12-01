@@ -85,6 +85,7 @@ export type TeamListFilters = Omit<
 >;
 export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
+export type TeamMemberList = Schemas["TeamMemberList"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 /** What Lookout does with an orphaned client secret it finds. */

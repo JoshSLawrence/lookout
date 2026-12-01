@@ -45,6 +45,23 @@ describe("validateTeamSearch", () => {
     }
   });
 
+  it("keeps the Members tab's search with that tab only, trimmed (#391)", () => {
+    expect(validateTeamSearch({ q: "  dana  " })).toEqual({ q: "dana" });
+    expect(validateTeamSearch({ tab: "members", q: "dana" })).toEqual({
+      tab: "members",
+      q: "dana",
+    });
+    // A search of digits only comes back from the URL as a number.
+    expect(validateTeamSearch({ q: 42 })).toEqual({ q: "42" });
+    expect(validateTeamSearch({ q: "   " })).toEqual({});
+    expect(validateTeamSearch({ q: "x".repeat(250) })).toEqual({ q: "x".repeat(200) });
+    expect(validateTeamSearch({ tab: "activity", q: "dana" })).toEqual({ tab: "activity" });
+    expect(validateTeamSearch({ tab: "notifications", q: "dana" })).toEqual({
+      tab: "notifications",
+    });
+    expect(validateTeamSearch({ tab: "nope", q: "dana" })).toEqual({});
+  });
+
   it("drops filters with another tab, and everything with an unknown one", () => {
     expect(validateTeamSearch({ tab: "members", group: "rotation" })).toEqual({ tab: "members" });
     expect(validateTeamSearch({ tab: "nope", group: "rotation" })).toEqual({});

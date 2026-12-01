@@ -25,14 +25,6 @@ WHERE team_members.organization_id = $1
   AND team_members.role = 'owner'
 ORDER BY accounts.display_name, accounts.id;
 
--- name: ListTeamMembers :many
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
-    team_members.role, team_members.added_at
-FROM team_members
-JOIN accounts ON accounts.id = team_members.account_id
-WHERE team_members.organization_id = $1 AND team_members.team_id = $2
-ORDER BY accounts.display_name, accounts.id;
-
 -- name: GetTeamMember :one
 SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
     team_members.role, team_members.added_at
