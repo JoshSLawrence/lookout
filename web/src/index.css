@@ -311,6 +311,12 @@
     overscroll-behavior: contain;
     margin-right: var(--scrollbar-width, 0px) !important;
   }
+  /* What's fixed to the window's right edge, as the toasts are, is placed
+     against the window, which widens as the scrollbar goes: it moves in by
+     as much, so it stays put. */
+  body[data-scroll-locked] [data-scroll-lock-fixed] {
+    margin-right: var(--scrollbar-width, 0px);
+  }
 
   /* While a settings form's save bar shows, a setting that takes focus
      scrolls clear of it (direction.md §3, Saving settings). */
