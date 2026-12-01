@@ -195,12 +195,17 @@ test("a change of search clears the selection, and Back never brings one back", 
   test.setTimeout(120_000);
   const { o } = await setUp(page);
   await openList(page, o);
-  await rows(page).nth(0).getByRole("checkbox").check();
-  await rows(page).nth(1).getByRole("checkbox").check();
+  // Two rows the search below still matches, so only the change of query
+  // can clear them.
+  const payrolls = page.getByRole("checkbox", { name: "Select Contoso Payroll API" });
+  await payrolls.nth(0).check();
+  await payrolls.nth(1).check();
   await expect(bar(page)).toContainText("2 selected");
   await page.getByRole("searchbox", { name: "Name contains" }).fill("Payroll");
   await expect(listStatus(page)).toHaveText("5 app registrations · matching these filters");
+  await expect(payrolls).toHaveCount(5);
   await expect(bar(page)).toBeHidden();
+  for (const box of await payrolls.all()) await expect(box).not.toBeChecked();
 
   await rows(page).nth(0).getByRole("checkbox").check();
   await expect(bar(page)).toContainText("1 selected");

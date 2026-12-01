@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   AppRegistration,
@@ -178,7 +178,7 @@ function showList(
       total,
     }),
   );
-  renderApp(path);
+  return renderApp(path);
 }
 
 /** The list's table, once its rows are there. */
@@ -205,9 +205,10 @@ function serveBulk(
   prepared: BulkAction,
   started: BulkAction = { ...prepared, status: "running", startedAt: new Date().toISOString() },
 ) {
-  const asked: { prepare: unknown[]; start: unknown[]; stop: number } = {
+  const asked: { prepare: unknown[]; start: unknown[]; startIds: string[]; stop: number } = {
     prepare: [],
     start: [],
+    startIds: [],
     stop: 0,
   };
   server.use(
@@ -215,8 +216,9 @@ function serveBulk(
       asked.prepare.push(await request.json());
       return HttpResponse.json(prepared, { status: 201 });
     }),
-    http.post("*/api/v1/orgs/:orgSlug/bulk-actions/:id/start", async ({ request }) => {
+    http.post("*/api/v1/orgs/:orgSlug/bulk-actions/:id/start", async ({ request, params }) => {
       asked.start.push(await request.json());
+      asked.startIds.push(String(params.id));
       return HttpResponse.json(started, { status: 202 });
     }),
     http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", () => HttpResponse.json(started)),
@@ -280,6 +282,22 @@ describe("selecting app registrations", () => {
     await user.keyboard("{/Shift}");
     expect(bar()).toHaveTextContent("3 selected");
     expect(within(table).getByRole("checkbox", { name: "Select hr-portal" })).toBeChecked();
+  });
+
+  it("clears the selection when the list's query changes, though the rows ticked still match", async () => {
+    showList([billing, unclaimed, fresh], 3, "/o/contoso/app-registrations?name=api");
+    const table = await listTable();
+    await userEvent.click(within(table).getByRole("checkbox", { name: "Select billing-api" }));
+    expect(bar()).toHaveTextContent("1 selected");
+    // The same rows come back without the search: only the query changed.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter: Name contains “api”" }),
+    );
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(await screen.findByRole("checkbox", { name: "Select billing-api" })).not.toBeChecked();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
   });
 
   it("selects the rows shown from the heading, then every one that matches", async () => {
@@ -363,7 +381,13 @@ describe("the confirm dialog", () => {
     await waitFor(() => {
       expect(asked.start).toEqual([{ confirm: "Clean up 668 Expired client secrets" }]);
     });
+    // It starts the bulk action it prepared, and no other.
+    expect(asked.startIds).toEqual([bulkId]);
     expect(dialog).not.toBeInTheDocument();
+    // The bar has gone, so focus goes to the table's heading (§11.1).
+    await waitFor(() => {
+      expect(screen.getByRole("checkbox", { name: "Select all 3 shown" })).toHaveFocus();
+    });
     // The selection is cleared, and the line counts the rows done.
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
     expect(await screen.findByText("Cleaning up expired client secrets.")).toBeVisible();
@@ -503,7 +527,15 @@ describe("the line above the table", () => {
     server.use(handlers.myBulkActions([running]));
     showList([billing]);
     expect(await screen.findByText("Cleaning up expired client secrets.")).toBeVisible();
-    expect(screen.getByText(/412 of 596 app registrations done\./)).toBeVisible();
+    // Its alert is there, empty, before any ending: one that fails is read out.
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    // The line, and the same true count in its hidden status line.
+    expect(screen.getAllByText(/412 of 596 app registrations done\./)[0]).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((el) => /412 of 596 app registrations done\./.test(el.textContent)),
+    ).toBe(true);
     expect(screen.getByRole("link", { name: "See each result" })).toHaveAttribute(
       "href",
       `/o/contoso/bulk-actions/${bulkId}`,
@@ -620,5 +652,276 @@ describe("the result page", () => {
     });
     expect(outcomes).toContain("failed");
     expect(window.location.search).toBe("?outcome=failed");
+  });
+});
+
+/** A row of a bulk action, of app registration a. */
+function item(
+  a: AppRegistration,
+  position: number,
+  state: BulkActionItem["state"],
+): BulkActionItem {
+  return {
+    position,
+    objectId: a.id,
+    name: a.displayName,
+    state,
+    message:
+      state === "failed" ? "Microsoft Graph was too busy to answer." : "Deleted 1 client secret.",
+    deletedKeyIds: [],
+    attempts: 1,
+  };
+}
+
+/** The signed-in shell of the result page, with GET of the bulk action answered by answer. */
+function showResult(
+  id: string,
+  answer: (id: string) => BulkAction,
+  items: (q: URLSearchParams) => { items: BulkActionItem[]; nextCursor?: string },
+) {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", ({ params }) =>
+      HttpResponse.json(answer(String(params.id))),
+    ),
+    http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id/items", ({ request }) =>
+      HttpResponse.json(items(new URL(request.url).searchParams)),
+    ),
+  );
+  return renderApp(`/o/contoso/bulk-actions/${id}`);
+}
+
+describe("the result page, from one bulk action to another", () => {
+  it("keeps nothing of the last one, such as Stop's refusal", async () => {
+    const otherId = "b0b0b0b0-0000-4000-8000-000000000004";
+    const running = bulk(
+      { status: "running", startedAt: new Date().toISOString() },
+      { waiting: 184, done: 412 },
+    );
+    const other = bulk(
+      {
+        id: otherId,
+        status: "finished",
+        startedAt: "2026-11-29T14:05:00Z",
+        endedAt: "2026-11-29T14:07:00Z",
+      },
+      { waiting: 0, done: 596 },
+    );
+    server.use(
+      http.post("*/api/v1/orgs/:orgSlug/bulk-actions/:id/stop", () =>
+        HttpResponse.json(
+          { code: "conflict", message: "Lookout couldn't stop it. Reload, and try again." },
+          { status: 409 },
+        ),
+      ),
+    );
+    showResult(
+      bulkId,
+      (id) => (id === otherId ? other : running),
+      () => ({ items: [item(billing, 1, "done")] }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(
+      await screen.findByText("Lookout couldn't stop it. Reload, and try again."),
+    ).toBeVisible();
+    window.history.pushState(null, "", `/o/contoso/bulk-actions/${otherId}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByText("Finished")).toBeVisible();
+    expect(
+      screen.queryByText("Lookout couldn't stop it. Reload, and try again."),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("trying the failed ones again", () => {
+  it("prepares the failed rows alone, from every page of them, and opens the new one", async () => {
+    const extra = app("ledger-worker", 4);
+    const ended = bulk(
+      { status: "finished", startedAt: "2026-11-29T14:05:00Z", endedAt: "2026-11-29T14:07:00Z" },
+      { total: 5, skipped: 0, waiting: 0, done: 2, failed: 3 },
+    );
+    const againId = "b0b0b0b0-0000-4000-8000-000000000002";
+    const again = bulk(
+      {
+        id: againId,
+        confirmPhrase: "clean up 3 expired client secrets",
+        clientSecretsToDelete: 3,
+        skipped: [],
+      },
+      { total: 3, skipped: 0, waiting: 3 },
+    );
+    const asked: { prepare: unknown[]; startIds: string[] } = { prepare: [], startIds: [] };
+    server.use(
+      http.post("*/api/v1/orgs/:orgSlug/bulk-actions", async ({ request }) => {
+        asked.prepare.push(await request.json());
+        return HttpResponse.json(again, { status: 201 });
+      }),
+      http.post("*/api/v1/orgs/:orgSlug/bulk-actions/:id/start", ({ params }) => {
+        asked.startIds.push(String(params.id));
+        return HttpResponse.json(
+          { ...again, status: "running", startedAt: new Date().toISOString() },
+          { status: 202 },
+        );
+      }),
+    );
+    // The failed rows come two pages long; every row comes in one.
+    const f1 = item(unclaimed, 2, "failed");
+    const f2 = item(fresh, 3, "failed");
+    const f3 = item(extra, 5, "failed");
+    const all = [item(billing, 1, "done"), f1, f2, item(app("ledger-api-2", 6), 4, "done"), f3];
+    showResult(
+      bulkId,
+      (id) =>
+        id === againId
+          ? { ...again, status: "running", startedAt: new Date().toISOString() }
+          : ended,
+      (q) => {
+        if (q.get("outcome") !== "failed") return { items: all };
+        return q.get("cursor") === "3" ? { items: [f3] } : { items: [f1, f2], nextCursor: "3" };
+      },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Try the 3 failed again" }));
+    const dialog = await screen.findByRole("dialog", { name: "Clean up expired client secrets" });
+    expect(asked.prepare).toEqual([
+      {
+        action: "app_registrations.clean_up_expired",
+        selection: { ids: [unclaimed.id, fresh.id, extra.id] },
+      },
+    ]);
+    await userEvent.type(
+      await within(dialog).findByRole("textbox"),
+      "clean up 3 expired client secrets{Enter}",
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(`/o/contoso/bulk-actions/${againId}`);
+    });
+    expect(asked.startIds).toEqual([againId]);
+    // The new one's page, with none of the old one's state.
+    expect(await screen.findByText("Running")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Try the/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("reading a bulk action as it runs", () => {
+  // Its own ID: an earlier test dismissed bulkId's line, which this page remembers.
+  const pollId = "b0b0b0b0-0000-4000-8000-000000000003";
+
+  it("reads the line's bulk action while it runs, and stops once it has ended or the page is left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = bulk(
+        { id: pollId, status: "running", startedAt: new Date().toISOString() },
+        { waiting: 184, done: 412 },
+      );
+      let current = running;
+      let gets = 0;
+      server.use(
+        handlers.myBulkActions([running]),
+        http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", () => {
+          gets++;
+          return HttpResponse.json(current);
+        }),
+      );
+      showList([billing]);
+      expect(await screen.findByText("Cleaning up expired client secrets.")).toBeVisible();
+      const before = gets;
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(gets).toBeGreaterThan(before);
+      current = bulk(
+        {
+          id: pollId,
+          status: "finished",
+          startedAt: running.startedAt,
+          endedAt: new Date().toISOString(),
+          clientSecretsDeleted: 668,
+        },
+        { waiting: 0, done: 596 },
+      );
+      await vi.advanceTimersByTimeAsync(2_100);
+      // The line's words, and the same in its hidden status line.
+      const words = "Cleaned up 668 expired client secrets on 596 app registrations.";
+      expect((await screen.findAllByText(words))[0]).toBeVisible();
+      const ended = gets;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(gets).toBe(ended);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops reading the line's bulk action once the page is left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = bulk(
+        { id: pollId, status: "running", startedAt: new Date().toISOString() },
+        { waiting: 184, done: 412 },
+      );
+      let gets = 0;
+      server.use(
+        handlers.myBulkActions([running]),
+        http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", () => {
+          gets++;
+          return HttpResponse.json(running);
+        }),
+      );
+      const { unmount } = showList([billing]);
+      expect(await screen.findByText("Cleaning up expired client secrets.")).toBeVisible();
+      await vi.advanceTimersByTimeAsync(2_100);
+      unmount();
+      const left = gets;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(gets).toBe(left);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the result page's bulk action while it runs, and not once it has ended or is left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = bulk(
+        { id: pollId, status: "running", startedAt: new Date().toISOString() },
+        { waiting: 184, done: 412 },
+      );
+      let current = running;
+      let gets = 0;
+      const { unmount } = showResult(
+        pollId,
+        () => {
+          gets++;
+          return current;
+        },
+        () => ({ items: [item(billing, 1, "done")] }),
+      );
+      expect(await screen.findByText("Running")).toBeVisible();
+      const before = gets;
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(gets).toBeGreaterThan(before);
+      current = bulk(
+        {
+          id: pollId,
+          status: "finished",
+          startedAt: running.startedAt,
+          endedAt: new Date().toISOString(),
+        },
+        { waiting: 0, done: 596 },
+      );
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(await screen.findByText("Finished")).toBeVisible();
+      const ended = gets;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(gets).toBe(ended);
+
+      // And left while it runs: nothing more is asked.
+      current = running;
+      unmount();
+      const left = gets;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(gets).toBe(left);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

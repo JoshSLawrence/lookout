@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { BulkAction } from "./api/client";
 import {
   aboutHowLong,
+  announcementMoment,
   bulkLine,
   matchesWhat,
   pollEvery,
@@ -275,15 +276,77 @@ describe("a bulk action's line", () => {
     );
   });
 
-  it("says its count to a screen reader as it moves by a tenth", () => {
-    expect(progressAnnouncement(action())).toBe(
-      "Cleaning up expired client secrets. 357 of 596 app registrations done.",
+  it("calls only the rows done done once stopped, and names the rest", () => {
+    // 5 rows: 3 failed, then Stop, and 2 weren't started. Nothing was deleted.
+    const failedThenStopped = bulkLine(
+      action(
+        { status: "stopped", skipped: [], clientSecretsDeleted: 0 },
+        { total: 5, skipped: 0, waiting: 0, done: 0, failed: 3, notStarted: 2 },
+      ),
     );
-    expect(progressAnnouncement(action({}, { done: 415, waiting: 181 }))).toBe(
-      progressAnnouncement(action()),
+    expect(failedThenStopped).toMatchObject({
+      tone: "warning",
+      see: "See the 3 that failed",
+      failed: true,
+    });
+    expect(`${failedThenStopped.lead} ${failedThenStopped.rest}`).toBe(
+      "Stopped. 0 of 5 were done, and stay done. 3 failed. 2 weren’t started.",
     );
-    expect(progressAnnouncement(action({}, { done: 480, waiting: 116 }))).toBe(
-      "Cleaning up expired client secrets. 476 of 596 app registrations done.",
+    // A row running as Stop came is still finishing; one that had nothing
+    // left to clean up says so, rather than done.
+    const stillFinishing = bulkLine(
+      action(
+        {
+          status: "stopped",
+          skipped: [{ reason: "nothing_to_clean_up", message: "Nothing left.", count: 1 }],
+        },
+        { total: 10, skipped: 1, waiting: 0, running: 2, done: 1, failed: 0, notStarted: 6 },
+      ),
+    );
+    expect(stillFinishing).toMatchObject({ tone: "info", see: "See each result", failed: false });
+    expect(`${stillFinishing.lead} ${stillFinishing.rest}`).toBe(
+      "Stopped. 1 of 10 was done, and stays done. 1 had nothing left to clean up. 2 are still finishing. 6 weren’t started.",
+    );
+  });
+
+  it("says exactly what happened when nothing was cleaned up", () => {
+    const one = bulkLine(
+      action(
+        { status: "finished", skipped: [] },
+        { total: 1, skipped: 0, waiting: 0, done: 0, failed: 1 },
+      ),
+    );
+    expect(`${one.lead} ${one.rest}`).toBe("Nothing was cleaned up. It failed.");
+    // Some failed, and the others had nothing left as it ran: not "All".
+    const mixed = bulkLine(
+      action(
+        {
+          status: "finished",
+          skipped: [{ reason: "nothing_to_clean_up", message: "Nothing left.", count: 2 }],
+        },
+        { total: 5, skipped: 2, waiting: 0, done: 0, failed: 3 },
+      ),
+    );
+    expect(mixed).toMatchObject({ tone: "danger", see: "See the 3 that failed", failed: true });
+    expect(`${mixed.lead} ${mixed.rest}`).toBe(
+      "Nothing was cleaned up. 3 failed, and 2 had nothing left to clean up.",
+    );
+  });
+
+  it("says the true count to a screen reader, again only as it passes a tenth", () => {
+    expect(progressAnnouncement(action(), now)).toBe(
+      "Cleaning up expired client secrets. 412 of 596 app registrations done.",
+    );
+    // 412 and 415 of 596 are both past six tenths: not said again.
+    expect(announcementMoment(action({}, { done: 415, waiting: 181 }))).toBe(
+      announcementMoment(action()),
+    );
+    expect(announcementMoment(action({}, { done: 420, waiting: 176 }))).not.toBe(
+      announcementMoment(action()),
+    );
+    // Its status changing is a moment of its own.
+    expect(announcementMoment(action({ status: "stopped" }))).not.toBe(
+      announcementMoment(action()),
     );
   });
 
@@ -292,6 +355,9 @@ describe("a bulk action's line", () => {
     expect(pollEvery(action(), started + 30_000)).toBe(2_000);
     expect(pollEvery(action(), started + 61_000)).toBe(10_000);
     expect(pollEvery(action({ status: "finished" }), started)).toBe(false);
+    expect(pollEvery(action({ status: "stopped" }, { running: 0 }), started)).toBe(false);
+    // Stopped, it's read while rows it had started still finish.
+    expect(pollEvery(action({ status: "stopped" }, { running: 2 }), started + 30_000)).toBe(2_000);
     expect(pollEvery(undefined)).toBe(false);
   });
 });
