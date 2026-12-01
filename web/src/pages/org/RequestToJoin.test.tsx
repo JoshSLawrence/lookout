@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http } from "msw/http";
+import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import type { Team } from "../../api/client";
@@ -166,7 +166,7 @@ describe("Request to join on the Teams list", () => {
     server.use(
       http.get("*/api/v1/orgs/:orgSlug/teams", async ({ request }) => {
         // The list's pages, not a toggle's count.
-        if (holding && new URL(request.url).searchParams.get("limit") !== "1") await held;
+        if (holding && new URL(request.url).searchParams.get("countOnly") !== "true") await held;
       }),
     );
     return {
@@ -264,11 +264,90 @@ describe("Request to join on the Teams list", () => {
     list.release();
   });
 
+  /** 25 Teams Avery is on, so the Team after them is on the second page. */
+  const firstPage: Team[] = Array.from({ length: 25 }, (_, i) => ({
+    ...ledger,
+    id: `a0a0a0a0-0000-4000-8000-1000000000${String(i).padStart(2, "0")}`,
+    name: `Team ${String(i + 1).padStart(2, "0")}`,
+  }));
+
+  it("shows a request made elsewhere once asking again is refused (409), with two pages shown", async () => {
+    const teams = [...firstPage, billing];
+    const asked: string[] = [];
+    useTeams(teams);
+    server.use(
+      // Asked meanwhile, from another tab.
+      http.post("*/api/v1/orgs/:orgSlug/teams/:teamId/membership-requests", () => {
+        teams[25] = { ...billing, myMembershipRequest: payroll.myMembershipRequest };
+        return HttpResponse.json(
+          {
+            code: "membership_request_pending",
+            message: "You've already asked to join this Team.",
+          },
+          { status: 409 },
+        );
+      }),
+      handlers.teamsById([{ ...billing, myMembershipRequest: payroll.myMembershipRequest }], (id) =>
+        asked.push(id),
+      ),
+    );
+    renderApp("/o/fabrikam/teams?mine=false");
+    await userEvent.click(await screen.findByRole("button", { name: "Show 1 more" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request to join the Billing Team" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("already asked");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // The row says so, though the list's check reads only its first page.
+    await waitFor(() => {
+      expect(within(row("Billing")).getByText("Request pending")).toBeInTheDocument();
+    });
+    expect(
+      within(row("Billing")).queryByRole("button", { name: "Request to join the Billing Team" }),
+    ).toBeNull();
+    expect(asked).toEqual([billing.id]);
+  });
+
+  it("shows a request decided elsewhere once cancelling it fails, with two pages shown", async () => {
+    const teams = [...firstPage, payroll];
+    const asked: string[] = [];
+    // Approved meanwhile: Avery is a Team member now.
+    const approved: Team = { ...payroll, myRole: "member", myMembershipRequest: null };
+    useTeams(teams);
+    server.use(
+      http.post("*/api/v1/orgs/:orgSlug/membership-requests/:membershipRequestId/cancel", () => {
+        teams[25] = approved;
+        return HttpResponse.json(
+          { code: "membership_request_decided", message: "This request was approved meanwhile." },
+          { status: 409 },
+        );
+      }),
+      handlers.teamsById([approved], (id) => asked.push(id)),
+    );
+    renderApp("/o/fabrikam/teams?mine=false");
+    await userEvent.click(await screen.findByRole("button", { name: "Show 1 more" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel request to join the Payroll Team" }),
+    );
+    expect(await notifications()).toHaveTextContent("Couldn’t cancel the request.");
+    await waitFor(() => {
+      expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
+    });
+    expect(within(row("Payroll")).queryByRole("button")).toBeNull();
+    expect(asked).toEqual([payroll.id]);
+  });
+
   it("says in the dialog when you've already asked (409)", async () => {
     const message =
       "You've already asked to join this Team. Wait for one of its Team owners to decide, or cancel your request and ask again.";
     useTeams([billing]);
-    server.use(handlers.createMembershipRequestFails(409, "membership_request_pending", message));
+    server.use(
+      handlers.createMembershipRequestFails(409, "membership_request_pending", message),
+      // Refused, it loads the Team again, to show it as it is now.
+      handlers.teamsById([{ ...billing, myMembershipRequest: payroll.myMembershipRequest }]),
+    );
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(
       await screen.findByRole("button", { name: "Request to join the Billing Team" }),

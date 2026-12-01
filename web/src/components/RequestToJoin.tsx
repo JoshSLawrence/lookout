@@ -2,7 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, type Team } from "../api/client";
-import { cancelMembershipRequest, createMembershipRequest, patchListedTeam } from "../api/queries";
+import {
+  cancelMembershipRequest,
+  createMembershipRequest,
+  patchListedTeam,
+  teamQuery,
+} from "../api/queries";
 import {
   Button,
   Callout,
@@ -54,6 +59,17 @@ export function RequestToJoin({
   const patch = (myMembershipRequest: Team["myMembershipRequest"]) => {
     patchListedTeam(queryClient, orgSlug, { ...team, myMembershipRequest }, { own: true });
   };
+  // After a refusal, such as a request made or decided elsewhere meanwhile,
+  // the Team as the server has it now, put in place too: with more than a
+  // page shown, the list's invalidation only checks its first page.
+  const reloadRow = async () => {
+    try {
+      const fresh = await queryClient.query({ ...teamQuery(orgSlug, team.id), staleTime: 0 });
+      patchListedTeam(queryClient, orgSlug, fresh, { own: false });
+    } catch {
+      // Such as the Team deleted meanwhile: the list's check says so.
+    }
+  };
   const cancel = useMutation({
     mutationFn: (id: string) => cancelMembershipRequest(orgSlug, id),
     onSuccess: async () => {
@@ -67,6 +83,7 @@ export function RequestToJoin({
     },
     onError: async (error) => {
       // Such as a request decided meanwhile: show the Team as it is now.
+      await reloadRow();
       await refresh();
       toast.show({
         title: "Couldn’t cancel the request.",
@@ -132,7 +149,9 @@ export function RequestToJoin({
         open={open}
         onOpenChange={setOpen}
         onRequested={async (created) => {
+          // Made, from the API's answer; or refused as made already.
           if (created) patch({ id: created.id, createdAt: created.createdAt });
+          else await reloadRow();
           await refresh();
         }}
         onCloseAutoFocus={(event) => {
