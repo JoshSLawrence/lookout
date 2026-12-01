@@ -273,58 +273,6 @@ func (q *Queries) ListAccountTeamsEverywhere(ctx context.Context, accountID uuid
 	return items, nil
 }
 
-const listTeamMembers = `-- name: ListTeamMembers :many
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
-    team_members.role, team_members.added_at
-FROM team_members
-JOIN accounts ON accounts.id = team_members.account_id
-WHERE team_members.organization_id = $1 AND team_members.team_id = $2
-ORDER BY accounts.display_name, accounts.id
-`
-
-type ListTeamMembersParams struct {
-	OrganizationID uuid.UUID
-	TeamID         uuid.UUID
-}
-
-type ListTeamMembersRow struct {
-	ID           uuid.UUID
-	DisplayName  string
-	Email        *string
-	Username     *string
-	LastSignInAt time.Time
-	Role         string
-	AddedAt      time.Time
-}
-
-func (q *Queries) ListTeamMembers(ctx context.Context, arg ListTeamMembersParams) ([]ListTeamMembersRow, error) {
-	rows, err := q.db.Query(ctx, listTeamMembers, arg.OrganizationID, arg.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListTeamMembersRow
-	for rows.Next() {
-		var i ListTeamMembersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.DisplayName,
-			&i.Email,
-			&i.Username,
-			&i.LastSignInAt,
-			&i.Role,
-			&i.AddedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTeamOwners = `-- name: ListTeamOwners :many
 SELECT team_members.team_id, accounts.id, accounts.display_name
 FROM team_members

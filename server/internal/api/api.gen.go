@@ -5412,7 +5412,15 @@ type TeamMember struct {
 
 // TeamMemberList defines model for TeamMemberList.
 type TeamMemberList struct {
-	Members []TeamMember `json:"members"`
+	// CloseMatches Whether `members` are the Team members nearest to `q`, as none matches it. They aren't counted or paged.
+	CloseMatches bool         `json:"closeMatches"`
+	Members      []TeamMember `json:"members"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many of the Team's members match `q`, on all pages together. 0 with close matches.
+	Total int `json:"total"`
 }
 
 // TeamName defines model for TeamName.
@@ -6371,6 +6379,25 @@ type ListTeamActivityParams struct {
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListTeamMembersParams defines parameters for ListTeamMembers.
+type ListTeamMembersParams struct {
+	// Q Only Team members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// CountOnly Only count the Team members that match: `total` alone, with
+	// `members` empty, no close matches and no next page. `limit` and
+	// `cursor` are still checked, so a bad one is a 400, and are then
+	// ignored.
+	CountOnly *bool `form:"countOnly,omitempty" json:"countOnly,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested for the same
+	// Team with the same `q`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Team members to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // RemoveTeamMemberParams defines parameters for RemoveTeamMember.
 type RemoveTeamMemberParams struct {
 	// ReplacementOwnerId Who becomes a Team owner in this same action, when you demote or
@@ -6951,7 +6978,7 @@ type ServerInterface interface {
 	ListTeamKeyVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
-	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, params ListTeamMembersParams)
 	// AddTeamMember Add an Organization member to a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	AddTeamMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -12402,8 +12429,63 @@ func (siw *ServerInterfaceWrapper) ListTeamMembers(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTeamMembersParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "countOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "countOnly", r.URL.Query(), &params.CountOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "countOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "countOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListTeamMembers(w, r, orgSlug, teamId)
+		siw.Handler.ListTeamMembers(w, r, orgSlug, teamId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -24527,6 +24609,7 @@ func (response ListTeamKeyVaults404JSONResponse) VisitListTeamKeyVaultsResponse(
 type ListTeamMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
+	Params  ListTeamMembersParams
 }
 
 type ListTeamMembersResponseObject interface {
@@ -30235,11 +30318,12 @@ func (sh *strictHandler) ListTeamKeyVaults(w http.ResponseWriter, r *http.Reques
 }
 
 // ListTeamMembers operation middleware
-func (sh *strictHandler) ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+func (sh *strictHandler) ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, params ListTeamMembersParams) {
 	var request ListTeamMembersRequestObject
 
 	request.OrgSlug = orgSlug
 	request.TeamId = teamId
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListTeamMembers(ctx, request.(ListTeamMembersRequestObject))

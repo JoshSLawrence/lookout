@@ -113,12 +113,32 @@ func (s *Server) ListTeamMembers(ctx context.Context, req api.ListTeamMembersReq
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.TeamMembers(ctx, m, req.TeamId)
+	p := req.Params
+	f := tenancy.TeamMemberFilter{Limit: tenancy.DefaultTeamMemberLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListTeamMembers(ctx, m, req.TeamId, f)
+	if errors.Is(err, tenancy.ErrInvalidTeamMemberFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamMemberList{Members: make([]api.TeamMember, len(rows))}
-	for i, r := range rows {
+	out := api.TeamMemberList{Members: make([]api.TeamMember, len(list.Members)), Total: list.Total, CloseMatches: list.CloseMatches}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Members {
 		out.Members[i] = teamMemberJSON(r, m)
 	}
 	return api.ListTeamMembers200JSONResponse(out), nil

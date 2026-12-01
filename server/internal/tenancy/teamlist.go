@@ -83,12 +83,14 @@ type TeamList struct {
 const tierLettersOnly = search.TierOther + 1
 
 // listCursor is where a page of a paged list ends: the last row's tier,
-// folded name and ID, and which list it's of, so a cursor from another
-// list, search or toggle is refused rather than read as a place in this
-// one. The Teams list and the Members list both page by it.
+// role rank, folded name and ID, and which list it's of, so a cursor from
+// another list, search or toggle is refused rather than read as a place in
+// this one. The Teams list, the Members list and a Team's members all page
+// by it; only a Team's members have a role rank, Team owners first.
 type listCursor struct {
 	List uint64    `json:"l"`
 	Tier int       `json:"t,omitempty"`
+	Role int       `json:"r,omitempty"`
 	Name string    `json:"n"`
 	ID   uuid.UUID `json:"i"`
 }
@@ -106,9 +108,9 @@ func (c listCursor) encode() string {
 }
 
 // decodeListCursor reads s, a cursor encode gave out for list, whose tier
-// is at most maxTier and whose name has at most maxName bytes. It reports
-// false for anything else.
-func decodeListCursor(s string, list uint64, maxTier, maxName int) (listCursor, bool) {
+// is at most maxTier, whose role rank is at most maxRole, and whose name
+// has at most maxName bytes. It reports false for anything else.
+func decodeListCursor(s string, list uint64, maxTier, maxRole, maxName int) (listCursor, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
 		return listCursor{}, false
@@ -117,7 +119,7 @@ func decodeListCursor(s string, list uint64, maxTier, maxName int) (listCursor, 
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list ||
-		c.Tier < search.TierExact || c.Tier > maxTier || !cursorText(c.Name, maxName) {
+		c.Tier < search.TierExact || c.Tier > maxTier || c.Role < 0 || c.Role > maxRole || !cursorText(c.Name, maxName) {
 		return listCursor{}, false
 	}
 	return c, true
@@ -162,7 +164,7 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 	list := listKey(q, f)
 	var after *listCursor
 	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, tierLettersOnly, maxTeamCursorName)
+		c, ok := decodeListCursor(f.After, list, tierLettersOnly, 0, maxTeamCursorName)
 		if !ok {
 			return TeamList{}, ErrInvalidTeamCursor
 		}
