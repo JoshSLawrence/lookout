@@ -16,14 +16,18 @@ import (
 // page of the member directory, its count, a search and close matches read
 // only what they need (lists-at-scale.md §2, §11):
 //
-//   - With no search, or one whose words are all shorter than 3 letters,
-//     the page and its count read the Organization's own memberships and
-//     each one's Account: no more Accounts than it has members, and in the
-//     Organization of 20, no more than 20 memberships either. The count of
-//     the whole list reads no Account.
+//   - By name, or with a search whose words are all shorter than 3
+//     letters, the page and its count read the Organization's own
+//     memberships and each one's Account: no more Accounts than it has
+//     members, and in the Organization of 20, no more than 20 memberships
+//     either. The count of the whole list reads no Account.
 //   - A search with a word of 3 letters or more, its count, a later page of
 //     it and close matches use the trigram index on accounts, and never
-//     read every Account.
+//     scan every Account. The index narrows by the term, not by the
+//     Organization, so such a search may read other Organizations' matching
+//     Accounts: a broad one, "contoso", reads every Account in the
+//     deployment that has it, and lists and counts only the Organization's
+//     own.
 //
 // It checks the plans, and counts the rows read with EXPLAIN ANALYZE, not
 // the clock, so it can't flake.
@@ -170,6 +174,56 @@ func TestMemberListPlansReadOnlyTheOrganization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// A broad search, "contoso", is in every Account's address, in every
+	// Organization. In Contoso it uses the trigram index, which narrows by
+	// the term and not by the Organization, so it reads every matching
+	// Account in the deployment, Fabrikam's and the Organization of 20's
+	// too: the planner can't see the folded term, in a subquery, and expects
+	// a few matches. Only what it lists and counts is checked: Contoso's own.
+	err := pgx.BeginFunc(ctx, d.App, func(tx pgx.Tx) error {
+		q, err := search.Parse("contoso")
+		if err != nil {
+			return err
+		}
+		lq := buildMemberList(orgs["contoso"], q)
+		for which, sql := range map[string]string{"the page": lq.pageQuery(nil, DefaultMemberLimit+1), "the count": lq.countSQL()} {
+			if p := explain(tx, sql, lq.args); !strings.Contains(p, index) || strings.Contains(p, "Seq Scan on accounts") {
+				t.Errorf("a broad search, %s, doesn't use %s, or reads every Account by a scan:\n%s", which, index, p)
+			}
+		}
+		var total int
+		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&total); err != nil {
+			return err
+		}
+		if total != members["contoso"] {
+			t.Errorf("a broad search counts %d, want the Organization's %d", total, members["contoso"])
+		}
+		rows, err := tx.Query(ctx, lq.pageQuery(nil, DefaultMemberLimit+1), lq.args)
+		if err != nil {
+			return err
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowToStructByName[memberListRow])
+		if err != nil {
+			return err
+		}
+		ids := make([]uuid.UUID, len(found))
+		for i, r := range found {
+			ids[i] = r.ID
+		}
+		var theirs int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM organization_members WHERE organization_id = $1 AND account_id = ANY($2)`,
+			orgs["contoso"], ids).Scan(&theirs); err != nil {
+			return err
+		}
+		if len(found) != DefaultMemberLimit+1 || theirs != len(found) {
+			t.Errorf("a broad search lists %d members, %d of them the Organization's; want %d, all its own", len(found), theirs, DefaultMemberLimit+1)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
