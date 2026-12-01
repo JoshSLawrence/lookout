@@ -25,6 +25,19 @@ log_step "shellcheck (${#files[@]} files)"
 shellcheck -x "${files[@]}"
 log_ok "shellcheck clean"
 
+# common.sh targets bash 3.2, macOS's /bin/bash, which hasn't the builtins
+# that read lines into an array: a task that uses one exits 127 there. The
+# linter above can't tell, so look for them, outside comments, in every
+# file under mise-tasks/, the libraries with no shebang too, but this one,
+# which names them.
+log_step "bash 3.2 builtins"
+builtins='mapfile|readarray'
+bash4="$(find mise-tasks -type f ! -name '*.md' ! -path mise-tasks/lint/shell -print0 |
+  xargs -0 grep -nE "^[^#]*\b($builtins)\b" || true)"
+[[ -z "$bash4" ]] ||
+  die "These use mapfile or readarray, which macOS's bash 3.2 doesn't have: $bash4. Read the lines with a loop instead: while IFS= read -r line; do lines+=(\"\$line\"); done < <(command)."
+log_ok "No mapfile or readarray"
+
 if command -v shfmt >/dev/null 2>&1; then
   if [[ "${usage_fix:-false}" == "true" ]]; then
     log_step "shfmt (rewriting)"

@@ -186,7 +186,7 @@ done
 
 # common.sh targets bash 3.2, which is macOS's /bin/bash: where it's that,
 # run these again with it, and with it as the bash they start.
-if [[ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then
+if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then
   log_step "The same, in bash 3.2"
   old_bash="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir old_bash
@@ -195,7 +195,7 @@ if [[ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then
     PATH="$old_bash:$PATH" /bin/bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
   done
 else
-  log_info "/bin/bash isn't bash 3.2 here, so the helper tests ran only in $(bash -c 'echo "$BASH_VERSION"')."
+  log_info "/bin/bash isn't bash 3.2 here, or there's none, so the helper tests ran only in $(bash -c 'echo "$BASH_VERSION"')."
 fi
 
 [[ "$failures" -eq 0 ]] || die "$failures shell helper test(s) failed. See the errors above."
