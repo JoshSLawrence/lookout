@@ -9,7 +9,8 @@ import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
 // asks first. Each form as its slice moves onto it (#388): Defaults first,
-// then Notifications, then a Team's Defaults tab and the Mail connection.
+// then Notifications, a Team's Defaults tab and the Mail connection, and a
+// Team's Notifications tab.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
@@ -844,6 +845,44 @@ test.describe("the bar's place", () => {
   }
 
   for (const width of [1280, 390]) {
+    test(`stays in view on a Team's Notifications tab, and covers no switch that has focus, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      // Signed in at the usual width, as the sidebar is a drawer on a phone.
+      const t = await openTeamNotifications(page);
+      await page.setViewportSize({ width, height: 667 });
+      // A change at the top of the form.
+      await t.often.selectOption("daily");
+      await arrived(t.bar);
+      const stops = await scrollThrough(page, await formLabel(t.form));
+      expectInView(stops);
+      // A change to the last address, at the end of the form: its switch
+      // stays clear of the bar.
+      const last = t.addressSwitch(t.b, "Needs attention");
+      await last.scrollIntoViewIfNeeded();
+      await last.click();
+      await expect(t.bar).toContainText("2 unsaved changes");
+      await expect(last).toBeFocused();
+      const switchBox = await last.boundingBox();
+      const barBox = await t.bar.boundingBox();
+      expect((switchBox?.y ?? 0) + (switchBox?.height ?? 0)).toBeLessThanOrEqual(barBox?.y ?? 0);
+      await expect(t.bar).toBeInViewport({ ratio: 1 });
+      if (width === 390) {
+        // One row on a phone: the count, Discard and Save.
+        const rows = await t.bar.evaluate((el) =>
+          [...el.querySelectorAll("p, button")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+          }),
+        );
+        expect(rows).toHaveLength(3);
+        for (const middle of rows) expect(Math.abs(middle - (rows[0] ?? 0))).toBeLessThanOrEqual(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+    });
+  }
+
+  for (const width of [1280, 390]) {
     test(`stays in view while any of a form taller than the window is on screen, at ${String(width)}px`, async ({
       page,
     }) => {
@@ -1165,6 +1204,287 @@ test.describe("a Team's Defaults tab", () => {
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Mail
+ * connection, creates a Team, which makes them its Team owner, gives it
+ * two extra addresses, the first getting only the Team digest and the
+ * second nothing, and opens its Notifications tab.
+ */
+async function openTeamNotifications(page: Page) {
+  const org = unique("E2E Team notif");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  // Extra addresses must be in the Mail connection's sender's domain.
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok(), await mail.text()).toBe(true);
+  const created = await page.request.post(`${api}/teams`, { headers, data: { name: team } });
+  expect(created.status()).toBe(201);
+  const teamId = ((await created.json()) as { id: string }).id;
+  const addresses = [
+    `alerts-${org.suffix}@contoso.example`,
+    `oncall-${org.suffix}@contoso.example`,
+  ];
+  const ids: string[] = [];
+  for (const [i, address] of addresses.entries()) {
+    const res = await page.request.post(`${api}/teams/${teamId}/email/addresses`, {
+      headers,
+      data: { address, receives: { digest: i === 0, routine: false, attention: false } },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    ids.push(((await res.json()) as { extraAddress: { id: string } }).extraAddress.id);
+  }
+  const teamPath = `/o/${org.slug}/teams/${teamId}`;
+  await page.goto(`${teamPath}?tab=notifications`);
+  const form = page.getByRole("form", { name: `Team notifications of ${team}` });
+  const digest = form.getByRole("region", { name: "Team digest" });
+  const often = digest.getByRole("combobox", { name: /^How often/ });
+  await expect(often).toHaveValue("weekly");
+  const row = (address: string) =>
+    form.getByRole("list", { name: "Extra addresses" }).getByRole("listitem", { name: address });
+  await expect(row(addresses[1] ?? "")).toBeVisible();
+  const [a = "", b = ""] = addresses;
+  const [idA = "", idB = ""] = ids;
+  return {
+    org,
+    team,
+    teamId,
+    teamPath,
+    form,
+    digest,
+    often,
+    a,
+    b,
+    idA,
+    idB,
+    row,
+    addressSwitch: (address: string, group: string) =>
+      row(address).getByRole("switch", {
+        name: new RegExp(`^${group} to ${address.replaceAll(".", "\\.")}( not saved)?$`),
+      }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("a Team's Notifications tab", () => {
+  test("nothing is sent until Save, which sends the Team digest and a request for each address changed", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    const writes = recordWrites(page);
+    await expect(t.bar).toHaveCount(0);
+    // No Save of its own in the Team digest's card.
+    await expect(t.digest.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.often.selectOption("daily");
+    await expect(t.bar).toContainText("3 unsaved changes");
+    await expect(t.addressSwitch(t.a, "Routine updates")).toHaveAccessibleName(
+      `Routine updates to ${t.a} not saved`,
+    );
+    await expect(t.often).toHaveAccessibleName("How often not saved");
+    await expect(t.digest).toContainText("Not saved yet.");
+
+    // Reloading drops them: the browser asks first, and nothing was sent.
+    page.once("dialog", (dialog) => {
+      expect(dialog.type()).toBe("beforeunload");
+      void dialog.accept();
+    });
+    await page.reload();
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.often).toHaveValue("weekly");
+    await expect(t.bar).toHaveCount(0);
+
+    // Discard puts them back, and sends nothing.
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.often.selectOption("off");
+    await t.bar.getByRole("button", { name: "Discard" }).click();
+    await expect(t.status).toHaveText("Discarded 2 changes.");
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.often).toHaveValue("weekly");
+    expect(writes).toEqual([]);
+
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.often.selectOption("daily");
+    for (const violation of await axeInEachTheme(page, { include: "main" })) {
+      expect(violation, "axe, with the bar").toBeUndefined();
+    }
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 3 changes.");
+    const api = `/api/v1/orgs/${t.org.slug}/teams/${t.teamId}`;
+    expect([...writes].sort()).toEqual(
+      [
+        `PUT ${api}/digest`,
+        `PATCH ${api}/email/addresses/${t.idA}`,
+        `PATCH ${api}/email/addresses/${t.idB}`,
+      ].sort(),
+    );
+    // No toast: the bar is the one place it says so.
+    await expect(page.getByText(/turned on\./)).toHaveCount(0);
+    await expect(t.bar).toHaveCount(0, { timeout: 6000 });
+
+    // #385's case, kept: two groups of one address in one Save, both kept.
+    await t.addressSwitch(t.b, "Routine updates").click();
+    await t.addressSwitch(t.b, "Needs attention").click();
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 2 changes.");
+
+    // Saved, a reload asks nothing, and shows the new values.
+    await page.reload();
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Routine updates")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Needs attention")).toBeChecked();
+    await expect(t.row(t.b)).toContainText("Gets 3 of 3.");
+    await expect(t.often).toHaveValue("daily");
+    await expect(t.bar).toHaveCount(0);
+  });
+
+  test("a save that partly fails keeps the address that failed, and the next Save sends only it", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    const route = `**/api/v1/orgs/*/teams/*/email/addresses/${t.idB}`;
+    await page.route(route, async (r) => {
+      if (r.request().method() !== "PATCH") return r.fallback();
+      await r.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.bar.getByRole("alert")).toHaveText(
+      `Saved 1 of 2 changes.What ${t.b} gets didn’t save: Lookout couldn’t reach its database. Try again.`,
+    );
+    await expect(t.addressSwitch(t.a, "Routine updates")).toHaveAccessibleName(
+      `Routine updates to ${t.a}`,
+    );
+    await expect(t.addressSwitch(t.b, "Team digest")).toHaveAccessibleName(
+      `Team digest to ${t.b} not saved`,
+    );
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await expect(t.row(t.b).getByRole("alert")).toContainText("couldn’t reach its database");
+    await expect(t.bar).toContainText("1 unsaved change");
+
+    await page.unroute(route);
+    const writes = recordWrites(page);
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 1 change.");
+    expect(writes).toEqual([
+      `PATCH /api/v1/orgs/${t.org.slug}/teams/${t.teamId}/email/addresses/${t.idB}`,
+    ]);
+  });
+
+  test("Add and Remove happen at once in their dialogs, and keep the other changes unsaved", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await expect(t.bar).toContainText("2 unsaved changes");
+    const writes = recordWrites(page);
+
+    // Removing one takes its change with it.
+    await t.form.getByRole("button", { name: `Remove ${t.b}` }).click();
+    await page
+      .getByRole("dialog", { name: `Remove ${t.b}?` })
+      .getByRole("button", { name: `Remove ${t.b}` })
+      .click();
+    await expect(page.getByText(`Removed ${t.b}.`)).toBeVisible();
+    await expect(t.row(t.b)).toHaveCount(0);
+    await expect(t.bar).toContainText("1 unsaved change");
+
+    // Adding one saves only itself.
+    const added = `desk-${t.org.suffix}@contoso.example`;
+    await t.form.getByRole("button", { name: "Add an address" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: `Add an address to the ${t.team} Team’s email`,
+    });
+    await dialog.getByRole("textbox", { name: "Email address" }).fill(added);
+    await dialog.getByRole("button", { name: "Add address" }).click();
+    await expect(page.getByText(`Added ${added}.`)).toBeVisible();
+    await expect(t.row(added)).toBeVisible();
+    await expect(t.bar).toContainText("1 unsaved change");
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    const api = `/api/v1/orgs/${t.org.slug}/teams/${t.teamId}`;
+    expect(writes).toEqual([
+      `DELETE ${api}/email/addresses/${t.idB}`,
+      `POST ${api}/email/addresses`,
+    ]);
+  });
+
+  test("asks before another tab, Back, a link and Sign out", async ({ page }) => {
+    const t = await openTeamNotifications(page);
+    const members = page.getByRole("tab", { name: /^Members/ });
+    const notifications = page.getByRole("tab", { name: "Notifications" });
+    // Back is to the Members tab, an entry of the app's own.
+    await members.click();
+    await notifications.click();
+    await t.addressSwitch(t.a, "Routine updates").click();
+
+    // Another tab: the question, over Notifications, which stays.
+    await members.click();
+    await expect(t.leave).toBeVisible();
+    await expect(t.leave).toContainText(
+      `You have 1 unsaved change on the ${t.team} Team’s Notifications tab.`,
+    );
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(notifications).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/\?tab=notifications$/);
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+
+    // Back, to the Members tab: Keep editing stays, then Discard goes.
+    await page.goBack();
+    await expect(t.leave).toBeVisible();
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(/\?tab=notifications$/);
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    await members.click();
+    await t.leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(members).toHaveAttribute("aria-selected", "true");
+    await notifications.click();
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.bar).toHaveCount(0);
+
+    // A link: Save and leave saves, then goes.
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await orgTab(page, "Defaults").click();
+    await t.leave.getByRole("button", { name: "Save and leave" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Organization defaults" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+
+    // Sign out: Keep editing stays signed in, then Discard changes signs out.
+    await t.addressSwitch(t.b, "Team digest").click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await t.leave.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   });
 });

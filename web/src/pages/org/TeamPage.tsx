@@ -35,11 +35,11 @@ import {
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
 import { MemberSearch } from "../../components/MemberSearch";
-import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { TeamDigestCard } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamDefaultsPanel } from "../../components/TeamDefaults";
-import { TeamEmailCard } from "../../components/TeamEmail";
+import { TeamNotifications } from "../../components/TeamNotifications";
 import {
   CountValue,
   ExpiredCount,
@@ -361,18 +361,15 @@ export function TeamPage() {
                 <div ref={notificationsPanel} tabIndex={-1} className="outline-none">
                   {panel(
                     "notifications",
-                    <>
-                      <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />
-                      {/* Who gets it is for the Team's own members and Organization admins. */}
-                      {canSeeActivity && (
-                        <TeamEmailCard
-                          orgSlug={orgSlug}
-                          teamId={teamId}
-                          teamName={t.name}
-                          myId={me.data?.account.id}
-                        />
-                      )}
-                    </>,
+                    <TeamNotifications
+                      key={teamId}
+                      orgSlug={orgSlug}
+                      teamId={teamId}
+                      teamName={t.name}
+                      // Who gets it is for the Team's own members and Organization admins.
+                      showWho={canSeeActivity}
+                      myId={me.data?.account.id}
+                    />,
                   )}
                 </div>
               ),

@@ -68,6 +68,11 @@ export interface PartFailure {
   error: Error;
   /** How many of the changes it held. */
   count: number;
+  /**
+   * The settings it held, by key: once no part holds any of them, as when
+   * an extra address is removed, it's gone, and so is what's said of it.
+   */
+  keys: readonly string[];
   /** What the API said of each setting it refused, if it refused settings (refusal). */
   refused: string[] | null;
 }
@@ -104,6 +109,46 @@ export type SaveOutcome =
 
 /** What a save says of a part it couldn't make sense of, after "The X didn’t save: ". */
 const somethingWrong = "something went wrong. Try again.";
+
+/** The name of a save's failure that's of no one part, as when the save itself threw. */
+const wholeSave = "settings";
+
+/**
+ * What the last Save said, without what it said of a part that has gone
+ * since: one whose settings no part holds any more, such as an extra
+ * address removed. There's nothing left of it to save, or to say, and it
+ * can't come back, even if a part with its name or its settings does. Its
+ * changes leave the totals. A save that threw, which is of no one part,
+ * stays. Null if that leaves nothing to say.
+ */
+function withoutGone(outcome: SaveOutcome | null, held: ReadonlySet<string>): SaveOutcome | null {
+  if (outcome?.kind !== "failed") return outcome;
+  const here = (f: PartFailure) => f.name === wholeSave || f.keys.some((k) => held.has(k));
+  const failures = outcome.failures.filter(here);
+  if (failures.length === outcome.failures.length) return outcome;
+  const names = new Set(failures.map((f) => f.name));
+  const unshown = outcome.unshown.filter((u) => names.has(u.name));
+  const conflict =
+    outcome.conflict && names.has(outcome.conflict.part) ? outcome.conflict : undefined;
+  if (failures.length === 0 && unshown.length === 0 && outcome.fix.length === 0 && !conflict) {
+    return null;
+  }
+  const gone = outcome.failures.filter((f) => !here(f)).reduce((n, f) => n + f.count, 0);
+  // A saveOnly whose own parts have all gone: what's left is what it kept
+  // of an earlier Save, of which "Nothing was saved" may not be true, so
+  // the bar says it as it does once a saveOnly has saved since.
+  const only = outcome.only?.filter((n) => names.has(n));
+  const onlyGone = outcome.only !== undefined && only?.length === 0;
+  return {
+    ...outcome,
+    total: outcome.total - gone,
+    failures,
+    unshown,
+    conflict,
+    only: onlyGone ? undefined : only,
+    ...(onlyGone ? { savedSince: true } : {}),
+  };
+}
 
 /** How long "Saved 3 changes." stays in the bar. */
 export const SAVED_MS = 4000;
@@ -291,6 +336,14 @@ export function useSettingsForm<V extends SettingValues>({
   const partKeys = new Set<string>(parts.flatMap((p) => p.keys));
   const orphaned = editedKeys.filter((key) => !partKeys.has(key));
   if (orphaned.length > 0) setEdits((e) => without(e, orphaned));
+  // And what the last Save said of such a part goes with it, for good, as
+  // soon as it has rendered, before it's painted: a part holding its
+  // settings again, or with its name, is another.
+  const heldNow = [...partKeys].join("\n");
+  useLayoutEffect(() => {
+    const held = new Set(heldNow.split("\n"));
+    setOutcome((o) => withoutGone(o, held));
+  }, [heldNow, outcome, setOutcome]);
 
   // Kept for the save, which reads them after awaiting.
   const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
@@ -313,22 +366,21 @@ export function useSettingsForm<V extends SettingValues>({
     [setOutcome],
   );
 
-  /** Gives focus back to the setting that last had it, or to the page's heading. */
+  /**
+   * Gives focus back to the setting that last had it, or to the page's
+   * heading, only if focus has been lost: it's on the page, on something
+   * that has gone, or on a control of the form's that's disabled.
+   */
   const restoreFocus = () => {
     const form = formRef.current;
     const active = document.activeElement;
-    // A dialog that has focus keeps it, such as "Leave without saving?"
-    // over a stop link's Turn off: the setting is behind it.
-    if (
-      active instanceof HTMLElement &&
-      !form?.contains(active) &&
-      active.closest("[role=dialog]")
-    ) {
-      return;
-    }
-    // Still on something of the form's, such as Save after a part failed.
-    if (active instanceof HTMLElement && active !== document.body && form?.contains(active)) {
-      if (!(active instanceof HTMLButtonElement && active.disabled)) return;
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
+      // Anything live outside the form keeps it, such as "Leave without
+      // saving?" over a stop link's Turn off, or a sidebar link someone
+      // moved to while a save ran (#434).
+      if (!form?.contains(active)) return;
+      // Still on something of the form's, such as Save after a part failed.
+      if (!active.matches(":disabled")) return;
     }
     focusLastSetting();
   };
@@ -417,16 +469,22 @@ export function useSettingsForm<V extends SettingValues>({
     setSaving(true);
     setSavingCount(keys.length);
     const tried = todo.map(({ part }) => part.name);
+    // The settings it sends parts of, which a failure is of if it held any:
+    // by key, not name, as a part may have been renamed since, such as a
+    // Team on Notifications.
+    const sentKeys = new Set<string>(todo.flatMap(({ part }) => part.keys));
     // What the last Save said of parts a saveOnly doesn't touch stays said.
     const kept =
       only && before?.kind === "failed"
-        ? before.failures.filter((f) => !tried.includes(f.name))
+        ? before.failures.filter(
+            (f) => !tried.includes(f.name) && !f.keys.some((k) => sentKeys.has(k)),
+          )
         : [];
     // And its refusals of them: what it said the page shows nowhere, and
     // the settings it marked.
     const keptUnshown =
       only && before?.kind === "failed"
-        ? before.unshown.filter((u) => !tried.includes(u.name))
+        ? before.unshown.filter((u) => kept.some((f) => f.name === u.name))
         : [];
     // A Save that sent nothing, as settings it doesn't send can't be saved:
     // what it said of them stays said, as a failed Save's does.
@@ -476,10 +534,12 @@ export function useSettingsForm<V extends SettingValues>({
           total,
           failures: [
             {
-              name: "settings",
+              name: wholeSave,
               subject: "The settings",
               error: new Error(somethingWrong),
               count: total - savedKeys.size,
+              // Of no one part: it stays until the next change or save.
+              keys: [],
               refused: null,
             },
           ],
@@ -534,6 +594,7 @@ export function useSettingsForm<V extends SettingValues>({
             subject: subjectOf(part),
             error,
             count: held.length,
+            keys: held,
             refused: now.refusal(error),
           });
         } catch (thrown) {
@@ -543,6 +604,7 @@ export function useSettingsForm<V extends SettingValues>({
             subject: subjectOf(part),
             error: new Error(somethingWrong),
             count: held.length,
+            keys: held,
             refused: null,
           });
         }
@@ -574,7 +636,7 @@ export function useSettingsForm<V extends SettingValues>({
                 ? {
                     ...before,
                     failures: kept,
-                    unshown: before.unshown.filter((u) => !tried.includes(u.name)),
+                    unshown: keptUnshown,
                     savedSince: true,
                     // Its parts have saved: nothing of it is the bar's to say.
                     only: undefined,
@@ -735,11 +797,19 @@ export function useSettingsForm<V extends SettingValues>({
    */
   const unsaved = useCallback(() => latest.current.count, []);
 
-  /** Why a part didn't save in the last Save, if it didn't. */
-  const errorOf = (name: string): Error | null =>
-    outcome?.kind === "failed"
-      ? (outcome.failures.find((f) => f.name === name)?.error ?? null)
-      : null;
+  /**
+   * Why a part didn't save in the last Save, if it didn't: by its settings,
+   * so a part renamed since, such as a Team on Notifications, is still the
+   * one that failed.
+   */
+  const errorOf = (name: string): Error | null => {
+    if (outcome?.kind !== "failed") return null;
+    const keys = new Set<string>(parts.find((p) => p.name === name)?.keys ?? []);
+    return (
+      outcome.failures.find((f) => f.name === name || f.keys.some((k) => keys.has(k)))?.error ??
+      null
+    );
+  };
 
   /** The form element, for the SettingsForm's ref. */
   const attach = useCallback((el: HTMLFormElement | null) => {
