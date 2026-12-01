@@ -20,6 +20,11 @@ import { cx } from "./styles";
 export interface ComboboxOption {
   id: string;
   label: string;
+  /**
+   * How it's listed, when that's more than its label's text, such as the
+   * label with what was typed marked (Highlight). Its text is the label's.
+   */
+  content?: ReactNode;
 }
 
 /**
@@ -377,8 +382,10 @@ export function Combobox({
                         "aria-selected:bg-accent-soft aria-selected:text-accent-soft-fg",
                       )}
                     >
-                      <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">
-                        {o.label}
+                      {/* A mark's text is --fg, which reads on --surface-3,
+                          as a chosen row's --accent-soft-fg isn't checked there. */}
+                      <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] [&_mark]:text-fg">
+                        {o.content ?? o.label}
                       </span>
                       {chosen && <Check aria-hidden size={15} className="mt-0.5 shrink-0" />}
                     </li>

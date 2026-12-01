@@ -346,8 +346,8 @@ test("a change of search clears the selection, and Back never brings one back", 
   await payrolls.nth(0).check();
   await payrolls.nth(1).check();
   await expect(bar(page)).toContainText("2 selected");
-  await page.getByRole("searchbox", { name: "Name contains" }).fill("Payroll");
-  await expect(listStatus(page)).toHaveText("5 app registrations · matching these filters");
+  await page.getByRole("searchbox", { name: "Search app registrations" }).fill("Payroll");
+  await expect(listStatus(page)).toHaveText("5 of 30 app registrations · “Payroll”");
   await expect(payrolls).toHaveCount(5);
   await expect(bar(page)).toBeHidden();
   for (const box of await payrolls.all()) await expect(box).not.toBeChecked();

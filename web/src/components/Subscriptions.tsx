@@ -38,6 +38,7 @@ import {
   EmptyState,
   ErrorAlert,
   Field,
+  Highlight,
   Input,
   Loading,
   Notice,
@@ -477,7 +478,11 @@ export function SubscriptionForm({
   const [pickedTeams, setPickedTeams] = useState<Record<string, string>>({});
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const found = useQuery(appRegistrationSearchQuery(orgSlug, useDebounced(appSearch.trim(), 300)));
+  // What's searched for, once typing stops.
+  const appSearched = useDebounced(appSearch.trim(), 300);
+  const found = useQuery(appRegistrationSearchQuery(orgSlug, appSearched));
+  // Whether those found are only close to the search, as none matches.
+  const appsClose = found.data?.closeMatches === true;
   // The names of chosen Teams that neither the API nor a pick has given,
   // such as a draft's from the master list. A deleted one won't load.
   const teamsToLookUp = teamIds.filter((t) => !(t in names) && !(t in pickedTeams));
@@ -507,7 +512,7 @@ export function SubscriptionForm({
       if (s.keyId === clientSecret?.keyId) allNames[s.keyId] = s.displayName ?? "";
     }
   }
-  for (const a of found.data ?? []) allNames[a.id] = a.displayName;
+  for (const a of found.data?.appRegistrations ?? []) allNames[a.id] = a.displayName;
 
   const rule: SubscriptionRule = {};
   if (tenantIds.length > 0) rule.entraTenantIds = tenantIds;
@@ -745,10 +750,15 @@ export function SubscriptionForm({
                   }}
                 />
               </Field>
+              {appSearch.trim() !== "" && appsClose && (
+                <p className="text-xs text-fg-3">
+                  Nothing matches “{appSearched}” exactly. These are close.
+                </p>
+              )}
               {appSearch.trim() !== "" && (
                 <ul className="flex flex-wrap gap-1.5 empty:hidden">
-                  {found.data
-                    ?.filter((a) => !appIds.includes(a.id))
+                  {found.data?.appRegistrations
+                    .filter((a) => !appIds.includes(a.id))
                     .map((a) => (
                       <li key={a.id}>
                         <Button
@@ -758,7 +768,12 @@ export function SubscriptionForm({
                             setAppIds([...appIds, a.id]);
                           }}
                         >
-                          Add {a.displayName}
+                          Add{" "}
+                          <Highlight
+                            text={a.displayName}
+                            query={appSearched}
+                            closeMatch={appsClose}
+                          />
                         </Button>
                       </li>
                     ))}

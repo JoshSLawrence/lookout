@@ -105,7 +105,7 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
   management:
     "“Management” tells Managed from Partially managed by an app registration’s client secrets as they are right now, which a rule can’t follow. The rule chooses only by whether a Team claims it, where the filter says.",
   nameWildcard:
-    "The master list matches * in “Name contains” as itself, but in a Subscription’s pattern * matches anything.",
+    "The master list’s search matches * as itself, but in a Subscription’s pattern * matches anything.",
 };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

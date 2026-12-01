@@ -312,9 +312,8 @@ describe("choosing Teams for a Subscription", () => {
     // Another is found by name and added.
     const search = within(form).getByRole("combobox", { name: "Find a Team" });
     // A word of Team 0550 to 0559 starts with "055", so they come first,
-    // then Team 0055, which contains it, then 14 with its letters in order.
-    // Those chosen aren't offered again, nor counted. The list opens in a
-    // popover, outside the form.
+    // then Team 0055, which contains it. Those chosen aren't offered
+    // again, nor counted. The list opens in a popover, outside the form.
     await userEvent.type(search, "055");
     expect(await screen.findByRole("option", { name: "Team 0551" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Team 0550" })).toBeNull();
@@ -328,7 +327,7 @@ describe("choosing Teams for a Subscription", () => {
     );
     expect(
       await within(form).findByText(
-        "Showing 8 of 23 Teams. Type more of a name to find the others.",
+        "Showing 8 of 10 Teams. Type more of a name to find the others.",
       ),
     ).toBeInTheDocument();
     await userEvent.clear(search);

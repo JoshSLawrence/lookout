@@ -77,4 +77,17 @@ describe("validateMasterListSearch", () => {
     expect(isFiltered({ unmanagedExpiringWithinDays: 7, sort: "nextExpiry" })).toBe(true);
     expect(isFiltered({ sort: "nextExpiry", order: "desc" })).toBe(false);
   });
+  it("keeps sort=name only with a search, which is otherwise best match first", () => {
+    expect(validateMasterListSearch({ sort: "name" })).toEqual({});
+    expect(validateMasterListSearch({ sort: "name", name: "pay" })).toEqual({
+      sort: "name",
+      name: "pay",
+    });
+    expect(validateMasterListSearch({ sort: "nextExpiry" })).toEqual({ sort: "nextExpiry" });
+  });
+
+  it("cuts the search to 200 characters, never inside one", () => {
+    const emoji = "😀".repeat(201);
+    expect(validateMasterListSearch({ name: emoji }).name).toBe("😀".repeat(200));
+  });
 });

@@ -60,10 +60,37 @@ describe("TeamSearch", () => {
       screen.getAllByText("Showing 8 of 30 Teams. Type more of a name to find the others."),
     ).toHaveLength(2);
     // Nothing was asked for before anything was typed, nor for the first
-    // letters alone.
+    // letters alone. It's the one search: no match=fuzzy.
     expect(asked.map((q) => [q.get("q"), q.get("match"), q.get("limit")])).toEqual([
-      ["team 00", "fuzzy", "8"],
+      ["team 00", null, "8"],
     ]);
+    // Each word typed is marked where it matched.
+    const first = screen.getByRole("option", { name: "Team 0001" });
+    expect([...first.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["Team", "00"]);
+  });
+
+  it("offers the closest Teams, unmarked, when none matches, and says so", async () => {
+    const teams = manyTeams(2).map((t, i) => ({
+      ...t,
+      name: ["Payments Platform", "Identity"][i] ?? t.name,
+    }));
+    server.use(
+      handlers.teams({
+        teams,
+        close: (q) => (q === "paymnts" ? teams.slice(0, 1) : []),
+      }),
+    );
+    renderWithQueries(<ChooseOne />);
+
+    await userEvent.type(combobox(), "paymnts");
+    const option = await screen.findByRole("option", { name: "Payments Platform" });
+    await settled();
+    expect(option.querySelector("mark")).toBeNull();
+    // Under the options, and in the live region.
+    expect(screen.getAllByText("Nothing matches “paymnts” exactly. These are close.")).toHaveLength(
+      2,
+    );
+    expect(screen.queryByText(/No Teams match/)).toBeNull();
   });
 
   it("lists the chosen Team first on ↓, then the first by name, with no search typed", async () => {
@@ -209,7 +236,7 @@ describe("TeamSearch", () => {
     expect(options()).toEqual(["Team 0001", "Team 0004", "Team 0007", "Team 0010"]);
     expect(screen.getByText("4 Teams match.")).toBeInTheDocument();
     expect(asked.map((q) => [q.get("q"), q.get("mine"), q.get("match"), q.get("limit")])).toEqual([
-      ["team", "true", "fuzzy", "100"],
+      ["team", "true", null, "100"],
     ]);
   });
 

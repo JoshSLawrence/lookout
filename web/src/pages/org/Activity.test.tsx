@@ -255,6 +255,45 @@ describe("a Team's Activity", () => {
     },
   );
 
+  it("marks the app registration search's match, and offers the closest, unmarked, when none matches", async () => {
+    let close = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      // Ahead of the Team page's, so it answers the search.
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", () =>
+        HttpResponse.json(
+          close
+            ? { appRegistrations: [app], nextCursor: null, total: 0, closeMatches: true }
+            : { appRegistrations: [app], nextCursor: null, total: 1, closeMatches: false },
+        ),
+      ),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const filters = await screen.findByRole("search", {
+      name: "Filter the Activity of Payments",
+    });
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    const box = within(filters).getByRole("combobox", { name: "App registration" });
+    expect(box).toHaveAttribute("placeholder", "Name or application ID");
+    await userEvent.type(box, "api pay");
+    const option = await within(filters).findByRole("option", { name: "Payroll API" });
+    expect([...option.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["Pay", "API"]);
+    expect(within(filters).queryByText(/These are close/)).toBeNull();
+
+    close = true;
+    await userEvent.clear(box);
+    await userEvent.type(box, "payrolk");
+    expect(
+      await within(filters).findByText("Nothing matches “payrolk” exactly. These are close."),
+    ).toBeInTheDocument();
+    const near = within(filters).getByRole("option", { name: "Payroll API" });
+    expect(near.querySelector("mark")).toBeNull();
+  });
+
   it("doesn't link an Entra tenant for a Team's members, whose page it isn't", async () => {
     const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
     const rotated: AuditEntry = {
