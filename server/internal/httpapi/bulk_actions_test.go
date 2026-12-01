@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -760,7 +761,11 @@ func TestBulkWriteBudget(t *testing.T) {
 		}
 		return at
 	}
-	want := throttledAt.Add(40*time.Second + refill)
+	// At the database's precision, as the pause is stored: the clock as pgx
+	// sends a time, truncated to the microsecond, then make_interval's
+	// seconds, which Postgres rounds to the microsecond, half to even.
+	want := throttledAt.Truncate(time.Microsecond).Add(
+		time.Duration(math.RoundToEven(((40*time.Second).Seconds()+refill.Seconds())*1e6)) * time.Microsecond)
 	if at := fullAt(o.contoso); at.Before(want) {
 		t.Errorf("Contoso's budget is full at %s, want at least %s: empty for Retry-After's 40s, then its refill", at, want)
 	}
