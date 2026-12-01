@@ -387,6 +387,7 @@ export const handlers = {
    * match first; match=fuzzy also matches q's letters in order, after the
    * rest. When nothing matches a q of 4 characters or more, close(q), if
    * given, says which Teams are the closest, listed with closeMatches.
+   * countOnly answers with the total alone.
    */
   teams: (
     {
@@ -430,7 +431,8 @@ export const handlers = {
         .filter((r) => r.tier >= 0)
         .sort((a, b) => a.tier - b.tier || a.i - b.i)
         .map(({ t }) => t);
-      if (found.length === 0 && !fuzzy && closeMatchesAllowed(q) && close) {
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !fuzzy && !countOnly && closeMatchesAllowed(q) && close) {
         const ids = new Set(mineOnly.map((t) => t.id));
         const near = close(q)
           .filter((t) => ids.has(t.id))
@@ -440,6 +442,14 @@ export const handlers = {
           total: 0,
           nextCursor: null,
           closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          teams: [],
+          total: found.length,
+          nextCursor: null,
+          closeMatches: false,
         });
       }
       const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);

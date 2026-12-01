@@ -538,7 +538,7 @@ export function patchListedTeam(
   patchPagedLists(queryClient, ["orgs", orgSlug, "teams", "list"], team, teamRows, { own });
 }
 
-/** How many Teams match the filters. */
+/** How many Teams match the filters: the count alone, with no rows or close matches. */
 export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "count", filters],
@@ -546,7 +546,7 @@ export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
       unwrap(
         "Counting Teams",
         await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+          params: { path: { orgSlug }, query: { ...filters, countOnly: true } },
         }),
       ).total,
   });

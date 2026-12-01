@@ -150,8 +150,12 @@ describe("The Teams list", () => {
       expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?1$/);
     });
     expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?3$/);
-    // The list never waited on whether the Account is on a Team.
-    expect(asked.some((p) => p.get("mine") === "true" && p.get("limit") === "200")).toBe(false);
+    // The list never waited on whether the Account is on a Team: Your
+    // Teams was only counted.
+    expect(asked.some((p) => p.get("mine") === "true" && p.get("countOnly") !== "true")).toBe(
+      false,
+    );
+    expect(asked.some((p) => p.get("mine") === "true" && p.get("countOnly") === "true")).toBe(true);
     expect(new URLSearchParams(window.location.search).has("mine")).toBe(false);
 
     // Your Teams is one press away, and the choice goes in the URL.

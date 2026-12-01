@@ -34,7 +34,9 @@ async function teamsOrg(page: Page) {
 /** Whether a request is for the Teams list's rows, rather than a toggle's count. */
 const isTeamList = (slug: string) => (r: Request) => {
   const url = new URL(r.url());
-  return url.pathname === `/api/v1/orgs/${slug}/teams` && url.searchParams.get("limit") !== "1";
+  return (
+    url.pathname === `/api/v1/orgs/${slug}/teams` && url.searchParams.get("countOnly") !== "true"
+  );
 };
 
 const teamRows = (page: Page) =>
