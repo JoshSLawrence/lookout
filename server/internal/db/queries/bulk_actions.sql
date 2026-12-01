@@ -74,8 +74,10 @@ WHERE organization_id = @organization_id AND account_id = @account_id AND status
 
 -- name: StartBulkAction :exec
 -- Starts a prepared bulk action, for team_id's Team, named team_name, if
--- its action is for one (a Claim's).
-UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name)
+-- its action is for one (a Claim's or a Request's), with a Request's
+-- justification.
+UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name),
+    justification = sqlc.narg(justification)
 WHERE id = @id AND status = 'prepared';
 
 -- name: SetBulkActionOwnersReadAt :exec
@@ -129,8 +131,9 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
--- runs as, its action and status, and the Team a Claim claims for.
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name
+-- runs as, its action and status, the Team a Claim or a Request is for, and
+-- a Request's justification.
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification
 FROM bulk_actions
 WHERE id = @id;
 

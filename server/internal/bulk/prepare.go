@@ -139,8 +139,42 @@ FROM (
     WHERE NOT (m.id = ANY (@except_ids::uuid[]))
 ) c`
 
+// requestItems stores a Request's rows: every app registration the
+// selection holds (%s, entra.MatchingSQL), in the list's order, each checked
+// from the database as package claims' Request checks it, and in its order:
+//
+//   - a connection's, which no Team claims or requests;
+//   - a Team claims it already;
+//   - deleted in Entra.
+//
+// The Team and its justification are given as it starts, and checked then
+// and as each row is requested, when a row the Team already has a pending
+// claim request for is skipped (request_pending, requestPending). Whether
+// the person may request for the Team is the Team's to say, so nothing
+// here depends on who they are. It writes nothing to Entra, so its rows
+// write 0. A row skipped as it's requested says the same words
+// (claimSkips, claimedBy).
+const requestItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, entra_tenant_id, state, reason, message)
+SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, c.display_name, c.entra_tenant_id,
+    CASE WHEN c.reason IS NULL THEN 'waiting' ELSE 'skipped' END,
+    c.reason,
+    CASE c.reason
+        WHEN 'already_claimed' THEN format(@claimed_by::text, c.team_name)
+        ELSE @skips::jsonb ->> c.reason
+    END
+FROM (
+    SELECT m.position, m.id, m.display_name, m.entra_tenant_id, m.team_name,
+        CASE
+            WHEN m.is_entra_connection OR m.is_mail_connection OR m.is_key_vault_connection THEN 'connection_app_registration'
+            WHEN m.team_id IS NOT NULL THEN 'already_claimed'
+            WHEN m.deleted_in_entra_at IS NOT NULL THEN 'deleted_in_entra'
+        END AS reason
+    FROM (%s) m
+    WHERE NOT (m.id = ANY (@except_ids::uuid[]))
+) c`
+
 // itemsSQL is what stores action's rows.
-var itemsSQL = map[Action]string{CleanUpExpired: cleanUpExpiredItems, Claim: claimItems}
+var itemsSQL = map[Action]string{CleanUpExpired: cleanUpExpiredItems, Claim: claimItems, Request: requestItems}
 
 // insertItems stores the rows of bulk action id, as Prepare says, in one
 // statement, and returns how many.
@@ -158,12 +192,16 @@ func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, action Action, m 
 	if except == nil {
 		except = []uuid.UUID{}
 	}
-	own := map[string]any{"bulk_action_id": id, "is_admin": m.IsAdmin(), "account_id": m.AccountID, "except_ids": except}
+	own := map[string]any{"bulk_action_id": id, "except_ids": except}
 	switch action {
 	case CleanUpExpired:
 		own["expired_before"] = expiredBefore
-	case Claim:
-		own["owners_fresh_since"] = now.Add(-entra.MirroredOwnersMaxAge)
+		own["is_admin"], own["account_id"] = m.IsAdmin(), m.AccountID
+	case Claim, Request:
+		if action == Claim {
+			own["owners_fresh_since"] = now.Add(-entra.MirroredOwnersMaxAge)
+			own["is_admin"], own["account_id"] = m.IsAdmin(), m.AccountID
+		}
 		skips, err := json.Marshal(claimSkips)
 		if err != nil {
 			return 0, fmt.Errorf("prepare the rows: %w", err)

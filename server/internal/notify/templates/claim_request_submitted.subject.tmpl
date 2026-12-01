@@ -1,1 +1,1 @@
-Claim request: the {{.TeamName}} Team wants {{.AppRegistrationName}}
+{{if .Count}}Claim requests: the {{.TeamName}} Team wants {{many .Count "app registration"}}{{else}}Claim request: the {{.TeamName}} Team wants {{.AppRegistrationName}}{{end}}

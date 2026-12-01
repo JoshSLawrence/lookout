@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -315,6 +316,10 @@ func componentFuncs() map[string]any {
 		// bindingRows is a definition table row per Rotation binding:
 		// (deftable "c" (bindingRows "Rotation binding" .Bindings)).
 		"bindingRows": bindingRows,
+		// nameRows is a definition table row per name, then one that counts
+		// those not named: (nameRows "App registration" .AppRegistrations
+		// .More).
+		"nameRows": nameRows,
 		// plural counts: (plural .Failures "attempt") is "1 attempt", or
 		// "3 attempts".
 		"plural": plural,
@@ -495,6 +500,41 @@ func newItemTable(caption string, args ...any) (itemTableView, error) {
 		return itemTableView{}, fmt.Errorf("the item table %q has no rows", caption)
 	}
 	return itemTableView{Caption: caption, Rows: rows}, nil
+}
+
+// nameRows makes a definition table row, labelled label, for each of
+// names, then, if more isn't 0, one that says how many more there are:
+// "and 14 more".
+func nameRows(label string, names []string, more int) []defRow {
+	rows := make([]defRow, 0, len(names)+1)
+	for _, n := range names {
+		rows = append(rows, defRow{Label: label, Kind: rowText, Value: n})
+	}
+	if more > 0 {
+		rows = append(rows, defRow{Label: label, Kind: rowText, Value: "and " + groupDigits(more) + " more"})
+	}
+	return rows
+}
+
+// many is plural, with n's digits grouped: "2,000 app registrations".
+func many(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return groupDigits(n) + " " + unit + "s"
+}
+
+// groupDigits writes n with a comma between each group of three digits.
+func groupDigits(n int) string {
+	s := strconv.Itoa(n)
+	start := 0
+	if n < 0 {
+		start = 1
+	}
+	for i := len(s) - 3; i > start; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func plural(n int, unit string) string {

@@ -1,0 +1,50 @@
+Lookout · Contoso
+
+The Payments Team wants to claim 26 app registrations
+=====================================================
+
+Requests pending · Payments Team · 26 app registrations
+
+Sam Rivera asked for the Payments Team to claim these 26 app
+registrations, in one request. An Organization admin approves or denies
+each one.
+
+  Team              Payments
+  Requested by      Sam Rivera
+  App registration  payments-batch-01
+  App registration  payments-batch-02
+  App registration  payments-batch-03
+  App registration  payments-batch-04
+  App registration  payments-batch-05
+  App registration  payments-batch-06
+  App registration  payments-batch-07
+  App registration  payments-batch-08
+  App registration  payments-batch-09
+  App registration  payments-batch-10
+  App registration  payments-batch-11
+  App registration  payments-batch-12
+  App registration  payments-batch-13
+  App registration  payments-batch-14
+  App registration  payments-batch-15
+  App registration  payments-batch-16
+  App registration  payments-batch-17
+  App registration  payments-batch-18
+  App registration  payments-batch-19
+  App registration  payments-batch-20
+  App registration  and 6 more
+
+Justification:
+Payments runs the nightly Fabrikam reconciliation job that signs in with
+this app registration.
+We need its client secret rotated into our vault before the January
+audit.
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

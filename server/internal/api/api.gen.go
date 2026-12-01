@@ -269,6 +269,7 @@ func (e BulkActionItemState) Valid() bool {
 const (
 	AppRegistrationsClaim          BulkActionName = "app_registrations.claim"
 	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
+	AppRegistrationsRequest        BulkActionName = "app_registrations.request"
 )
 
 // Valid indicates whether the value is a known member of the BulkActionName enum.
@@ -277,6 +278,8 @@ func (e BulkActionName) Valid() bool {
 	case AppRegistrationsClaim:
 		return true
 	case AppRegistrationsCleanUpExpired:
+		return true
+	case AppRegistrationsRequest:
 		return true
 	default:
 		return false
@@ -2229,7 +2232,8 @@ type BulkAction struct {
 	// Action What a bulk action does, named for its list:
 	// `app_registrations.clean_up_expired` deletes each app registration's
 	// Expired client secrets; `app_registrations.claim` claims each app
-	// registration for a Team.
+	// registration for a Team; `app_registrations.request` submits a claim
+	// request for each, for a Team, with one justification.
 	Action BulkActionName `json:"action"`
 
 	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
@@ -2285,10 +2289,10 @@ type BulkAction struct {
 	StoppedAt     *time.Time       `json:"stoppedAt,omitempty"`
 	StoppedByName *string          `json:"stoppedByName,omitempty"`
 
-	// TeamId The Team a Claim claims for, once it has started. Absent once that Team is deleted.
+	// TeamId The Team a Claim claims for, or a Request requests for, once it has started. Absent once that Team is deleted.
 	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 
-	// TeamName The name of the Team a Claim claims for, once it has started, which stays once the Team is deleted.
+	// TeamName The name of the Team a Claim claims for, or a Request requests for, once it has started, which stays once the Team is deleted.
 	TeamName *string `json:"teamName,omitempty"`
 }
 
@@ -2357,7 +2361,8 @@ type BulkActionList struct {
 // BulkActionName What a bulk action does, named for its list:
 // `app_registrations.clean_up_expired` deletes each app registration's
 // Expired client secrets; `app_registrations.claim` claims each app
-// registration for a Team.
+// registration for a Team; `app_registrations.request` submits a claim
+// request for each, for a Team, with one justification.
 type BulkActionName string
 
 // BulkActionSelectionSummary What it was prepared from, for its result page's line.
@@ -2397,7 +2402,10 @@ type BulkActionSkip struct {
 	// `connection_app_registration`, `already_claimed`,
 	// `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
 	// when Lookout's copy of its Entra tenant's owners isn't fresh, or
-	// `not_entra_owner`.
+	// `not_entra_owner`. For a Request: `connection_app_registration`,
+	// `already_claimed` or `deleted_in_entra`, as it was prepared or as
+	// it ran, or as it ran, `request_pending`, when the Team already
+	// had a pending claim request for it.
 	Reason string `json:"reason"`
 }
 
@@ -4189,7 +4197,8 @@ type PrepareBulkActionRequest struct {
 	// Action What a bulk action does, named for its list:
 	// `app_registrations.clean_up_expired` deletes each app registration's
 	// Expired client secrets; `app_registrations.claim` claims each app
-	// registration for a Team.
+	// registration for a Team; `app_registrations.request` submits a claim
+	// request for each, for a Team, with one justification.
 	Action BulkActionName `json:"action"`
 
 	// Selection Which rows: `ids`, those ticked by hand, or `query`, every row of the
@@ -5091,7 +5100,10 @@ type StartBulkActionRequest struct {
 	// Confirm The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row.
 	Confirm *string `json:"confirm,omitempty"`
 
-	// TeamId The Team an `app_registrations.claim` claims for. Only for that action, which needs it.
+	// Justification Why the Team should have them, for an `app_registrations.request`, which needs it. Only for that action.
+	Justification *string `json:"justification,omitempty"`
+
+	// TeamId The Team an `app_registrations.claim` claims for, or an `app_registrations.request` requests for. Only for those actions, which need it.
 	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 }
 
@@ -17494,15 +17506,25 @@ func (response StartBulkAction422JSONResponse) VisitStartBulkActionResponse(w ht
 	return err
 }
 
-type StartBulkAction429JSONResponse Error
+type StartBulkAction429ResponseHeaders struct {
+	RetryAfter *int
+}
+
+type StartBulkAction429JSONResponse struct {
+	Body    Error
+	Headers StartBulkAction429ResponseHeaders
+}
 
 func (response StartBulkAction429JSONResponse) VisitStartBulkActionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
 	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err

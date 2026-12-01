@@ -1,11 +1,35 @@
 {{define "preheader"}}
-{{- if .Approved}}{{.DecidedBy}} approved the {{.TeamName}} Team’s request to claim {{.AppRegistrationName}}. The Team now claims it.
+{{- if .Count}}
+{{- if .Approved}}{{.DecidedBy}} approved the {{.TeamName}} Team’s requests to claim {{many .Count "app registration"}}. The Team now claims them.
+{{- else if .ClaimedBy}}The {{.TeamName}} Team’s requests to claim {{many .Count "app registration"}} were denied automatically: the {{.ClaimedBy}} Team claimed them.
+{{- else if .Automatic}}The {{.TeamName}} Team’s requests to claim {{many .Count "app registration"}} were denied automatically.
+{{- else}}{{.DecidedBy}} denied the {{.TeamName}} Team’s requests to claim {{many .Count "app registration"}}.
+{{- end}}
+{{- else if .Approved}}{{.DecidedBy}} approved the {{.TeamName}} Team’s request to claim {{.AppRegistrationName}}. The Team now claims it.
 {{- else if .Automatic}}The {{.TeamName}} Team’s request to claim {{.AppRegistrationName}} was denied automatically.
 {{- else}}{{.DecidedBy}} denied the {{.TeamName}} Team’s request to claim {{.AppRegistrationName}}.
 {{- end}}
 {{- end}}
 
 {{- define "content" -}}
+{{- if .Count -}}
+{{template "eyebrow" (eyebrow (or (and .Approved (pill "success" "Approved")) (pill "neutral" "Denied")) (printf "%s Team · %s" .TeamName (many .Count "app registration")))}}
+{{template "title" (printf "The %s Team’s claim requests for %s were %s" .TeamName (many .Count "app registration") (or (and .Approved "approved") "denied"))}}
+{{- if .Approved}}
+{{template "lede" (printf "%s approved the %s Team’s requests to claim these %s. The Team now claims them." .DecidedBy .TeamName (many .Count "app registration"))}}
+{{- else if .ClaimedBy}}
+{{template "lede" (printf "The %s Team claimed these %s directly, so the %s Team’s requests for them were denied automatically." .ClaimedBy (many .Count "app registration") .TeamName)}}
+{{- else if .Automatic}}
+{{template "lede" (printf "The %s Team’s requests to claim these %s were denied automatically." .TeamName (many .Count "app registration"))}}
+{{- else}}
+{{template "lede" (printf "%s denied the %s Team’s requests to claim these %s." .DecidedBy .TeamName (many .Count "app registration"))}}
+{{- end}}
+{{template "deftable" (deftable "App registrations" (nameRows "App registration" .AppRegistrations .More))}}
+{{- if and .Reason (not .ClaimedBy)}}
+{{template "callout" (callout "neutral" "Reason" .Reason)}}
+{{- end}}
+{{template "button" (button "Open the Requests page" .RequestsURL)}}
+{{- else -}}
 {{template "eyebrow" (eyebrow (or (and .Approved (pill "success" "Approved")) (pill "neutral" "Denied")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "The %s Team’s claim request for %s was %s" .TeamName .AppRegistrationName (or (and .Approved "approved") "denied"))}}
 {{- if .Approved}}
@@ -19,4 +43,5 @@
 {{template "callout" (callout "neutral" "Reason" .Reason)}}
 {{- end}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+{{- end}}
 {{- end}}

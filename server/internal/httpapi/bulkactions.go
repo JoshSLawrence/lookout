@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -164,6 +166,9 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 	if req.Body.Confirm != nil {
 		o.Confirm = *req.Body.Confirm
 	}
+	if req.Body.Justification != nil {
+		o.Justification = *req.Body.Justification
+	}
 	b, started, err := s.Bulk.Start(ctx, m, req.BulkActionId, o)
 	if confirmation, ok := errors.AsType[*bulk.ConfirmationError](err); ok {
 		return apiError{status: http.StatusUnprocessableEntity, code: "confirmation_mismatch", message: confirmation.Error()}, nil
@@ -171,11 +176,18 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 	if forbidden, ok := errors.AsType[*bulk.TeamForbiddenError](err); ok {
 		return apiError{status: http.StatusForbidden, code: "forbidden", message: forbidden.Error()}, nil
 	}
+	if limited, ok := errors.AsType[*claims.RequestRateLimitedError](err); ok {
+		return requestsRateLimited(limited, "claim_requests_rate_limited"), nil
+	}
 	switch {
 	case errors.Is(err, bulk.ErrTeamRequired):
-		return badRequest("teamId is required: a Claim claims for one Team. Choose the Team in the dialog."), nil
+		return badRequest("teamId is required: a Claim or a Request is for one Team. Choose the Team in the dialog."), nil
 	case errors.Is(err, bulk.ErrTeamNotWanted):
-		return badRequest("teamId is only for app_registrations.claim. Leave it out."), nil
+		return badRequest("teamId is only for app_registrations.claim and app_registrations.request. Leave it out."), nil
+	case errors.Is(err, bulk.ErrJustificationNotWanted):
+		return badRequest("justification is only for app_registrations.request. Leave it out."), nil
+	case errors.Is(err, claims.ErrInvalidJustification):
+		return badRequest(fmt.Sprintf("The justification can't be saved: %v. Say in up to %d characters why the Team should have these app registrations.", err, claims.MaxTextLength)), nil
 	case errors.Is(err, tenancy.ErrTeamNotFound):
 		return apiError{status: http.StatusNotFound, code: "team_not_found",
 			message: "This Organization has no such Team. It may have been deleted: choose another."}, nil

@@ -1,12 +1,21 @@
-{{define "title"}}The {{.TeamName}} Team wants to claim {{.AppRegistrationName}}{{end}}
+{{define "title"}}{{if .Count}}The {{.TeamName}} Team wants to claim {{many .Count "app registration"}}{{else}}The {{.TeamName}} Team wants to claim {{.AppRegistrationName}}{{end}}{{end}}
 
 {{- define "body" -}}
+{{if .Count -}}
+{{.RequestedBy}} asked for the {{.TeamName}} Team to claim these {{many .Count "app registration"}}, in one request. An Organization admin approves or denies each one.
+
+{{deflist
+  (row "Team" "text" .TeamName)
+  (row "Requested by" "text" .RequestedBy)
+  (nameRows "App registration" .AppRegistrations .More)}}
+{{- else -}}
 {{.RequestedBy}} asked for the {{.TeamName}} Team to claim the app registration {{.AppRegistrationName}}. They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.
 
 {{deflist
   (row "Team" "text" .TeamName)
   (row "App registration" "text" .AppRegistrationName)
   (row "Requested by" "text" .RequestedBy)}}
+{{- end}}
 
 Justification:
 {{.Justification}}

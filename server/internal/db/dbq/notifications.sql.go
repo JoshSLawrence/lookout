@@ -146,7 +146,7 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 }
 
 const getNotificationEvent = `-- name: GetNotificationEvent :one
-SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name FROM notification_events WHERE id = $1
+SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held FROM notification_events WHERE id = $1
 `
 
 func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (NotificationEvent, error) {
@@ -167,6 +167,8 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 		&i.EntraTenantID,
 		&i.TeamID,
 		&i.AppRegistrationName,
+		&i.BulkActionID,
+		&i.Held,
 	)
 	return i, err
 }
@@ -222,14 +224,15 @@ func (q *Queries) InsertNotificationDelivery(ctx context.Context, arg InsertNoti
 
 const insertNotificationEvent = `-- name: InsertNotificationEvent :one
 INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of,
-    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name)
+    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held)
 SELECT $1::uuid, $2::text, $3::text[], $4::jsonb,
     $5::boolean, $6::uuid, $7::uuid,
-    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE $8::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name
+    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE $8::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name,
+    $9::uuid, $10::boolean
 FROM (SELECT 1) AS one
-LEFT JOIN app_registrations a ON a.id = $9::uuid AND a.organization_id = $1::uuid
+LEFT JOIN app_registrations a ON a.id = $11::uuid AND a.organization_id = $1::uuid
 LEFT JOIN claims c ON c.app_registration_id = a.id
-RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name
+RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held
 `
 
 type InsertNotificationEventParams struct {
@@ -241,12 +244,16 @@ type InsertNotificationEventParams struct {
 	ToTeamOwnersOf       *uuid.UUID
 	ToTeamMembersOf      *uuid.UUID
 	KeyIds               []uuid.UUID
+	BulkActionID         *uuid.UUID
+	Held                 bool
 	AppRegistrationID    *uuid.UUID
 }
 
 // Records an event. If it's about one of the Organization's app
 // registrations, it records what Subscriptions match on as the app
 // registration is now: its Entra tenant, claiming Team and display name.
+// bulk_action_id is the bulk action whose row recorded it, and held whether
+// its delivery waits for that bulk action to end (§8.7).
 func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotificationEventParams) (NotificationEvent, error) {
 	row := q.db.QueryRow(ctx, insertNotificationEvent,
 		arg.OrganizationID,
@@ -257,6 +264,8 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		arg.ToTeamOwnersOf,
 		arg.ToTeamMembersOf,
 		arg.KeyIds,
+		arg.BulkActionID,
+		arg.Held,
 		arg.AppRegistrationID,
 	)
 	var i NotificationEvent
@@ -275,6 +284,8 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		&i.EntraTenantID,
 		&i.TeamID,
 		&i.AppRegistrationName,
+		&i.BulkActionID,
+		&i.Held,
 	)
 	return i, err
 }
@@ -304,6 +315,58 @@ func (q *Queries) IsTeamOwnerAddress(ctx context.Context, arg IsTeamOwnerAddress
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const listHeldNotificationEvents = `-- name: ListHeldNotificationEvents :many
+SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held FROM notification_events
+WHERE organization_id = $1 AND bulk_action_id = $2 AND held
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type ListHeldNotificationEventsParams struct {
+	OrganizationID uuid.UUID
+	BulkActionID   *uuid.UUID
+}
+
+// The events a bulk action's rows recorded and held, in the order they were
+// recorded, locked until the transaction ends, so two that send them don't
+// both.
+func (q *Queries) ListHeldNotificationEvents(ctx context.Context, arg ListHeldNotificationEventsParams) ([]NotificationEvent, error) {
+	rows, err := q.db.Query(ctx, listHeldNotificationEvents, arg.OrganizationID, arg.BulkActionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationEvent
+	for rows.Next() {
+		var i NotificationEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.Kind,
+			&i.Addresses,
+			&i.Data,
+			&i.CreatedAt,
+			&i.ToOrganizationAdmins,
+			&i.ToTeamOwnersOf,
+			&i.ToTeamMembersOf,
+			&i.AppRegistrationID,
+			&i.KeyIds,
+			&i.EntraTenantID,
+			&i.TeamID,
+			&i.AppRegistrationName,
+			&i.BulkActionID,
+			&i.Held,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrganizationAdminRecipients = `-- name: ListOrganizationAdminRecipients :many
@@ -595,4 +658,15 @@ func (q *Queries) MarkStaleClaimsUnknown(ctx context.Context, claimedSecsAgo int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseHeldNotificationEvents = `-- name: ReleaseHeldNotificationEvents :exec
+UPDATE notification_events SET held = false WHERE id = ANY ($1::uuid[]) AND held
+`
+
+// Lets go of a bulk action's held events, once each is sent, as itself or
+// as one email with others.
+func (q *Queries) ReleaseHeldNotificationEvents(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, releaseHeldNotificationEvents, ids)
+	return err
 }

@@ -1,0 +1,22 @@
+Lookout · Contoso
+
+The Payments Team’s claim requests for 2 app registrations were approved
+========================================================================
+
+Approved · Payments Team · 2 app registrations
+
+Alex Morgan approved the Payments Team’s requests to claim these 2 app
+registrations. The Team now claims them.
+
+  App registration  Fabrikam Connector
+  App registration  payments-batch-01
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example
