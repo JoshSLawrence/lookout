@@ -826,6 +826,35 @@ describe("SettingsForm, with parts that come and go", () => {
     });
     expect(sent).toEqual([{ part: "c", values: { a: "1", b: "1", c: "2" } }]);
   });
+
+  it("no longer says why a part that has gone didn't save, and says the rest", async () => {
+    const { parts } = partsFor((key) => Promise.reject(new Error(`${key} is no longer allowed.`)));
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.The a part didn’t save: a is no longer allowed.The b part didn’t save: b is no longer allowed.Your changes are still here.",
+      );
+    });
+
+    // b's part goes, as an extra address being removed does.
+    withParts(parts.filter((p) => !p.keys.includes("b")));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.The a part didn’t save: a is no longer allowed.Your changes are still here.",
+      );
+    });
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+
+    // And a's too: nothing is left to say, or to save.
+    withParts(parts.filter((p) => p.keys.includes("c")));
+    await waitFor(() => {
+      expect(bar()).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("SettingsForm's saveOnly", () => {

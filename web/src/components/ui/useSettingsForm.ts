@@ -105,6 +105,33 @@ export type SaveOutcome =
 /** What a save says of a part it couldn't make sense of, after "The X didn’t save: ". */
 const somethingWrong = "something went wrong. Try again.";
 
+/** The name of a save's failure that's of no one part, as when the save itself threw. */
+const wholeSave = "settings";
+
+/**
+ * What the last Save said, without what it said of a part that has gone
+ * since, such as an extra address removed: there's nothing left of it to
+ * save, or to say. Null if that leaves nothing to say.
+ */
+function withoutGone(outcome: SaveOutcome | null, parts: ReadonlySet<string>): SaveOutcome | null {
+  if (outcome?.kind !== "failed") return outcome;
+  const here = (name: string) => name === wholeSave || parts.has(name);
+  const failures = outcome.failures.filter((f) => here(f.name));
+  const unshown = outcome.unshown.filter((u) => here(u.name));
+  const conflict = outcome.conflict && here(outcome.conflict.part) ? outcome.conflict : undefined;
+  if (
+    failures.length === outcome.failures.length &&
+    unshown.length === outcome.unshown.length &&
+    conflict === outcome.conflict
+  ) {
+    return outcome;
+  }
+  if (failures.length === 0 && unshown.length === 0 && outcome.fix.length === 0 && !conflict) {
+    return null;
+  }
+  return { ...outcome, failures, unshown, conflict, only: outcome.only?.filter(here) };
+}
+
 /** How long "Saved 3 changes." stays in the bar. */
 export const SAVED_MS = 4000;
 
@@ -475,7 +502,7 @@ export function useSettingsForm<V extends SettingValues>({
           total,
           failures: [
             {
-              name: "settings",
+              name: wholeSave,
               subject: "The settings",
               error: new Error(somethingWrong),
               count: total - savedKeys.size,
@@ -734,11 +761,12 @@ export function useSettingsForm<V extends SettingValues>({
    */
   const unsaved = useCallback(() => latest.current.count, []);
 
+  // What the last Save said, as the bar and the settings say it now.
+  const shown = withoutGone(outcome, new Set(parts.map((p) => p.name)));
+
   /** Why a part didn't save in the last Save, if it didn't. */
   const errorOf = (name: string): Error | null =>
-    outcome?.kind === "failed"
-      ? (outcome.failures.find((f) => f.name === name)?.error ?? null)
-      : null;
+    shown?.kind === "failed" ? (shown.failures.find((f) => f.name === name)?.error ?? null) : null;
 
   /** The form element, for the SettingsForm's ref. */
   const attach = useCallback((el: HTMLFormElement | null) => {
@@ -759,7 +787,7 @@ export function useSettingsForm<V extends SettingValues>({
     count,
     saving,
     savingCount,
-    outcome,
+    outcome: shown,
     errorOf,
     save,
     saveOnly,

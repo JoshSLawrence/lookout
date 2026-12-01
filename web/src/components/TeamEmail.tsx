@@ -515,6 +515,7 @@ export function TeamEmailCard({
   teamName,
   myId,
   form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
@@ -523,6 +524,11 @@ export function TeamEmailCard({
   myId: string | undefined;
   /** The Notifications tab's settings form, which saves the extra addresses' switches. */
   form: SettingsFormState;
+  /**
+   * Hears an address's removal start, once it's confirmed, and end, if it
+   * failed: until then, the form leaves its switches out.
+   */
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const email = useQuery(teamEmailQuery(orgSlug, teamId));
   const e = email.data;
@@ -575,6 +581,7 @@ export function TeamEmailCard({
           limit={e.extraAddressLimit ?? 20}
           allowed={e.allowedDomains ?? { anyDomain: false, domains: [] }}
           form={form}
+          onRemoving={onRemoving}
         />
       )}
     </Card>
@@ -739,6 +746,7 @@ function ExtraAddresses({
   limit,
   allowed,
   form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
@@ -748,6 +756,7 @@ function ExtraAddresses({
   /** The domains they may be in. */
   allowed: ExtraAddressAllowedDomains;
   form: SettingsFormState;
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   return (
     <section
@@ -803,6 +812,7 @@ function ExtraAddresses({
                 teamName={teamName}
                 address={a}
                 form={form}
+                onRemoving={onRemoving}
               />
             ))}
           </ul>
@@ -877,12 +887,15 @@ function ExtraAddressRow({
   teamName,
   address,
   form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   address: TeamExtraAddress;
   form: SettingsFormState;
+  /** Hears its removal start, once it's confirmed, and end, whatever it did. */
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -899,7 +912,7 @@ function ExtraAddressRow({
         description: `It gets nothing more from the ${teamName} Team.`,
         tone: "success",
       });
-      // Gone at once, with any unsaved change to it, as its part goes.
+      // Gone at once.
       queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
         old?.extraAddresses
           ? { ...old, extraAddresses: old.extraAddresses.filter((x) => x.id !== address.id) }
@@ -907,6 +920,8 @@ function ExtraAddressRow({
       );
     },
     onSettled: () => {
+      // Gone from the list if it was removed; back in the form if not.
+      onRemoving(address.id, false);
       refreshAfterExtraAddress(queryClient, orgSlug, teamId);
     },
   });
@@ -954,6 +969,9 @@ function ExtraAddressRow({
             description={`It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`}
             disabled={remove.isPending}
             onConfirm={() => {
+              // Out of the form at once, with any unsaved change to it, so
+              // a Save while it's removed neither counts nor sends it.
+              onRemoving(address.id, true);
               remove.mutate();
             }}
           />

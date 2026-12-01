@@ -187,7 +187,7 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
   // audited changes of the same action.
   await page.getByRole("tab", { name: "Notifications" }).click();
   // The tab's one settings form, which has the Team digest's settings.
-  const tab = page.getByRole("form", { name: `Notifications of ${team}` });
+  const tab = page.getByRole("form", { name: `Team notifications of ${team}` });
   const digest = tab.getByRole("region", { name: "Team digest" });
   const setDigest = async (time: string, saved: string) => {
     await digest.getByRole("combobox", { name: /^How often/ }).selectOption("daily");

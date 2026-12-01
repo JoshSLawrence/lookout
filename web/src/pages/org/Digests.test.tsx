@@ -81,7 +81,7 @@ function useTeam(digest: TeamDigest, team: Team = payments, email: TeamEmail = f
 }
 
 /** The Team's Notifications tab's one settings form, which has the Team digest's settings. */
-const teamForm = () => screen.getByRole("form", { name: "Notifications of Payments" });
+const teamForm = () => screen.getByRole("form", { name: "Team notifications of Payments" });
 const teamBar = () => within(teamForm()).queryByRole("region", { name: "Unsaved changes" });
 const teamSave = () =>
   within(within(teamForm()).getByRole("region", { name: "Unsaved changes" })).getByRole("button", {
@@ -94,7 +94,7 @@ const digestField = (card: HTMLElement, name: string) =>
 /** Opens the Notifications tab: the Team digest's card, in the tab's form. */
 async function openDigestTab() {
   await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
-  const form = await screen.findByRole("form", { name: "Notifications of Payments" });
+  const form = await screen.findByRole("form", { name: "Team notifications of Payments" });
   const card = await within(form).findByRole("region", { name: "Team digest" });
   await within(card).findByText(/Times are in the Organization’s time zone/);
   return card;
@@ -560,7 +560,7 @@ describe("Team digest", () => {
     const tab = await screen.findByRole("tab", { name: "Notifications" });
     expect(tab).toHaveAttribute("aria-selected", "true");
     expect(
-      within(await screen.findByRole("form", { name: "Notifications of Payments" })).getByRole(
+      within(await screen.findByRole("form", { name: "Team notifications of Payments" })).getByRole(
         "region",
         { name: "Team digest" },
       ),
@@ -580,7 +580,7 @@ describe("Team digest", () => {
       "true",
     );
     expect(
-      within(await screen.findByRole("form", { name: "Notifications of Payments" })).getByRole(
+      within(await screen.findByRole("form", { name: "Team notifications of Payments" })).getByRole(
         "region",
         { name: "Team digest" },
       ),

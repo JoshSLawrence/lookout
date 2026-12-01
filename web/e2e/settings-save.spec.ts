@@ -1250,7 +1250,7 @@ async function openTeamNotifications(page: Page) {
   }
   const teamPath = `/o/${org.slug}/teams/${teamId}`;
   await page.goto(`${teamPath}?tab=notifications`);
-  const form = page.getByRole("form", { name: `Notifications of ${team}` });
+  const form = page.getByRole("form", { name: `Team notifications of ${team}` });
   const digest = form.getByRole("region", { name: "Team digest" });
   const often = digest.getByRole("combobox", { name: /^How often/ });
   await expect(often).toHaveValue("weekly");

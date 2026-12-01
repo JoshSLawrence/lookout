@@ -84,7 +84,7 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   await page.getByRole("tab", { name: "Notifications" }).click();
   // The tab's one settings form, which has the Team digest's settings.
-  const tab = page.getByRole("form", { name: `Notifications of ${team}` });
+  const tab = page.getByRole("form", { name: `Team notifications of ${team}` });
   const digest = tab.getByRole("region", { name: "Team digest" });
   await expect(digest).toContainText("Europe/London");
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("weekly");
@@ -195,7 +195,7 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
     "true",
   );
   await expect(
-    page.getByRole("form", { name: `Notifications of ${team}` }).getByRole("region", {
+    page.getByRole("form", { name: `Team notifications of ${team}` }).getByRole("region", {
       name: "Team digest",
     }),
   ).toBeVisible();

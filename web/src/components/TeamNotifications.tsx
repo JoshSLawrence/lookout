@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { teamDigestQuery, teamEmailQuery } from "../api/queries";
 import {
@@ -19,7 +19,8 @@ import { SettingsForm, useSettingsForm, type SettingValues } from "./ui";
  * each extra address's switches are one settings form (direction.md §3,
  * Saving settings), whose Save sends the digest if it changed and a request
  * for each address that changed, then reloads once. Adding and removing an
- * address happen in their dialogs, at once, and keep the other changes.
+ * address happen in their dialogs, at once, and keep the other changes; an
+ * address leaves the form as its removal is confirmed.
  */
 export function TeamNotifications({
   orgSlug,
@@ -43,13 +44,30 @@ export function TeamNotifications({
   // reload after: one set for the form's life, added to and read only by
   // the save.
   const [savedAddresses] = useState(() => new Set<string>());
+  // The addresses whose removal is under way, confirmed in its dialog: out
+  // of the form, with any unsaved change to them, so a Save meanwhile
+  // neither counts nor sends them. Back in, as saved, if it fails.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
+  const onRemoving = useCallback((addressId: string, on: boolean) => {
+    setRemoving((was) => {
+      if (was.has(addressId) === on) return was;
+      const next = new Set(was);
+      if (on) next.add(addressId);
+      else next.delete(addressId);
+      return next;
+    });
+  }, []);
+  const kept = email.data?.extraAddresses && {
+    ...email.data,
+    extraAddresses: email.data.extraAddresses.filter((a) => !removing.has(a.id)),
+  };
   const form = useSettingsForm<SettingValues>({
     saved: { ...teamDigestSettings(digest.data), ...extraAddressSettings(email.data) },
     parts: [
       // Only for those who can change it, as only they have its fields.
       ...(digest.data?.canManage ? [teamDigestPart(orgSlug, teamId)] : []),
       // Only Team owners and Organization admins get any.
-      ...extraAddressParts(queryClient, orgSlug, teamId, email.data, (id) => {
+      ...extraAddressParts(queryClient, orgSlug, teamId, kept ?? email.data, (id) => {
         savedAddresses.add(id);
       }),
     ],
@@ -66,7 +84,7 @@ export function TeamNotifications({
   return (
     <SettingsForm
       form={form}
-      label={`Notifications of ${teamName}`}
+      label={`Team notifications of ${teamName}`}
       place={`the ${teamName} Team’s Notifications tab`}
     >
       <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} form={form} />
@@ -77,6 +95,7 @@ export function TeamNotifications({
           teamName={teamName}
           myId={myId}
           form={form}
+          onRemoving={onRemoving}
         />
       )}
     </SettingsForm>

@@ -127,7 +127,7 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
   await test.step("a switch saves with the tab's one Save, and its row says what it gets", async () => {
     const row = card.getByRole("listitem", { name: address });
     await row.getByRole("switch", { name: `Routine updates to ${address}` }).click();
-    const form = page.getByRole("form", { name: `Notifications of ${team}` });
+    const form = page.getByRole("form", { name: `Team notifications of ${team}` });
     await form
       .getByRole("region", { name: "Unsaved changes" })
       .getByRole("button", { name: "Save" })

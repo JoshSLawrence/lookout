@@ -49,7 +49,7 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
       "true",
     );
     await expect(
-      page.getByRole("form", { name: `Notifications of ${team}` }).getByRole("region", {
+      page.getByRole("form", { name: `Team notifications of ${team}` }).getByRole("region", {
         name: "Team digest",
       }),
     ).toBeVisible();

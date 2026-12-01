@@ -223,7 +223,7 @@ const switchTo = (card: HTMLElement, group: string, address: string) =>
   });
 
 /** The Notifications tab's one settings form, which has the extra addresses' switches. */
-const theForm = () => screen.getByRole("form", { name: "Notifications of Payments" });
+const theForm = () => screen.getByRole("form", { name: "Team notifications of Payments" });
 const bar = () => within(theForm()).queryByRole("region", { name: "Unsaved changes" });
 const theBar = () => within(theForm()).getByRole("region", { name: "Unsaved changes" });
 const saveButton = () => within(theBar()).getByRole("button", { name: "Save" });
@@ -618,6 +618,116 @@ describe("A Team's extra addresses", () => {
       expect(sent).toEqual([
         { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
       ]);
+    });
+
+    /**
+     * Holds each DELETE until release is called, then answers as answer
+     * says, or else as the server set up by useServerAddresses does.
+     */
+    function holdRemovals(answer: () => Response | undefined = () => undefined) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.delete("*/api/v1/orgs/:orgSlug/teams/:teamId/email/addresses/:addressId", async () => {
+          await gate;
+          return answer();
+        }),
+      );
+      return { release };
+    }
+
+    async function confirmRemove(card: HTMLElement, address: string) {
+      await userEvent.click(within(card).getByRole("button", { name: `Remove ${address}` }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: `Remove ${address}`,
+        }),
+      );
+    }
+
+    it("leaves an address out once its removal is confirmed: a Save meanwhile neither counts nor sends it", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads } = useServerAddresses([stakeholders, oncall], []);
+      const { release } = holdRemovals();
+      const { card } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      expect(theBar()).toHaveTextContent("2 unsaved changes");
+      await confirmRemove(card, oncall.address);
+      // Its DELETE is still out: its change has gone from the form already.
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+      expect(switchTo(card, "Team digest", oncall.address)).toBeDisabled();
+      expect(switchTo(card, "Team digest", oncall.address)).not.toBeChecked();
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      expect(sent).toEqual([
+        { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
+      ]);
+      release();
+      expect(
+        await screen.findByText("Removed payments-oncall@contoso.example."),
+      ).toBeInTheDocument();
+      expect(within(card).queryByRole("listitem", { name: oncall.address })).toBeNull();
+      expect(sent).toHaveLength(1);
+    });
+
+    it("puts an address back in the form, as saved, when its removal fails", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { sent, loads } = useServerAddresses([stakeholders, oncall], []);
+      const { release } = holdRemovals(() =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t remove that. Try again." },
+          { status: 500 },
+        ),
+      );
+      const { card } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await confirmRemove(card, oncall.address);
+      expect(bar()).toBeNull();
+      release();
+      const row = within(card).getByRole("listitem", { name: oncall.address });
+      expect(
+        await within(row).findByText("Lookout couldn’t remove that. Try again."),
+      ).toBeInTheDocument();
+      // Its change went with the removal; a new one counts, and saves.
+      expect(switchTo(card, "Team digest", oncall.address)).toBeEnabled();
+      expect(switchTo(card, "Team digest", oncall.address)).not.toBeChecked();
+      await userEvent.click(switchTo(card, "Routine updates", oncall.address));
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      expect(sent).toEqual([
+        { id: oncall.id, body: { digest: false, routine: true, attention: false } },
+      ]);
+    });
+
+    it("no longer says why an address didn't save once it's being removed", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { loads } = useServerAddresses([stakeholders, oncall], [], [1, 2]);
+      holdRemovals();
+      const { card } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await userEvent.click(saveButton());
+      const alert = await within(theBar()).findByRole("alert");
+      expect(alert).toHaveTextContent("What payments-oncall@contoso.example gets didn’t save");
+      await confirmRemove(card, oncall.address);
+      // Only the address that's staying is said not to have saved.
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.What it-stakeholders@contoso.example gets didn’t save: Lookout couldn’t save that. Try again.Your changes are still here.",
+      );
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+      expect(
+        within(within(card).getByRole("listitem", { name: oncall.address })).queryByText(
+          "Lookout couldn’t save that. Try again.",
+        ),
+      ).toBeNull();
     });
 
     it("adds an address, which shows at once in its place, and keeps the others' changes unsaved", async () => {
