@@ -262,7 +262,8 @@ describe("The Teams list", () => {
     useTeams([billing, payments, payroll], asked);
     renderApp("/o/contoso/teams?mine=true&q=roll");
     expect(await screen.findByText("No Team matches “roll”")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Search all Teams" }));
+    // Once All Teams is counted with the search, and has one.
+    await userEvent.click(await screen.findByRole("button", { name: "Search all Teams" }));
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^1 of 3 Teams · All Teams · “roll”$/);
     });
@@ -281,6 +282,18 @@ describe("The Teams list", () => {
     expect(await screen.findByText("No Team matches “zebra”")).toBeInTheDocument();
     expect(screen.getByText("The search looks at Team names.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Search all Teams" })).toBeNull();
+  });
+
+  it("doesn't offer to search all Teams when none of them matches either", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso/teams?mine=true&q=zebra");
+    expect(await screen.findByText("No Team matches “zebra”")).toBeInTheDocument();
+    // Once All Teams is counted, with the search: none.
+    await waitFor(() => {
+      expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?0$/);
+    });
+    expect(screen.queryByRole("button", { name: "Search all Teams" })).toBeNull();
+    expect(screen.getByText("Clear search", { selector: "button" })).toBeInTheDocument();
   });
 
   /** Teams 01 to n, each with Blake as its Team owner. */

@@ -223,6 +223,7 @@ export function TeamsPage() {
             <NoTeams
               q={search.q}
               mine={mine}
+              allMatch={counts.all}
               onClearSearch={() => {
                 // Its button goes with the message: focus goes back to the box, as from the ✕.
                 box.clear();
@@ -304,12 +305,15 @@ function ToggleChip({
 function NoTeams({
   q,
   mine,
+  allMatch,
   onClearSearch,
   onSearchAll,
   onShowAll,
 }: {
   q: string | undefined;
   mine: boolean;
+  /** How many of All Teams match the search, once counted. */
+  allMatch: number | undefined;
   /** Clears the search, keeping the toggle as it is. */
   onClearSearch: () => void;
   /** Keeps the search, of All Teams. */
@@ -326,7 +330,8 @@ function NoTeams({
             <Button variant="primary" size="sm" onClick={onClearSearch}>
               Clear search
             </Button>
-            {mine && (
+            {/* Only where it finds some: else it's one empty list for another. */}
+            {mine && allMatch !== undefined && allMatch > 0 && (
               <Button size="sm" onClick={onSearchAll}>
                 Search all Teams
               </Button>
