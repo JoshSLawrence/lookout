@@ -105,31 +105,44 @@ func (s *Service) SearchMembers(ctx context.Context, m Membership, query string,
 	return out, nil
 }
 
-// memberSearchFrom is the FROM and WHERE of every member search query: the
-// Organization's members' Accounts.
+// memberSearchFrom is the FROM and WHERE of a member search query that the
+// trigram index narrows: the Organization's members' Accounts, which the
+// planner may find by the index, among every Organization's.
 const memberSearchFrom = `FROM organization_members om
 	JOIN accounts a ON a.id = om.account_id
 	WHERE om.organization_id = @org`
 
+// memberSearchFromMembers is the FROM and WHERE of a member search query
+// that the trigram index can't narrow, as no word has 3 characters: it
+// reads the Organization's members, then each one's Account by its key.
+// The index would return every Account of every Organization, so a search
+// for "an" in an Organization of 20 would read a deployment's 20,000. The
+// lateral subquery's OFFSET 0 keeps it from being joined any other way.
+const memberSearchFromMembers = `FROM organization_members om
+	CROSS JOIN LATERAL (
+		SELECT a.id, a.display_name, a.email, a.username, a.search_text, a.search_name
+		FROM accounts a WHERE a.id = om.account_id
+		OFFSET 0
+	) a
+	WHERE om.organization_id = @org`
+
 // memberSearchQuery is the SQL of up to limit of the Organization's
 // members that match q, best first, then by folded name and ID. An
-// Account's search_text is its name, email and username, so the name is
-// folded on its own, once a row: the matches are read first, as a
-// materialized CTE, so the tier's several reads of the folded name don't
-// each fold it again.
+// Account's search_text is its name, email and username, so the tier reads
+// its search_name, the name alone, folded (migration 00070).
 func memberSearchQuery(org uuid.UUID, q search.Query, limit int) (string, pgx.NamedArgs) {
 	args := pgx.NamedArgs{"org": org, "limit": limit}
 	match := q.Match("a.search_text", "word", args)
-	tier := q.Tier("f.folded_name", "typed", args)
-	return `WITH f AS MATERIALIZED (
-	SELECT a.id, a.display_name, a.email, a.username, search_fold(a.display_name) AS folded_name
-	` + memberSearchFrom + `
+	tier := q.Tier("a.search_name", "typed", args)
+	from := memberSearchFromMembers
+	if q.Narrows() {
+		from = memberSearchFrom
+	}
+	return `SELECT a.id, a.display_name, a.email, a.username
+	` + from + `
 	  AND ` + match + `
-)
-SELECT f.id, f.display_name, f.email, f.username
-FROM f
-ORDER BY ` + tier + `, f.folded_name, f.id
-LIMIT @limit`, args
+	ORDER BY ` + tier + `, a.search_name, a.id
+	LIMIT @limit`, args
 }
 
 // closeMemberQuery is the SQL of up to limit of the Organization's members
@@ -145,6 +158,6 @@ func closeMemberQuery(ctx context.Context, tx pgx.Tx, org uuid.UUID, q search.Qu
 	` + memberSearchFrom + `
 	  AND ` + cond + `
 	  AND NOT (a.id = ANY(@found::uuid[]))
-	ORDER BY ` + near + ` DESC, search_fold(a.display_name), a.id
+	ORDER BY ` + near + ` DESC, a.search_name, a.id
 	LIMIT @limit`, args, nil
 }
