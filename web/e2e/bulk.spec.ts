@@ -1,0 +1,257 @@
+import { randomUUID } from "node:crypto";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { axeInEachTheme } from "./axe";
+import { createOrganization, csrf, fakeContoso, signIn, unique } from "./helpers";
+
+// Selection and bulk actions on the app registration lists (#400, slice 3
+// of docs/design/proposals/bulk-actions.md): tick rows, select all that
+// match, clean up their expired client secrets in one action, watch it run
+// and read each row's result. The fake Graph's Contoso has six app
+// registrations, one of them, its Payroll API, with an expired client
+// secret; each Organization registers five copies, so its master list has
+// 30, more than a page, and five expired client secrets, which the test
+// claims for a Team so they can be cleaned up.
+
+interface AppRegistrations {
+  appRegistrations: { id: string; displayName: string }[];
+  total: number;
+}
+
+/** Copies of fake Contoso each Organization registers. */
+const COPIES = 5;
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Team,
+ * Payments, and five synced copies of fake Contoso, whose Payroll APIs
+ * Payments has claimed. Set up through the API.
+ */
+async function setUp(page: Page) {
+  const org = unique("E2E Bulk");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const headers = await csrf(page);
+  const team = await page.request.post(`${api}/teams`, { headers, data: { name: "Payments" } });
+  expect(team.status()).toBe(201);
+  const { id: teamId } = (await team.json()) as { id: string };
+  for (let i = 1; i <= COPIES; i++) {
+    const registered = await page.request.post(`${api}/entra-tenants`, {
+      headers,
+      data: {
+        tenantId: randomUUID(),
+        displayName: `Contoso ${String(i)}`,
+        clientId: fakeContoso.clientId,
+        clientSecret: fakeContoso.clientSecret,
+      },
+    });
+    expect(registered.status()).toBe(201);
+  }
+  const list = async (query = "") =>
+    (await (
+      await page.request.get(`${api}/app-registrations?limit=100${query}`)
+    ).json()) as AppRegistrations;
+  // The worker syncs them within seconds.
+  await expect.poll(async () => (await list()).total, { timeout: 60_000 }).toBe(6 * COPIES);
+  const payrolls = (await list("&name=Payroll")).appRegistrations;
+  expect(payrolls).toHaveLength(COPIES);
+  for (const p of payrolls) {
+    const claimed = await page.request.post(`${api}/app-registrations/${p.id}/claim`, {
+      headers,
+      data: { teamId },
+    });
+    expect(claimed.status()).toBe(200);
+  }
+  return { org, api, list, o: `/o/${org.slug}`, teamId };
+}
+
+/** The master list's status line, which counts it: the first, before the selection's. */
+const listStatus = (page: Page) => page.getByRole("main").getByRole("status").first();
+
+/** The selection toolbar. */
+const bar = (page: Page) =>
+  page.getByRole("toolbar", { name: "Actions for the selected app registrations" });
+
+/** The master list's rows, without the heading's. */
+const rows = (page: Page) => page.getByRole("main").locator("table > tbody > tr");
+
+async function openList(page: Page, o: string, query = "") {
+  await page.goto(`${o}/app-registrations${query}`);
+  await expect(rows(page).first().getByRole("checkbox")).toBeVisible();
+}
+
+test("tick rows, and the bar takes the status line's place without moving the table", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { o } = await setUp(page);
+  await openList(page, o);
+  await expect(listStatus(page)).toHaveText("30 app registrations");
+  const firstRow = rows(page).first();
+  const before = await firstRow.boundingBox();
+
+  await rows(page).nth(0).getByRole("checkbox").check();
+  await rows(page).nth(2).getByRole("checkbox").check();
+  // Shift and a click ticks the rows between.
+  await rows(page)
+    .nth(4)
+    .getByRole("checkbox")
+    .click({ modifiers: ["Shift"] });
+  await expect(bar(page)).toContainText("4 selected");
+  await expect(rows(page).nth(3).getByRole("checkbox")).toBeChecked();
+  await expect(rows(page).nth(1).getByRole("checkbox")).not.toBeChecked();
+  // Nothing moved.
+  expect((await firstRow.boundingBox())?.y).toBe(before?.y);
+  // The heading's box is a dash.
+  const heading = page.getByRole("checkbox", { name: "Select all 25 shown" });
+  expect(await heading.evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true);
+  expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+  await bar(page).getByRole("button", { name: "Clear" }).click();
+  await expect(bar(page)).toBeHidden();
+  await expect(listStatus(page)).toHaveText("30 app registrations");
+});
+
+test("select all that match, clean up their expired client secrets, and see each result", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { o, list } = await setUp(page);
+  await openList(page, o);
+
+  // The heading's box: the rows shown. Then the rest, by number.
+  await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
+  await expect(bar(page)).toContainText("All 25 shown are selected.");
+  await bar(page).getByRole("button", { name: "Select all 30 app registrations" }).click();
+  await expect(bar(page)).toContainText("All 30 app registrations are selected.");
+  // Show 25 more: the new rows arrive ticked.
+  await page.getByRole("button", { name: "Show 5 more" }).click();
+  await expect(rows(page)).toHaveCount(30);
+  await expect(rows(page).nth(29).getByRole("checkbox")).toBeChecked();
+
+  await bar(page).getByRole("button", { name: "Clean up expired…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Clean up expired client secrets" });
+  const phrase = dialog.getByRole("textbox", {
+    name: /Type clean up 5 expired client secrets to confirm/,
+  });
+  await expect(phrase).toBeFocused();
+  await expect(dialog).toContainText(
+    "Lookout deletes 5 expired client secrets from 5 app registrations in Entra. None of them can sign in any more, so nothing that works today stops working. This can’t be undone.",
+  );
+  await expect(dialog).toContainText("25 of the 30 selected are skipped");
+  // A count opens the names behind it.
+  await dialog
+    .getByRole("button", { name: /^5 app registrations: A connection's app registration/ })
+    .click();
+  const names = page.getByRole("dialog", { name: /^The 5 app registrations skipped/ });
+  await expect(names.getByText("Lookout Entra connection")).toHaveCount(5);
+  await page.keyboard.press("Escape");
+  await expect(names).toBeHidden();
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+
+  // Enter does nothing until the phrase is typed.
+  const verb = dialog.getByRole("button", { name: "Delete 5 client secrets" });
+  await expect(verb).toHaveAttribute("aria-disabled", "true");
+  await phrase.press("Enter");
+  await expect(dialog).toBeVisible();
+  await phrase.fill("Clean up 5 expired client SECRETS");
+  await phrase.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(bar(page)).toBeHidden();
+
+  // The line counts it, and becomes its result.
+  // The line, rather than its words in the hidden status line.
+  await expect(
+    page.locator("b", { hasText: "Cleaned up 5 expired client secrets on 5 app registrations." }),
+  ).toBeVisible({
+    timeout: 60_000,
+  });
+  // The list's filter falls with it.
+  await expect
+    .poll(async () => (await list("&hasExpiredUnmanagedClientSecrets=true")).total)
+    .toBe(0);
+
+  await page.getByRole("link", { name: "See each result" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Clean up expired client secrets" }),
+  ).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Finished");
+  await expect(listStatus(page)).toHaveText("30 app registrations · 5 done · 25 skipped");
+  await page.getByRole("button", { name: "Done, 5" }).click();
+  await expect(page).toHaveURL(/\?outcome=done$/);
+  const done = page
+    .getByRole("table", { name: "Each row of the bulk action" })
+    .locator("tbody > tr");
+  await expect(done).toHaveCount(COPIES);
+  await expect(done.first()).toContainText("Contoso Payroll API");
+  await expect(done.first()).toContainText("Deleted 1 client secret.");
+  expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+});
+
+test("a change of search clears the selection, and Back never brings one back", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { o } = await setUp(page);
+  await openList(page, o);
+  await rows(page).nth(0).getByRole("checkbox").check();
+  await rows(page).nth(1).getByRole("checkbox").check();
+  await expect(bar(page)).toContainText("2 selected");
+  await page.getByRole("searchbox", { name: "Name contains" }).fill("Payroll");
+  await expect(listStatus(page)).toHaveText("5 app registrations · matching these filters");
+  await expect(bar(page)).toBeHidden();
+
+  await rows(page).nth(0).getByRole("checkbox").check();
+  await expect(bar(page)).toContainText("1 selected");
+  await rows(page).first().getByRole("link").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Contoso Payroll API" })).toBeVisible();
+  await page.goBack();
+  await expect(rows(page).first().getByRole("checkbox")).toBeVisible();
+  await expect(bar(page)).toBeHidden();
+  for (const box of await rows(page).getByRole("checkbox").all())
+    await expect(box).not.toBeChecked();
+});
+
+test("by keyboard: Space ticks, Tab reaches the bar, and the arrow keys move along it", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { o } = await setUp(page);
+  await openList(page, o);
+  const box = rows(page).nth(0).getByRole("checkbox");
+  await box.focus();
+  await page.keyboard.press("Space");
+  await expect(box).toBeChecked();
+  await expect(bar(page)).toContainText("1 selected");
+  // Focus stayed in the table.
+  await expect(box).toBeFocused();
+  // The bar is before the table in Tab order: one stop.
+  await page.getByRole("checkbox", { name: "Select all 25 shown" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(bar(page).getByRole("button", { name: "Clear" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toBeHidden();
+});
+
+for (const width of [390, 320]) {
+  test(`at ${String(width)}px, the list, the bar and the dialog don't scroll sideways`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const { o } = await setUp(page);
+    await page.setViewportSize({ width, height: 800 });
+    await openList(page, o);
+    const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
+    expect(await pageWidth()).toBe(width);
+    await page.getByRole("checkbox", { name: "Select all 25 shown" }).check();
+    await bar(page).getByRole("button", { name: "Select all 30 app registrations" }).click();
+    await expect(bar(page)).toContainText("All 30 app registrations are selected.");
+    expect(await pageWidth()).toBe(width);
+    await bar(page).getByRole("button", { name: "Clean up expired…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Clean up expired client secrets" });
+    await expect(dialog.getByRole("textbox")).toBeVisible();
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    expect(await pageWidth()).toBe(width);
+  });
+}
