@@ -55,6 +55,14 @@ const outcomePills: Record<BulkActionItemState, { label: string; tone: PillTone;
   not_started: { label: "Not started", tone: "outline", dot: false },
 };
 
+/** What the rows say when there are none, for each chip. */
+const emptyWords: Record<OutcomeFilter | "all", string> = {
+  all: "It has no rows.",
+  done: "None of its rows is done yet.",
+  skipped: "None of its rows was skipped.",
+  failed: "None of its rows failed.",
+};
+
 /** The bulk action's own state, as its header's Pill. */
 const statusPills: Record<BulkAction["status"], { label: string; tone: PillTone; dot: boolean }> = {
   prepared: { label: "Prepared", tone: "outline", dot: false },
@@ -97,7 +105,9 @@ export function BulkActionPage() {
       </main>
     );
   }
-  return <Result orgSlug={orgSlug} b={one.data} />;
+  // Keyed by the bulk action, so another one, such as after Try the failed
+  // again, starts with none of this one's state.
+  return <Result key={one.data.id} orgSlug={orgSlug} b={one.data} />;
 }
 
 function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
@@ -308,7 +318,7 @@ function Rows({
       )}
       {paged.query.data && items.length === 0 && (
         <EmptyState icon={SearchX} title="No rows here">
-          None of its rows is {outcome && outcomePills[outcome].label.toLowerCase()}.
+          {emptyWords[outcome ?? "all"]}
         </EmptyState>
       )}
       {items.length > 0 && (

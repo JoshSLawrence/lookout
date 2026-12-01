@@ -156,15 +156,18 @@ export const bulkActionTitles: Record<BulkActionName, string> = {
 /** The reasons a row is skipped as it runs, rather than as it's prepared (BulkActionSkip). */
 const skippedAsItRan = new Set(["nothing_to_clean_up", "asked_again"]);
 
+/** How many rows were skipped as it ran: each had nothing left to clean up, or was asked for again. */
+function skippedAsItRanOf(b: BulkAction): number {
+  return b.skipped.filter((s) => skippedAsItRan.has(s.reason)).reduce((n, s) => n + s.count, 0);
+}
+
 /**
  * How far a bulk action has got: of the rows it set out to do, how many
  * have an outcome. Rows skipped as it was prepared aren't counted; those
  * skipped as it ran are, as done.
  */
 export function progressOf(b: BulkAction): { done: number; of: number } {
-  const ranSkipped = b.skipped
-    .filter((s) => skippedAsItRan.has(s.reason))
-    .reduce((n, s) => n + s.count, 0);
+  const ranSkipped = skippedAsItRanOf(b);
   const of = b.counts.total - (b.counts.skipped - ranSkipped);
   return { done: b.counts.done + b.counts.failed + ranSkipped, of };
 }
@@ -215,26 +218,45 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
       failed: false,
     };
   }
+  const failed = b.counts.failed;
+  const nothingLeft = skippedAsItRanOf(b);
+  const seeFailed = `See the ${failed.toLocaleString()} that failed`;
   if (b.status === "stopped") {
-    const notStarted = b.counts.notStarted;
+    // Only rows done are said to be done: a failure is named as one, and a
+    // row still running as Stop came is still finishing.
+    const n = (k: number) => k.toLocaleString();
+    const { done: doneCount, running, notStarted } = b.counts;
+    const parts = [
+      `${n(doneCount)} of ${n(of)} ${doneCount === 1 ? "was" : "were"} done, and stay${doneCount === 1 ? "s" : ""} done.`,
+      failed > 0 && `${n(failed)} failed.`,
+      nothingLeft > 0 && `${n(nothingLeft)} had nothing left to clean up.`,
+      running > 0 && `${n(running)} ${running === 1 ? "is" : "are"} still finishing.`,
+      `${n(notStarted)} ${notStarted === 1 ? "wasn’t" : "weren’t"} started.`,
+    ];
     return {
-      tone: "info",
+      tone: failed > 0 ? "warning" : "info",
       running: false,
       lead: "Stopped.",
-      rest: `${done.toLocaleString()} of ${of.toLocaleString()} ${done === 1 ? "was" : "were"} done, and stay${done === 1 ? "s" : ""} done. ${notStarted.toLocaleString()} ${notStarted === 1 ? "wasn’t" : "weren’t"} started.`,
-      see: "See each result",
-      failed: false,
+      rest: parts.filter(Boolean).join(" "),
+      see: failed > 0 ? seeFailed : "See each result",
+      failed: failed > 0,
     };
   }
-  const failed = b.counts.failed;
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
+    // Every row failed, or the rest had nothing left to clean up: it says which.
+    const rest =
+      nothingLeft === 0
+        ? failed === 1
+          ? "It failed."
+          : `All ${failed.toLocaleString()} failed.`
+        : `${failed.toLocaleString()} failed, and ${nothingLeft.toLocaleString()} had nothing left to clean up.`;
     return {
       tone: "danger",
       running: false,
       lead: "Nothing was cleaned up.",
-      rest: failed === 1 ? "It failed." : `All ${failed.toLocaleString()} failed.`,
-      see: `See the ${failed.toLocaleString()} that failed`,
+      rest,
+      see: seeFailed,
       failed: true,
     };
   }
@@ -255,7 +277,7 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
       running: false,
       lead,
       rest: `${failed.toLocaleString()} failed.`,
-      see: `See the ${failed.toLocaleString()} that failed`,
+      see: seeFailed,
       failed: true,
     };
   }
@@ -267,23 +289,31 @@ const ing: Record<BulkActionName, string> = {
   "app_registrations.clean_up_expired": "Cleaning up expired client secrets",
 };
 
-/**
- * What the progress line's hidden status says, so a screen reader hears
- * the count when it moves by a tenth, not every 2 seconds (§11.1): the
- * line, with its count rounded down to the last tenth it passed.
- */
-export function progressAnnouncement(b: BulkAction): string {
-  const line = bulkLine(b);
-  if (!line.running) return `${line.lead} ${line.rest}`.trim();
-  const { done, of } = progressOf(b);
-  const tenth = of === 0 ? 0 : Math.floor((done / of) * 10) / 10;
-  const said = Math.floor(tenth * of);
-  return `${line.lead} ${said.toLocaleString()} of ${counted(of, "app registration")} done.`;
+/** What a bulk action's line says to a screen reader: its words, with the true count. */
+export function progressAnnouncement(b: BulkAction, now = Date.now()): string {
+  const line = bulkLine(b, now);
+  return `${line.lead} ${line.rest}`.trim();
 }
 
-/** How often a running bulk action is read: every 2 seconds for its first minute, then every 10 (§9.1). */
+/**
+ * When the line is said again (§11.1): as its status changes, and as its
+ * count passes each tenth, not every 2 seconds. Two bulk actions at the
+ * same tenth of the same status are said alike.
+ */
+export function announcementMoment(b: BulkAction): string {
+  const { done, of } = progressOf(b);
+  return `${b.status} ${String(of === 0 ? 0 : Math.floor((done / of) * 10))}`;
+}
+
+/**
+ * How often a bulk action is read: every 2 seconds for its first minute,
+ * then every 10 (§9.1), while it runs, and once stopped, while rows it had
+ * started still finish. Not at all once nothing more can change.
+ */
 export function pollEvery(b: BulkAction | undefined, now = Date.now()): number | false {
-  if (b?.status !== "running") return false;
+  if (b === undefined) return false;
+  const moving = b.status === "running" || (b.status === "stopped" && b.counts.running > 0);
+  if (!moving) return false;
   const since = b.startedAt ? now - new Date(b.startedAt).getTime() : 0;
   return since < 60_000 ? 2_000 : 10_000;
 }

@@ -15,6 +15,7 @@ import {
 } from "../api/queries";
 import {
   aboutHowLong,
+  announcementMoment,
   bulkActionTitles,
   bulkLine,
   progressAnnouncement,
@@ -440,13 +441,14 @@ function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkActi
       void queryClient.invalidateQueries({ queryKey: myBulkActionsQuery(orgSlug).queryKey });
   }, [settled, ended, orgSlug, queryClient]);
   const { done, of } = progressOf(b);
+  const announcement = useLineAnnouncement(b);
   return (
     <BulkLineView
       orgSlug={orgSlug}
       b={b}
       progress={of === 0 ? 0 : done / of}
       line={bulkLine(b)}
-      announcement={progressAnnouncement(b)}
+      announcement={announcement}
       onStop={() => {
         stop.mutate();
       }}
@@ -457,6 +459,23 @@ function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkActi
       }}
     />
   );
+}
+
+/**
+ * What a line's hidden live region says: its words, with the true count,
+ * taken afresh only as its status changes or its count passes a tenth
+ * (announcementMoment), so a screen reader isn't read the count every 2
+ * seconds.
+ */
+function useLineAnnouncement(b: BulkAction): string {
+  const moment = announcementMoment(b);
+  const [said, setSaid] = useState(() => ({ moment, text: progressAnnouncement(b) }));
+  if (said.moment !== moment) {
+    const next = { moment, text: progressAnnouncement(b) };
+    setSaid(next);
+    return next.text;
+  }
+  return said.text;
 }
 
 /** A link or text button in a line, in the line's own colour. */
@@ -543,8 +562,13 @@ export function BulkLineView({
           )}
         </div>
       </Callout>
-      <p role={line.failed ? "alert" : "status"} className="sr-only">
-        {announcement}
+      {/* Both are always there, so each is a live region before its words
+          arrive: an ending that failed moves its words to the alert. */}
+      <p role="status" className="sr-only">
+        {line.failed ? "" : announcement}
+      </p>
+      <p role="alert" className="sr-only">
+        {line.failed ? announcement : ""}
       </p>
       <ErrorAlert error={error} />
     </div>
