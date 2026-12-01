@@ -127,19 +127,23 @@ function Box({
 /**
  * A row's box, the first cell of a Table with selection, named for its
  * row ("Select Payroll API"). top puts it at the top of a row that's a
- * block of lines, as on a phone, beside the name (§11.2).
+ * block of lines, as on a phone, beside the name (§11.2); children go
+ * under it, in the same 40px, such as the row's expander on a phone, so
+ * the name keeps the room a column of their own would take.
  */
 export function SelectCell({
   checked,
   label,
   onChange,
   top = false,
+  children,
 }: {
   checked: boolean;
   label: string;
   /** on is the box's new state; shift, whether Shift was held, to tick the rows between. */
   onChange: (on: boolean, shift: boolean) => void;
   top?: boolean;
+  children?: ReactNode;
 }) {
   const stacked = useContext(Stacked);
   return (
@@ -148,6 +152,7 @@ export function SelectCell({
       className={cx(boxColumn, top ? "align-top" : "align-middle")}
     >
       <Box checked={checked} label={label} onChange={onChange} top={top} />
+      {children !== undefined && <div className="grid justify-items-center pb-2">{children}</div>}
     </td>
   );
 }

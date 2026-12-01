@@ -341,7 +341,10 @@ test.describe("at 1280px", () => {
               .filter((tr) => tr.children.length >= 3)
               .flatMap((tr) => {
                 const actions = (tr.lastElementChild as HTMLElement).getBoundingClientRect().left;
-                return [...(tr.children[1] as HTMLElement).querySelectorAll("a, span, button")]
+                // The name's cell, whose own line holds the name's link,
+                // wherever the box and the expander put it.
+                const name = tr.querySelector(":scope > td:has(> div > a[title])");
+                return [...(name?.querySelectorAll("a, span, button") ?? [])]
                   .filter((el) => el.getClientRects().length > 0)
                   .map((el) => ({
                     text: el.textContent,
@@ -384,8 +387,12 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
-    // The name's cell: the third, after the box and the expander.
-    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(3) .rounded-pill");
+    // The name's cell, whose own line holds the name's link: on a phone the
+    // second, as the expander is under the box (bulk-actions.md §11.2).
+    const rowPills = outer
+      .locator(":scope > tbody > tr > td")
+      .filter({ has: page.locator("xpath=./div/a[@title]") })
+      .locator(".rounded-pill");
     expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
     const cutOnPhone = await rowPills.evaluateAll((els) =>
       els

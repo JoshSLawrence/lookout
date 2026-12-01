@@ -214,7 +214,8 @@ function layoutFor(width: number): Layout {
 
 function columnsFor(layout: Layout): Column[] {
   return [
-    { label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" },
+    // On a phone the expander is under the row's box, in its column.
+    ...(layout.expiry ? [{ label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" }] : []),
     { label: "Name", className: "w-full" },
     ...(layout.tenant ? ["Entra tenant"] : []),
     ...(layout.team ? ["Team"] : []),
@@ -1225,6 +1226,16 @@ function Row({
   const detailId = useId();
   const phone = !layout.expiry;
   const attention = <BindingsAttention app={app} />;
+  const expander = (
+    <Expander
+      expanded={open}
+      onToggle={() => {
+        setOpen(!open);
+      }}
+      label={`the client secrets of ${app.displayName}`}
+      controls={open ? detailId : undefined}
+    />
+  );
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
   // reads as two rows.
@@ -1238,31 +1249,29 @@ function Row({
   return (
     <Fragment>
       <tr className="whitespace-nowrap" data-selected={selected || undefined}>
+        {/* The box column's 40px come from the name's (bulk-actions.md
+            §11.2). Beside the box, the expander needs no padding of its
+            own, and the name less; on a phone, where each row is a block of
+            lines, the expander goes under the box, in its column, so the
+            name keeps the room for its row's counts on the smallest phone.
+            There the name needs no left padding, as the box's column
+            already leaves 12px beside it, and keeps its right padding,
+            clear of the actions beside it. */}
         <SelectCell
           checked={selected}
           label={`Select ${app.displayName}`}
           onChange={onSelect}
           top={phone}
-        />
-        {/* The box column's 40px come from the name's (bulk-actions.md
-            §11.2): beside the box, the expander needs no padding of its
-            own, and the name less. */}
-        <Cell className={cx("w-6 pr-0 pl-0", phone && "align-top")}>
-          <Expander
-            expanded={open}
-            onToggle={() => {
-              setOpen(!open);
-            }}
-            label={`the client secrets of ${app.displayName}`}
-            controls={open ? detailId : undefined}
-          />
-        </Cell>
+        >
+          {phone ? expander : undefined}
+        </SelectCell>
+        {!phone && <Cell className="w-6 pr-0 pl-0">{expander}</Cell>}
         {/* The name column takes the room the others leave. Short of it,
             the name shortens, with the whole of it on hover and in its
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0 pr-1.5 pl-1.5", phone ? "min-w-34" : "min-w-52")}>
+        <Cell className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -1348,7 +1357,10 @@ function Row({
       </tr>
       {open && (
         <tr id={detailId}>
-          <td colSpan={columnsFor(layout).length + 1} className="bg-surface-2 py-3 pr-4 pl-[88px]">
+          <td
+            colSpan={columnsFor(layout).length + 1}
+            className={cx("bg-surface-2 py-3 pr-4", phone ? "pl-12" : "pl-[88px]")}
+          >
             {/* Zero wide to the table's layout, and as wide as the cell
                 once laid out, so wide credentials scroll inside their own
                 container rather than widen the table. */}
