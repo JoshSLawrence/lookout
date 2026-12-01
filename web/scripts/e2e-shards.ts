@@ -23,105 +23,40 @@ interface Spec {
   tests: { projectName: string; status: string; results?: { duration: number }[] }[];
 }
 
-/** How long a run took for a file, in seconds, and how many of its tests it ran. */
-interface FileTime {
-  seconds: number;
-  tests: number;
-}
-type FileTimes = Map<string, FileTime>;
+/** How much longer than the most a run took for a file it's timed at. */
+const margin = 1.25;
 
 /**
- * How long each file's tests took, in seconds, from the JSON reports of
- * runs, newest first: in each run, every attempt of every test of the file,
- * in every shard it ran in.
+ * How long each file's tests take, in seconds, from the JSON reports of
+ * runs, each run a list of its shards' reports:
  *
- * CI's runners differ: the same tests have taken 1.8 times as long on one
- * as on another, and a shard must finish within its timeout on the slow
- * one. So a file is timed at the larger of:
+ * 1. In each run, add up every attempt of every test of the file, in every
+ *    shard it ran in.
+ * 2. Take the most any run took.
+ * 3. Multiply that by 1.25, and round it.
  *
- * - the most any run took for it with as many tests as the newest run that
- *   ran it had, or fewer, as more tests take at least as long: a file can
- *   vary more than its run, as components.spec.ts took 789 seconds in a run
- *   whose other files were 0.86 times as long as the newest's, and 1,380 in
- *   the newest;
- * - what the newest run that ran it took, brought to the newest's speed by
- *   that run's, then timed at the slowest run's speed, and never faster
- *   than the newest. That's what times a file whose tests changed, or
- *   that only an older run ran, by how slow a runner can be.
- *
- * A run's speed against the newest is the median, over at least
- * minSpeedFiles files both ran with the same number of tests, of how long
- * it took them over how long the newest did; a run with fewer, or whose
- * median isn't more than 0, has none.
- *
- * By runs, not by tests: a long test split into ten short ones is still
- * about as long. A file that lost tests on a fast newest run is still
- * exposed: its runs with as many tests or fewer are that one, and its time
- * rests on that run's other files, which can vary less than it does.
- *
- * Rounded, and at least 1, so a file that was timed never counts as
- * untimed.
+ * CI's runners differ, and a file's tests change between runs: the margin,
+ * and the shards' timeout, cover what the most a run took doesn't.
  */
 export function fileSeconds(runs: Report[][]): Record<string, number> {
-  const perRun = runs.map((reports) => {
-    const files = new Map<string, FileTime>();
+  const most = new Map<string, number>();
+  for (const reports of runs) {
+    const run = new Map<string, number>();
     const visit = (suite: Suite) => {
       for (const spec of suite.specs) {
         for (const test of spec.tests) {
           const ms = (test.results ?? []).reduce((sum, r) => sum + r.duration, 0);
-          const file = files.get(spec.file) ?? { seconds: 0, tests: 0 };
-          files.set(spec.file, { seconds: file.seconds + ms / 1000, tests: file.tests + 1 });
+          run.set(spec.file, (run.get(spec.file) ?? 0) + ms / 1000);
         }
       }
       for (const s of suite.suites ?? []) visit(s);
     };
     for (const report of reports) for (const suite of report.suites) visit(suite);
-    return files;
-  });
-  const newest = perRun[0] ?? new Map<string, FileTime>();
-  const speeds = perRun.map((run, i) => (i === 0 ? 1 : runSpeed(run, newest)));
-  const slowest = Math.max(1, ...speeds.filter((s) => s !== undefined));
-  const names = [...new Set(perRun.flatMap((m) => [...m.keys()]))].toSorted();
+    for (const [file, seconds] of run) most.set(file, Math.max(most.get(file) ?? 0, seconds));
+  }
   return Object.fromEntries(
-    names.map((name) => {
-      const i = perRun.findIndex((m) => m.has(name));
-      const own = perRun[i]?.get(name) ?? { seconds: 0, tests: 0 };
-      const scaled = (own.seconds / (speeds[i] ?? 1)) * slowest;
-      const same = perRun.flatMap((m) => {
-        const file = m.get(name);
-        return file && file.tests <= own.tests ? [file.seconds] : [];
-      });
-      const seconds = Math.max(scaled, ...same);
-      return [name, Math.max(1, Math.round(seconds))];
-    }),
+    [...most.keys()].toSorted().map((file) => [file, Math.round((most.get(file) ?? 0) * margin)]),
   );
-}
-
-/** The fewest files a run's speed may rest on. */
-const minSpeedFiles = 5;
-
-/**
- * How long a run took against the newest: the median, over the files both
- * ran with the same number of tests, of the run's time over the newest's.
- * Undefined when they ran fewer than minSpeedFiles the same, or the median
- * isn't more than 0.
- */
-function runSpeed(run: FileTimes, newest: FileTimes): number | undefined {
-  const ratios = [...run]
-    .flatMap(([name, file]) => {
-      const base = newest.get(name);
-      return base && base.tests === file.tests && base.seconds > 0
-        ? [file.seconds / base.seconds]
-        : [];
-    })
-    .toSorted((a, b) => a - b);
-  if (ratios.length < minSpeedFiles) return undefined;
-  const middle = Math.floor(ratios.length / 2);
-  const median =
-    ratios.length % 2 === 1
-      ? (ratios[middle] ?? 0)
-      : ((ratios[middle - 1] ?? 0) + (ratios[middle] ?? 0)) / 2;
-  return median > 0 ? median : undefined;
 }
 
 /** A test in a report: what identifies it, and how it ended if it ran. */
@@ -262,7 +197,7 @@ const usage = `Usage:
                                              of N of the tests in LIST, a --list JSON report, one a line
   node scripts/e2e-shards.ts check DIR...    Check that the shards whose results are in DIR..., each with a
                                              list.json and a run.json, ran every test once and passed
-  node scripts/e2e-shards.ts seconds RUN...  Print e2e/shard-seconds.json timed again from runs, newest first,
+  node scripts/e2e-shards.ts seconds RUN...  Print e2e/shard-seconds.json timed again from runs,
                                              each RUN a directory of a run's results, one subdirectory with a
                                              run.json a shard; files no run ran keep the seconds they had, and
                                              files that aren't in e2e/ are left out`;

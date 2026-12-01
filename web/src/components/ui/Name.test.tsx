@@ -220,6 +220,20 @@ describe("Name", () => {
     expect(observersMade).toBe(1);
   });
 
+  it("disconnects its observers when it's unmounted", () => {
+    const observed = vi.spyOn(MutationObserver.prototype, "observe");
+    const disconnected = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const { unmount } = render(<Name>{long}</Name>);
+    expect(resized).toBeDefined();
+    // One watches what the box holds, the other the name's text.
+    expect(observed.mock.contexts).toHaveLength(2);
+    unmount();
+    expect(resized).toBeUndefined();
+    for (const observer of observed.mock.contexts) {
+      expect(disconnected.mock.contexts).toContain(observer);
+    }
+  });
+
   it("cuts a link inside it, not the box around it, so the link's focus ring isn't clipped", () => {
     contentHeight = 60;
     render(

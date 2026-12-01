@@ -1,14 +1,27 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { defaultPalette, palettes } from "../src/palettes";
+import { defaultPalette, palettes, type Palette } from "../src/palettes";
 import { blocksOf, type Theme } from "../src/test/cssTokens";
 import { axeViolations } from "./axe";
-import { openGallery } from "./gallery";
 import { requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
 // variant, in every colour scheme and both themes.
+
+/** Opens the gallery in palette, and waits for its fonts. */
+async function openGallery(page: Page, palette: Palette = palettes[0]) {
+  await page.goto("/dev/components");
+  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
+  if (palette.id !== defaultPalette) {
+    await page
+      .getByRole("group", { name: "Colour scheme" })
+      .getByRole("button", { name: palette.name })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", palette.id);
+  }
+  await page.evaluate(() => document.fonts.ready);
+}
 
 /** Opens the list of the gallery's choose-one Combobox, and returns its input. */
 async function openTeams(page: Page) {
@@ -30,8 +43,11 @@ for (const palette of palettes) {
         requireScreenshotBrowser(testInfo);
         await page.setViewportSize({ width: 1280, height: 900 });
         await openGallery(page, palette);
+        // Regenerating takes two identical shots of the whole page, longer
+        // than the default 5 seconds.
         await expect(page).toHaveScreenshot(`gallery-${palette.id}-${theme}.png`, {
           fullPage: true,
+          timeout: 20_000,
         });
       });
 
@@ -710,7 +726,6 @@ test("a one-line name that fits has no title, and one that's cut has, even with 
   page,
 }) => {
   await openGallery(page);
-  await page.evaluate(() => document.fonts.ready);
   for (const [id, seen] of [
     ["names-one-line-fits", "Payments"],
     ["names-one-line-sr-only", "Billing"],

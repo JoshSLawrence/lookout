@@ -6,14 +6,16 @@
 set -euo pipefail
 
 # Each run's e2e-results artifacts hold a run.json for each shard, with how
-# long each test took. A file's estimate is the larger of the most any run
-# took for it with as many tests or fewer, and the newest run's time for it
-# at the speed of the slowest run, so a shard finishes on a slow runner: a
-# run's speed is the median, over at least five files it ran with as many
-# tests as the newest did, of its time over the newest's (fileSeconds, in
-# scripts/e2e-shards.ts). A file none of them ran keeps the one it had, so
-# estimate a new spec by hand from how long it takes here and how much
-# slower CI is.
+# long each test took. A file's estimate (fileSeconds, in
+# scripts/e2e-shards.ts):
+#
+# 1. In each run, add up every attempt of every test of the file, over the
+#    shards.
+# 2. Take the most any run took.
+# 3. Multiply by 1.25, and round.
+#
+# A file none of them ran keeps the one it had, so estimate a new spec by
+# hand from how long it takes here and how much slower CI is.
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
@@ -21,7 +23,7 @@ install_traps
 
 runs=() # pre-declare: shellcheck can't see what eval assigns
 eval "runs=(${usage_runs-})"
-[[ ${#runs[@]} -gt 0 ]] || die "Name the CI runs to time from, such as: mise run ci:shard-seconds \$(gh run list --workflow ci.yml --status success --limit 3 --json databaseId --jq '.[].databaseId')"
+[[ ${#runs[@]} -gt 0 ]] || die "Name the CI runs to time from, such as: mise run ci:shard-seconds \$(gh run list --workflow ci.yml --status success --limit 5 --json databaseId --jq '.[].databaseId')"
 out="${usage_out:-$(project_root)/web/e2e/shard-seconds.json}"
 
 work="" # pre-declare: shellcheck can't see assignments made by name
@@ -29,9 +31,8 @@ make_tmpdir work
 for id in "${runs[@]}"; do
   [[ "$id" =~ ^[0-9]+$ ]] || die "'$id' isn't a run ID. Give the numbers that 'gh run list --workflow ci.yml' shows."
 done
-# Newest first, which the times are measured against: a later run has a
-# higher ID, whatever order they're named in. (A loop, not mapfile, which
-# macOS's bash 3.2 doesn't have.)
+# Newest first, a later run having a higher ID, and each once. (A loop, not
+# mapfile, which macOS's bash 3.2 doesn't have.)
 sorted=()
 while IFS= read -r id; do sorted+=("$id"); done < <(printf '%s\n' "${runs[@]}" | sort -rnu)
 runs=("${sorted[@]}")

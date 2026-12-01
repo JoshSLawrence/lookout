@@ -345,7 +345,10 @@ Each slice removes its pages from the scale test's list of known failures, so th
 
 **CI:**
 
-1. The Playwright tests run in four e2e shards, not three, as the owner decided. Each file is timed from CI's own results (`mise run ci:shard-seconds RUN...` writes `web/e2e/shard-seconds.json`), as the slowest recent runner would take it, since runners differ by up to 1.8 times on the same tests.
+1. The Playwright tests run in four e2e shards, not three, as the owner decided. `mise run ci:shard-seconds RUN...` times each file from a few recent CI runs' results and writes `web/e2e/shard-seconds.json`:
+   1. In each run, add up every attempt of every test of the file, over the shards.
+   2. Take the most any run took.
+   3. Multiply by 1.25, and round. Runners differ, by up to 1.8 times on the same tests, and a file's tests change between runs: the quarter more and the shards' 20 minutes cover that.
 2. A file runs whole, so `components.spec.ts`, the gallery's, has a shard of its own: it took 12.9 minutes in PR #441's run, and the other three 9.6, 7.8 and 9.6. It grows with every component, so a shard has 20 minutes, not 15. Splitting it is #433.
 3. That shard runs only the gallery's projects, which run against a Vite dev server of their own, so it starts no Compose stack.
 4. CI runs each night at 07:17 UTC on `main`, every job, but only on a night a commit landed on `main` in the last 25 hours (`mise run ci:main-changed`, in the `changes` job). On a quiet night only `changes` and `test-go` run, for seconds each, and the run passes; `secret-scan` is skipped too, as `main` is the tree its pull requests scanned. A re-run of a night's run, and a run started by hand, run everything.
