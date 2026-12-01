@@ -25,7 +25,9 @@ const BudgetBurst = 30
 // bucket lets through its burst and then its rate, so in any minute at most
 // the burst and a minute's refill: the refill is what's left of
 // WritesPerMinute after the burst, 270 a minute, one every 222 ms, so no
-// minute ever has more than 300.
+// minute has more than 300, whatever the rows, up to 300 writes each. A
+// single row of more than 300 can't be split, so the minute it's taken in
+// may have more than 300.
 var Budget = ratelimit.Limit{Every: time.Minute / (WritesPerMinute - BudgetBurst), Burst: BudgetBurst}
 
 // Estimate is about how long writes to one Entra tenant take at the pace

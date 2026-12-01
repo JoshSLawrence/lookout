@@ -81,6 +81,38 @@ JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 JOIN organizations o ON o.id = a.organization_id
 WHERE a.id = @id;
 
+-- name: FailStoppedBulkCleanups :many
+-- Ends, as failed with why, an app registration's queued cleanups that a
+-- bulk action no longer running asked for, and that no job holds or has
+-- decided to delete: a job about to take its cleanups does this first,
+-- under the Organization's lock, which Stop takes too, so it never takes
+-- one a stopped bulk action asked for. Those a job holds or has decided to
+-- delete settle, as each must be recorded. It locks them in one order, and
+-- returns which, by bulk action.
+WITH ending AS (
+    SELECT c.app_registration_id, c.key_id
+    FROM expired_client_secret_cleanups c
+    JOIN bulk_actions b ON b.id = c.bulk_action_id
+    WHERE c.app_registration_id = @app_registration_id AND b.status <> 'running'
+      AND c.requested_at IS NOT NULL AND c.deleting_at IS NULL AND (c.lease_until IS NULL OR c.lease_until < now())
+    ORDER BY c.key_id
+    FOR UPDATE OF c
+)
+UPDATE expired_client_secret_cleanups c
+SET requested_at = NULL, cleanup_error = @cleanup_error, failed_at = now()
+FROM ending e
+WHERE c.app_registration_id = e.app_registration_id AND c.key_id = e.key_id
+RETURNING c.bulk_action_id::uuid AS bulk_action_id, c.key_id;
+
+-- name: LockExpiredCleanups :exec
+-- Locks an app registration's cleanups of key_ids that exist, in key ID
+-- order, until the transaction ends: asking for several locks them in the
+-- one order everything else that ends or takes them does, so none deadlocks.
+SELECT 1 FROM expired_client_secret_cleanups
+WHERE app_registration_id = @app_registration_id AND key_id = ANY (@key_ids::uuid[])
+ORDER BY key_id
+FOR UPDATE;
+
 -- name: TakeExpiredCleanups :many
 -- Takes, under lease, the queued cleanups of one app registration that no
 -- other job holds, with each client secret's display name, hint and expiry

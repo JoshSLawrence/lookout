@@ -384,6 +384,11 @@ func requestExpired(ctx context.Context, pool *pgxpool.Pool, q0 *dbq.Queries, jo
 				return fmt.Errorf("read the bulk action: %w", err)
 			}
 		}
+		// Their cleanups, in key ID order, as everything else that ends or
+		// takes them locks them, whatever order they were asked in.
+		if err := q.LockExpiredCleanups(ctx, dbq.LockExpiredCleanupsParams{AppRegistrationID: appRegistrationID, KeyIds: keyIDs}); err != nil {
+			return fmt.Errorf("lock the queued cleanups: %w", err)
+		}
 		candidates, err := q.ListExpiredCleanupCandidates(ctx, dbq.ListExpiredCleanupCandidatesParams{
 			AppRegistrationID: appRegistrationID, KeyIds: keyIDs,
 		})
@@ -528,6 +533,34 @@ func takenOver(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActio
 		State: BulkKeySkipped, Reason: BulkReasonAskedAgain, By: who,
 		Message: who + " asked for it to be cleaned up again, so Lookout cleans it up for them. Reload the app registration to see how it went.",
 	})
+}
+
+// What a bulk action that stopped says of a cleanup it asked for and that
+// it ended before Lookout deleted it: on the app registration's page
+// (BulkStoppedCleanup), and on its row (BulkStoppedOutcome).
+const (
+	BulkStoppedCleanup = "The bulk action that asked for this cleanup was stopped before Lookout deleted it. Ask again if it should go."
+	BulkStoppedOutcome = "Stopped before Lookout deleted it."
+)
+
+// endStoppedBulkCleanups ends, in q's transaction, under the Organization's
+// lock, the app registration's queued cleanups that a bulk action no longer
+// running asked for, and that no job holds or has decided to delete, and
+// records each on its row as stopped.
+func endStoppedBulkCleanups(ctx context.Context, q *dbq.Queries, appRegistrationID uuid.UUID) error {
+	page := BulkStoppedCleanup
+	ended, err := q.FailStoppedBulkCleanups(ctx, dbq.FailStoppedBulkCleanupsParams{AppRegistrationID: appRegistrationID, CleanupError: &page})
+	if err != nil {
+		return fmt.Errorf("end the cleanups of stopped bulk actions: %w", err)
+	}
+	for _, c := range ended {
+		if err := recordBulkOutcome(ctx, q, appRegistrationID, &c.BulkActionID, c.KeyID, BulkKeyOutcome{
+			State: BulkKeySkipped, Reason: BulkReasonStopped, Message: BulkStoppedOutcome,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // markBulkAsked records, in q's transaction, that a bulk action's row has
@@ -773,6 +806,13 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("read the app registration: %w", err)
+		}
+		// Never one a stopped bulk action asked for: under the
+		// Organization's lock, which Stop holds as it stops, what a bulk
+		// action no longer running asked for and nothing holds or has decided
+		// ends here, and its row is told.
+		if err := endStoppedBulkCleanups(ctx, q, appRegistrationID); err != nil {
+			return err
 		}
 		taken, err := q.TakeExpiredCleanups(ctx, dbq.TakeExpiredCleanupsParams{
 			AppRegistrationID: appRegistrationID, Lease: &lease, LeaseSecs: int32(expiredCleanupLease / time.Second),

@@ -5,6 +5,7 @@ package httpapi_test
 // its one action, app_registrations.clean_up_expired.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -1561,4 +1564,134 @@ func TestBulkTakeoverDoesntRewriteAnEndedCleanup(t *testing.T) {
 	if outcome != bindings.BulkKeyFailed {
 		t.Errorf("the first row says its client secret %s, want still failed: it ended it before the second asked", outcome)
 	}
+}
+
+// TestBulkStoppedCleanupsArentTakenByAnyJob covers a cleanup a job held, and
+// had decided to delete, when Stop came, and that the job's failed try then
+// queued again: any job that takes the app registration's cleanups, such as
+// a single ask's (CleanUpExpiredWorker), ends it under the Organization's
+// lock rather than deleting it, and the stopped row is told (the reviewer's
+// probe, round 5).
+func TestBulkStoppedCleanupsArentTakenByAnyJob(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.build.Id}})
+	h.mustStartBulk(o.blake, a)
+	if _, err := h.rotator.RequestExpiredForBulk(t.Context(), membershipOf(t, h, o.blake), o.build.Id, a.Id, []uuid.UUID{o.buildKey}); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`UPDATE bulk_action_items SET state = 'running', attempts = 1, lease_until = now() + interval '5 minutes' WHERE bulk_action_id = $1`, a.Id)
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() + interval '5 minutes',
+		deleting_at = now(), deleting_role = 'team_owner' WHERE key_id = $1`, o.buildKey)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusOK)
+	h.exec(`UPDATE expired_client_secret_cleanups SET lease = NULL, lease_until = NULL, deleting_at = NULL, deleting_role = NULL,
+		tries = tries + 1, cleanup_error = 'Microsoft Graph failed', failed_at = now() WHERE key_id = $1`, o.buildKey)
+	removed := h.graph.PasswordsRemoved(o.contoso)
+	// The job that held it runs again, as River retries it.
+	if _, err := h.rotator.CleanUpExpired(t.Context(), o.build.Id); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.graph.PasswordsRemoved(o.contoso) - removed; n != 0 {
+		t.Errorf("%d client secrets deleted after Stop by a cleanup job's take", n)
+	}
+	var state, reason string
+	if err := h.pool.QueryRow(t.Context(), `SELECT outcomes->$2->>'state', outcomes->$2->>'reason' FROM bulk_action_items WHERE bulk_action_id = $1`,
+		a.Id, o.buildKey.String()).Scan(&state, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if state != bindings.BulkKeySkipped || reason != bindings.BulkReasonStopped {
+		t.Errorf("the stopped row records its client secret as %s (%s), want skipped, stopped", state, reason)
+	}
+	if n := h.count(`SELECT count(*) FROM expired_client_secret_cleanups WHERE key_id = $1 AND requested_at IS NULL AND cleanup_error = $2`,
+		o.buildKey, bindings.BulkStoppedCleanup); n != 1 {
+		t.Error("the cleanup isn't ended, saying the bulk action stopped, on the app registration's page")
+	}
+}
+
+// TestBulkAskLocksInKeyOrder covers an ask naming client secrets out of key
+// ID order while a bulk action ends the same cleanups, which it locks in key
+// ID order: neither deadlocks, as the ask locks them in that order too.
+func TestBulkAskLocksInKeyOrder(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	a := h.mustPrepareBulk(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.hr.Id}})
+	h.mustStartBulk(o.blake, a)
+	if _, err := h.rotator.RequestExpiredForBulk(t.Context(), membershipOf(t, h, o.blake), o.hr.Id, a.Id, o.hrKeys); err != nil {
+		t.Fatal(err)
+	}
+	keys := slices.Clone(o.hrKeys)
+	slices.SortFunc(keys, func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) })
+	first, second := keys[0], keys[1]
+	// A bulk action ends them, holding the first, in key ID order.
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM expired_client_secret_cleanups WHERE key_id = $1 FOR UPDATE`, first); err != nil {
+		t.Fatal(err)
+	}
+	// Someone asks for both, the second first, and waits for the first.
+	asked := make(chan error, 1)
+	go func() {
+		asked <- h.cleanUpExpiredRaw(o.avery, o.hr.Id, second, first)
+	}()
+	waitForLockWait(t, other)
+	// The bulk action then locks the second: had the ask locked it first,
+	// this would deadlock, and Postgres would end one of them.
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM expired_client_secret_cleanups WHERE key_id = $1 FOR UPDATE NOWAIT`, second); err != nil {
+		t.Fatalf("the second cleanup was already locked by the ask, out of key ID order: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-asked; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitForLockWait waits until a query on the test's database waits for a
+// lock, looking through pool.
+func waitForLockWait(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing waited for the lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// cleanUpExpiredRaw asks, as b, for keys to be cleaned up, without failing
+// the test from another goroutine: it returns an error unless it's queued.
+func (h *harness) cleanUpExpiredRaw(b *browser, appID uuid.UUID, keys ...uuid.UUID) error {
+	raw, err := json.Marshal(api.CleanUpExpiredRequest{KeyIds: keys})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(context.WithoutCancel(h.t.Context()), http.MethodPost, h.base+cleanUpExpiredPath(appID), bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(session.CSRFHeader, b.csrf)
+	res, err := b.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusAccepted {
+		return fmt.Errorf("asking answered %d", res.StatusCode)
+	}
+	return nil
 }

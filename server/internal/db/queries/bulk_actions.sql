@@ -252,8 +252,8 @@ SELECT status FROM bulk_actions WHERE id = @id FOR SHARE;
 -- the bulk action stopped, or its row gave up. They stay on the app
 -- registration's page, saying why. Those a job holds or has decided to
 -- delete are left to settle, as each must be recorded. It locks them in one
--- order, so a Stop and a row giving up never wait on each other, and
--- returns which.
+-- order, so a Stop, a row giving up and an ask never deadlock, and returns
+-- which.
 WITH ending AS (
     SELECT c.app_registration_id, c.key_id
     FROM expired_client_secret_cleanups c

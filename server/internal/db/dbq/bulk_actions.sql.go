@@ -276,8 +276,8 @@ type FailBulkCleanupsRow struct {
 // the bulk action stopped, or its row gave up. They stay on the app
 // registration's page, saying why. Those a job holds or has decided to
 // delete are left to settle, as each must be recorded. It locks them in one
-// order, so a Stop and a row giving up never wait on each other, and
-// returns which.
+// order, so a Stop, a row giving up and an ask never deadlock, and returns
+// which.
 func (q *Queries) FailBulkCleanups(ctx context.Context, arg FailBulkCleanupsParams) ([]FailBulkCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, failBulkCleanups, arg.CleanupError, arg.BulkActionID, arg.AppRegistrationID)
 	if err != nil {

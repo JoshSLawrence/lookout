@@ -163,6 +163,60 @@ func (q *Queries) FailExpiredCleanup(ctx context.Context, arg FailExpiredCleanup
 	return result.RowsAffected(), nil
 }
 
+const failStoppedBulkCleanups = `-- name: FailStoppedBulkCleanups :many
+WITH ending AS (
+    SELECT c.app_registration_id, c.key_id
+    FROM expired_client_secret_cleanups c
+    JOIN bulk_actions b ON b.id = c.bulk_action_id
+    WHERE c.app_registration_id = $2 AND b.status <> 'running'
+      AND c.requested_at IS NOT NULL AND c.deleting_at IS NULL AND (c.lease_until IS NULL OR c.lease_until < now())
+    ORDER BY c.key_id
+    FOR UPDATE OF c
+)
+UPDATE expired_client_secret_cleanups c
+SET requested_at = NULL, cleanup_error = $1, failed_at = now()
+FROM ending e
+WHERE c.app_registration_id = e.app_registration_id AND c.key_id = e.key_id
+RETURNING c.bulk_action_id::uuid AS bulk_action_id, c.key_id
+`
+
+type FailStoppedBulkCleanupsParams struct {
+	CleanupError      *string
+	AppRegistrationID uuid.UUID
+}
+
+type FailStoppedBulkCleanupsRow struct {
+	BulkActionID uuid.UUID
+	KeyID        uuid.UUID
+}
+
+// Ends, as failed with why, an app registration's queued cleanups that a
+// bulk action no longer running asked for, and that no job holds or has
+// decided to delete: a job about to take its cleanups does this first,
+// under the Organization's lock, which Stop takes too, so it never takes
+// one a stopped bulk action asked for. Those a job holds or has decided to
+// delete settle, as each must be recorded. It locks them in one order, and
+// returns which, by bulk action.
+func (q *Queries) FailStoppedBulkCleanups(ctx context.Context, arg FailStoppedBulkCleanupsParams) ([]FailStoppedBulkCleanupsRow, error) {
+	rows, err := q.db.Query(ctx, failStoppedBulkCleanups, arg.CleanupError, arg.AppRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FailStoppedBulkCleanupsRow
+	for rows.Next() {
+		var i FailStoppedBulkCleanupsRow
+		if err := rows.Scan(&i.BulkActionID, &i.KeyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const forgetExpiredCleanup = `-- name: ForgetExpiredCleanup :execrows
 DELETE FROM expired_client_secret_cleanups
 WHERE app_registration_id = $1 AND key_id = $2 AND lease = $3
@@ -494,6 +548,26 @@ func (q *Queries) ListExpiredCleanupsOf(ctx context.Context, arg ListExpiredClea
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockExpiredCleanups = `-- name: LockExpiredCleanups :exec
+SELECT 1 FROM expired_client_secret_cleanups
+WHERE app_registration_id = $1 AND key_id = ANY ($2::uuid[])
+ORDER BY key_id
+FOR UPDATE
+`
+
+type LockExpiredCleanupsParams struct {
+	AppRegistrationID uuid.UUID
+	KeyIds            []uuid.UUID
+}
+
+// Locks an app registration's cleanups of key_ids that exist, in key ID
+// order, until the transaction ends: asking for several locks them in the
+// one order everything else that ends or takes them does, so none deadlocks.
+func (q *Queries) LockExpiredCleanups(ctx context.Context, arg LockExpiredCleanupsParams) error {
+	_, err := q.db.Exec(ctx, lockExpiredCleanups, arg.AppRegistrationID, arg.KeyIds)
+	return err
 }
 
 const purgeExpiredCleanups = `-- name: PurgeExpiredCleanups :execrows
