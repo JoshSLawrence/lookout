@@ -86,61 +86,71 @@ export function Dialog({
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger !== undefined && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] data-[state=open]:animate-fade-in" />
-        <RadixDialog.Content
-          ref={setFrame}
-          // Without a description, there's nothing to point aria-describedby at.
-          {...(description === undefined ? { "aria-describedby": undefined } : {})}
-          onOpenAutoFocus={onOpenAutoFocus}
-          onCloseAutoFocus={onCloseAutoFocus}
-          onEscapeKeyDown={(event) => {
-            // A combobox with its list open, or with text in it that isn't
-            // its choice, uses Escape first: to close the list, then to
-            // clear the text.
-            if (escapeIsForCombobox(event.target)) event.preventDefault();
-          }}
-          className={cx(
-            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
-            className,
-          )}
-        >
-          <PopoverContainer value={frame}>
-            <div className="min-h-0 overflow-y-auto rounded-[inherit]">
-              <div className="px-[18px] pt-4 pb-1">
-                <RadixDialog.Title className="text-heading">
-                  {title}
-                  {subject !== undefined && (
-                    <>
-                      {/* A space, so the accessible name doesn't run the two together. */}{" "}
-                      <span className="block text-[14px] leading-5 font-semibold text-fg [overflow-wrap:anywhere]">
-                        {subject}
-                      </span>
-                    </>
+        {/*
+          The backdrop and the dialog in one element of the body, not one each
+          as Radix's portal gives them. Something else may move the body's
+          children: a password manager keeps its autofill button last by
+          moving whatever is added after it to just before it. With the two
+          apart, that could put the dialog before its backdrop, which then,
+          at the same z-index, blurred and dimmed it.
+        */}
+        <div>
+          <RadixDialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] data-[state=open]:animate-fade-in" />
+          <RadixDialog.Content
+            ref={setFrame}
+            // Without a description, there's nothing to point aria-describedby at.
+            {...(description === undefined ? { "aria-describedby": undefined } : {})}
+            onOpenAutoFocus={onOpenAutoFocus}
+            onCloseAutoFocus={onCloseAutoFocus}
+            onEscapeKeyDown={(event) => {
+              // A combobox with its list open, or with text in it that isn't
+              // its choice, uses Escape first: to close the list, then to
+              // clear the text.
+              if (escapeIsForCombobox(event.target)) event.preventDefault();
+            }}
+            className={cx(
+              "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
+              className,
+            )}
+          >
+            <PopoverContainer value={frame}>
+              <div className="min-h-0 overflow-y-auto rounded-[inherit]">
+                <div className="px-[18px] pt-4 pb-1">
+                  <RadixDialog.Title className="text-heading">
+                    {title}
+                    {subject !== undefined && (
+                      <>
+                        {/* A space, so the accessible name doesn't run the two together. */}{" "}
+                        <span className="block text-[14px] leading-5 font-semibold text-fg [overflow-wrap:anywhere]">
+                          {subject}
+                        </span>
+                      </>
+                    )}
+                  </RadixDialog.Title>
+                  {description !== undefined && (
+                    <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
+                      {description}
+                    </RadixDialog.Description>
                   )}
-                </RadixDialog.Title>
-                {description !== undefined && (
-                  <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
-                    {description}
-                  </RadixDialog.Description>
+                </div>
+                {form ? (
+                  <form
+                    aria-label={form.label}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      form.onSubmit();
+                    }}
+                  >
+                    {body}
+                  </form>
+                ) : (
+                  body
                 )}
               </div>
-              {form ? (
-                <form
-                  aria-label={form.label}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    form.onSubmit();
-                  }}
-                >
-                  {body}
-                </form>
-              ) : (
-                body
-              )}
-            </div>
-          </PopoverContainer>
-        </RadixDialog.Content>
+            </PopoverContainer>
+          </RadixDialog.Content>
+        </div>
       </RadixDialog.Portal>
     </RadixDialog.Root>
   );
