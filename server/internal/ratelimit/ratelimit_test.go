@@ -83,6 +83,39 @@ func TestBucketClockStepsBack(t *testing.T) {
 	}
 }
 
+// TakeN takes all it asks for or none, waits for as many as it lacks, and
+// takes no more than a full bucket holds.
+func TestBucketTakeN(t *testing.T) {
+	l := ratelimit.PerMinute(300, 300)
+	b, ok, _ := ratelimit.Bucket{}.TakeN(l, 298, start)
+	if !ok {
+		t.Fatal("taking 298 of a full 300 refused")
+	}
+	if _, ok, wait := b.TakeN(l, 5, start); ok || wait != 3*l.Every {
+		t.Fatalf("taking 5 with 2 left = %v, wait %v; want refused, wait for 3", ok, wait)
+	}
+	if b, ok, _ = b.TakeN(l, 2, start); !ok {
+		t.Fatal("taking the last 2 refused")
+	}
+	if _, ok, _ := b.TakeN(l, 1, start); ok {
+		t.Fatal("taking from an empty bucket succeeded")
+	}
+	// More than a bucket holds is given once it has been full for as long
+	// as the tokens over its burst take to come: 450 is 150 over, 30 seconds.
+	justFull := ratelimit.Bucket{FullAt: start}
+	if _, ok, wait := justFull.TakeN(l, 450, start); ok || wait != 30*time.Second {
+		t.Fatalf("taking 450 from a bucket just full = %v, wait %v; want refused for 30s", ok, wait)
+	}
+	b, ok, _ = justFull.TakeN(l, 450, start.Add(30*time.Second))
+	if !ok {
+		t.Fatal("taking 450 from a bucket full for 30s refused")
+	}
+	// Then it's empty until the 450 have come again.
+	if _, ok, wait := b.Take(l, start.Add(30*time.Second)); ok || wait != 30*time.Second+l.Every {
+		t.Errorf("a take after it = %v, wait %v; want refused for %v", ok, wait, 30*time.Second+l.Every)
+	}
+}
+
 func TestKeyedSeparatesKeys(t *testing.T) {
 	c := &clock{t: start}
 	k := ratelimit.NewKeyed(ratelimit.PerMinute(10, 2), 100, c.now)

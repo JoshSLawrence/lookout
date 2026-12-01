@@ -29,6 +29,9 @@ const (
 	GroupClaims           Group = "claims"
 	GroupRotation         Group = "rotation"
 	GroupCleanup          Group = "cleanup"
+	// GroupBulkActions is bulk actions starting, stopping and finishing:
+	// each object they change has its own entry, in its own group.
+	GroupBulkActions Group = "bulk_actions"
 	// GroupAuditLog is what's done with the audit log itself, such as
 	// downloading it.
 	GroupAuditLog Group = "audit_log"
@@ -192,6 +195,10 @@ var specs = []spec{
 	{ExpiredCleanedUp, GroupCleanup, relApp},
 	{ExpiredCleanupUnconfirmed, GroupCleanup, relApp},
 
+	{BulkActionStarted, GroupBulkActions, 0},
+	{BulkActionStopped, GroupBulkActions, 0},
+	{BulkActionFinished, GroupBulkActions, 0},
+
 	{AuditLogExported, GroupAuditLog, 0},
 }
 
@@ -209,7 +216,7 @@ var specByAction = func() map[Action]spec {
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
 	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupKeyVaults, GroupSettings,
-	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupAuditLog,
+	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupBulkActions, GroupAuditLog,
 }
 
 // GroupActions is an action group and its actions.

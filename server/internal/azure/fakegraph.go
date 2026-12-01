@@ -133,6 +133,11 @@ type fakeTenant struct {
 	// lostRemove is how many more removePassword calls delete the client
 	// secret but answer with an error, as if the answer were lost.
 	lostRemove int
+	// throttledRemoves is how many more removePassword calls Graph
+	// throttles once, asking to wait throttleWait, before the Graph client's
+	// retry goes through (ThrottleRemoves).
+	throttledRemoves int
+	throttleWait     time.Duration
 	// lostAdd is how many more addPassword calls create the client secret
 	// but lose the answer.
 	lostAdd int
@@ -942,6 +947,16 @@ func (g *FakeGraph) HideFromList(tenantID, objectID uuid.UUID, hide bool) {
 	}
 }
 
+// ThrottleRemoves makes Graph throttle each of the next n removePassword
+// calls in a tenant once, with Retry-After wait, before the Graph client's
+// retry of it goes through, as OnThrottled observers hear.
+func (g *FakeGraph) ThrottleRemoves(tenantID uuid.UUID, n int, wait time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	t.throttledRemoves, t.throttleWait = n, wait
+}
+
 // ThrottleNext makes the next n requests to a tenant count as throttled
 // and retried.
 func (g *FakeGraph) ThrottleNext(tenantID uuid.UUID, n int) {
@@ -1079,6 +1094,13 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	}
 	if err := t.mayWrite(a); err != nil {
 		return err
+	}
+	if t.throttledRemoves > 0 {
+		// As the Graph client does with a 429: count it, say so, and retry,
+		// which goes through. The fake doesn't wait.
+		t.throttledRemoves--
+		f.g.Metrics.throttled(t.seed.TenantID, t.throttleWait)
+		throttledIn(ctx, t.throttleWait)
 	}
 	if t.lostRemove > 0 && slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
 		t.lostRemove--

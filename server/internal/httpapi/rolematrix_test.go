@@ -329,6 +329,26 @@ var roleMatrix = []matrixRow{
 	// Only on a claimed app registration, by the same people (#400, D18).
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired", expect: teamOwners},
 
+	// Bulk actions (bulk-actions.md §6, §8.2). Any member prepares one, each
+	// row checked as them, and reads, starts and stops their own; starting
+	// one with nothing they may do refuses. An Organization admin reads and
+	// stops anyone's, but starts only their own, which runs as them. To
+	// anyone else, another's doesn't exist.
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions", expect: anyMember},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", variant: "own", build: ownBulkAction(""), expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", variant: "someone else's", build: othersBulkAction(""),
+		expect: inOrg(notFound, notFound, notFound, allowed)},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", variant: "own", build: ownBulkAction("/items"), expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", variant: "someone else's", build: othersBulkAction("/items"),
+		expect: inOrg(notFound, notFound, notFound, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own", build: startOwnBulkAction,
+		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "someone else's", build: othersBulkAction("/start"),
+		expect: inOrg(notFound, notFound, notFound, forbidden)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
+		expect: inOrg(notFound, notFound, allowed, allowed)},
+
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", expect: adminOnly},
@@ -401,6 +421,7 @@ var (
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
 	vaultNotAvailable         = outcome{status: http.StatusForbidden, code: "vault_not_available"}
+	nothingToDo               = outcome{status: http.StatusConflict, code: "nothing_to_do"}
 	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
 	notTeamMember             = outcome{status: http.StatusForbidden, code: "not_team_member"}
 	ownerAlwaysReceives       = outcome{status: http.StatusConflict, code: "team_owner_always_receives"}
@@ -697,7 +718,8 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
 		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
 		"DigestRoutes": httpapi.DigestRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"ActivityRoutes": httpapi.ActivityRoutes, "TeamEmailRoutes": httpapi.TeamEmailRoutes,
+		"BulkActionRoutes": httpapi.BulkActionRoutes,
+		"ActivityRoutes":   httpapi.ActivityRoutes, "TeamEmailRoutes": httpapi.TeamEmailRoutes,
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "authz.go", nil, 0)
 	if err != nil {

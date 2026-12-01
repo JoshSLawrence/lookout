@@ -26,8 +26,9 @@ import (
 // package subscriptions each of SubscriptionRoutes, as
 // subscriptions_test.go covers, package digest each of DigestRoutes, as
 // digests_test.go covers, package tenancy each of ActivityRoutes, as
-// activity_test.go covers, and package optout each of TeamEmailRoutes, as
-// teamemail_test.go covers.)
+// activity_test.go covers, package optout each of TeamEmailRoutes, as
+// teamemail_test.go covers, and package bulk each of BulkActionRoutes, as
+// bulk_actions_test.go covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOptions{})
@@ -73,7 +74,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
-			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route] {
+			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route] || httpapi.BulkActionRoutes[route] {
 			t.Errorf("members may reach %s", route)
 		}
 	}
@@ -85,7 +86,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		route := ep.method + " " + ep.path
 		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
-			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route]
+			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route] || httpapi.BulkActionRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

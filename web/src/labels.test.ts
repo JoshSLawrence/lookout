@@ -1131,3 +1131,73 @@ describe("list sync labels", () => {
     );
   });
 });
+
+describe("bulk action labels", () => {
+  const bulk = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-30T09:30:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000001", displayName: "Avery Admin" },
+    },
+    actingRole: "organization_admin",
+    target: { type: "bulk_action", id: "b0b0b0b0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+  const cleanup = "app_registrations.clean_up_expired";
+
+  it("names the group and its actions", () => {
+    expect(auditGroupLabel("bulk_actions")).toBe("Bulk actions");
+    expect(auditActionLabel("bulk_action.started")).toBe("Bulk action started");
+    expect(auditActionLabel("bulk_action.stopped")).toBe("Bulk action stopped");
+    expect(auditActionLabel("bulk_action.finished")).toBe("Bulk action finished");
+  });
+
+  it("says what it does and how many rows, as its result line will", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", {
+          action: cleanup,
+          rows: 596,
+          skipped: 290,
+          clientSecrets: 668,
+        }),
+      ),
+    ).toBe("Started cleaning up expired client secrets on 596 app registrations, skipping 290");
+    expect(
+      describeAuditEntry(bulk("bulk_action.started", { action: cleanup, rows: 1, skipped: 0 })),
+    ).toBe("Started cleaning up expired client secrets on 1 app registration");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: cleanup, done: 412, notStarted: 184, failed: 0 }),
+      ),
+    ).toBe(
+      "Stopped cleaning up expired client secrets: 412 app registrations done, 184 not started",
+    );
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", {
+          action: cleanup,
+          done: 593,
+          failed: 3,
+          clientSecretsDeleted: 1012,
+        }),
+      ),
+    ).toBe("Cleaned up 1,012 expired client secrets on 593 app registrations; 3 failed");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", {
+          action: cleanup,
+          done: 2,
+          failed: 0,
+          clientSecretsDeleted: 3,
+        }),
+      ),
+    ).toBe("Cleaned up 3 expired client secrets on 2 app registrations");
+  });
+});

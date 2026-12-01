@@ -2,6 +2,7 @@ package bindings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -328,16 +330,64 @@ func (s ExpiredSkip) are(n int, queued bool) string {
 // over: the job checks their rights, and deletes as them. Nothing is
 // audited until the job deletes it, with the person as its actor.
 func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, keyIDs []uuid.UUID) (ExpiredCleanupQueued, error) {
-	app, err := s.checkManageable(ctx, m, appRegistrationID)
+	out, err := requestExpired(ctx, s.pool, s.q, s.jobs, m, appRegistrationID, keyIDs, nil)
+	if err != nil {
+		return ExpiredCleanupQueued{}, err
+	}
+	s.log.InfoContext(ctx, "queued a cleanup of expired client secrets", "organization_id", m.OrgID,
+		"app_registration_id", appRegistrationID, "queued", len(out.Queued), "skipped", len(out.Skipped))
+	return out, nil
+}
+
+// ErrBulkActionStopped means a bulk action's row was about to ask for its
+// cleanups when the bulk action had stopped: it asked for nothing.
+var ErrBulkActionStopped = errors.New("the bulk action has stopped")
+
+// RequestExpiredForBulk asks, for a bulk action (package bulk), for keyIDs,
+// the client secrets its row counted as it was prepared, which the person
+// confirmed, to be cleaned up, as m, now: each is checked and queued as
+// CleanUpExpired does one asked for on its own, with the same refusals and
+// reasons, but no job is queued. The bulk action's job does it, by calling
+// CleanUpExpired, at the pace of its write budget. In the same transaction
+// it checks that the bulk action is still running, under a lock its Stop
+// waits for (ErrBulkActionStopped if not), and records on its row that it
+// asked, and each client secret it left, with why: a row asks only once.
+// The audit entry of each it deletes names bulkActionID, and what came of
+// each is recorded on the row too.
+func (r *Rotator) RequestExpiredForBulk(ctx context.Context, m tenancy.Membership, appRegistrationID, bulkActionID uuid.UUID, keyIDs []uuid.UUID) (ExpiredCleanupQueued, error) {
+	return requestExpired(ctx, r.pool, r.q, nil, m, appRegistrationID, keyIDs, &bulkActionID)
+}
+
+// requestExpired checks and queues the cleanups of keyIDs, as
+// Service.CleanUpExpired says, for bulkActionID, if it isn't nil, and
+// queues the job that does them if jobs isn't nil.
+func requestExpired(ctx context.Context, pool *pgxpool.Pool, q0 *dbq.Queries, jobs *river.Client[pgx.Tx], m tenancy.Membership,
+	appRegistrationID uuid.UUID, keyIDs []uuid.UUID, bulkActionID *uuid.UUID,
+) (ExpiredCleanupQueued, error) {
+	app, err := checkManageable(ctx, q0, m, appRegistrationID)
 	if err != nil {
 		return ExpiredCleanupQueued{}, err
 	}
 	var out ExpiredCleanupQueued
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = inTx(ctx, pool, q0, func(tx pgx.Tx, q *dbq.Queries) error {
 		out = ExpiredCleanupQueued{Queued: []uuid.UUID{}, Skipped: []ExpiredSkipped{}}
 		_, locked, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID)
 		if err != nil {
 			return err
+		}
+		if bulkActionID != nil {
+			// After the Organization's lock, as Stop takes them in that order.
+			status, err := q.LockBulkActionStatus(ctx, *bulkActionID)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != "running") {
+				return ErrBulkActionStopped
+			} else if err != nil {
+				return fmt.Errorf("read the bulk action: %w", err)
+			}
+		}
+		// Their cleanups, in key ID order, as everything else that ends or
+		// takes them locks them, whatever order they were asked in.
+		if err := q.LockExpiredCleanups(ctx, dbq.LockExpiredCleanupsParams{AppRegistrationID: appRegistrationID, KeyIds: keyIDs}); err != nil {
+			return fmt.Errorf("lock the queued cleanups: %w", err)
 		}
 		candidates, err := q.ListExpiredCleanupCandidates(ctx, dbq.ListExpiredCleanupCandidatesParams{
 			AppRegistrationID: appRegistrationID, KeyIds: keyIDs,
@@ -363,12 +413,24 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 				out.Skipped = append(out.Skipped, ExpiredSkipped{KeyID: k, Reason: why})
 				continue
 			}
+			// Whose it is now, if anyone's: asking takes it over.
+			was, err := q.GetQueuedExpiredCleanup(ctx, dbq.GetQueuedExpiredCleanupParams{AppRegistrationID: appRegistrationID, KeyID: k})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read the queued cleanup: %w", err)
+			}
 			n, err := q.RequestExpiredCleanup(ctx, dbq.RequestExpiredCleanupParams{
 				AppRegistrationID: appRegistrationID, KeyID: k, OrganizationID: m.OrgID, RequestedBy: &m.AccountID,
-				TeamID: locked.TeamID,
+				TeamID: locked.TeamID, BulkActionID: bulkActionID,
 			})
 			if err != nil {
 				return fmt.Errorf("queue the cleanup: %w", err)
+			}
+			if n > 0 && was != nil && (bulkActionID == nil || *was != *bulkActionID) {
+				// Another bulk action asked for it, and this takes it over: its
+				// row says so, as it won't hear what came of it.
+				if err := takenOver(ctx, q, appRegistrationID, *was, k, m.AccountID); err != nil {
+					return err
+				}
 			}
 			if n == 0 {
 				// A job holds it, or has decided to delete it: it's that
@@ -378,12 +440,17 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 			}
 			out.Queued = append(out.Queued, k)
 		}
-		if len(out.Queued) == 0 {
-			return &NothingToCleanUpError{Skipped: out.Skipped}
+		if bulkActionID != nil {
+			if err := markBulkAsked(ctx, q, appRegistrationID, *bulkActionID, out.Skipped); err != nil {
+				return err
+			}
+		}
+		if len(out.Queued) == 0 || jobs == nil {
+			return nil
 		}
 		// One job for the app registration, queued or running, takes every
 		// client secret queued for it.
-		if _, err := s.jobs.InsertTx(ctx, tx, ExpiredCleanupArgs{AppRegistrationID: appRegistrationID}, nil); err != nil {
+		if _, err := jobs.InsertTx(ctx, tx, ExpiredCleanupArgs{AppRegistrationID: appRegistrationID}, nil); err != nil {
 			return fmt.Errorf("queue the cleanup job: %w", err)
 		}
 		return nil
@@ -391,9 +458,134 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 	if err != nil {
 		return ExpiredCleanupQueued{}, err
 	}
-	s.log.InfoContext(ctx, "queued a cleanup of expired client secrets", "organization_id", m.OrgID,
-		"app_registration_id", appRegistrationID, "queued", len(out.Queued), "skipped", len(out.Skipped))
+	if len(out.Queued) == 0 {
+		// Nothing was queued; for a bulk action, what it left is recorded.
+		return ExpiredCleanupQueued{}, &NothingToCleanUpError{Skipped: out.Skipped}
+	}
 	return out, nil
+}
+
+// What came of a client secret of a bulk action's row (package bulk), as
+// its outcomes record it.
+const (
+	BulkKeyDeleted     = "deleted"
+	BulkKeyFailed      = "failed"
+	BulkKeyUnconfirmed = "unconfirmed"
+	BulkKeySkipped     = "skipped"
+)
+
+// BulkKeyOutcome is what came of a client secret of a bulk action's row:
+// its state, for one skipped why as an ExpiredSkip, and what to tell the
+// person, for one not deleted.
+type BulkKeyOutcome struct {
+	State   string `json:"state"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+	// By is who asked for it again, for one BulkReasonAskedAgain.
+	By string `json:"by,omitempty"`
+}
+
+// RecordBulkOutcome records, in q's transaction, what came of keyID on the
+// row of bulkActionID, replacing what was recorded of it before.
+func RecordBulkOutcome(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActionID, keyID uuid.UUID, o BulkKeyOutcome) error {
+	return recordBulkOutcome(ctx, q, appRegistrationID, &bulkActionID, keyID, o)
+}
+
+// recordBulkOutcome records, in q's transaction, what came of keyID on the
+// row of the bulk action that asked for it, if one did, replacing what was
+// recorded of it before.
+func recordBulkOutcome(ctx context.Context, q *dbq.Queries, appRegistrationID uuid.UUID, bulkActionID *uuid.UUID, keyID uuid.UUID, o BulkKeyOutcome) error {
+	if bulkActionID == nil {
+		return nil
+	}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return fmt.Errorf("record what came of the client secret on its bulk action: %w", err)
+	}
+	if err := q.RecordBulkItemOutcome(ctx, dbq.RecordBulkItemOutcomeParams{
+		BulkActionID: *bulkActionID, AppRegistrationID: appRegistrationID, KeyID: keyID.String(), Outcome: raw,
+	}); err != nil {
+		return fmt.Errorf("record what came of the client secret on its bulk action: %w", err)
+	}
+	return nil
+}
+
+// Why a client secret a bulk action's row asked for wasn't deleted by it,
+// though nothing went wrong: someone asked for it again, and their request
+// does it (BulkReasonAskedAgain); or the bulk action was stopped before
+// Lookout deleted it (BulkReasonStopped).
+const (
+	BulkReasonAskedAgain = "asked_again"
+	BulkReasonStopped    = "stopped"
+)
+
+// takenOver records, in q's transaction, on the row of the bulk action that
+// had keyID's cleanup queued, that accountID has asked for it again, so
+// their request does it from now on.
+func takenOver(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActionID, keyID, accountID uuid.UUID) error {
+	who := "Someone"
+	if name, err := q.GetAccountDisplayName(ctx, accountID); err == nil && name != "" {
+		who = name
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read who asked again: %w", err)
+	}
+	return recordBulkOutcome(ctx, q, appRegistrationID, &bulkActionID, keyID, BulkKeyOutcome{
+		State: BulkKeySkipped, Reason: BulkReasonAskedAgain, By: who,
+		Message: who + " asked for it to be cleaned up again, so Lookout cleans it up for them. Reload the app registration to see how it went.",
+	})
+}
+
+// What a bulk action that stopped says of a cleanup it asked for and that
+// it ended before Lookout deleted it: on the app registration's page
+// (BulkStoppedCleanup), and on its row (BulkStoppedOutcome).
+const (
+	BulkStoppedCleanup = "The bulk action that asked for this cleanup was stopped before Lookout deleted it. Ask again if it should go."
+	BulkStoppedOutcome = "Stopped before Lookout deleted it."
+)
+
+// endStoppedBulkCleanups ends, in q's transaction, under the Organization's
+// lock, the app registration's queued cleanups that a bulk action no longer
+// running asked for, and that no job holds or has decided to delete, and
+// records each on its row as stopped.
+func endStoppedBulkCleanups(ctx context.Context, q *dbq.Queries, appRegistrationID uuid.UUID) error {
+	page := BulkStoppedCleanup
+	ended, err := q.FailStoppedBulkCleanups(ctx, dbq.FailStoppedBulkCleanupsParams{AppRegistrationID: appRegistrationID, CleanupError: &page})
+	if err != nil {
+		return fmt.Errorf("end the cleanups of stopped bulk actions: %w", err)
+	}
+	for _, c := range ended {
+		if err := recordBulkOutcome(ctx, q, appRegistrationID, &c.BulkActionID, c.KeyID, BulkKeyOutcome{
+			State: BulkKeySkipped, Reason: BulkReasonStopped, Message: BulkStoppedOutcome,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// markBulkAsked records, in q's transaction, that a bulk action's row has
+// asked for its app registration's cleanups, and each client secret it
+// left, with why.
+func markBulkAsked(ctx context.Context, q *dbq.Queries, appRegistrationID, bulkActionID uuid.UUID, skipped []ExpiredSkipped) error {
+	out := make(map[string]BulkKeyOutcome, len(skipped))
+	for _, k := range skipped {
+		out[k.KeyID.String()] = BulkKeyOutcome{State: BulkKeySkipped, Reason: string(k.Reason), Message: k.Reason.Rechecked()}
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return fmt.Errorf("record what the bulk action's row asked for: %w", err)
+	}
+	n, err := q.MarkBulkItemAsked(ctx, dbq.MarkBulkItemAskedParams{
+		BulkActionID: bulkActionID, AppRegistrationID: appRegistrationID, Skipped: raw,
+	})
+	if err != nil {
+		return fmt.Errorf("record what the bulk action's row asked for: %w", err)
+	}
+	if n != 1 {
+		// A row asks once: another job's ask got there first.
+		return fmt.Errorf("record what the bulk action's row asked for: it has asked already")
+	}
+	return nil
 }
 
 // ExpiredCleanup is a queued or failed cleanup of one of an app
@@ -541,6 +733,16 @@ func checkFailure(err error) (message, why string, ok bool) {
 	return "", "", false
 }
 
+// ExpiredRefusal is what a row of a bulk Clean up expired says, and true,
+// when asking for its cleanup as the person, now, fails with one of the
+// checks' errors (RequestExpiredForBulk): the person may no longer, no Team
+// claims it, Lookout may not write to it, it's a connection's, or it's gone.
+// It says false for any other error.
+func ExpiredRefusal(err error) (string, bool) {
+	message, _, ok := checkFailure(err)
+	return message, ok
+}
+
 // ExpiredMaxRecoveries is how many jobs may find they can't tell whether a
 // client secret was deleted before the last of them gives up, and audits
 // that it may have been.
@@ -604,6 +806,13 @@ func (r *Rotator) CleanUpExpired(ctx context.Context, appRegistrationID uuid.UUI
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("read the app registration: %w", err)
+		}
+		// Never one a stopped bulk action asked for: under the
+		// Organization's lock, which Stop holds as it stops, what a bulk
+		// action no longer running asked for and nothing holds or has decided
+		// ends here, and its row is told.
+		if err := endStoppedBulkCleanups(ctx, q, appRegistrationID); err != nil {
+			return err
 		}
 		taken, err := q.TakeExpiredCleanups(ctx, dbq.TakeExpiredCleanupsParams{
 			AppRegistrationID: appRegistrationID, Lease: &lease, LeaseSecs: int32(expiredCleanupLease / time.Second),
@@ -960,6 +1169,10 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					if err := r.auditExpired(ctx, q, app, t, audit.ExpiredCleanupUnconfirmed, d); err != nil {
 						return err
 					}
+					if err := recordBulkOutcome(ctx, q, app.ID, t.BulkActionID, t.KeyID,
+						BulkKeyOutcome{State: BulkKeyUnconfirmed, Message: d["error"].(string)}); err != nil {
+						return err
+					}
 					continue
 				case t.err != nil:
 					res.Failed++
@@ -972,6 +1185,12 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 						return err
 					}
 					res.Again = res.Again || t.again
+					if !t.again {
+						if err := recordBulkOutcome(ctx, q, app.ID, t.BulkActionID, t.KeyID,
+							BulkKeyOutcome{State: BulkKeyFailed, Message: message}); err != nil {
+							return err
+						}
+					}
 					continue
 				}
 				// Anything Lookout writes to Entra goes into the mirror at once,
@@ -994,6 +1213,9 @@ func (r *Rotator) recordExpiredCleanup(ctx context.Context, log *slog.Logger, ap
 					d["recovered"] = true
 				}
 				if err := r.auditExpired(ctx, q, app, t, audit.ExpiredCleanedUp, d); err != nil {
+					return err
+				}
+				if err := recordBulkOutcome(ctx, q, app.ID, t.BulkActionID, t.KeyID, BulkKeyOutcome{State: BulkKeyDeleted}); err != nil {
 					return err
 				}
 				data := notify.UnmanagedClientSecretData{
@@ -1236,6 +1458,9 @@ func expiredDetails(app dbq.GetExpiredCleanupAppRow, t *expiredTarget) map[strin
 	}
 	if app.TeamName != nil {
 		d["team"] = *app.TeamName
+	}
+	if t.BulkActionID != nil {
+		d["bulkActionId"] = t.BulkActionID.String()
 	}
 	return d
 }

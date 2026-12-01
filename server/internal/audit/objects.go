@@ -116,6 +116,9 @@ var NotObjectIDKeys = map[string]string{
 	// case with Microsoft.
 	"graphRequestId":       "Microsoft Graph's ID for a request it answered: no page",
 	"graphClientRequestId": "Microsoft Graph's client request ID for a request it answered: no page",
+	// The bulk action that made a change (bulk-actions.md §8.8), whose
+	// result page comes with the web app's selection.
+	"bulkActionId": "a bulk action, whose result page no sentence links yet",
 }
 
 // objectsOf returns the objects that entries name, as they'll be sent,

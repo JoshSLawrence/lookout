@@ -1306,18 +1306,23 @@ func (s *Service) getIn(ctx context.Context, q *dbq.Queries, m tenancy.Membershi
 // manages its Team. The change checks all of it again under the
 // Organization's lock.
 func (s *Service) checkManageable(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID) (dbq.AppRegistrationView, error) {
-	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
+	return checkManageable(ctx, s.q, m, appRegistrationID)
+}
+
+// checkManageable is Service.checkManageable through q.
+func checkManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID uuid.UUID) (dbq.AppRegistrationView, error) {
+	app, err := appRegistration(ctx, q, m, appRegistrationID)
 	if err != nil {
 		return dbq.AppRegistrationView{}, err
 	}
-	pol, err := s.q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
+	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if err != nil {
 		return dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
 	}
 	if err := Rotatable(app, pol.WriteMode); err != nil {
 		return dbq.AppRegistrationView{}, err
 	}
-	team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
+	team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.AppRegistrationView{}, ErrNotClaimed
 	}

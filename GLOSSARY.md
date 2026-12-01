@@ -177,6 +177,10 @@ _Avoid_: Delay, grace period
 **Cleanup**:
 Deleting from its app registration a client secret that's finished with: a superseded one, on schedule when it expires or on demand as a **Forced cleanup**, or an Expired client secret, when a Team owner or Organization admin asks.
 
+**Bulk action**:
+One action a person applies to several rows of a table at once, such as cleaning up the Expired client secrets of 40 app registrations. Lookout does each row on its own, as that person: its own check, its own outcome and its own audit entry. A row the person can't act on is skipped, with the reason.
+_Avoid_: Batch, mass action, multi-edit
+
 **Broken binding**:
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
 

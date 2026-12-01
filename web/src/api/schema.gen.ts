@@ -2424,6 +2424,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/bulk-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List bulk actions
+         * @description The signed-in Account's bulk actions, newest first, at most 100: so a
+         *     page can show the progress of those running after a reload. With
+         *     `mine=false`, an Organization admin lists everyone's; anyone else
+         *     gets 403 `organization_admin_required`.
+         */
+        get: operations["listBulkActions"];
+        put?: never;
+        /**
+         * Prepare a bulk action
+         * @description Prepares a bulk action: one action applied to many rows of a list at
+         *     once. Nothing happens yet. Lookout works out the rows, checks each
+         *     from its database as the signed-in Account, and stores them, in one
+         *     statement, however many there are: what the confirm dialog shows,
+         *     and exactly what `start` then does. Any Organization member may
+         *     prepare one; a row they can't act on is skipped, with the reason,
+         *     never refused as a whole.
+         *
+         *     `selection` is either `ids`, the rows ticked by hand, or `query`,
+         *     every row of the list that matches its search and filters, as the
+         *     list endpoint's own parameters, less `except`. A query's rows are
+         *     the list's, in the list's order, by construction: the list endpoint
+         *     and this one parse its parameters with the same code. IDs that
+         *     aren't the Organization's are never selected.
+         *
+         *     `app_registrations.clean_up_expired` deletes the Expired client
+         *     secrets of each app registration, as its own Clean up expired does:
+         *     only where a Team claims it, by Team owners of that Team and
+         *     Organization admins, and where its Entra tenant's write mode lets
+         *     Lookout write to it. Others are skipped, and `skipped` counts them
+         *     by reason.
+         *
+         *     A prepared bulk action can be started for 15 minutes, by the
+         *     Account that prepared it; then it's deleted.
+         */
+        post: operations["prepareBulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a bulk action
+         * @description A bulk action's status and counts: what its progress line reads. The
+         *     Account that prepared it and Organization admins may read it;
+         *     anyone else gets 404.
+         */
+        get: operations["getBulkAction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a bulk action's rows
+         * @description A page of a bulk action's rows, in the list's order: each object's
+         *     ID and its name as it was, its state, and why it was skipped or
+         *     failed, or what was done. Who may read it is as for the bulk action.
+         */
+        get: operations["listBulkActionItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a bulk action
+         * @description Starts a prepared bulk action, as the Account that prepared it: the
+         *     worker then does each row as that Account, checking again that it
+         *     may, with its own outcome and audit entry, and records
+         *     `bulk_action.started` now and `bulk_action.finished` at the end.
+         *     It acts on exactly the rows prepared, not one more.
+         *
+         *     `confirm` is the phrase the bulk action's `confirmPhrase` gives,
+         *     typed by the person: capitals, spaces and commas don't matter, but
+         *     the words and the number do. A wrong or missing one answers 422
+         *     `confirmation_mismatch` and starts nothing. One that acts on a single
+         *     row has no phrase, and needs none.
+         *
+         *     Starting one that's already started answers 200 with its state and
+         *     starts nothing. One prepared more than 15 minutes ago answers 409
+         *     `bulk_action_expired`; one with nothing to do, 409 `nothing_to_do`;
+         *     and an Account with 3 bulk actions running, 429
+         *     `bulk_actions_running`. An Organization admin who didn't prepare it
+         *     gets 403; anyone else, 404.
+         */
+        post: operations["startBulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a bulk action
+         * @description Stops a running bulk action at once: rows not yet started are
+         *     marked `not_started`, rows done stay done, and the few running
+         *     finish. It records `bulk_action.stopped`. The Account that started
+         *     it and Organization admins may stop it; anyone else gets 404.
+         *     Stopping one that has stopped or finished answers 200 with its
+         *     state; one only prepared, 409 `bulk_action_not_started`.
+         */
+        post: operations["stopBulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim": {
         parameters: {
             query?: never;
@@ -6168,6 +6324,196 @@ export interface components {
             /** @description The key IDs of the Expired client secrets to delete, as the person confirmed them. */
             keyIds: string[];
         };
+        /**
+         * @description The master list's search, filters and order: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
+         *     `cursor` and `limit`. Each means what its parameter does there, and
+         *     the server parses both with the same code.
+         */
+        AppRegistrationListQuery: {
+            /** Format: uuid */
+            entraTenantId?: string;
+            name?: string;
+            /** Format: uuid */
+            teamId?: string;
+            claimed?: boolean;
+            managed?: boolean;
+            management?: components["schemas"]["Management"][];
+            hasUnmanagedClientSecrets?: boolean;
+            hasExemptClientSecrets?: boolean;
+            hasClientSecretsWithoutExpiryWarnings?: boolean;
+            minClientSecrets?: number;
+            maxClientSecrets?: number;
+            expiringWithinDays?: number;
+            hasExpiredClientSecrets?: boolean;
+            hasOrphanedClientSecrets?: boolean;
+            hasExpiredUnmanagedClientSecrets?: boolean;
+            hasOrphanedAttentionClientSecrets?: boolean;
+            unmanagedExpiringWithinDays?: number;
+            hasSupersededClientSecrets?: boolean;
+            rotatingWithinDays?: number;
+            /** @enum {string} */
+            bindingState?: "attention" | "broken" | "failing" | "paused";
+            writeAccess?: boolean;
+            /** @enum {string} */
+            sort?: "name" | "nextExpiry" | "clientSecretCount";
+            /** @enum {string} */
+            order?: "asc" | "desc";
+        };
+        /**
+         * @description What a bulk action does, named for its list:
+         *     `app_registrations.clean_up_expired` deletes each app registration's
+         *     Expired client secrets.
+         * @enum {string}
+         */
+        BulkActionName: "app_registrations.clean_up_expired";
+        /**
+         * @description `prepared`, until it's started; then `running`, until it has no rows
+         *     left to do, when it's `finished`; or `stopped`.
+         * @enum {string}
+         */
+        BulkActionStatus: "prepared" | "running" | "stopped" | "finished";
+        /**
+         * @description A row's state: `skipped` with the reason, as it was prepared or as it
+         *     ran; `waiting` to start; `running`, which includes waiting to try
+         *     again (`nextTryAt`); `done`; `failed`, with why; or `not_started`, as
+         *     the bulk action was stopped first.
+         * @enum {string}
+         */
+        BulkActionItemState: "skipped" | "waiting" | "running" | "done" | "failed" | "not_started";
+        /**
+         * @description Which rows: `ids`, those ticked by hand, or `query`, every row of the
+         *     list that matches it, less `except`. Exactly one of `ids` and `query`.
+         */
+        BulkSelection: {
+            ids?: string[];
+            query?: components["schemas"]["AppRegistrationListQuery"];
+            /** @description Rows the query matches that were unticked, by ID. Only with `query`. */
+            except?: string[];
+        };
+        PrepareBulkActionRequest: {
+            action: components["schemas"]["BulkActionName"];
+            selection: components["schemas"]["BulkSelection"];
+        };
+        StartBulkActionRequest: {
+            /** @description The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row. */
+            confirm?: string;
+        };
+        /** @description How many rows are in each state, and in all. */
+        BulkActionCounts: {
+            total: number;
+            skipped: number;
+            waiting: number;
+            running: number;
+            done: number;
+            failed: number;
+            notStarted: number;
+        };
+        BulkActionSkip: {
+            /**
+             * @description Why, as a code: `nothing_expired`, `exempt`, `not_claimed`,
+             *     `forbidden`, `no_write_access`, `not_owner`, `deleted_in_entra`
+             *     or `connection_app_registration` as it was prepared, or as it
+             *     ran, `nothing_to_clean_up`, or `asked_again` when someone asked for
+             *     each of its client secrets again, whose request does them.
+             */
+            reason: string;
+            /** @description Why, for the person, saying what to do where there's something to do. */
+            message: string;
+            count: number;
+        };
+        BulkAction: {
+            /** Format: uuid */
+            id: string;
+            action: components["schemas"]["BulkActionName"];
+            status: components["schemas"]["BulkActionStatus"];
+            /**
+             * Format: uuid
+             * @description The Account that prepared it, which it runs as. Absent once that Account is gone.
+             */
+            preparedBy?: string;
+            preparedByName?: string;
+            /** Format: date-time */
+            preparedAt: string;
+            /**
+             * Format: date-time
+             * @description Until when a prepared one can be started.
+             */
+            expiresAt: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            stoppedAt?: string;
+            stoppedByName?: string;
+            /**
+             * Format: date-time
+             * @description When it had no rows left to do.
+             */
+            endedAt?: string;
+            selection: components["schemas"]["BulkActionSelectionSummary"];
+            counts: components["schemas"]["BulkActionCounts"];
+            /** @description The skipped rows, by reason, the most first. */
+            skipped: components["schemas"]["BulkActionSkip"][];
+            /** @description How many Expired client secrets the rows still to do have, by Lookout's mirror, for a cleanup. */
+            clientSecretsToDelete: number;
+            /** @description How many client secrets the rows done deleted, each audited. */
+            clientSecretsDeleted: number;
+            /**
+             * @description While it's prepared, the phrase `start` asks for, such as "clean up
+             *     668 expired client secrets". Absent when it acts on one row or
+             *     none, which need none.
+             */
+            confirmPhrase?: string;
+            /**
+             * @description About how long the rows still to do take, at the pace of each Entra
+             *     tenant's bulk write budget, 270 writes a minute, so that no minute has
+             *     more than 300, taking the slowest
+             *     tenant: 0 for an action that doesn't call Entra.
+             */
+            estimatedSeconds: number;
+        };
+        /** @description What it was prepared from, for its result page's line. */
+        BulkActionSelectionSummary: {
+            /** @enum {string} */
+            kind: "ids" | "query";
+            query?: components["schemas"]["AppRegistrationListQuery"];
+            /** @description How many IDs were sent, for `ids`. */
+            ids?: number;
+            /** @description How many rows were unticked, for `query`. */
+            except?: number;
+        };
+        BulkActionList: {
+            bulkActions: components["schemas"]["BulkAction"][];
+        };
+        BulkActionItem: {
+            /** @description Its place in the list. */
+            position: number;
+            /** Format: uuid */
+            objectId: string;
+            /** @description The object's name as it was prepared. */
+            name: string;
+            state: components["schemas"]["BulkActionItemState"];
+            /** @description Why it was skipped, as a code (`BulkActionSkip`). */
+            reason?: string;
+            /** @description What was done, or why not, in one line. */
+            message?: string;
+            /** @description The client secrets it deleted, by key ID. */
+            deletedKeyIds: string[];
+            /** @description How many times the worker took it. */
+            attempts: number;
+            /**
+             * Format: date-time
+             * @description When it's tried again, while it waits to be.
+             */
+            nextTryAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        BulkActionItemPage: {
+            items: components["schemas"]["BulkActionItem"][];
+            /** @description The cursor for the next page; absent on the last. */
+            nextCursor?: string;
+        };
         ExpiredCleanupQueued: {
             /** @description The key IDs queued for deletion, in the order asked. */
             queued: string[];
@@ -6668,6 +7014,8 @@ export interface components {
         KeyVaultConnectionId: string;
         /** @description Lookout's ID for the Registered vault. */
         RegisteredVaultId: string;
+        /** @description The bulk action's ID. */
+        BulkActionId: string;
         /** @description Lookout's ID for the app registration. */
         AppRegistrationId: string;
         /** @description Lookout's ID for the client secret. */
@@ -10003,6 +10351,224 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    listBulkActions: {
+        parameters: {
+            query?: {
+                /** @description Only the signed-in Account's own (true, the default), or everyone's (false, Organization admins only). */
+                mine?: boolean;
+                /** @description Only those with this status. */
+                status?: components["schemas"]["BulkActionStatus"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bulk actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkActionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    prepareBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareBulkActionRequest"];
+            };
+        };
+        responses: {
+            /** @description The bulk action is prepared, with its counts. Nothing has happened yet. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    getBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bulk action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBulkActionItems: {
+        parameters: {
+            query?: {
+                /** @description Only rows in this state. */
+                outcome?: components["schemas"]["BulkActionItemState"];
+                /** @description The `nextCursor` of the previous page, requested with the same `outcome`. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many rows to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkActionItemPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBulkActionRequest"];
+            };
+        };
+        responses: {
+            /** @description It had already started. Nothing more was started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            /** @description It has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description `confirm` isn't the bulk action's `confirmPhrase`: the code is `confirmation_mismatch`, and the message names the phrase. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The Account has 3 bulk actions running. Wait for one to finish, or stop one. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It has stopped, or had already ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     claimAppRegistration: {

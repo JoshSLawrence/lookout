@@ -43,11 +43,27 @@ type Bucket struct {
 //
 // A clock that steps back makes the bucket look emptier, never fuller.
 func (b Bucket) Take(l Limit, now time.Time) (next Bucket, ok bool, wait time.Duration) {
+	return b.TakeN(l, 1, now)
+}
+
+// TakeN takes n tokens from b at now, all or none, as Take takes one. More
+// than l.Burst can never be there at once, so n more than that are given
+// once the bucket has been full for as long as the tokens over its burst
+// take to come, as if it could hold them; so over any span no more go than
+// the burst and that span's refill, however large n is.
+func (b Bucket) TakeN(l Limit, n int, now time.Time) (next Bucket, ok bool, wait time.Duration) {
+	n = max(n, 1)
+	if over := n - l.Burst; over > 0 {
+		if ready := b.FullAt.Add(l.Every * time.Duration(over)); now.Before(ready) {
+			return b, false, ready.Sub(now)
+		}
+		return Bucket{FullAt: now.Add(l.Every * time.Duration(n))}, true, 0
+	}
 	full := b.FullAt
 	if full.Before(now) {
 		full = now
 	}
-	full = full.Add(l.Every)
+	full = full.Add(l.Every * time.Duration(n))
 	if short := full.Sub(now) - l.refillTime(); short > 0 {
 		return b, false, short
 	}

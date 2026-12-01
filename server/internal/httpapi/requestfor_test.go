@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -1117,6 +1118,19 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, bindingPathOf(app, b)+"/note", api.SetNoteRequest{Body: "Read by the payroll job", Version: 0})
 	},
 
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions": orgStatic(http.MethodGet, "/bulk-actions", nil),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions": func(tg target) opRequest {
+		app, _ := tg.o.freshExpiredApp()
+		return tg.at(http.MethodPost, "/bulk-actions", api.PrepareBulkActionRequest{
+			Action: api.BulkActionName(bulk.CleanUpExpired), Selection: api.BulkSelection{Ids: &[]uuid.UUID{app.Id}},
+		})
+	},
+
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}":        ownBulkAction(""),
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items":  ownBulkAction("/items"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start": startOwnBulkAction,
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop":  stopTeamOwnersBulkAction,
+
 	"GET /api/v1/orgs/{orgSlug}/claim-requests": orgStatic(http.MethodGet, "/claim-requests", nil),
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/claim-requests/"+tg.o.freshClaimRequest(tg.o.freshTeamOwnerOfTeam()).Id.String()+"/approve", api.DecideClaimRequestRequest{})
@@ -1200,6 +1214,68 @@ var requestBuilders = map[string]requestBuilder{
 		return opRequest{method: http.MethodDelete, path: "/api/v1/platform/operators/" + tg.o.s.freshOperator().String()}
 	},
 	"GET /api/v1/platform/audit": static(http.MethodGet, "/api/v1/platform/audit"),
+}
+
+// prepareBulkAs prepares, as b, Clean up expired on a fresh claimed app
+// registration with an Expired client secret, which only the Team's owners
+// and Organization admins may clean up.
+func (o *matrixOrg) prepareBulkAs(b *browser) api.BulkAction {
+	h := o.s.h
+	h.t.Helper()
+	app, _ := o.freshExpiredApp()
+	res := h.call(b, http.MethodPost, o.path("/bulk-actions"), api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.CleanUpExpired), Selection: api.BulkSelection{Ids: &[]uuid.UUID{app.Id}},
+	})
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.BulkAction](h.t, res)
+}
+
+// ownBulkAction is a request under a fresh bulk action of the persona's
+// own, or of the Organization's plain member if the persona isn't a member.
+func ownBulkAction(rest string) requestBuilder {
+	return func(tg target) opRequest {
+		b, ok := tg.o.members[tg.as]
+		if !ok {
+			b = tg.o.s.browserFor(tg.o.memberID)
+		}
+		return tg.at(http.MethodGet, "/bulk-actions/"+tg.o.prepareBulkAs(b).Id.String()+rest, nil)
+	}
+}
+
+// othersBulkAction is a request under a fresh bulk action the
+// Organization's plain member prepared: GET, or POST for /start.
+func othersBulkAction(rest string) requestBuilder {
+	return func(tg target) opRequest {
+		a := tg.o.prepareBulkAs(tg.o.s.browserFor(tg.o.memberID))
+		if rest == "/start" {
+			return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+rest, api.StartBulkActionRequest{})
+		}
+		return tg.at(http.MethodGet, "/bulk-actions/"+a.Id.String()+rest, nil)
+	}
+}
+
+// startOwnBulkAction starts a fresh bulk action of the persona's own, of
+// one row, so it needs no phrase. The persona's earlier ones are ended
+// first, so the most an Account may have running refuses no request.
+func startOwnBulkAction(tg target) opRequest {
+	b, ok := tg.o.members[tg.as]
+	if !ok {
+		b = tg.o.s.browserFor(tg.o.memberID)
+	}
+	tg.o.s.h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE account_id = $1 AND status = 'running'`, b.accountID)
+	return tg.at(http.MethodPost, "/bulk-actions/"+tg.o.prepareBulkAs(b).Id.String()+"/start", api.StartBulkActionRequest{})
+}
+
+// stopTeamOwnersBulkAction stops a fresh bulk action the Team owner
+// prepared, running: as it would be once started, without the job.
+func stopTeamOwnersBulkAction(tg target) opRequest {
+	by := tg.o.teamOwner
+	if by == nil {
+		by = tg.o.admin
+	}
+	a := tg.o.prepareBulkAs(by)
+	tg.o.s.h.exec(`UPDATE bulk_actions SET status = 'running', started_at = now() WHERE id = $1`, a.Id)
+	return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+"/stop", nil)
 }
 
 // ownSubscription is a fresh Subscription of the persona's own, or of the

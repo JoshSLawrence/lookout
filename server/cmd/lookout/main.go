@@ -30,6 +30,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -278,6 +279,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		OptOuts:             optout.New(pool),
 		ExtraAddresses:      extraaddress.New(pool, recorder),
 		Orphans:             orphans.New(pool),
+		Bulk:                bulk.New(pool, jobs, log),
 		SignInStarts:        httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:      httpapi.NewMemberSearchLimiter(nil),
 		AuditExports:        httpapi.NewAuditExportLimiter(pool.Config().MaxConns),

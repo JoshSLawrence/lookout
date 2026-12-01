@@ -1,0 +1,695 @@
+// Package bulk runs bulk actions (bulk-actions.md §8): one action a person
+// applies to many rows of a list at once, such as cleaning up the expired
+// client secrets of every app registration that matches a search.
+//
+// A bulk action is prepared, then started. Preparing works out the rows,
+// checks each from the database as the person, and stores them, in one
+// statement however many there are; nothing happens yet, and what's stored is
+// exactly what runs. Starting it, with the phrase the dialog asks for, queues
+// one job (RunArgs) on a queue of its own, which does each row as the person,
+// through the single action's own code: its own permission check, under the
+// Organization's lock, its own outcome and its own audit entry. A row that
+// fails doesn't stop the others, and nothing is undone. Writes to Entra are
+// paced by a budget for each Entra tenant (budget.go).
+//
+// It has one action so far, app_registrations.clean_up_expired, which calls
+// package bindings' Clean up expired (#400).
+package bulk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Action is what a bulk action does, named for its list.
+type Action string
+
+// Actions.
+const (
+	// CleanUpExpired deletes each app registration's Expired client secrets,
+	// as one app registration's own Clean up expired does.
+	CleanUpExpired Action = "app_registrations.clean_up_expired"
+)
+
+// Valid reports whether a is an Action.
+func (a Action) Valid() bool { return a == CleanUpExpired }
+
+// Status is a bulk action's status.
+type Status string
+
+// Statuses.
+const (
+	StatusPrepared Status = "prepared"
+	StatusRunning  Status = "running"
+	StatusStopped  Status = "stopped"
+	StatusFinished Status = "finished"
+)
+
+// Valid reports whether s is a Status.
+func (s Status) Valid() bool {
+	switch s {
+	case StatusPrepared, StatusRunning, StatusStopped, StatusFinished:
+		return true
+	}
+	return false
+}
+
+// State is a row's state.
+type State string
+
+// States.
+const (
+	StateSkipped    State = "skipped"
+	StateWaiting    State = "waiting"
+	StateRunning    State = "running"
+	StateDone       State = "done"
+	StateFailed     State = "failed"
+	StateNotStarted State = "not_started"
+)
+
+// Valid reports whether s is a State.
+func (s State) Valid() bool {
+	switch s {
+	case StateSkipped, StateWaiting, StateRunning, StateDone, StateFailed, StateNotStarted:
+		return true
+	}
+	return false
+}
+
+const (
+	// PreparedFor is how long a prepared bulk action can be started: after
+	// that the list may have changed, and the purge deletes it.
+	PreparedFor = 15 * time.Minute
+	// KeptFor is how long a bulk action and its rows are kept after it
+	// ends. The audit entries are the lasting record.
+	KeptFor = 30 * 24 * time.Hour
+	// MaxRunning is how many bulk actions an Account may have running at
+	// once.
+	MaxRunning = 3
+	// MaxListed is the most bulk actions List returns.
+	MaxListed = 100
+	// MaxIDs is the most rows a selection may name by ID, or leave out.
+	MaxIDs = 25000
+)
+
+// Errors.
+var (
+	// ErrExpired: it was prepared more than PreparedFor ago.
+	ErrExpired = errors.New("bulk action expired")
+	// ErrNothingToDo: every row is skipped.
+	ErrNothingToDo = errors.New("bulk action has nothing to do")
+	// ErrNotStarted: stopping one that's only prepared.
+	ErrNotStarted = errors.New("bulk action not started")
+	// ErrNotPreparer: an Organization admin starting one someone else
+	// prepared, which only that person may.
+	ErrNotPreparer = errors.New("only the person who prepared a bulk action may start it")
+	// ErrInvalidSelection: a selection that names no rows, or both IDs and a
+	// query, or neither, or too many IDs.
+	ErrInvalidSelection = errors.New("invalid selection")
+	// ErrNoneFound: a selection by ID that names none of the Organization's
+	// rows. One that names some has the others left out.
+	ErrNoneFound = errors.New("none of the selected rows is the Organization's")
+)
+
+// ConfirmationError means start was sent without the bulk action's phrase.
+type ConfirmationError struct {
+	// Phrase is the phrase to type.
+	Phrase string
+}
+
+func (e *ConfirmationError) Error() string {
+	return "That isn’t the phrase for this action. Type “" + e.Phrase + "”."
+}
+
+// RunningLimitError means the Account already has MaxRunning bulk actions
+// running.
+type RunningLimitError struct{ Running int }
+
+func (e *RunningLimitError) Error() string {
+	return fmt.Sprintf("You have %d bulk actions running. Wait for one to finish, or stop one.", e.Running)
+}
+
+// Query is a list's search, filters and order, as its endpoint parses them.
+type Query struct {
+	Filter     entra.Filter
+	Sort       entra.Sort
+	Descending bool
+	// Raw is the query as it was sent, kept with the bulk action for its
+	// result page's line and its audit entry. Never a secret: a list's
+	// parameters are names, IDs and yes-or-no filters.
+	Raw json.RawMessage
+}
+
+// Selection is which rows: IDs ticked by hand, or every row Query matches
+// but Except.
+type Selection struct {
+	IDs    []uuid.UUID
+	Query  *Query
+	Except []uuid.UUID
+}
+
+func (sel Selection) validate() error {
+	switch {
+	case (sel.Query == nil) == (len(sel.IDs) == 0):
+		return fmt.Errorf("%w: give either ids, with at least one, or query", ErrInvalidSelection)
+	case sel.Query == nil && len(sel.Except) > 0:
+		return fmt.Errorf("%w: except goes with query, not ids", ErrInvalidSelection)
+	case len(sel.IDs) > MaxIDs || len(sel.Except) > MaxIDs:
+		return fmt.Errorf("%w: at most %d IDs", ErrInvalidSelection, MaxIDs)
+	}
+	return nil
+}
+
+// selectionRecord is what's kept of a selection.
+type selectionRecord struct {
+	Kind   string          `json:"kind"`
+	Query  json.RawMessage `json:"query,omitempty"`
+	IDs    int             `json:"ids,omitempty"`
+	Except int             `json:"except,omitempty"`
+}
+
+func (sel Selection) record() selectionRecord {
+	if sel.Query != nil {
+		raw := sel.Query.Raw
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
+	}
+	return selectionRecord{Kind: "ids", IDs: len(sel.IDs)}
+}
+
+// SelectionSummary is what a bulk action was prepared from.
+type SelectionSummary struct {
+	// Kind is "ids" or "query".
+	Kind string
+	// Query is the list's query as it was sent, for "query".
+	Query json.RawMessage
+	// IDs is how many IDs were sent, for "ids"; Except how many rows were
+	// left out of a query's.
+	IDs, Except int
+}
+
+// Counts are how many rows are in each state.
+type Counts struct {
+	Total, Skipped, Waiting, Running, Done, Failed, NotStarted int
+}
+
+// Skip is how many rows were skipped for one reason, and what it says.
+type Skip struct {
+	Reason, Message string
+	Count           int
+}
+
+// BulkAction is a bulk action as its progress line and result page read it.
+type BulkAction struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	Action         Action
+	Status         Status
+	// PreparedBy is the Account that prepared it, which it runs as, or nil
+	// once that Account is gone.
+	PreparedBy     *uuid.UUID
+	PreparedByName *string
+	PreparedAt     time.Time
+	StartedAt      *time.Time
+	StoppedAt      *time.Time
+	StoppedByName  *string
+	EndedAt        *time.Time
+	Selection      SelectionSummary
+	Counts         Counts
+	Skipped        []Skip
+	// ClientSecretsToDelete is how many Expired client secrets the rows
+	// still waiting have, by the mirror as it was prepared;
+	// ClientSecretsDeleted how many the rows deleted, each audited.
+	ClientSecretsToDelete, ClientSecretsDeleted int
+	// ConfirmPhrase is the phrase start asks for, while it's prepared and
+	// acts on more than one row; "" if it needs none.
+	ConfirmPhrase string
+	// Estimate is about how long the rows still waiting take at the pace of
+	// the Entra tenants' bulk write budgets, the slowest one's.
+	Estimate time.Duration
+}
+
+// ExpiresAt is until when a prepared bulk action can be started.
+func (b BulkAction) ExpiresAt() time.Time { return b.PreparedAt.Add(PreparedFor) }
+
+// Item is one row of a bulk action.
+type Item struct {
+	Position        int
+	ObjectID        uuid.UUID
+	Name            string
+	State           State
+	Reason, Message *string
+	// DeletedKeyIDs are the client secrets it deleted, and Outcomes what
+	// came of each it asked for, by key ID (bindings.BulkKeyOutcome).
+	DeletedKeyIDs []uuid.UUID
+	Outcomes      map[uuid.UUID]bindings.BulkKeyOutcome
+	Attempts      int
+	NextTryAt     *time.Time
+	FinishedAt    *time.Time
+	EntraTenantID *uuid.UUID
+}
+
+// Service prepares, starts, stops and reads bulk actions.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	jobs *river.Client[pgx.Tx]
+	log  *slog.Logger
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+}
+
+// New returns a Service that queues bulk actions' jobs with jobs.
+func New(pool *pgxpool.Pool, jobs *river.Client[pgx.Tx], log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Service{pool: pool, q: dbq.New(pool), jobs: jobs, log: log, Now: time.Now}
+}
+
+// Prepare prepares a bulk action of action on sel, as m: it works out the
+// rows, checks each from the database as m, and stores them, in one
+// statement. Nothing happens to them yet. Any member may prepare one; a row
+// they may not act on is skipped, with the reason.
+func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Action, sel Selection) (BulkAction, error) {
+	if !action.Valid() {
+		return BulkAction{}, fmt.Errorf("%w: unknown action %q", ErrInvalidSelection, action)
+	}
+	if err := sel.validate(); err != nil {
+		return BulkAction{}, err
+	}
+	record, err := json.Marshal(sel.record())
+	if err != nil {
+		return BulkAction{}, fmt.Errorf("record the selection: %w", err)
+	}
+	id := uuid.New()
+	now := s.Now()
+	// The rows count, and later ask for, only client secrets that expired
+	// by this, which the person then confirms.
+	expiredBefore := now.Add(-bindings.ExpiredCleanupMargin)
+	err = inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := q.InsertBulkAction(ctx, dbq.InsertBulkActionParams{
+			ID: id, OrganizationID: m.OrgID, AccountID: &m.AccountID, Action: string(action), Selection: record, ExpiredBefore: expiredBefore,
+		}); err != nil {
+			return fmt.Errorf("record the bulk action: %w", err)
+		}
+		n, err := insertItems(ctx, tx, id, m, sel, now, expiredBefore)
+		if err != nil {
+			return err
+		}
+		if n == 0 && sel.Query == nil {
+			return ErrNoneFound
+		}
+		s.log.InfoContext(ctx, "prepared a bulk action", "organization_id", m.OrgID, "bulk_action_id", id, "action", action, "rows", n)
+		return nil
+	})
+	if err != nil {
+		return BulkAction{}, err
+	}
+	return s.read(ctx, s.q, m.OrgID, id)
+}
+
+// Get returns one of the Organization's bulk actions, which only the
+// Account that prepared it and Organization admins may read: anyone else
+// gets tenancy.ErrNotFound.
+func (s *Service) Get(ctx context.Context, m tenancy.Membership, id uuid.UUID) (BulkAction, error) {
+	b, err := s.read(ctx, s.q, m.OrgID, id)
+	if err != nil {
+		return BulkAction{}, err
+	}
+	if !mayRead(m, b.PreparedBy) {
+		return BulkAction{}, tenancy.ErrNotFound
+	}
+	return b, nil
+}
+
+// mayRead reports whether m may read a bulk action that preparedBy
+// prepared.
+func mayRead(m tenancy.Membership, preparedBy *uuid.UUID) bool {
+	return m.IsAdmin() || (preparedBy != nil && *preparedBy == m.AccountID)
+}
+
+// List returns the Organization's bulk actions, newest first, at most
+// MaxListed: m's own, or with all, everyone's, which only an Organization
+// admin may list (tenancy.ErrForbidden); those with status, if it's set.
+func (s *Service) List(ctx context.Context, m tenancy.Membership, all bool, status *Status) ([]BulkAction, error) {
+	if all && !m.IsAdmin() {
+		return nil, tenancy.ErrForbidden
+	}
+	p := dbq.ListBulkActionsParams{OrganizationID: m.OrgID, MaxRows: MaxListed}
+	if !all {
+		p.AccountID = &m.AccountID
+	}
+	if status != nil {
+		p.Status = new(string(*status))
+	}
+	rows, err := s.q.ListBulkActions(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("list bulk actions: %w", err)
+	}
+	out := make([]BulkAction, 0, len(rows))
+	for _, r := range rows {
+		b, err := s.complete(ctx, s.q, dbq.GetBulkActionRow(r))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// Items returns a page of a bulk action's rows, in the list's order, after
+// position after, those in state, if it's set, and the position to ask for
+// the next page after, or 0 on the last. Who may read them is as for Get.
+func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID, state *State, after, limit int) ([]Item, int, error) {
+	if after < 0 || after > math.MaxInt32 || limit < 1 || limit > entra.MaxPageSize {
+		return nil, 0, fmt.Errorf("%w: a page starts after a row's position, and holds 1 to %d rows", ErrInvalidSelection, entra.MaxPageSize)
+	}
+	if _, err := s.Get(ctx, m, id); err != nil {
+		return nil, 0, err
+	}
+	p := dbq.ListBulkActionItemsParams{BulkActionID: id, After: int32(after), MaxRows: int32(limit) + 1}
+	if state != nil {
+		p.State = new(string(*state))
+	}
+	rows, err := s.q.ListBulkActionItems(ctx, p)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list the bulk action's rows: %w", err)
+	}
+	next := 0
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = int(rows[len(rows)-1].Position)
+	}
+	out := make([]Item, len(rows))
+	for i, r := range rows {
+		var outcomes map[uuid.UUID]bindings.BulkKeyOutcome
+		if err := json.Unmarshal(r.Outcomes, &outcomes); err != nil {
+			return nil, 0, fmt.Errorf("read what came of a row's client secrets: %w", err)
+		}
+		deleted := []uuid.UUID{}
+		for _, k := range slices.SortedFunc(maps.Keys(outcomes), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }) {
+			if outcomes[k].State == bindings.BulkKeyDeleted {
+				deleted = append(deleted, k)
+			}
+		}
+		out[i] = Item{
+			Position: int(r.Position), ObjectID: r.ObjectID, Name: r.Name, State: State(r.State), Reason: r.Reason, Message: r.Message,
+			DeletedKeyIDs: deleted, Outcomes: outcomes, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
+		}
+		if r.State == string(StateRunning) {
+			out[i].NextTryAt = r.NotBefore
+		}
+	}
+	return out, next, nil
+}
+
+// Start starts a prepared bulk action, as the Account that prepared it,
+// which only it may: an Organization admin who didn't gets ErrNotPreparer,
+// and anyone else tenancy.ErrNotFound. confirm is the phrase the person
+// typed, which must be its ConfirmPhrase (ConfirmationError) if it acts on
+// more than one row. started is false if it had already started, when
+// nothing more is started. It queues the one job that does its rows, and
+// audits that it started.
+func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID, confirm string) (b BulkAction, started bool, err error) {
+	err = inTx(ctx, s.pool, s.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		started = false
+		role, err := tenancy.LockAsMember(ctx, q, m)
+		if err != nil {
+			return err
+		}
+		row, err := q.LockBulkAction(ctx, dbq.LockBulkActionParams{OrganizationID: m.OrgID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("lock the bulk action: %w", err)
+		}
+		if row.AccountID == nil || *row.AccountID != m.AccountID {
+			if role == tenancy.RoleAdmin {
+				return ErrNotPreparer
+			}
+			return tenancy.ErrNotFound
+		}
+		if Status(row.Status) != StatusPrepared {
+			return nil
+		}
+		if s.Now().After(row.PreparedAt.Add(PreparedFor)) {
+			return ErrExpired
+		}
+		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status, PreparedAt: row.PreparedAt})
+		if err != nil {
+			return err
+		}
+		if cur.Counts.Waiting == 0 {
+			return ErrNothingToDo
+		}
+		if cur.ConfirmPhrase != "" && normalizePhrase(confirm) != normalizePhrase(cur.ConfirmPhrase) {
+			return &ConfirmationError{Phrase: cur.ConfirmPhrase}
+		}
+		running, err := q.CountRunningBulkActions(ctx, dbq.CountRunningBulkActionsParams{OrganizationID: m.OrgID, AccountID: &m.AccountID})
+		if err != nil {
+			return fmt.Errorf("count the bulk actions running: %w", err)
+		}
+		if int(running) >= MaxRunning {
+			return &RunningLimitError{Running: int(running)}
+		}
+		if err := q.StartBulkAction(ctx, id); err != nil {
+			return fmt.Errorf("start the bulk action: %w", err)
+		}
+		if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{BulkActionID: id}, nil); err != nil {
+			return fmt.Errorf("queue the bulk action's job: %w", err)
+		}
+		full, err := q.GetBulkAction(ctx, dbq.GetBulkActionParams{OrganizationID: m.OrgID, ID: id})
+		if err != nil {
+			return fmt.Errorf("read the bulk action: %w", err)
+		}
+		details := map[string]any{
+			"action": row.Action, "rows": cur.Counts.Waiting, "skipped": cur.Counts.Skipped, "selection": json.RawMessage(full.Selection),
+		}
+		if Action(row.Action) == CleanUpExpired {
+			details["clientSecrets"] = cur.ClientSecretsToDelete
+		}
+		if err := audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID, Actor: m.MemberActor(role), Action: audit.BulkActionStarted,
+			TargetType: audit.TargetBulkAction, TargetID: id.String(), Details: details,
+		}); err != nil {
+			return err
+		}
+		started = true
+		return nil
+	})
+	if err != nil {
+		return BulkAction{}, false, err
+	}
+	if started {
+		s.log.InfoContext(ctx, "started a bulk action", "organization_id", m.OrgID, "bulk_action_id", id)
+	}
+	b, err = s.read(ctx, s.q, m.OrgID, id)
+	return b, started, err
+}
+
+// Stop stops a running bulk action at once: rows not started are marked
+// so, rows done stay done, and the cleanups its rows asked for that no job
+// holds or has decided to delete end, as stopped; those running finish what
+// a job holds or has decided. The Account that
+// started it and Organization admins may stop it; anyone else gets
+// tenancy.ErrNotFound. One that has ended is returned as it is; one only
+// prepared is ErrNotStarted. It audits that it stopped, as m.
+func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) (BulkAction, error) {
+	err := inTx(ctx, s.pool, s.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		role, err := tenancy.LockAsMember(ctx, q, m)
+		if err != nil {
+			return err
+		}
+		row, err := q.LockBulkAction(ctx, dbq.LockBulkActionParams{OrganizationID: m.OrgID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("lock the bulk action: %w", err)
+		}
+		if !mayRead(tenancy.Membership{AccountID: m.AccountID, Role: role}, row.AccountID) {
+			return tenancy.ErrNotFound
+		}
+		switch Status(row.Status) {
+		case StatusPrepared:
+			return ErrNotStarted
+		case StatusStopped, StatusFinished:
+			return nil
+		}
+		if err := q.StopBulkAction(ctx, dbq.StopBulkActionParams{ID: id, StoppedBy: &m.AccountID}); err != nil {
+			return fmt.Errorf("stop the bulk action: %w", err)
+		}
+		if _, err := q.MarkBulkItemsNotStarted(ctx, id); err != nil {
+			return fmt.Errorf("mark the rows not started: %w", err)
+		}
+		// What its rows asked for and nothing has decided to delete, or
+		// holds, ends here: only those a job holds or has decided to delete
+		// still finish, as each must be recorded.
+		if err := failCleanups(ctx, q, id, nil, stoppedCleanup, StoppedOutcome); err != nil {
+			return err
+		}
+		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: string(StatusStopped), PreparedAt: row.PreparedAt})
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID, Actor: m.MemberActor(role), Action: audit.BulkActionStopped,
+			TargetType: audit.TargetBulkAction, TargetID: id.String(), Details: countDetails(Action(row.Action), cur),
+		})
+	})
+	if err != nil {
+		return BulkAction{}, err
+	}
+	return s.read(ctx, s.q, m.OrgID, id)
+}
+
+// countDetails are an audit entry's counts of b's rows.
+func countDetails(action Action, b BulkAction) map[string]any {
+	d := map[string]any{
+		"action": string(action), "done": b.Counts.Done, "failed": b.Counts.Failed, "skipped": b.Counts.Skipped,
+		"notStarted": b.Counts.NotStarted, "running": b.Counts.Running,
+	}
+	if action == CleanUpExpired {
+		d["clientSecretsDeleted"] = b.ClientSecretsDeleted
+	}
+	return d
+}
+
+// read reads one of the Organization's bulk actions, with its counts.
+func (s *Service) read(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (BulkAction, error) {
+	row, err := q.GetBulkAction(ctx, dbq.GetBulkActionParams{OrganizationID: orgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BulkAction{}, tenancy.ErrNotFound
+	}
+	if err != nil {
+		return BulkAction{}, fmt.Errorf("read the bulk action: %w", err)
+	}
+	return s.complete(ctx, q, row)
+}
+
+// complete adds row's counts, phrase and estimate.
+func (s *Service) complete(ctx context.Context, q *dbq.Queries, row dbq.GetBulkActionRow) (BulkAction, error) {
+	b := BulkAction{
+		ID: row.ID, OrganizationID: row.OrganizationID, Action: Action(row.Action), Status: Status(row.Status),
+		PreparedBy: row.AccountID, PreparedByName: row.PreparedByName, PreparedAt: row.PreparedAt, StartedAt: row.StartedAt,
+		StoppedAt: row.StoppedAt, StoppedByName: row.StoppedByName, EndedAt: row.EndedAt, Skipped: []Skip{},
+	}
+	if len(row.Selection) > 0 {
+		var rec selectionRecord
+		if err := json.Unmarshal(row.Selection, &rec); err != nil {
+			return BulkAction{}, fmt.Errorf("read the bulk action's selection: %w", err)
+		}
+		b.Selection = SelectionSummary(rec)
+	}
+	states, err := q.CountBulkActionStates(ctx, row.ID)
+	if err != nil {
+		return BulkAction{}, fmt.Errorf("count the bulk action's rows: %w", err)
+	}
+	for _, st := range states {
+		n := int(st.Rows)
+		b.Counts.Total += n
+		b.ClientSecretsDeleted += int(st.Deleted)
+		switch State(st.State) {
+		case StateSkipped:
+			b.Counts.Skipped = n
+		case StateWaiting:
+			b.Counts.Waiting = n
+			b.ClientSecretsToDelete = int(st.Writes)
+		case StateRunning:
+			b.Counts.Running = n
+		case StateDone:
+			b.Counts.Done = n
+		case StateFailed:
+			b.Counts.Failed = n
+		case StateNotStarted:
+			b.Counts.NotStarted = n
+		}
+	}
+	if b.Counts.Skipped > 0 {
+		skips, err := q.CountBulkActionSkips(ctx, row.ID)
+		if err != nil {
+			return BulkAction{}, fmt.Errorf("count the bulk action's skipped rows: %w", err)
+		}
+		for _, k := range skips {
+			b.Skipped = append(b.Skipped, Skip{Reason: k.Reason, Message: k.Message, Count: int(k.Rows)})
+		}
+	}
+	if b.Status == StatusPrepared && b.Counts.Waiting >= 2 {
+		b.ConfirmPhrase = confirmPhrase(b.Action, b.Counts.Waiting, b.ClientSecretsToDelete)
+	}
+	if b.Counts.Waiting > 0 && (b.Status == StatusPrepared || b.Status == StatusRunning) {
+		writes, err := q.CountBulkActionTenantWrites(ctx, row.ID)
+		if err != nil {
+			return BulkAction{}, fmt.Errorf("count the bulk action's writes: %w", err)
+		}
+		most := 0
+		for _, w := range writes {
+			most = max(most, int(w.Writes))
+		}
+		b.Estimate = Estimate(most)
+	}
+	return b, nil
+}
+
+// confirmPhrase is the phrase start asks for: the verb, the count and the
+// noun, in the dialog's own words (§7.3).
+func confirmPhrase(action Action, rows, clientSecrets int) string {
+	switch action {
+	case CleanUpExpired:
+		return "clean up " + groupDigits(clientSecrets) + " expired client secrets"
+	}
+	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
+}
+
+// groupDigits writes n with a comma between each group of three digits.
+func groupDigits(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// normalizePhrase is a phrase as start compares it: capitals, commas and
+// extra spaces don't matter.
+func normalizePhrase(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(s, ",", ""))), " ")
+}
+
+// inTx runs fn in a transaction, committed if fn succeeds.
+func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(tx, q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}

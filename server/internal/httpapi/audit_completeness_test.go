@@ -241,6 +241,14 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": canWrite(
 		"it queues the cleanup: each client secret the worker deletes is audited then, as the Account that asked", audit.ExpiredCleanedUp),
 
+	// Preparing a bulk action changes nothing; starting and stopping one are
+	// audited, in the Organization role of whoever did it (§8.8). Each row's
+	// own change is audited by the worker, as the person.
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions": writesNothing(
+		"prepares a bulk action, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own)":                      writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop (the Team owner's, running)": writes(actsAsMember, audit.BulkActionStopped),
+
 	// Approving claims the app registration for the request's Team.
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": writes(actsAsAdmin, audit.AppRegistrationClaimed, audit.ClaimRequestApproved),
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny":    writes(actsAsAdmin, audit.ClaimRequestDenied),
@@ -297,6 +305,8 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
 	// The worker's, as the person who asked.
 	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
+	// The worker's, as the system, once a bulk action has no rows left.
+	audit.BulkActionFinished: "TestBulkCleanUpExpired",
 	// The worker's, as the person who asked, giving up without knowing.
 	audit.ExpiredCleanupUnconfirmed: "TestCleanUpExpiredKeepsWhatItCantTell",
 	audit.BindingRecovered:          "TestFalseBrokenClearsItself",

@@ -34,61 +34,25 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		return nil, err
 	}
 	p := req.Params
-	o := entra.ListOptions{
-		Size: entra.DefaultPageSize,
-		Sort: entra.SortName,
-		Filter: entra.Filter{
-			EntraTenantID:                         p.EntraTenantId,
-			TeamID:                                p.TeamId,
-			Claimed:                               p.Claimed,
-			Managed:                               p.Managed,
-			HasUnmanagedClientSecrets:             p.HasUnmanagedClientSecrets,
-			HasExemptClientSecrets:                p.HasExemptClientSecrets,
-			HasClientSecretsWithoutExpiryWarnings: p.HasClientSecretsWithoutExpiryWarnings,
-			MinClientSecrets:                      p.MinClientSecrets,
-			MaxClientSecrets:                      p.MaxClientSecrets,
-			ExpiringWithinDays:                    p.ExpiringWithinDays,
-			HasExpiredClientSecrets:               p.HasExpiredClientSecrets,
-			HasOrphanedClientSecrets:              p.HasOrphanedClientSecrets,
-			WriteAccess:                           p.WriteAccess,
-			HasExpiredUnmanagedClientSecrets:      p.HasExpiredUnmanagedClientSecrets,
-			UnmanagedExpiringWithinDays:           p.UnmanagedExpiringWithinDays,
-			HasOrphanedAttentionClientSecrets:     p.HasOrphanedAttentionClientSecrets,
-			HasSupersededClientSecrets:            p.HasSupersededClientSecrets,
-			RotatingWithinDays:                    p.RotatingWithinDays,
-		},
+	// The search, filters and order, as a bulk action's selection parses
+	// them too (listquery.go).
+	query, err := listQueryOf(p)
+	if err != nil {
+		return nil, err
 	}
-	if p.BindingState != nil {
-		o.Filter.BindingState = entra.BindingState(*p.BindingState)
+	lq, bad := parseListQuery(query)
+	if bad != "" {
+		return badRequest(bad), nil
 	}
-	if p.Management != nil {
-		for _, m := range *p.Management {
-			o.Filter.Management = append(o.Filter.Management, entra.Management(m))
-		}
-	}
+	o := entra.ListOptions{Size: entra.DefaultPageSize, Filter: lq.filter, Sort: lq.sort, Descending: lq.descending}
 	if p.Limit != nil {
 		o.Size = *p.Limit
-	}
-	if p.Name != nil {
-		o.Filter.Name = *p.Name
-	}
-	if p.Sort != nil {
-		o.Sort = entra.Sort(*p.Sort)
-	}
-	if p.Order != nil {
-		if *p.Order != api.Asc && *p.Order != api.Desc {
-			return badRequest("order must be asc or desc."), nil
-		}
-		o.Descending = *p.Order == api.Desc
 	}
 	if p.Cursor != nil {
 		o.After = *p.Cursor
 	}
 	if o.Size < 1 || o.Size > entra.MaxPageSize {
 		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", entra.MaxPageSize)), nil
-	}
-	if !o.Sort.Valid() {
-		return badRequest("sort must be name, nextExpiry or clientSecretCount."), nil
 	}
 	// The page, its connections' self-rotations and its Rotation bindings'
 	// counts are read in one snapshot, so a row's client secrets agree

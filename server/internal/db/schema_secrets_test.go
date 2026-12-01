@@ -21,7 +21,7 @@ var credentialLike = regexp.MustCompile(`secret|token|password|passwd|credential
 // freeFormLike matches names of text and jsonb columns that hold free-form
 // content a credential could end up in by mistake: a payload, a request
 // or webhook, a job's arguments, an error, what another service said.
-var freeFormLike = regexp.MustCompile(`payload|webhook|body|args|metadata|details|data|header|url|uri|dsn|connection|config|blob|raw|value|error|reason|message|said`)
+var freeFormLike = regexp.MustCompile(`payload|webhook|body|args|metadata|details|data|header|url|uri|dsn|connection|config|blob|raw|value|error|reason|message|said|outcome`)
 
 // freeFormTypes are the column types freeFormLike applies to.
 var freeFormTypes = []string{"text", "jsonb", "json", "character varying", "ARRAY"}
@@ -116,6 +116,8 @@ var classifiedColumns = map[string]string{
 	"client_secret_attempts.key_id":                            identifier + "the key ID of the client secret a rotation attempt created; never its value",
 	"expired_client_secret_cleanups.key_id":                    identifier + "an Expired client secret's key ID in Entra, queued for cleanup",
 	"orphaned_client_secrets.key_id":                           identifier + "an orphaned client secret's key ID in Entra; Lookout no longer has its value",
+	"bulk_action_items.reason":                                 notSecret + "a code for why a bulk action's row was skipped",
+	"bulk_action_items.key_ids":                                identifier + "the key IDs of the client secrets a bulk action's row was prepared with",
 	"app_registrations.client_secrets_reread_at":               notSecret + "when Lookout last re-read the app registration's client secrets from Entra",
 	"rotation_bindings.key_vault_secret_name":                  identifier + "the Key Vault secret's name, never its value",
 	"rotation_bindings.vault_key_vault_connection_id":          identifier + "the Key Vault connection recorded for an unregistered vault",
@@ -131,6 +133,8 @@ var classifiedColumns = map[string]string{
 	"binding_client_secrets.cleanup_error":            swept + "why removing a superseded client secret failed",
 	"expired_client_secret_cleanups.cleanup_error":    swept + "why removing an Expired client secret failed",
 	"expired_client_secret_cleanups.bad_request_said": swept + "what Graph said when removePassword answered 400",
+	"bulk_action_items.message":                       swept + "what a bulk action's row did, or why not",
+	"bulk_action_items.outcomes":                      swept + "what came of each of a bulk action's row's client secrets, by key ID, and why",
 	"connection_self_rotations.last_error":            swept + "why the last self-rotation failed, and what to do",
 	"entra_tenants.last_sync_error":                   swept + "why the last sync failed",
 	"notification_deliveries.last_error":              swept + "why an email couldn't be sent",
