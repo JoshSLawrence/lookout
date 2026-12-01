@@ -855,6 +855,101 @@ describe("SettingsForm, with parts that come and go", () => {
       expect(bar()).not.toBeInTheDocument();
     });
   });
+
+  it("doesn't say it again when a part holding its settings comes back", async () => {
+    const { parts } = partsFor((key) => Promise.reject(new Error(`${key} is no longer allowed.`)));
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await within(theBar()).findByRole("alert");
+    withParts(parts.filter((p) => !p.keys.includes("b")));
+    await waitFor(() => {
+      expect(theBar()).not.toHaveTextContent("The b part");
+    });
+    // b's part is back, as an extra address whose removal failed is: what
+    // was said of it went with it, for good.
+    withParts(parts);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(theBar()).getByRole("alert").textContent).toBe(
+      "Nothing was saved.The a part didn’t save: a is no longer allowed.Your changes are still here.",
+    );
+    expect(input("B")).toHaveAccessibleName("B");
+  });
+
+  it("counts only what's left, once a part that didn't save has gone", async () => {
+    const { parts } = partsFor((key) =>
+      key === "a" ? Promise.resolve() : Promise.reject(new Error(`${key} is no longer allowed.`)),
+    );
+    const { withParts } = renderSample({ saved, parts });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await change("C", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent("Saved 1 of 3 changes.");
+    withParts(parts.filter((p) => !p.keys.includes("c")));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Saved 1 of 2 changes.The b part didn’t save: b is no longer allowed.",
+      );
+    });
+  });
+
+  it("doesn't say nothing was saved when a saveOnly's own part has gone, after a Save that saved some", async () => {
+    const { parts } = partsFor((key) =>
+      key === "a" ? Promise.resolve() : Promise.reject(new Error(`${key} is no longer allowed.`)),
+    );
+    const { withParts } = renderSample({ saved, parts, thenSaveC: true });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await change("B", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent("Saved 1 of 2 changes.");
+    // C saved alone, as a stop link's Turn off is, and refused too.
+    await userEvent.click(screen.getByRole("button", { name: "Then save C" }));
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert")).toHaveTextContent(
+        /^The c part didn’t save: c is no longer allowed\./,
+      );
+    });
+    withParts(parts.filter((p) => !p.keys.includes("c")));
+    // A saved: the bar says what's still unsaved, not that nothing was.
+    await waitFor(() => {
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "The b part didn’t save: b is no longer allowed.Your changes are still here.",
+      );
+    });
+  });
+
+  it("keeps saying a save that threw didn't save, whatever parts come and go", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const cancel = vi
+      .spyOn(QueryClient.prototype, "cancelQueries")
+      .mockRejectedValueOnce(new Error("The cache broke."));
+    try {
+      const { parts } = partsFor();
+      const withQuery = parts.map((p) => ({ ...p, queryKey: [`${p.name} query`] }));
+      const { withParts } = renderSample({ saved, parts: withQuery });
+      await screen.findByRole("form", { name: "Sample settings" });
+      await change("A", "2");
+      await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      const said =
+        "Nothing was saved.The settings didn’t save: something went wrong. Try again.Your changes are still here.";
+      await waitFor(() => {
+        expect(within(theBar()).getByRole("alert").textContent).toBe(said);
+      });
+      expect(error).toHaveBeenCalledWith("A settings form's save threw:", expect.any(Error));
+      // It's of no one part, so no part's going takes it away.
+      withParts(withQuery.filter((p) => !p.keys.includes("c")));
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(within(theBar()).getByRole("alert").textContent).toBe(said);
+    } finally {
+      cancel.mockRestore();
+      error.mockRestore();
+    }
+  });
 });
 
 describe("SettingsForm's saveOnly", () => {

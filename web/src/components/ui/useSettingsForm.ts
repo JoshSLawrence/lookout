@@ -68,6 +68,11 @@ export interface PartFailure {
   error: Error;
   /** How many of the changes it held. */
   count: number;
+  /**
+   * The settings it held, by key: once no part holds any of them, as when
+   * an extra address is removed, it's gone, and so is what's said of it.
+   */
+  keys: readonly string[];
   /** What the API said of each setting it refused, if it refused settings (refusal). */
   refused: string[] | null;
 }
@@ -110,26 +115,39 @@ const wholeSave = "settings";
 
 /**
  * What the last Save said, without what it said of a part that has gone
- * since, such as an extra address removed: there's nothing left of it to
- * save, or to say. Null if that leaves nothing to say.
+ * since: one whose settings no part holds any more, such as an extra
+ * address removed. There's nothing left of it to save, or to say, and it
+ * can't come back, even if a part with its name or its settings does. Its
+ * changes leave the totals. A save that threw, which is of no one part,
+ * stays. Null if that leaves nothing to say.
  */
-function withoutGone(outcome: SaveOutcome | null, parts: ReadonlySet<string>): SaveOutcome | null {
+function withoutGone(outcome: SaveOutcome | null, held: ReadonlySet<string>): SaveOutcome | null {
   if (outcome?.kind !== "failed") return outcome;
-  const here = (name: string) => name === wholeSave || parts.has(name);
-  const failures = outcome.failures.filter((f) => here(f.name));
-  const unshown = outcome.unshown.filter((u) => here(u.name));
-  const conflict = outcome.conflict && here(outcome.conflict.part) ? outcome.conflict : undefined;
-  if (
-    failures.length === outcome.failures.length &&
-    unshown.length === outcome.unshown.length &&
-    conflict === outcome.conflict
-  ) {
-    return outcome;
-  }
+  const here = (f: PartFailure) => f.name === wholeSave || f.keys.some((k) => held.has(k));
+  const failures = outcome.failures.filter(here);
+  if (failures.length === outcome.failures.length) return outcome;
+  const names = new Set(failures.map((f) => f.name));
+  const unshown = outcome.unshown.filter((u) => names.has(u.name));
+  const conflict =
+    outcome.conflict && names.has(outcome.conflict.part) ? outcome.conflict : undefined;
   if (failures.length === 0 && unshown.length === 0 && outcome.fix.length === 0 && !conflict) {
     return null;
   }
-  return { ...outcome, failures, unshown, conflict, only: outcome.only?.filter(here) };
+  const gone = outcome.failures.filter((f) => !here(f)).reduce((n, f) => n + f.count, 0);
+  // A saveOnly whose own parts have all gone: what's left is what it kept
+  // of an earlier Save, of which "Nothing was saved" may not be true, so
+  // the bar says it as it does once a saveOnly has saved since.
+  const only = outcome.only?.filter((n) => names.has(n));
+  const onlyGone = outcome.only !== undefined && only?.length === 0;
+  return {
+    ...outcome,
+    total: outcome.total - gone,
+    failures,
+    unshown,
+    conflict,
+    only: onlyGone ? undefined : only,
+    ...(onlyGone ? { savedSince: true } : {}),
+  };
 }
 
 /** How long "Saved 3 changes." stays in the bar. */
@@ -318,6 +336,14 @@ export function useSettingsForm<V extends SettingValues>({
   const partKeys = new Set<string>(parts.flatMap((p) => p.keys));
   const orphaned = editedKeys.filter((key) => !partKeys.has(key));
   if (orphaned.length > 0) setEdits((e) => without(e, orphaned));
+  // And what the last Save said of such a part goes with it, for good, as
+  // soon as it has rendered, before it's painted: a part holding its
+  // settings again, or with its name, is another.
+  const heldNow = [...partKeys].join("\n");
+  useLayoutEffect(() => {
+    const held = new Set(heldNow.split("\n"));
+    setOutcome((o) => withoutGone(o, held));
+  }, [heldNow, outcome, setOutcome]);
 
   // Kept for the save, which reads them after awaiting.
   const latest = useRef({ saved, edits, parts, invalid, refusal, onSettled, count });
@@ -506,6 +532,8 @@ export function useSettingsForm<V extends SettingValues>({
               subject: "The settings",
               error: new Error(somethingWrong),
               count: total - savedKeys.size,
+              // Of no one part: it stays until the next change or save.
+              keys: [],
               refused: null,
             },
           ],
@@ -560,6 +588,7 @@ export function useSettingsForm<V extends SettingValues>({
             subject: subjectOf(part),
             error,
             count: held.length,
+            keys: held,
             refused: now.refusal(error),
           });
         } catch (thrown) {
@@ -569,6 +598,7 @@ export function useSettingsForm<V extends SettingValues>({
             subject: subjectOf(part),
             error: new Error(somethingWrong),
             count: held.length,
+            keys: held,
             refused: null,
           });
         }
@@ -761,12 +791,19 @@ export function useSettingsForm<V extends SettingValues>({
    */
   const unsaved = useCallback(() => latest.current.count, []);
 
-  // What the last Save said, as the bar and the settings say it now.
-  const shown = withoutGone(outcome, new Set(parts.map((p) => p.name)));
-
-  /** Why a part didn't save in the last Save, if it didn't. */
-  const errorOf = (name: string): Error | null =>
-    shown?.kind === "failed" ? (shown.failures.find((f) => f.name === name)?.error ?? null) : null;
+  /**
+   * Why a part didn't save in the last Save, if it didn't: by its settings,
+   * so a part renamed since, such as a Team on Notifications, is still the
+   * one that failed.
+   */
+  const errorOf = (name: string): Error | null => {
+    if (outcome?.kind !== "failed") return null;
+    const keys = new Set<string>(parts.find((p) => p.name === name)?.keys ?? []);
+    return (
+      outcome.failures.find((f) => f.name === name || f.keys.some((k) => keys.has(k)))?.error ??
+      null
+    );
+  };
 
   /** The form element, for the SettingsForm's ref. */
   const attach = useCallback((el: HTMLFormElement | null) => {
@@ -787,7 +824,7 @@ export function useSettingsForm<V extends SettingValues>({
     count,
     saving,
     savingCount,
-    outcome: shown,
+    outcome,
     errorOf,
     save,
     saveOnly,

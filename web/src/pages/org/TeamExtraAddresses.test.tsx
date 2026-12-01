@@ -730,6 +730,62 @@ describe("A Team's extra addresses", () => {
       ).toBeNull();
     });
 
+    it("says why its removal failed under it, not why an earlier Save didn't save it", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { loads } = useServerAddresses([stakeholders, oncall], [], [1, 2]);
+      const { release } = holdRemovals(() =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t remove that. Try again." },
+          { status: 500 },
+        ),
+      );
+      const { card } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await userEvent.click(saveButton());
+      await within(theBar()).findByRole("alert");
+      await confirmRemove(card, oncall.address);
+      release();
+      const row = within(card).getByRole("listitem", { name: oncall.address });
+      expect(
+        await within(row).findByText("Lookout couldn’t remove that. Try again."),
+      ).toBeInTheDocument();
+      // Back in the form, with nothing said of the Save before.
+      expect(within(row).queryByText("Lookout couldn’t save that. Try again.")).toBeNull();
+      expect(within(theBar()).getByRole("alert").textContent).toBe(
+        "Nothing was saved.What it-stakeholders@contoso.example gets didn’t save: Lookout couldn’t save that. Try again.Your changes are still here.",
+      );
+      expect(theBar()).toHaveTextContent("1 unsaved change");
+    });
+
+    it("says nothing of an earlier failure under an address added again after it was removed", async () => {
+      useTeam(managed([stakeholders, oncall]));
+      const { loads } = useServerAddresses([stakeholders, oncall], [], [1]);
+      const { card } = await openCardWithClient(loads);
+      await userEvent.click(switchTo(card, "Needs attention", stakeholders.address));
+      await userEvent.click(switchTo(card, "Team digest", oncall.address));
+      await userEvent.click(saveButton());
+      // stakeholders' is sent first, and refused.
+      expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
+        "What it-stakeholders@contoso.example gets didn’t save",
+      );
+      await confirmRemove(card, stakeholders.address);
+      expect(
+        await screen.findByText("Removed it-stakeholders@contoso.example."),
+      ).toBeInTheDocument();
+      await userEvent.click(within(card).getByRole("button", { name: "Add an address" }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.type(
+        within(dialog).getByRole("textbox", { name: "Email address" }),
+        stakeholders.address,
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+      expect(await screen.findByText(`Added ${stakeholders.address}.`)).toBeInTheDocument();
+      const again = within(card).getByRole("listitem", { name: stakeholders.address });
+      expect(within(again).queryByText("Lookout couldn’t save that. Try again.")).toBeNull();
+      expect(bar()).toBeNull();
+    });
+
     it("adds an address, which shows at once in its place, and keeps the others' changes unsaved", async () => {
       useTeam(managed([stakeholders, oncall]));
       const { sent, loads } = useServerAddresses([stakeholders, oncall], []);
