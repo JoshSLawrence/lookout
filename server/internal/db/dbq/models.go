@@ -42,6 +42,7 @@ type AppRegistration struct {
 	ConnectionReleasedAt  *time.Time
 	ClientSecretsRereadAt *time.Time
 	SearchText            *string
+	SearchName            *string
 }
 
 type AppRegistrationView struct {

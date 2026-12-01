@@ -73,8 +73,9 @@ func jsonKeys(raw []byte) (map[string]bool, error) {
 // the message of a 400 that says what's wrong. entra checks the filters'
 // bounds as it builds the query (entra.ErrInvalidFilter).
 func parseListQuery(q api.AppRegistrationListQuery) (listQuery, string) {
+	// No sort is by name, or best match first with a search: entra
+	// decides, for the list and a bulk action's selection alike.
 	out := listQuery{
-		sort: entra.SortName,
 		filter: entra.Filter{
 			EntraTenantID:                         q.EntraTenantId,
 			TeamID:                                q.TeamId,
@@ -116,7 +117,7 @@ func parseListQuery(q api.AppRegistrationListQuery) (listQuery, string) {
 		}
 		out.descending = *q.Order == api.ListQueryOrderDesc
 	}
-	if !out.sort.Valid() {
+	if out.sort != "" && !out.sort.Valid() {
 		return listQuery{}, "sort must be name, nextExpiry or clientSecretCount."
 	}
 	return out, ""

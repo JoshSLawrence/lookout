@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -46,12 +45,6 @@ type TeamFilter struct {
 	// search's rules: case and accents ignored, words in any order. The
 	// best matches come first (§5.3). Empty keeps every Team, by name.
 	Query string
-	// Fuzzy is a picker's search: it also keeps the Teams whose name has
-	// Query's letters, spaces left out, in that order, after every Team
-	// that matches, and never looks for close matches. Team search pads
-	// its few rows with them until it moves onto close matches
-	// (lists-at-scale.md §10, slice 8).
-	Fuzzy bool
 	// Mine keeps only the Teams the asking Account is on.
 	Mine bool
 	// Limit is the most Teams to return, from 1 to MaxTeamLimit.
@@ -78,10 +71,6 @@ type TeamList struct {
 	CloseMatches bool
 }
 
-// tierLettersOnly is a picker's tier for a Team whose name only has the
-// search's letters in order: after every tier of the one search.
-const tierLettersOnly = search.TierOther + 1
-
 // listCursor is where a page of a paged list ends: the last row's tier,
 // role rank, folded name and ID, and which list it's of, so a cursor from
 // another list, search or toggle is refused rather than read as a place in
@@ -95,10 +84,10 @@ type listCursor struct {
 	ID   uuid.UUID `json:"i"`
 }
 
-// listKey identifies a Teams list: what was searched, how, and which Teams.
+// listKey identifies a Teams list: what was searched, and which Teams.
 func listKey(q search.Query, f TeamFilter) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte("teams\x00" + q.Text() + "\x00" + strconv.FormatBool(f.Fuzzy) + "\x00" + strconv.FormatBool(f.Mine)))
+	_, _ = h.Write([]byte("teams\x00" + q.Text() + "\x00" + strconv.FormatBool(f.Mine)))
 	return h.Sum64()
 }
 
@@ -150,7 +139,7 @@ type teamListRow struct {
 // ListTeams lists a page of the Organization's Teams that match f: by
 // name, or best match first when f has a search (§5.3). With a search that
 // nothing matches, of search.CloseMatchMinLength characters or more, it
-// lists the closest Teams instead, unless f is Fuzzy. It returns
+// lists the closest Teams instead. It returns
 // ErrInvalidTeamFilter, wrapped with why, for a filter out of bounds, and
 // ErrInvalidTeamCursor for an After it didn't give out for f.
 func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (TeamList, error) {
@@ -164,7 +153,7 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 	list := listKey(q, f)
 	var after *listCursor
 	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, tierLettersOnly, 0, maxTeamCursorName)
+		c, ok := decodeListCursor(f.After, list, search.TierOther, 0, maxTeamCursorName)
 		if !ok {
 			return TeamList{}, ErrInvalidTeamCursor
 		}
@@ -184,7 +173,7 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		}
 		var rows []teamListRow
 		switch {
-		case out.Total == 0 && after == nil && !f.Fuzzy && q.CloseMatches():
+		case out.Total == 0 && after == nil && q.CloseMatches():
 			out.CloseMatches = true
 			rows, err = lq.closeMatches(ctx, tx, q)
 		default:
@@ -245,16 +234,8 @@ func buildTeamList(m Membership, q search.Query, f TeamFilter) *teamListQuery {
 	}
 	lq.ranked = true
 	// A Team's search_text is its name, folded, so it's the tier's too.
-	match, tier := q.Match("t.search_text", "word", lq.args), q.Tier("t.search_text", "typed", lq.args)
-	if !f.Fuzzy {
-		lq.where = append(lq.where, match)
-		lq.tier = tier
-		return lq
-	}
-	lq.args["letters"] = lettersInOrder(q.Text())
-	letters := `lower(t.name) LIKE lower(@letters::text) ESCAPE '\'`
-	lq.where = append(lq.where, "("+match+" OR "+letters+")")
-	lq.tier = fmt.Sprintf("CASE WHEN %s THEN %s ELSE %d END", match, tier, tierLettersOnly)
+	lq.where = append(lq.where, q.Match("t.search_text", "word", lq.args))
+	lq.tier = q.Tier("t.search_text", "typed", lq.args)
 	return lq
 }
 
@@ -346,23 +327,4 @@ func (lq *teamListQuery) closeMatches(ctx context.Context, tx pgx.Tx, q search.Q
 		return nil, fmt.Errorf("list the Teams close to the search: %w", err)
 	}
 	return out, nil
-}
-
-// lettersInOrder is a LIKE pattern, escaped with \, that matches text
-// with q's characters, spaces left out, in that order, and anything around
-// and between them: "pay" is %p%a%y%.
-func lettersInOrder(q string) string {
-	var b strings.Builder
-	b.WriteByte('%')
-	for _, r := range q {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		if r == '\\' || r == '%' || r == '_' {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-		b.WriteByte('%')
-	}
-	return b.String()
 }

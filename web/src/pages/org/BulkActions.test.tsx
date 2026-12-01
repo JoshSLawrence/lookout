@@ -298,9 +298,7 @@ describe("selecting app registrations", () => {
     await userEvent.click(within(table).getByRole("checkbox", { name: "Select billing-api" }));
     expect(bar()).toHaveTextContent("1 selected");
     // The same rows come back without the search: only the query changed.
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove filter: Name contains “api”" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     await waitFor(() => {
       expect(window.location.search).toBe("");
     });

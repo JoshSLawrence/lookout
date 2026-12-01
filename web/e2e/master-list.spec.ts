@@ -131,6 +131,54 @@ test("filter the master list, open an app registration, edit its Note and refres
   ).toBeVisible();
 });
 
+test("search the master list: words in any order, accents, an application ID, and the closest to a typo", async ({
+  page,
+}) => {
+  const org = unique("E2E Master search");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await registerFakeContoso(page, org);
+  const status = page.getByRole("status");
+  const box = page.getByRole("searchbox", { name: "Search app registrations" });
+  const sort = page.getByRole("combobox", { name: "Sort" });
+
+  // Every word, in any order, ignoring case and accents, each marked.
+  await box.fill("api PÄYROLL");
+  await expect(status).toHaveText("1 of 6 app registrations · “api PÄYROLL”");
+  const payroll = page.getByRole("link", { name: "Contoso Payroll API", exact: true });
+  await expect(payroll.locator("mark")).toHaveText(["Payroll", "API"]);
+  await expect(sort).toHaveValue("best");
+
+  // An application (client) ID, or part of it, in any case.
+  const res = await page.request.get(
+    `/api/v1/orgs/${org.slug}/app-registrations?name=${encodeURIComponent("HR Portal")}`,
+  );
+  expect(res.status()).toBe(200);
+  const { appRegistrations } = (await res.json()) as { appRegistrations: { appId: string }[] };
+  const appId = appRegistrations[0]?.appId;
+  if (!appId) throw new Error("Contoso HR Portal has no application ID");
+  const part = appId.slice(0, 13).toUpperCase();
+  await box.fill(part);
+  await expect(status).toHaveText(`1 of 6 app registrations · “${part}”`);
+  await expect(page.getByRole("link", { name: "Contoso HR Portal", exact: true })).toBeVisible();
+
+  // A typo: nothing matches, so the closest, said to be close, not counted.
+  await box.fill("payrolk");
+  await expect(page.getByText("Nothing matches “payrolk” exactly. These are close.")).toBeVisible();
+  await expect(status).toHaveText("0 of 6 app registrations · “payrolk” · showing the closest");
+  await expect(payroll).toBeVisible();
+  await expect(payroll.locator("mark")).toHaveCount(0);
+
+  // Nothing close: Clear search empties the box, and focus goes back to it.
+  await box.fill("qzxwv");
+  await expect(page.getByText("No app registration matches “qzxwv”")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search", exact: true }).last().click();
+  await expect(status).toHaveText("6 app registrations");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeFocused();
+  await expect(page).not.toHaveURL(/[?&]name=/);
+});
+
 test("a claimed app registration with an unbound client secret is Partially managed, wherever it's counted", async ({
   page,
 }) => {

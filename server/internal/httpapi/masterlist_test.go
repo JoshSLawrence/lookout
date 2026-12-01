@@ -196,6 +196,152 @@ func TestMasterListValidation(t *testing.T) {
 	}
 }
 
+// TestMasterListSearch covers the master list's name filter, the one
+// search (lists-at-scale.md §6.6): every word, in any order, in the display
+// name or the application (client) ID, ignoring case and accents; best
+// match first unless a sort is chosen; and, when nothing matches 4
+// characters or more, the closest, of those the other filters keep.
+func TestMasterListSearch(t *testing.T) {
+	parallel(t)
+	o := newMasterListOrg(t)
+	const (
+		payroll  = "contoso/Contoso Payroll API"
+		hr       = "contoso/Contoso HR Portal"
+		build    = "contoso/Contoso Build Pipeline"
+		export   = "contoso/Contoso Data Export"
+		crm      = "contoso/Contoso Legacy CRM"
+		conn     = "contoso/" + azure.FakeConnectionAppName
+		fabrConn = "fabrikam/" + azure.FakeConnectionAppName
+	)
+	hrApp := findApp(o.apps, "Contoso HR Portal")
+	q := func(s string) string { return "name=" + url.QueryEscape(s) }
+	for _, tc := range []struct {
+		name, query string
+		want        []string
+	}{
+		{"words in any order", q("api contoso PAYROLL"), []string{payroll}},
+		{"accents and case ignored", q("PÄYRÔLL"), []string{payroll}},
+		{"outer and inner spaces ignored", q("  contoso   hr  "), []string{hr}},
+		{"every word must match", q("payroll portal"), nil},
+		{"the application ID", q(hrApp.AppId.String()), []string{hr}},
+		{"part of the application ID, in capitals", q(strings.ToUpper(hrApp.AppId.String()[:13])), []string{hr}},
+		{"the name and the application ID together", q("portal " + hrApp.AppId.String()[:8]), []string{hr}},
+		// Best match first: a word that starts with it, then contained.
+		{"ranked", q("po"), []string{hr, export}},
+		{"a sort chosen wins over the ranking", q("po") + "&sort=name", []string{export, hr}},
+		{"descending with no sort is by name", q("po") + "&order=desc", []string{hr, export}},
+		{"by name, descending", q("po") + "&sort=name&order=desc", []string{hr, export}},
+		{"starts with it, then a word that starts with it", q("con"), []string{build, export, hr, crm, payroll, conn, fabrConn}},
+		{"% matches itself", q("%"), nil},
+		{"only spaces is no search", q("   "), []string{build, export, hr, crm, payroll, conn, fabrConn, "fabrikam/Fabrikam Orders", "fabrikam/Fabrikam Website"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := o.names(t, tc.query)
+			want := tc.want
+			// Two Entra connections share a name, so their order is their IDs'.
+			if len(got) == len(want) && slices.Contains(want, conn) && slices.Contains(want, fabrConn) {
+				got, want = sortedConns(got, conn, fabrConn), sortedConns(want, conn, fabrConn)
+			}
+			if tc.query == q("   ") {
+				got, want = sorted(got), sorted(want)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %v, want %v", tc.query, got, want)
+			}
+			// Paged, the same rows in the same order, and the total counts them.
+			if paged := o.names(t, tc.query+"&limit=1"); !slices.Equal(sortedConns(paged, conn, fabrConn), sortedConns(o.names(t, tc.query), conn, fabrConn)) {
+				t.Errorf("%s: pages of 1 = %v, one page = %v", tc.query, paged, got)
+			}
+			page := decode[api.AppRegistrationPage](t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?limit=1&"+tc.query))
+			if page.Total != len(tc.want) || page.CloseMatches == nil || *page.CloseMatches {
+				t.Errorf("%s: total %d, closeMatches %v; want %d, and false", tc.query, page.Total, page.CloseMatches, len(tc.want))
+			}
+		})
+	}
+
+	// Nothing matches 4 characters or more: the closest, of those the other
+	// filters keep, up to the limit, not counted or paged.
+	list := func(query string) api.AppRegistrationPage {
+		t.Helper()
+		res := o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.AppRegistrationPage](t, res)
+	}
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		// The last letter wrong. A letter missing mid-word, "payrll", is
+		// 0.57 near, under the pinned threshold (search.CloseMatchThreshold).
+		{q("payrolk"), []string{payroll}},
+		{q("payrolk") + "&limit=1", []string{payroll}},
+		{q("payrolk") + "&sort=nextExpiry&order=desc", []string{payroll}},
+		// The other filters still apply: Fabrikam has nothing close.
+		{q("payrolk") + "&entraTenantId=" + o.fabr.String(), nil},
+		// Fewer than 4 characters: none.
+		{q("pyr"), nil},
+		// Nothing close.
+		{q("qzxwv"), nil},
+	} {
+		page := list(tc.query)
+		var got []string
+		for _, a := range page.AppRegistrations {
+			got = append(got, o.label(a))
+		}
+		close := len(tc.want) > 0
+		if !slices.Equal(got, tc.want) || page.Total != 0 || page.NextCursor != nil || page.CloseMatches == nil || *page.CloseMatches != close {
+			t.Errorf("%s: %v (total %d, closeMatches %v, next %v), want %v (total 0, closeMatches %v, no next)",
+				tc.query, got, page.Total, page.CloseMatches, page.NextCursor, tc.want, close)
+		}
+	}
+
+	// A ranked list's cursor is only for a ranked list of the same search,
+	// with a tier the search has. Another search's would skip or repeat
+	// rows: "po"'s, after its first row, would skip most of "con"'s.
+	ranked := list(q("con") + "&limit=2")
+	if ranked.NextCursor == nil {
+		t.Fatal("no next page of a ranked search")
+	}
+	wantStatus(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q("con")+"&limit=2&cursor="+*ranked.NextCursor), http.StatusOK)
+	// The same search, spaced and cased otherwise, is the same list.
+	wantStatus(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q("  con ")+"&limit=2&cursor="+*ranked.NextCursor), http.StatusOK)
+	byName := list(q("con") + "&sort=name&limit=2")
+	if byName.NextCursor == nil {
+		t.Fatal("no next page of a search by name")
+	}
+	po := list(q("po") + "&limit=1")
+	if po.NextCursor == nil {
+		t.Fatal("no next page of a search for po")
+	}
+	for _, query := range []string{
+		q("con") + "&cursor=" + *po.NextCursor,
+		q("po") + "&cursor=" + *ranked.NextCursor,
+		q("co") + "&sort=name&cursor=" + *byName.NextCursor,
+		"sort=name&cursor=" + *byName.NextCursor,
+		q("con") + "&sort=name&cursor=" + *ranked.NextCursor,
+		q("con") + "&order=desc&cursor=" + *ranked.NextCursor,
+		"cursor=" + *ranked.NextCursor,
+		q("con") + "&cursor=" + *list("limit=2").NextCursor,
+	} {
+		wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+query), http.StatusBadRequest, "invalid_cursor")
+	}
+	for _, tier := range []string{"5", "-1", "3000000000"} {
+		wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?"+q("con")+"&limit=2&cursor="+
+			withCursorField(t, *ranked.NextCursor, "r", json.Number(tier), false)), http.StatusBadRequest, "invalid_cursor")
+	}
+}
+
+// sortedConns is names with the two Entra connections, which share a
+// name and so are ordered by their IDs, in a fixed order where they are.
+func sortedConns(names []string, conn, fabrConn string) []string {
+	out := slices.Clone(names)
+	i, j := slices.Index(out, conn), slices.Index(out, fabrConn)
+	if i >= 0 && j >= 0 && i > j {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
 func TestMasterListSortsAndPages(t *testing.T) {
 	parallel(t)
 	o := newMasterListOrg(t)

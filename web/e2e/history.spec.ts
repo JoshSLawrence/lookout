@@ -869,7 +869,7 @@ test("a search box keeps a space typed before the URL caught up, and what's type
     {
       name: "the master list",
       tab: "App registrations",
-      box: "Name contains",
+      box: "Search app registrations",
       key: "name",
       first: "Contoso",
       last: "Payroll",
@@ -915,7 +915,7 @@ test("a search typed just before a link is followed is in the URL Back returns t
       name: "the master list",
       tab: "App registrations",
       path: "app-registrations",
-      box: "Name contains",
+      box: "Search app registrations",
       key: "name",
       typed: "Contoso",
     },

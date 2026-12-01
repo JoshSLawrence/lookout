@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
@@ -204,19 +205,26 @@ describe("the master list", () => {
       "/o/contoso/app-registrations?expiringWithinDays=30&claimed=false&name=pay&sort=bogus",
     );
 
+    // The search's count is of the whole list it searches, here as filtered.
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(
-        /^2 app registrations · matching these filters$/,
+        /^2 of 2 app registrations · matching these filters · “pay”$/,
       );
     });
     expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
-    expect(Object.fromEntries(asked[0] ?? [])).toEqual({
-      expiringWithinDays: "30",
-      claimed: "false",
-      name: "pay",
-      // The table's rows at a time, 25 unless this browser chose another.
-      limit: "25",
-    });
+    expect(asked.map((q) => Object.fromEntries(q))).toEqual(
+      expect.arrayContaining([
+        {
+          expiringWithinDays: "30",
+          claimed: "false",
+          name: "pay",
+          // The table's rows at a time, 25 unless this browser chose another.
+          limit: "25",
+        },
+        // The whole list a search is of: the filters, without the search.
+        { expiringWithinDays: "30", claimed: "false", limit: "1" },
+      ]),
+    );
     const payrollRow = screen.getByRole("row", { name: /Payroll API/ });
     expect(within(payrollRow).getByText("Deleted in Entra")).toBeInTheDocument();
     expect(within(payrollRow).getByText("Unclaimed")).toBeInTheDocument();
@@ -230,7 +238,7 @@ describe("the master list", () => {
     expect(
       within(connRow).getByRole("button", { name: "Yes, as an Entra owner" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
+    expect(screen.getByRole("searchbox", { name: "Search app registrations" })).toHaveValue("pay");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
   });
 
@@ -420,6 +428,118 @@ describe("the master list", () => {
     ).toHaveTextContent(/^No Rotation bindings · 2 exempt client secrets$/);
   });
 
+  it("searches, marks the match and narrows the rows on screen while the server answers", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", async ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        asked.push(q);
+        const name = q.get("name");
+        if (name !== null) await answered;
+        const found = name === null ? [connection, payroll] : [payroll];
+        return HttpResponse.json({
+          appRegistrations: found,
+          nextCursor: null,
+          total: found.length,
+        });
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    await screen.findByRole("link", { name: "Lookout Entra connection" });
+    const sort = screen.getByRole("combobox", { name: "Sort" });
+    expect(within(sort).queryByRole("option", { name: "Best match first" })).toBeNull();
+
+    await userEvent.type(
+      screen.getByRole("searchbox", { name: "Search app registrations" }),
+      "payroll",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/^Searching 2 app registrations…$/);
+    expect(screen.queryByRole("link", { name: "Lookout Entra connection" })).toBeNull();
+    expect(
+      within(screen.getByRole("link", { name: "Payroll API" })).getByText("Payroll").tagName,
+    ).toBe("MARK");
+
+    answer();
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^1 of 2 app registrations · “payroll”$/,
+      );
+    });
+    // Best match first, as no sort was chosen; the API ranks.
+    expect(sort).toHaveValue("best");
+    expect(asked.find((q) => q.get("name") === "payroll")?.has("sort")).toBe(false);
+
+    // A sort chosen wins over the ranking, and Best match first goes back to it.
+    await userEvent.selectOptions(sort, "name:asc");
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("sort")).toBe("name");
+    });
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("sort")).toBe("name");
+    });
+    expect(sort).toHaveValue("name:asc");
+    await userEvent.selectOptions(sort, "best");
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).has("sort")).toBe(false);
+    });
+    expect(new URLSearchParams(window.location.search).get("name")).toBe("payroll");
+  });
+
+  it("lists the closest, unmarked, when nothing matches the search, and says so", async () => {
+    useOrg();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get("name") === "payrolk"
+            ? { appRegistrations: [payroll], nextCursor: null, total: 0, closeMatches: true }
+            : { appRegistrations: [connection, payroll], nextCursor: null, total: 2 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations?name=payrolk");
+    expect(
+      await screen.findByText("Nothing matches “payrolk” exactly. These are close."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^0 of 2 app registrations · “payrolk” · showing the closest$/,
+      );
+    });
+    expect(screen.getByRole("link", { name: "Payroll API" }).querySelector("mark")).toBeNull();
+  });
+
+  it("says when nothing matches the search, and Clear search empties it", async () => {
+    useOrg();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get("name") === "qzx"
+            ? { appRegistrations: [], nextCursor: null, total: 0, closeMatches: false }
+            : { appRegistrations: [connection, payroll], nextCursor: null, total: 2 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations?name=qzx");
+    expect(await screen.findByText("No app registration matches “qzx”")).toBeInTheDocument();
+    expect(
+      screen.getByText("The search looks at names and application (client) IDs."),
+    ).toBeInTheDocument();
+    // The empty state's button, beside the box's ✕ of the same name.
+    const clear = screen
+      .getAllByRole("button", { name: "Clear search" })
+      .find((b) => b.textContent === "Clear search");
+    if (!clear) throw new Error("no Clear search button in the empty state");
+    await userEvent.click(clear);
+    await screen.findByRole("link", { name: "Payroll API" });
+    expect(new URLSearchParams(window.location.search).has("name")).toBe(false);
+    expect(screen.getByRole("searchbox", { name: "Search app registrations" })).toHaveFocus();
+  });
+
   it("puts a changed filter in the URL and asks the API for it", async () => {
     const asked: URLSearchParams[] = [];
     useOrg();
@@ -445,7 +565,10 @@ describe("the master list", () => {
       expect(asked.at(-1)?.get("hasExpiredClientSecrets")).toBe("true");
     });
 
-    await userEvent.type(screen.getByRole("searchbox", { name: "Name contains" }), "Payroll");
+    await userEvent.type(
+      screen.getByRole("searchbox", { name: "Search app registrations" }),
+      "Payroll",
+    );
     await waitFor(() => {
       expect(asked.at(-1)?.get("name")).toBe("Payroll");
     });

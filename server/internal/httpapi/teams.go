@@ -46,11 +46,11 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if p.CountOnly != nil {
 		f.CountOnly = *p.CountOnly
 	}
-	if p.Match != nil {
-		if !p.Match.Valid() {
-			return badRequest("match must be contains or fuzzy."), nil
-		}
-		f.Fuzzy = *p.Match == api.Fuzzy
+	// match=fuzzy was Team search's letters in order. It's accepted and
+	// ignored: a picker's search is the one search, with close matches
+	// (lists-at-scale.md §9).
+	if p.Match != nil && !p.Match.Valid() {
+		return badRequest("match must be contains or fuzzy."), nil
 	}
 	list, err := s.Tenancy.ListTeams(ctx, m, f)
 	if errors.Is(err, tenancy.ErrInvalidTeamFilter) {

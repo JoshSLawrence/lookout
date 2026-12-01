@@ -2125,6 +2125,17 @@ export interface paths {
          *     `deletedInEntraAt` set. Filters combine: an app registration is
          *     listed only if it matches every filter given. It's sorted by
          *     `sort` and `order`, with ties broken by `id`, one page at a time.
+         *     With `name`, no `sort`, and an `order` that isn't `desc`, best
+         *     match first: the display name is `name`, then starts with it, then
+         *     has a word that starts with it (after a space, `-`, `_`, `.` or
+         *     `/`), then contains it elsewhere, then the app registrations that
+         *     match only by their application (client) ID, or word by word; each
+         *     by display name.
+         *
+         *     When nothing matches a `name` of 4 characters or more, the app
+         *     registrations nearest to it that the other filters keep are listed
+         *     instead, up to 20 or `limit`, whichever is less, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listAppRegistrations"];
         put?: never;
@@ -5632,8 +5643,14 @@ export interface components {
             appRegistrations: components["schemas"]["AppRegistration"][];
             /** @description Pass it as `cursor` to get the next page. Null on the last page. */
             nextCursor: string | null;
-            /** @description How many app registrations match the filters, on all pages together. */
+            /** @description How many app registrations match the filters, on all pages together. 0 with close matches. */
             total: number;
+            /**
+             * @description True when nothing matches `name`, and `appRegistrations` are
+             *     instead the app registrations nearest to it, nearest first: not
+             *     counted, and never paged.
+             */
+            closeMatches?: boolean;
         };
         /** @description What the Overview counts, in the Organization or one Team's claimed app registrations. */
         AppRegistrationSummary: {
@@ -7842,10 +7859,9 @@ export interface operations {
                 /** @description Only Teams whose name has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
                 q?: string;
                 /**
-                 * @description `contains`, the default, is the search above. `fuzzy`, for a
-                 *     picker: after every Team that matches, the Teams whose name has
-                 *     the letters of `q`, spaces left out, in that order, by name; and
-                 *     never close matches.
+                 * @description Accepted and ignored: `contains` and `fuzzy` are both the
+                 *     search above, close matches included. `fuzzy` was a picker's,
+                 *     which also matched the letters of `q` in order.
                  */
                 match?: "contains" | "fuzzy";
                 /** @description Only Teams the signed-in Account is on. */
@@ -7858,7 +7874,7 @@ export interface operations {
                 countOnly?: boolean;
                 /**
                  * @description The `nextCursor` of the previous page, requested with the same
-                 *     `q`, `match` and `mine`. Leave it out for the first page.
+                 *     `q` and `mine`. Leave it out for the first page.
                  */
                 cursor?: string;
                 /** @description How many Teams to return, 1 to 100. */
@@ -10025,7 +10041,11 @@ export interface operations {
             query?: {
                 /** @description Only app registrations in this Entra tenant. */
                 entraTenantId?: string;
-                /** @description Only app registrations whose display name contains this, ignoring case. */
+                /**
+                 * @description A search: only app registrations whose display name or
+                 *     application (client) ID has every word of this, in any order,
+                 *     ignoring case and accents. Only spaces is no search.
+                 */
                 name?: string;
                 /** @description Only app registrations this Team claims. */
                 teamId?: string;
@@ -10140,7 +10160,9 @@ export interface operations {
                  * @description What to sort by: display name ignoring case, when the next
                  *     client secret expires (app registrations with none still to
                  *     expire come last either way), or how many client secrets each
-                 *     has.
+                 *     has. Left out, it's by name, or, with `name`, no `sort`, and an
+                 *     `order` that isn't `desc`, best match first: a sort chosen wins
+                 *     over the ranking.
                  */
                 sort?: "name" | "nextExpiry" | "clientSecretCount";
                 /** @description Ascending or descending. */

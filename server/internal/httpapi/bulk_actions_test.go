@@ -514,6 +514,9 @@ func TestBulkSelectionIsTheList(t *testing.T) {
 	for _, q := range []string{
 		"", "?sort=name&order=desc", "?sort=clientSecretCount&order=desc", "?sort=nextExpiry", "?claimed=true",
 		"?name=contoso&sort=clientSecretCount", "?hasExpiredUnmanagedClientSecrets=true", "?management=unmanaged&management=partially_managed",
+		// A search with no sort is best match first, of a word or two, by
+		// name and application ID, short words included.
+		"?name=con", "?name=po", "?name=o&claimed=false", "?name=portal%20contoso", "?name=po&order=desc",
 		"?entraTenantId=" + o.fabr.String(), "?teamId=" + o.payments.Id.String() + "&order=desc",
 	} {
 		var listed []uuid.UUID
@@ -578,6 +581,10 @@ func queryFromString(t *testing.T, q string) api.AppRegistrationListQuery {
 	m := map[string]any{}
 	for kv := range strings.SplitSeq(strings.TrimPrefix(q, "?"), "&") {
 		k, v, _ := strings.Cut(kv, "=")
+		v, err := url.QueryUnescape(v)
+		if err != nil {
+			t.Fatal(err)
+		}
 		switch {
 		case k == "management":
 			list, _ := m[k].([]string)

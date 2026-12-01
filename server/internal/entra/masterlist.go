@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -40,7 +44,7 @@ const (
 
 // Bounds on the master list's filters.
 const (
-	MaxNameFilterLength = 200
+	MaxNameFilterLength = search.MaxLength
 	MaxExpiryDays       = 3650
 	MaxClientSecretsArg = 10000
 )
@@ -52,7 +56,9 @@ var (
 )
 
 // Sort is what the master list is sorted by. Ties are broken by Lookout's
-// ID, so every order is total and pages never skip or repeat a row.
+// ID, so every order is total and pages never skip or repeat a row. With
+// none, it's by name, or best match first with a search
+// (lists-at-scale.md §5.3): a sort the person chose wins over the ranking.
 type Sort string
 
 // Sorts.
@@ -70,7 +76,10 @@ const (
 // Filter narrows the master list. Nil and empty fields don't filter.
 type Filter struct {
 	EntraTenantID *uuid.UUID
-	// Name matches display names that contain it, ignoring case.
+	// Name is the one search (package search): it keeps the app
+	// registrations whose display name or application (client) ID has
+	// every word of it, in any order, ignoring case and accents. Only
+	// spaces is no search.
 	Name string
 	// TeamID keeps the app registrations that Team claims.
 	TeamID *uuid.UUID
@@ -220,7 +229,9 @@ type ClientSecretRef struct {
 
 // ListOptions choose a page of the master list.
 type ListOptions struct {
-	Filter     Filter
+	Filter Filter
+	// Sort is SortName when it's "", or best match first when the filter
+	// has a search and Descending is false.
 	Sort       Sort
 	Descending bool
 	// After is the previous page's Next, or "" for the first page.
@@ -258,7 +269,13 @@ type AppRegistrationPage struct {
 	// Next is the cursor for the next page, or "" on the last one.
 	Next string
 	// Total is how many app registrations match the filter, on every page.
+	// It's 0 with close matches.
 	Total int
+	// CloseMatches is whether Items are the app registrations nearest to
+	// the search, as nothing matches it (§5.2): those the other filters
+	// keep, up to search.CloseMatchLimit or the page's size, whichever is
+	// less, never paged.
+	CloseMatches bool
 }
 
 // listRow is one row of the page query.
@@ -266,6 +283,9 @@ type listRow struct {
 	dbq.AppRegistrationView
 	ClientSecretCount int        `db:"client_secret_count"`
 	NextExpiry        *time.Time `db:"next_expiry"`
+	// Tier is how well it matches the search, best first, when the list is
+	// ranked, and search.TierOther otherwise.
+	Tier int `db:"tier"`
 }
 
 // appRegistrationColumns are app_registration_view's columns, in
@@ -290,8 +310,10 @@ const notSuperseded = `NOT %[1]s.superseded`
 // turns expiry warnings off for doesn't count towards the next expiry,
 // read through client_secret_view only for the app registrations with
 // such an exemption, of which there are few.
-var listFrom = `FROM app_registration_view a
-CROSS JOIN LATERAL (
+var listFrom = "FROM app_registration_view a\n" + listLaterals
+
+// listLaterals are listFrom's client secret count and next expiry, of a.
+var listLaterals = `CROSS JOIN LATERAL (
 	SELECT count(*)::integer AS client_secret_count,
 		min(c.end_at) FILTER (WHERE c.end_at > @now AND ` + fmt.Sprintf(notSuperseded, "c") + `) AS next_expiry
 	FROM client_secrets c
@@ -321,6 +343,43 @@ func (s Sort) Valid() bool {
 	return ok
 }
 
+// sortRanked is best match first: by tier (§5.3), then by name and ID. It's
+// what no sort is, with a search, and is never a Sort a request names.
+const sortRanked Sort = "ranked"
+
+// searchFrom joins each app registration, a, to its own row, r, for its
+// search_text, its name and application ID folded, which the trigram index
+// serves, and its search_name, its name alone folded, which its tier reads.
+// The planner may start from either, so a search of 3 letters or more can
+// use the index.
+const searchFrom = "\nJOIN app_registrations r ON r.id = a.id"
+
+// shortSearchFrom is searchFrom for a search whose words are all shorter
+// than 3 letters, which the trigram index can't narrow: it would return
+// every app registration in the deployment. So each of the Organization's
+// own is read first, and then its own row by its key; OFFSET 0 keeps the
+// planner from joining them any other way.
+const shortSearchFrom = "\nCROSS JOIN LATERAL (SELECT r.search_text, r.search_name FROM app_registrations r WHERE r.id = a.id OFFSET 0) r"
+
+// resolveSort is the order a list in sort is in: sort itself, unless it's
+// "", which is best match first with a search, and by name otherwise. A
+// list in descending order with no sort is by name, Z to A.
+func (f Filter) resolveSort(sort Sort, desc bool) Sort {
+	if sort != "" {
+		return sort
+	}
+	if !desc && !f.query().Empty() {
+		return sortRanked
+	}
+	return SortName
+}
+
+// query is the filter's search. validate has checked it parses.
+func (f Filter) query() search.Query {
+	q, _ := search.Parse(f.Name)
+	return q
+}
+
 // listCursor is where a page ends: its sort, and the last row's sort key
 // and ID.
 type listCursor struct {
@@ -329,11 +388,27 @@ type listCursor struct {
 	Name   string     `json:"n,omitempty"`
 	Expiry *time.Time `json:"e,omitempty"`
 	Count  int        `json:"c,omitempty"`
-	ID     uuid.UUID  `json:"i"`
+	// Tier is the last row's tier, in a ranked list.
+	Tier int `json:"r,omitempty"`
+	// Search is a hash of the search (searchKey), or 0 with none, so a
+	// cursor from another search is refused rather than read as a place
+	// in this one, where it would skip or repeat rows.
+	Search uint64    `json:"q,omitempty"`
+	ID     uuid.UUID `json:"i"`
 	// Now is the time the first page was read as of. Later pages use it
 	// too, so which client secrets count as expired, and so the next
 	// expiry each row sorts by, stay as they were on the first page.
 	Now time.Time `json:"t"`
+}
+
+// searchKey identifies a search, for a cursor: 0 with none.
+func searchKey(q search.Query) uint64 {
+	if q.Empty() {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("app-registrations\x00" + q.Text()))
+	return h.Sum64()
 }
 
 func (c listCursor) encode() string {
@@ -347,10 +422,10 @@ func decodeListCursor(s string) (listCursor, error) {
 		return listCursor{}, ErrInvalidCursor
 	}
 	var c listCursor
-	// The count is sent as an integer (int4), so one out of its range would
-	// fail in PostgreSQL rather than be refused.
-	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() ||
-		!cursorText(c.Name) || c.Count < 0 || c.Count > math.MaxInt32 {
+	// The count and the tier are sent as integers (int4), so one out of its
+	// range would fail in PostgreSQL rather than be refused.
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || (!c.Sort.Valid() && c.Sort != sortRanked) ||
+		!cursorText(c.Name) || c.Count < 0 || c.Count > math.MaxInt32 || c.Tier < search.TierExact || c.Tier > search.TierOther {
 		return listCursor{}, ErrInvalidCursor
 	}
 	return c, nil
@@ -370,6 +445,11 @@ func cursorText(s string) bool {
 type listQuery struct {
 	where []string
 	args  pgx.NamedArgs
+	// search is the filter's search; match, its condition in where; and
+	// tier, its tier for each row. match and tier read searchFrom's r, and
+	// are "" without a search.
+	search      search.Query
+	match, tier string
 	// counts is whether a condition reads each app registration's client
 	// secret count, so the count query needs listFrom's lateral join.
 	counts bool
@@ -388,9 +468,11 @@ func (q *listQuery) add(cond string, args ...any) {
 }
 
 func (f Filter) validate() error {
+	if _, err := search.Parse(f.Name); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFilter, err)
+	}
 	switch {
-	case utf8.RuneCountInString(f.Name) > MaxNameFilterLength,
-		utf8.RuneCountInString(f.NamePattern) > MaxNameFilterLength,
+	case utf8.RuneCountInString(f.NamePattern) > MaxNameFilterLength,
 		utf8.RuneCountInString(f.TeamNamePattern) > MaxNameFilterLength:
 		return fmt.Errorf("%w: a name or pattern is longer than %d characters", ErrInvalidFilter, MaxNameFilterLength)
 	case f.MinClientSecrets != nil && (*f.MinClientSecrets < 0 || *f.MinClientSecrets > MaxClientSecretsArg),
@@ -419,9 +501,15 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	if f.EntraTenantID != nil {
 		q.add("a.entra_tenant_id = @entra_tenant_id", "entra_tenant_id", *f.EntraTenantID)
 	}
-	if name := strings.TrimSpace(f.Name); name != "" {
-		// strpos, not LIKE, so % and _ in the name match themselves.
-		q.add("strpos(a.sort_name, lower(@name::text)) > 0", "name", name)
+	if q.search = f.query(); !q.search.Empty() {
+		q.match = q.search.Match("r.search_text", "search", q.args)
+		if q.search.Narrows() {
+			// So the index's matches can be narrowed to the Organization's
+			// before each is joined to its row of the view.
+			q.match = "r.organization_id = @organization_id AND " + q.match
+		}
+		q.add(q.match)
+		q.tier = q.search.Tier("r.search_name", "search_typed", q.args)
 	}
 	// Yes-or-no filters choose between two fixed conditions, rather than
 	// comparing with a parameter, so the planner sees a plain (NOT) EXISTS
@@ -677,77 +765,144 @@ func either(b bool, ifTrue, ifFalse string) string {
 	return ifFalse
 }
 
+// orderBy is what a list in sort orders by, ahead of the ID, which breaks
+// ties, and in which direction.
+func (q *listQuery) orderBy(sort Sort, desc bool) (expr, dir string) {
+	if sort == sortRanked {
+		return "(" + q.tier + "), a.sort_name", "ASC"
+	}
+	key := sortKeys[sort]
+	if desc {
+		return key.desc, "DESC"
+	}
+	return key.asc, "ASC"
+}
+
+// tierColumn is each row's tier in a list in sort.
+func (q *listQuery) tierColumn(sort Sort) string {
+	if sort == sortRanked {
+		return "(" + q.tier + ")"
+	}
+	return strconv.Itoa(search.TierOther)
+}
+
+// from is the FROM clause of a list: listFrom with counts, which reads
+// each row's client secret count and next expiry, or else the app
+// registrations alone; and each one's own row, r, with a search.
+func (q *listQuery) from(counts bool) string {
+	from := "FROM app_registration_view a"
+	if counts {
+		from = listFrom
+	}
+	switch {
+	case q.search.Empty():
+	case q.search.Narrows():
+		from += searchFrom
+	default:
+		from += shortSearchFrom
+	}
+	return from
+}
+
 // pageSQL is the page query: rows after the cursor, in order.
 func (q *listQuery) pageSQL(sort Sort, desc bool, after *listCursor, limit int) string {
-	key := sortKeys[sort]
-	expr, dir, cmp, infinity := key.asc, "ASC", ">", "infinity"
+	expr, dir := q.orderBy(sort, desc)
+	cmp, infinity := ">", "infinity"
 	if desc {
-		expr, dir, cmp, infinity = key.desc, "DESC", "<", "-infinity"
+		cmp, infinity = "<", "-infinity"
 	}
 	where := q.where
 	if after != nil {
-		afterExpr := key.after
-		if sort == SortNextExpiry {
-			afterExpr = fmt.Sprintf(afterExpr, infinity)
+		var afterExpr string
+		switch sort {
+		case sortRanked:
+			afterExpr = "@after_tier::integer, @after_name::text"
+			q.args["after_tier"], q.args["after_name"] = after.Tier, after.Name
+		case SortName:
+			afterExpr = sortKeys[sort].after
+			q.args["after_name"] = after.Name
+		case SortNextExpiry:
+			afterExpr = fmt.Sprintf(sortKeys[sort].after, infinity)
+			q.args["after_expiry"] = after.Expiry
+		case SortClientSecretCount:
+			afterExpr = sortKeys[sort].after
+			q.args["after_count"] = after.Count
 		}
 		where = append(where[:len(where):len(where)], fmt.Sprintf("(%s, a.id) %s (%s, @after_id::uuid)", expr, cmp, afterExpr))
 		q.args["after_id"] = after.ID
-		switch sort {
-		case SortName:
-			q.args["after_name"] = after.Name
-		case SortNextExpiry:
-			q.args["after_expiry"] = after.Expiry
-		case SortClientSecretCount:
-			q.args["after_count"] = after.Count
-		}
 	}
 	q.args["limit"] = limit
-	return fmt.Sprintf("SELECT %s, s.client_secret_count, s.next_expiry\n%s\nWHERE %s\nORDER BY %s %s, a.id %s\nLIMIT @limit",
-		appRegistrationColumns, listFrom, strings.Join(where, "\n  AND "), expr, dir, dir)
+	if sort == sortRanked && !q.counts {
+		// Ranked first, from the app registrations alone, and only then
+		// each row of the page's client secret count and next expiry: a
+		// search of one letter can match every one.
+		return fmt.Sprintf(`SELECT %s, s.client_secret_count, s.next_expiry, p.tier
+FROM (
+	SELECT a.id, a.sort_name, %s AS tier
+	%s
+	WHERE %s
+	ORDER BY %s %s, a.id %s
+	LIMIT @limit
+) p
+JOIN app_registration_view a ON a.id = p.id
+%s
+ORDER BY p.tier, p.sort_name, p.id`,
+			appRegistrationColumns, q.tierColumn(sort), q.from(false), strings.Join(where, "\n\t  AND "), expr, dir, dir, listLaterals)
+	}
+	return fmt.Sprintf("SELECT %s, s.client_secret_count, s.next_expiry, %s AS tier\n%s\nWHERE %s\nORDER BY %s %s, a.id %s\nLIMIT @limit",
+		appRegistrationColumns, q.tierColumn(sort), q.from(true), strings.Join(where, "\n  AND "), expr, dir, dir)
+}
+
+// closeSQL is the query of the app registrations nearest to the search,
+// nearest first, of those the filter keeps but for the search: up to
+// limit. It's to run in tx, whose close-match threshold it pins. The
+// trigram index finds them, and r.organization_id keeps the Organization's.
+func (q *listQuery) closeSQL(ctx context.Context, tx pgx.Tx, limit int) (string, error) {
+	cond, near, err := q.search.CloseMatch(ctx, tx, "r.search_text", "close", q.args)
+	if err != nil {
+		return "", err
+	}
+	where := slices.DeleteFunc(slices.Clone(q.where), func(c string) bool { return c == q.match })
+	where = append(where, "r.organization_id = @organization_id", cond)
+	q.args["limit"] = limit
+	return fmt.Sprintf(`SELECT %s, s.client_secret_count, s.next_expiry, %d AS tier
+%s%s
+WHERE %s
+ORDER BY %s DESC, a.sort_name, a.id
+LIMIT @limit`, appRegistrationColumns, search.TierOther, listFrom, searchFrom, strings.Join(where, "\n  AND "), near), nil
 }
 
 // countSQL counts every row the filter keeps. Unless a condition reads
 // the client secret counts, it reads app registrations alone.
 func (q *listQuery) countSQL() string {
-	from := "FROM app_registration_view a"
-	if q.counts {
-		from = listFrom
-	}
-	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", from, strings.Join(q.where, "\n  AND "))
+	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", q.from(q.counts), strings.Join(q.where, "\n  AND "))
 }
 
 // MatchingSQL is every row of the master list that f keeps, as of now, in
 // the order sort and desc give, as a query to embed in a statement, with
 // its arguments: app_registration_view's columns, as a page has them, and
 // position, each row's place in the list from 1. It's the list's own filter
-// and order, so what a bulk action selects as "all that match" is the
-// list's rows by construction (bulk-actions.md §4.5). The caller's own
+// and order, best match first with a search and no sort, as the list
+// ranks it, so what a bulk action selects as "all that match" is the
+// list's rows by construction (bulk-actions.md §4.5). It never has close
+// matches, which aren't the list's matches (§5.2). The caller's own
 // arguments mustn't share a name with these, which are the filter's and
 // organization_id and now.
 func MatchingSQL(orgID uuid.UUID, f Filter, sort Sort, desc bool, now time.Time) (string, pgx.NamedArgs, error) {
-	if sort == "" {
-		sort = SortName
-	}
-	if !sort.Valid() {
+	if sort != "" && !sort.Valid() {
 		return "", nil, fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, sort)
 	}
 	if err := f.validate(); err != nil {
 		return "", nil, err
 	}
+	sort = f.resolveSort(sort, desc)
 	q := f.build(orgID, now)
-	key := sortKeys[sort]
-	expr, dir := key.asc, "ASC"
-	if desc {
-		expr, dir = key.desc, "DESC"
-	}
-	// By name alone, the client secret counts are needed only if a filter
-	// reads them, as for the count query.
-	from := listFrom
-	if sort == SortName && !q.counts {
-		from = "FROM app_registration_view a"
-	}
+	expr, dir := q.orderBy(sort, desc)
+	// By name or best match, the client secret counts are needed only if
+	// a filter reads them, as for the count query.
+	counts := q.counts || (sort != SortName && sort != sortRanked)
 	return fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s %s, a.id %s)::integer AS position\n%s\nWHERE %s",
-		appRegistrationColumns, expr, dir, dir, from, strings.Join(q.where, "\n  AND ")), q.args, nil
+		appRegistrationColumns, expr, dir, dir, q.from(counts), strings.Join(q.where, "\n  AND ")), q.args, nil
 }
 
 // CountAppRegistrations counts the Organization's app registrations that
@@ -767,31 +922,32 @@ func (s *Service) CountAppRegistrations(ctx context.Context, orgID uuid.UUID, f 
 
 // AppRegistrationsIn returns a page of the master list: the
 // Organization's mirrored app registrations, including those deleted in
-// Entra, filtered and sorted. Any Organization member can read them. It
-// reads through db: for anything read with them, such as the page's
-// Rotation bindings, a caller's REPEATABLE READ transaction, so that the
-// page agrees with it (#273).
+// Entra, filtered and sorted. With a search that nothing matches, of
+// search.CloseMatchMinLength characters or more, it returns the closest
+// instead (CloseMatches). Any Organization member can read them. It reads
+// through db: for anything read with them, such as the page's Rotation
+// bindings, a caller's REPEATABLE READ transaction, so that the page
+// agrees with it (#273).
 func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
 	if o.Size < 1 || o.Size > MaxPageSize {
 		return AppRegistrationPage{}, fmt.Errorf("page size %d is outside 1 to %d", o.Size, MaxPageSize)
 	}
-	if o.Sort == "" {
-		o.Sort = SortName
-	}
-	if !o.Sort.Valid() {
+	if o.Sort != "" && !o.Sort.Valid() {
 		return AppRegistrationPage{}, fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, o.Sort)
 	}
 	if err := o.Filter.validate(); err != nil {
 		return AppRegistrationPage{}, err
 	}
+	o.Sort = o.Filter.resolveSort(o.Sort, o.Descending)
 	var after *listCursor
 	if o.After != "" {
 		c, err := decodeListCursor(o.After)
 		if err != nil {
 			return AppRegistrationPage{}, err
 		}
-		// A cursor only makes sense in the order that made it.
-		if c.Sort != o.Sort || c.Desc != o.Descending {
+		// A cursor only makes sense in the order, and with the search,
+		// that made it.
+		if c.Sort != o.Sort || c.Desc != o.Descending || c.Search != searchKey(o.Filter.query()) {
 			return AppRegistrationPage{}, ErrInvalidCursor
 		}
 		after = &c
@@ -806,21 +962,34 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 	if err := db.QueryRow(ctx, q.countSQL(), q.args).Scan(&page.Total); err != nil {
 		return AppRegistrationPage{}, fmt.Errorf("count app registrations: %w", err)
 	}
-	rows, err := db.Query(ctx, q.pageSQL(o.Sort, o.Descending, after, o.Size+1), q.args)
-	if err != nil {
-		return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByName[listRow])
-	if err != nil {
-		return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
-	}
-	if len(items) > o.Size {
-		items = items[:o.Size]
-		last := items[len(items)-1]
-		page.Next = listCursor{
-			Sort: o.Sort, Desc: o.Descending, Name: last.SortName, Expiry: last.NextExpiry, Count: last.ClientSecretCount, ID: last.ID,
-			Now: now,
-		}.encode()
+	var items []listRow
+	var err error
+	if page.Total == 0 && after == nil && q.search.CloseMatches() {
+		err = inListTx(ctx, db, func(tx pgx.Tx) error {
+			sql, err := q.closeSQL(ctx, tx, min(o.Size, search.CloseMatchLimit))
+			if err != nil {
+				return err
+			}
+			items, err = collectListRows(tx.Query(ctx, sql, q.args))
+			return err
+		})
+		if err != nil {
+			return AppRegistrationPage{}, fmt.Errorf("list the app registrations close to the search: %w", err)
+		}
+		page.CloseMatches = len(items) > 0
+	} else {
+		items, err = collectListRows(db.Query(ctx, q.pageSQL(o.Sort, o.Descending, after, o.Size+1), q.args))
+		if err != nil {
+			return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
+		}
+		if len(items) > o.Size {
+			items = items[:o.Size]
+			last := items[len(items)-1]
+			page.Next = listCursor{
+				Sort: o.Sort, Desc: o.Descending, Name: last.SortName, Expiry: last.NextExpiry, Count: last.ClientSecretCount,
+				Tier: last.Tier, Search: searchKey(q.search), ID: last.ID, Now: now,
+			}.encode()
+		}
 	}
 	if len(items) == 0 {
 		return page, nil
@@ -837,6 +1006,29 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 		page.Items[i].ClientSecretCount, page.Items[i].NextExpiry = r.ClientSecretCount, r.NextExpiry
 	}
 	return page, nil
+}
+
+// collectListRows reads a page query's rows.
+func collectListRows(rows pgx.Rows, err error) ([]listRow, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[listRow])
+}
+
+// inListTx runs fn in db, when it's a transaction, or else in one of its own,
+// as the close-match threshold is pinned only until a transaction ends.
+func inListTx(ctx context.Context, db dbq.DBTX, fn func(pgx.Tx) error) error {
+	if tx, ok := db.(pgx.Tx); ok {
+		return fn(tx)
+	}
+	b, ok := db.(interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		return errors.New("close matches need a transaction: read the master list through a pgx.Tx or a pool")
+	}
+	return pgx.BeginFunc(ctx, b, fn)
 }
 
 // AppRegistrationIn returns one of the Organization's app registrations,

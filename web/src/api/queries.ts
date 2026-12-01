@@ -398,7 +398,9 @@ export const mySubscriptionsQuery = (orgSlug: string) =>
   });
 
 /**
- * Up to 10 app registrations whose names contain name, to choose from: with
+ * Up to 10 app registrations to choose from that match name by the one
+ * search's rules, in their display name or application (client) ID, best
+ * match first, or, when none does, the closest (closeMatches): with
  * teamId, only those that Team claims; with entraTenantId, only those in
  * that Entra tenant.
  */
@@ -432,8 +434,12 @@ export const appRegistrationSearchQuery = (
             },
           },
         }),
-      ).appRegistrations,
+      ),
     enabled: name.trim() !== "",
+    select: (page) => ({
+      appRegistrations: page.appRegistrations,
+      closeMatches: page.closeMatches === true,
+    }),
   });
 
 /** What an unsaved rule matches now. */
@@ -541,26 +547,21 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
 
 /**
  * The first limit of the Organization's Teams that match q, best match
- * first (match=fuzzy), and how many match: read a page of at most
- * TEAMS_API_LIMIT at a time, up to MAX_TEAMS. An empty q lists every Team,
- * by name.
+ * first, and how many match: read a page of at most TEAMS_API_LIMIT at a
+ * time, up to MAX_TEAMS. An empty q lists every Team, by name. When
+ * nothing matches q of 4 characters or more, the closest instead
+ * (closeMatches).
  */
 export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_LIMIT) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "search", q.trim(), limit],
-    queryFn: () =>
-      readTeams(
-        "Searching Teams",
-        orgSlug,
-        { ...(q.trim() ? { q: q.trim() } : {}), match: "fuzzy" },
-        limit,
-      ),
+    queryFn: () => readTeams("Searching Teams", orgSlug, q.trim() ? { q: q.trim() } : {}, limit),
   });
 
 /**
  * The Teams the signed-in Account is on that match q, best match first, up
- * to MAX_TEAMS: a Team search's for an Account that can manage only the
- * Teams it owns, which are among them.
+ * to MAX_TEAMS, or the closest when none does: a Team search's for an
+ * Account that can manage only the Teams it owns, which are among them.
  */
 export const myTeamSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
@@ -569,7 +570,6 @@ export const myTeamSearchQuery = (orgSlug: string, q: string) =>
       readTeams("Searching your Teams", orgSlug, {
         ...(q.trim() ? { q: q.trim() } : {}),
         mine: true,
-        match: "fuzzy",
       }),
   });
 

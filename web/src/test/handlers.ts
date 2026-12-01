@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw/http";
 import { delay } from "msw";
 
 import type { paths } from "../api/schema.gen";
-import { closeMatchesAllowed, fold, matches, tier, words } from "../search";
+import { closeMatchesAllowed, matches, tier, words } from "../search";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 
@@ -480,10 +480,10 @@ export const handlers = {
    * The Organization's Teams, as the API pages them: limit at a time (25,
    * 1 to 100), from cursor, with total counting every match and nextCursor
    * the next page. q matches by the one search's rules (search.ts), best
-   * match first; match=fuzzy also matches q's letters in order, after the
-   * rest. When nothing matches a q of 4 characters or more, close(q), if
-   * given, says which Teams are the closest, listed with closeMatches.
-   * countOnly answers with the total alone.
+   * match first; match is ignored. When nothing matches a q of 4
+   * characters or more, close(q), if given, says which Teams are the
+   * closest, listed with closeMatches. countOnly answers with the total
+   * alone.
    */
   teams: (
     {
@@ -507,20 +507,8 @@ export const handlers = {
           { status: 400 },
         );
       }
-      const fuzzy = search.get("match") === "fuzzy";
-      const letters = fold(q).replace(/\s/g, "");
-      const inOrder = (name: string) => {
-        let at = 0;
-        for (const c of letters) {
-          at = name.indexOf(c, at);
-          if (at === -1) return false;
-          at += c.length;
-        }
-        return true;
-      };
       const searched = words(q).length > 0;
-      const rank = (name: string) =>
-        !searched ? 0 : matches([name], q) ? tier(name, q) : fuzzy && inOrder(fold(name)) ? 5 : -1;
+      const rank = (name: string) => (!searched ? 0 : matches([name], q) ? tier(name, q) : -1);
       const mineOnly = teams.filter((t) => !mine || t.myRole !== null);
       const found = mineOnly
         .map((t, i) => ({ t, i, tier: rank(t.name) }))
@@ -528,7 +516,7 @@ export const handlers = {
         .sort((a, b) => a.tier - b.tier || a.i - b.i)
         .map(({ t }) => t);
       const countOnly = search.get("countOnly") === "true";
-      if (found.length === 0 && !fuzzy && !countOnly && closeMatchesAllowed(q) && close) {
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
         const ids = new Set(mineOnly.map((t) => t.id));
         const near = close(q)
           .filter((t) => ids.has(t.id))

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -12,9 +12,10 @@ import {
 import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilters";
 import { isComposing } from "../composing";
 import { auditActionLabel, auditGroupLabel } from "../labels";
+import { matches } from "../search";
 import { MemberSearch } from "./MemberSearch";
 import { TeamSearch } from "./TeamSearch";
-import { Button, Field, Input, cx, linkStyles } from "./ui";
+import { Button, Field, Highlight, Input, cx, linkStyles } from "./ui";
 import { controlFocus, controlMotion } from "./ui/styles";
 
 /** A choice in one of the filter's lists: an ID and its name. */
@@ -519,9 +520,14 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
- * A search box for an app registration by name: a combobox whose listbox
- * offers the first ten that match, of the Organization's or of one Team's.
- * Choosing one filters by it.
+ * A search box for an app registration: a combobox whose listbox offers
+ * the first ten that match, of the Organization's or of one Team's, by the
+ * one search's rules (lists-at-scale.md §5): every word typed, in any
+ * order, in the name or the application (client) ID, ignoring case and
+ * accents, best match first, each word marked where it's in the name. When
+ * nothing matches 4 characters or more, the closest are offered instead,
+ * unmarked, and it says so. While the server answers newer text, those
+ * listed narrow to it by the same rules. Choosing one filters by it.
  */
 function AppRegistrationPicker({
   orgSlug,
@@ -540,10 +546,25 @@ function AppRegistrationPicker({
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const name = useDebounced(text.trim(), SEARCH_DEBOUNCE_MS);
-  const found = useQuery(appRegistrationSearchQuery(orgSlug, name, teamId, entraTenantId));
-  const options = name === text.trim() ? (found.data ?? []) : [];
-  const showList = open && text.trim() !== "";
+  const typed = text.trim();
+  const name = useDebounced(typed, SEARCH_DEBOUNCE_MS);
+  const found = useQuery({
+    ...appRegistrationSearchQuery(orgSlug, name, teamId, entraTenantId),
+    placeholderData: keepPreviousData,
+  });
+  // The results are for other text than what's typed now: those that
+  // match it stay, and close matches, which don't, go.
+  const stale = found.isPlaceholderData || name !== typed;
+  const answer = typed === "" ? undefined : found.data;
+  const close = !stale && answer?.closeMatches === true;
+  const options = !answer
+    ? []
+    : !stale
+      ? answer.appRegistrations
+      : answer.closeMatches
+        ? []
+        : answer.appRegistrations.filter((a) => matches([a.displayName, a.appId], typed));
+  const showList = open && typed !== "";
   const choose = (id: string) => {
     onChoose(id);
     setText("");
@@ -582,7 +603,7 @@ function AppRegistrationPicker({
           type="text"
           role="combobox"
           autoComplete="off"
-          placeholder="Name contains…"
+          placeholder="Name or application ID"
           aria-autocomplete="list"
           aria-expanded={showList}
           aria-controls={listId}
@@ -622,15 +643,18 @@ function AppRegistrationPicker({
               }}
               className="cursor-pointer px-2.5 py-1.5 text-[13.5px] text-fg aria-selected:bg-surface-2"
             >
-              {a.displayName}
+              <Highlight text={a.displayName} query={typed} closeMatch={close} />
             </li>
           ))}
         </ul>
         {options.length === 0 && (
           <p className="px-2.5 py-1.5 text-[13px] text-fg-3">
-            {found.isFetching || name !== text.trim()
-              ? "Searching…"
-              : "No app registration matches."}
+            {found.isFetching || stale ? "Searching…" : "No app registration matches."}
+          </p>
+        )}
+        {close && options.length > 0 && (
+          <p className="border-t border-border px-2.5 pt-1.5 pb-1 text-xs text-fg-3">
+            Nothing matches “{name}” exactly. These are close.
           </p>
         )}
       </div>

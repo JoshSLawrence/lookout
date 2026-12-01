@@ -1,15 +1,7 @@
 import { hashKey, useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import {
-  Fragment,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Bell, ChevronDown, Inbox, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type {
   AppRegistration,
@@ -19,7 +11,13 @@ import type {
   EntraTenant,
   Management,
 } from "../../api/client";
-import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamQuery } from "../../api/queries";
+import {
+  appRegistrationCountQuery,
+  appRegistrationsQuery,
+  entraTenantsQuery,
+  orgQuery,
+  teamQuery,
+} from "../../api/queries";
 import {
   BindingsAttention,
   BindingsHint,
@@ -34,18 +32,21 @@ import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
 import {
   Button,
+  Callout,
   Cell,
   DefinitionList,
   EmptyState,
   ErrorAlert,
   Expander,
   Field,
+  Highlight,
   Input,
   ListFoot,
   ListStatus,
   Name,
   PageHeader,
   Pill,
+  SearchBox,
   Select,
   SelectCell,
   SelectionBar,
@@ -65,14 +66,16 @@ import {
 } from "../../components/ui";
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
+import { cutToMaxLength, matches } from "../../search";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
 import { useManageableTeams } from "../../useManageableTeams";
 import { usePagedList } from "../../usePagedList";
 import { useSelection } from "../../useSelection";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useReplaceSearch } from "../../useUrlSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
 import { useWidth } from "../../useWidth";
-import { useUrlSearchBox } from "../../useUrlSearchBox";
 import {
   bindingStates,
   isFiltered,
@@ -81,13 +84,12 @@ import {
 } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
-/** How long the name filter waits for typing to pause. */
-const NAME_DEBOUNCE_MS = 300;
-
 /**
  * The master list: every app registration in the Organization's Entra
- * tenants. Its filters and sort live in the URL, so a filtered list can be
- * shared; the API filters, sorts and pages it.
+ * tenants. Its search, filters and sort live in the URL, so a filtered list
+ * can be shared; the API searches, filters, sorts and pages it. The search
+ * is the one search (lists-at-scale.md §6.6), of names and application
+ * (client) IDs.
  */
 export function AppRegistrationsPage() {
   const orgSlug = useOrgSlug();
@@ -99,6 +101,13 @@ export function AppRegistrationsPage() {
   const clearFilters = () => {
     setSearch({ sort: search.sort, order: search.order });
   };
+  const box = useSearchBox({
+    search: search.name,
+    onSearch: (name) => {
+      setSearch({ ...search, name });
+    },
+  });
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   // The name of the Team filtered by, which may have been deleted since.
@@ -107,7 +116,10 @@ export function AppRegistrationsPage() {
     enabled: search.teamId !== undefined,
     retry: false,
   });
-  const active = activeFilters(search, tenants.data ?? [], team.data?.name);
+  // The search has its own box, with its own ✕, so it isn't a chip.
+  const active = activeFilters(search, tenants.data ?? [], team.data?.name).filter(
+    (f) => f.key !== "name",
+  );
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -133,6 +145,8 @@ export function AppRegistrationsPage() {
         tenants={tenants.data ?? []}
         teamName={team.data?.name}
         onChange={setSearch}
+        box={box}
+        searchInput={searchInput}
       />
 
       <AppRegistrationList
@@ -141,6 +155,7 @@ export function AppRegistrationsPage() {
         filtered={isFiltered(search)}
         className="mt-4"
         onClearFilters={clearFilters}
+        searchBox={{ box, input: searchInput }}
         besideCount={
           active.length > 0 && (
             <>
@@ -229,18 +244,48 @@ function columnsFor(layout: Layout): Column[] {
   ];
 }
 
+/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
+interface Drawn {
+  /** Which list they're of: its filters but for the search, and which rows. */
+  of: string;
+  /** Its filters but for the search. */
+  besides: string;
+  apps: AppRegistration[];
+}
+
+/** filters, but for the search and the order. */
+function unsearched(filters: AppRegistrationFilters): AppRegistrationFilters {
+  const rest = { ...filters };
+  delete rest.name;
+  delete rest.sort;
+  delete rest.order;
+  return rest;
+}
+
+/** filters, but for the search and the order, as a key. */
+function besidesSearch(filters: AppRegistrationFilters): string {
+  const rest = unsearched(filters);
+  return JSON.stringify(rest, Object.keys(rest).sort());
+}
+
 /**
  * A page at a time of the master list, filtered: the master list itself,
  * a Team's view of the app registrations it claims, and an Entra tenant's.
  * Its rows can be selected, and acted on together (bulk-actions.md): the
  * selection bar takes the status line's place while any are, and the line
  * of a bulk action the person started is above it.
+ *
+ * With a searchBox, filters.name is its search (lists-at-scale.md §6.6):
+ * each word is marked in the names; while a new search is out, the rows on
+ * screen narrow at once by the same rules; and when nothing matches, the
+ * closest are listed, under a Callout that says so.
  */
 export function AppRegistrationList({
   orgSlug,
   filters,
   filtered,
   onClearFilters,
+  searchBox,
   besideCount,
   empty,
   className,
@@ -251,6 +296,8 @@ export function AppRegistrationList({
   filtered: boolean;
   /** Offered when nothing matches the filters. */
   onClearFilters?: () => void;
+  /** The search box whose search is filters.name, and its input, to give focus back to. */
+  searchBox?: { box: SearchBoxState; input: RefObject<HTMLInputElement | null> };
   /** Beside the count, such as the active filters, whether or not it loads. */
   besideCount?: ReactNode;
   /** What to show when there are none at all, rather than "No app registrations yet". */
@@ -272,8 +319,38 @@ export function AppRegistrationList({
   );
   const list = paged.query;
   const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
-  const apps = paged.items ?? [];
   const total = paged.foot.total;
+  const searched = filters.name;
+  const closeMatches = list.data?.pages[0]?.closeMatches === true;
+  // What's typed, as it's searched for.
+  const typed = searchBox && trimmedSearch(cutToMaxLength(searchBox.box.text));
+  // The rows on screen, kept as they change, for a new search to narrow.
+  const besides = besidesSearch(filters);
+  const shownKey = `${besides} ${searched ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.id ?? ""} ${paged.items?.at(-1)?.id ?? ""}`;
+  const [drawn, setDrawn] = useState<Drawn>();
+  if (paged.items !== undefined && drawn?.of !== shownKey) {
+    setDrawn({ of: shownKey, besides, apps: paged.items });
+  }
+  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
+  const searching =
+    typed !== undefined && (typed !== searched || (paged.items === undefined && !list.isError));
+  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
+  const narrowed =
+    searching && drawn?.besides === besides
+      ? drawn.apps.filter((a) => matches([a.displayName, a.appId], typed))
+      : undefined;
+  const apps = narrowed ?? paged.items ?? [];
+  const mark = narrowed ? typed : closeMatches ? undefined : searched;
+  // The whole list a search is of, for "of 5,000" and "Searching 5,000…".
+  const whole = useQuery({
+    ...appRegistrationCountQuery(orgSlug, unsearched(filters)),
+    enabled: searchBox !== undefined && (searched !== undefined || typed !== undefined),
+  });
+  const wholeCount = searched === undefined ? total : whole.data;
+  // Filtered by more than the search.
+  const filteredBesides = filtered && besides !== "{}";
+  const quoted = searched !== undefined && `“${searched}”`;
+  const closest = list.data?.pages[0]?.appRegistrations.length ?? 0;
   const root = useRef<HTMLDivElement>(null);
   const layout = layoutFor(useWidth(root));
   const columns = columnsFor(layout);
@@ -282,7 +359,7 @@ export function AppRegistrationList({
   // size included, starts afresh.
   const selection = useSelection({
     key: hashKey(appRegistrationsQuery(orgSlug, filters, paged.foot.rows).queryKey),
-    rows: paged.items?.map((a) => a.id),
+    rows: (narrowed ?? paged.items)?.map((a) => a.id),
     total,
   });
   // Which Teams the person manages, for the count on the bar's buttons,
@@ -331,18 +408,48 @@ export function AppRegistrationList({
       },
     ];
   });
-  const status = (covered: boolean) => (
-    <ListStatus
-      count={total}
-      noun="app registration"
-      qualifiers={[filtered && "matching these filters"]}
-      loaded={paged.status}
-      covered={covered}
-      className=""
-    >
-      {besideCount}
-    </ListStatus>
-  );
+  const status = (covered: boolean) =>
+    searching ? (
+      <ListStatus
+        count={wholeCount}
+        noun="app registration"
+        searching
+        covered={covered}
+        className=""
+      >
+        {besideCount}
+      </ListStatus>
+    ) : closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="app registration"
+        qualifiers={[
+          filteredBesides && "matching these filters",
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      >
+        {besideCount}
+      </ListStatus>
+    ) : (
+      <ListStatus
+        count={total}
+        of={searched === undefined ? undefined : wholeCount}
+        noun="app registration"
+        qualifiers={[
+          (searched === undefined ? filtered : filteredBesides) && "matching these filters",
+          quoted,
+        ]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      >
+        {besideCount}
+      </ListStatus>
+    );
   return (
     <div ref={root} className={className}>
       <ErrorAlert error={list.error} />
@@ -369,7 +476,7 @@ export function AppRegistrationList({
           afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
         />
       )}
-      {list.isPending && (
+      {list.isPending && !narrowed && (
         <>
           <p className="sr-only">Loading app registrations…</p>
           <Table
@@ -382,7 +489,37 @@ export function AppRegistrationList({
       )}
       {list.data &&
         apps.length === 0 &&
-        (filtered ? (
+        !narrowed &&
+        (searched !== undefined && searchBox ? (
+          <EmptyState
+            icon={SearchX}
+            title={`No app registration matches “${searched}”`}
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    searchBox.box.clear();
+                    searchBox.input.current?.focus();
+                  }}
+                >
+                  Clear search
+                </Button>
+                {filteredBesides && onClearFilters && (
+                  <Button size="sm" onClick={onClearFilters}>
+                    Clear filters
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            {filteredBesides
+              ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
+              : "The search looks at names and application (client) IDs."}
+          </EmptyState>
+        ) : filtered ? (
           <EmptyState
             icon={SearchX}
             title="Nothing matches these filters"
@@ -399,6 +536,11 @@ export function AppRegistrationList({
         ) : (
           (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
         ))}
+      {closeMatches && !narrowed && searched !== undefined && apps.length > 0 && (
+        <Callout tone="info" className="mb-3">
+          <p>Nothing matches “{searched}” exactly. These are close.</p>
+        </Callout>
+      )}
       {apps.length > 0 && (
         <Table
           head={columns}
@@ -416,6 +558,7 @@ export function AppRegistrationList({
               app={a}
               tenant={tenantsById.get(a.entraTenantId)}
               layout={layout}
+              mark={mark}
               selected={selection.isSelected(a.id)}
               onSelect={(on, shift) => {
                 selection.toggle(a.id, on, shift);
@@ -424,7 +567,7 @@ export function AppRegistrationList({
           ))}
         </Table>
       )}
-      <ListFoot foot={paged.foot} />
+      {!narrowed && <ListFoot foot={paged.foot} />}
     </div>
   );
 }
@@ -499,7 +642,7 @@ function activeFilters(
   };
   const yesNo = (v: boolean | undefined, yes: string, no: string) => (v ? yes : no);
   if (search.name !== undefined) {
-    add("name", `Name contains “${search.name}”`, { name: undefined });
+    add("name", `“${search.name}”`, { name: undefined });
   }
   if (search.entraTenantId !== undefined) {
     const tenant = tenants.find((t) => t.tenantId === search.entraTenantId);
@@ -831,10 +974,11 @@ const moreFilterKeys = [
 const expiryChoices = [7, 30, 90];
 
 /**
- * The toolbar: the name search, the four filters people use most, More
- * filters for the rest, and the sort on the right. The Team filter offers
- * claimed or not; a search under More filters finds one Team, since an
- * Organization can have more Teams than a list can hold.
+ * The toolbar: the search, the four filters people use most, More filters
+ * for the rest, and the sort on the right. The Team filter offers claimed
+ * or not; a search under More filters finds one Team, since an
+ * Organization can have more Teams than a list can hold. With a search and
+ * no sort chosen, the list is best match first, which the sort says.
  */
 function Filters({
   orgSlug,
@@ -842,6 +986,8 @@ function Filters({
   tenants,
   teamName,
   onChange,
+  box,
+  searchInput,
 }: {
   orgSlug: string;
   search: MasterListSearch;
@@ -849,6 +995,9 @@ function Filters({
   /** The name of the Team filtered by, once it's loaded. */
   teamName: string | undefined;
   onChange: (s: MasterListSearch) => void;
+  /** The search box, whose search is search.name. */
+  box: SearchBoxState;
+  searchInput: RefObject<HTMLInputElement | null>;
 }) {
   const moreId = useId();
   const set = (patch: Partial<MasterListSearch>) => {
@@ -859,20 +1008,9 @@ function Filters({
     moreFilterKeys.some((k) => search[k] !== undefined),
   );
 
-  // The name filter waits for typing to pause before it changes the URL.
-  const { text: name, setText: setName, typed, sent, composition } = useUrlSearchBox(search.name);
-  const sendNow = () => {
-    sent(typed);
-    onChange({ ...search, name: typed });
-  };
-  const send = useEffectEvent(sendNow);
-  useEffect(() => {
-    if (typed === search.name) return;
-    const timer = setTimeout(send, NAME_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed, search.name]);
+  // With a search and no sort chosen, it's ranked (§5.3).
+  const ranked =
+    search.name !== undefined && search.sort === undefined && search.order === undefined;
 
   const team =
     search.teamId ??
@@ -889,30 +1027,15 @@ function Filters({
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
-          <Search
-            aria-hidden
-            size={15}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
-          />
-          <Input
-            type="search"
-            aria-label="Name contains"
-            placeholder="Name contains…"
-            value={name}
-            maxLength={200}
-            onChange={(e) => {
-              setName(e.target.value);
-            }}
-            {...composition}
-            // Leaving the box, such as for a link, puts what's typed in the
-            // URL at once, so the entry keeps it.
-            onBlur={() => {
-              if (typed !== search.name) sendNow();
-            }}
-            className="pl-8"
-          />
-        </div>
+        <SearchBox
+          box={box}
+          label="Search app registrations"
+          placeholder="Search app registrations…"
+          inputRef={searchInput}
+          // The full width on a phone, with the filters under it; beside
+          // them above, at most SearchBox's 320px.
+          className="min-w-0 sm:flex-[1_1_200px]"
+        />
         <ChipSelect
           label="Entra tenant"
           value={search.entraTenantId ?? ""}
@@ -998,8 +1121,12 @@ function Filters({
           <Select
             className="w-auto"
             selectClassName="h-[30px] max-w-60 text-[13px] [field-sizing:content]"
-            value={`${search.sort ?? "name"}:${search.order ?? "asc"}`}
+            value={ranked ? "best" : `${search.sort ?? "name"}:${search.order ?? "asc"}`}
             onChange={(e) => {
+              if (e.target.value === "best") {
+                set({ sort: undefined, order: undefined });
+                return;
+              }
               const [sort, order] = e.target.value.split(":");
               set({
                 sort: sort as MasterListSearch["sort"],
@@ -1007,6 +1134,7 @@ function Filters({
               });
             }}
           >
+            {search.name !== undefined && <option value="best">Best match first</option>}
             <option value="name:asc">Name, A to Z</option>
             <option value="name:desc">Name, Z to A</option>
             <option value="nextExpiry:asc">Next expiry, soonest first</option>
@@ -1215,6 +1343,7 @@ function Row({
   app,
   tenant,
   layout,
+  mark,
   selected,
   onSelect,
 }: {
@@ -1222,6 +1351,8 @@ function Row({
   app: AppRegistration;
   tenant: EntraTenant | undefined;
   layout: Layout;
+  /** What to mark in its name: the search, or nothing for close matches. */
+  mark: string | undefined;
   selected: boolean;
   onSelect: (on: boolean, shift: boolean) => void;
 }) {
@@ -1288,7 +1419,7 @@ function Row({
               title={app.displayName}
               className={cx("mr-0.5 min-w-16 truncate font-medium", dataLinkStyles)}
             >
-              {app.displayName}
+              <Highlight text={app.displayName} query={mark ?? ""} />
             </Link>
             {!phone && <RowPills app={app} />}
             {layout.attention && attention}
