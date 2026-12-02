@@ -3,12 +3,14 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -842,18 +844,23 @@ func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
 	}
 }
 
+// vaultActionsSeen are the actions that checkRegisteredVaultsAreTeamDetails
+// has seen record a Rotation binding's Registered vault, in any test of this
+// package's run, so checkEveryVaultTeamDetailSeen can tell which it checked.
+var vaultActionsSeen sync.Map
+
 // checkRegisteredVaultsAreTeamDetails checks that wherever an audit entry
-// that an app registration's Activity can show records the Registered vault
-// a Rotation binding is on, by name or ID, audit.TeamDetails leaves it out
-// for those outside the binding's Team (ADR-0013, #398). A binding is
-// recorded as an object with its keyVaultSecretName, at any depth: the
-// entry's details, a change's from and to, or each item of a list, such as
-// the overrides a Lock cleared, which TeamDetails names as "cleared.key".
-// Like checkAuditDetailIDsArePlaced, every harness runs it over every entry
-// its test wrote, so the actions it covers are those the code writes, and a
-// new one that records the vault without leaving it out fails here. Entries
-// related to no app registration are left out of no one's: only its
-// Activity reads them for those outside a Team (Filter.TeamDetailsSeenBy).
+// that an app registration's Activity can show records a Registered vault,
+// by name or ID (registeredVault, registeredVaultId), at any depth,
+// audit.TeamDetails leaves it out for those outside the Team (ADR-0013,
+// #398): in the entry's details, a change's from and to, or each item of a
+// list, such as the overrides a Lock cleared, which TeamDetails names as
+// "cleared.key". Like checkAuditDetailIDsArePlaced, every harness runs it as
+// the test that made it ends, over every entry that test wrote: so it
+// covers what this package's tests write, and an action they write that
+// records a vault without leaving it out fails here. Entries related to no
+// app registration are left out of no one's: only its Activity reads them
+// for those outside a Team (Filter.TeamDetailsSeenBy).
 func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
 	t.Helper()
 	// It runs as a cleanup, once the test's own context is cancelled.
@@ -875,15 +882,17 @@ func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
 	walk = func(action, path string, v any) {
 		switch v := v.(type) {
 		case map[string]any:
-			_, binding := v["keyVaultSecretName"]
 			for k, x := range v {
 				key := k
 				if path != "" {
 					key = path + "." + k
 				}
-				if binding && (k == "registeredVault" || k == "registeredVaultId") &&
-					!slices.Contains(audit.TeamDetails[audit.Action(action)], key) {
-					missing[action+" "+key] = true
+				if k == "registeredVault" || k == "registeredVaultId" {
+					if slices.Contains(audit.TeamDetails[audit.Action(action)], key) {
+						vaultActionsSeen.Store(audit.Action(action), true)
+					} else {
+						missing[action+" "+key] = true
+					}
 				}
 				walk(action, key, x)
 			}
@@ -902,9 +911,38 @@ func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
 		walk(r.Action, "", details)
 	}
 	for m := range missing {
-		t.Errorf("%s records the Registered vault a Rotation binding is on, which audit.TeamDetails doesn't leave out: "+
+		t.Errorf("%s records a Registered vault, which audit.TeamDetails doesn't leave out: "+
 			"add it to TeamDetails for that action, so an app registration's later Team isn't told it", m)
 	}
+}
+
+// checkEveryVaultTeamDetailSeen fails a whole run of this package's tests in
+// which an action that audit.TeamDetails leaves a Registered vault out of
+// was never seen recording one (checkRegisteredVaultsAreTeamDetails), so
+// removing the test that writes it can't leave its protection unchecked. A
+// run of some tests only (-run or -skip, as CI's shards and iterating run)
+// can't see every action, so it says nothing of those.
+func checkEveryVaultTeamDetailSeen() error {
+	for _, name := range []string{"test.run", "test.skip"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
+			return nil
+		}
+	}
+	var unseen []string
+	for action, keys := range audit.TeamDetails {
+		records := slices.ContainsFunc(keys, func(k string) bool {
+			return strings.HasSuffix(k, "registeredVault") || strings.HasSuffix(k, "registeredVaultId")
+		})
+		if _, seen := vaultActionsSeen.Load(action); records && !seen {
+			unseen = append(unseen, string(action))
+		}
+	}
+	if len(unseen) > 0 {
+		slices.Sort(unseen)
+		return fmt.Errorf("no test of package httpapi writes %v recording a Registered vault, "+
+			"so nothing checks that audit.TeamDetails leaves it out: write one in a test", unseen)
+	}
+	return nil
 }
 
 // TestAuditRulesCoverEveryChange fails when an operation that changes

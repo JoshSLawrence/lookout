@@ -116,8 +116,10 @@ var (
 // for each test. After the tests, or on an interrupt, it drops everything
 // the run still has on the test server. A package whose tests make only a
 // database or two needs no Main, and one whose tests vacuum tables to check
-// query plans or time queries mustn't call it (commitSettings).
-func Main(m *testing.M) {
+// query plans or time queries mustn't call it (commitSettings). Each of
+// after runs once the tests have passed, for what only the whole run can
+// tell, and an error it returns fails the run.
+func Main(m *testing.M, after ...func() error) {
 	mainRuns.Store(true)
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
@@ -131,6 +133,15 @@ func Main(m *testing.M) {
 	}()
 
 	code := m.Run()
+	for _, check := range after {
+		if code != 0 {
+			break
+		}
+		if err := check(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	}
 	if err := endRun(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = max(code, 1)
