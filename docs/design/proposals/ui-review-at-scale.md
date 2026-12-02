@@ -642,7 +642,7 @@ It's in the component gallery under Names, with a 67-character vault and an unre
 - **Dialogs**: the kind in the title and the pair as the `subject` (§Dialogs): "Force a rotation", "Repair the Rotation binding", "Edit the Rotation binding" and "Delete the Rotation binding". Force rotation's paragraph says "writes its value to contoso-prod / test-secret", Repair's "writes it to …" and its help "Only if … already holds its value".
 - **Toasts and lines**: "Repaired …", "Created …", "Saved …", "Deleted the Rotation binding …".
 - **The binding's page**, for screen readers only: the rail ("About …"), the Note ("Note on the Rotation binding …", so "Add a Note on the Rotation binding …"), "Client secrets of …", "Extra addresses of …", and the header's buttons. The header itself names the vault, so what's seen is as slice 7 built it.
-- **The Lock** (slice 5): its Callout's lines ("rotation threshold 21 days on the Rotation binding contoso-prod / payroll of Payroll API") and its dialog's cells, the vault above the secret's name, with "Rotation binding of Payroll API" under it as before. Its search is as it was, over the Key Vault secret's name and the app registration's.
+- **The Lock** (slice 5): its Callout's lines ("rotation threshold 21 days on the Rotation binding contoso-prod / payroll of Payroll API") and its dialog's cells, the vault above the secret's name, with "Rotation binding of Payroll API" under it as before, and its link named "payroll, contoso-prod". Its search looks in the vault's name too, as the cell shows it; its label, slice 5's, is as it was.
 - **Release**'s list of the bindings it deletes, which said "payroll in https://kv-prod.vault.azure.net/".
 - **Audit sentences** (below).
 

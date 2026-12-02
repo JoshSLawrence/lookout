@@ -1072,6 +1072,17 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
         "1 of 9 Team defaults and overrides · “hr sync”",
       );
     });
+    // And by the vault above a binding's name: both overrides are on it.
+    const search = within(dialog).getByRole("searchbox", {
+      name: "Search Teams, Key Vault secrets and app registrations",
+    });
+    await userEvent.clear(search);
+    await userEvent.type(search, "contoso-prod");
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
+        "2 of 9 Team defaults and overrides · “contoso-prod”",
+      );
+    });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(more).toHaveFocus();
   });

@@ -5,7 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import type { RotationOverride, TeamDefaultOverride } from "../api/client";
 import { describeOverride, describeTeamDefault, overrideFieldName, plural } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
-import { bindingLinkLabel } from "../bindingNames";
+import { bindingLinkLabel, bindingVaultName } from "../bindingNames";
 import { PopoverButton } from "./AppRegistrationParts";
 import { BindingName } from "./BindingName";
 import { CountButton, ListDialog, type ListDialogRow } from "./ListDialog";
@@ -300,7 +300,8 @@ function LockClearsDialog({
     })),
     ...overrides.map((o): ListDialogRow => ({
       key: `${o.kind} ${o.id} ${o.field}`,
-      search: [o.keyVaultSecretName, o.appRegistration],
+      // The vault too, as the cell shows it above the name.
+      search: [bindingVaultName(o), o.keyVaultSecretName, o.appRegistration],
       cells: (
         <>
           <Cell>
