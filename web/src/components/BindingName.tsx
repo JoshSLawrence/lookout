@@ -76,10 +76,25 @@ export function BindingName(
 }
 
 /**
+ * The width of el's text as it's laid out on one line, cut or not, or
+ * undefined where it can't be measured, as in jsdom.
+ */
+function textWidth(el: Element | null): number | undefined {
+  if (!el) return undefined;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  if (typeof range.getBoundingClientRect !== "function") return undefined;
+  const width = range.getBoundingClientRect().width;
+  return width > 0 ? width : undefined;
+}
+
+/**
  * The inline form on one line, cut: the vault gives way first, keeping 12
- * characters and its ellipsis (13ch; a longer one shrinks a thousand times
- * faster), then the secret's name. Its title is the whole name while either
- * is cut.
+ * characters and its ellipsis (13ch), or its whole text where that's
+ * narrower, as 13 narrow letters can be, so its box is never wider than its
+ * text and no gap opens before the slash; a longer one shrinks a thousand
+ * times faster than the secret's name, which then gives way. Its title is
+ * the whole name while either is cut.
  */
 function OneLine({
   binding: b,
@@ -93,11 +108,16 @@ function OneLine({
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const vaultRef = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false);
+  // The vault's text width, rounded up, once it's laid out.
+  const [natural, setNatural] = useState<number>();
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const check = () => {
+      const width = textWidth(vaultRef.current);
+      setNatural(width === undefined ? undefined : Math.ceil(width));
       setCut([...box.children].some((part) => part.scrollWidth > part.clientWidth));
     };
     check();
@@ -109,6 +129,7 @@ function OneLine({
       resized?.disconnect();
     };
   }, [vault, b.keyVaultSecretName]);
+  // Until its text is measured, by its length.
   const long = vault.length > 12;
   return (
     <span
@@ -117,10 +138,13 @@ function OneLine({
       className={cx("inline-flex max-w-full min-w-0 whitespace-pre", className)}
     >
       <span
+        ref={vaultRef}
+        style={natural === undefined ? undefined : { minWidth: `min(13ch, ${String(natural)}px)` }}
         className={cx(
           "truncate",
           host && "font-mono",
-          long ? "min-w-[13ch] shrink-[1000]" : "shrink-0",
+          natural === undefined && !long ? "shrink-0" : "shrink-[1000]",
+          natural === undefined && long && "min-w-[13ch]",
         )}
       >
         {vault}

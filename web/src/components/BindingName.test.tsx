@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { BindingName } from "./BindingName";
 
@@ -50,6 +50,31 @@ describe("BindingName", () => {
     // One line, cut, with no width of its own, so it doesn't widen a table.
     expect(vault).toHaveAttribute("data-lines", "1");
     expect(vault).toHaveClass("text-xs", "text-fg-2", "contain-inline-size");
+  });
+
+  it("on one line, keeps no more of the vault than its own text, once it's measured", () => {
+    // jsdom lays nothing out, and has no Range.getBoundingClientRect: here
+    // the vault's text is 80px, narrower than 13ch.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => DOMRect.fromRect({ width: 79.4, height: 16 }),
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    });
+    const { container } = render(
+      <BindingName
+        binding={{ ...onVault, registeredVault: { name: "kv-ui-lit-dev" } }}
+        form="inline"
+        oneLine
+      />,
+    );
+    const vault = container.firstElementChild?.firstElementChild as HTMLElement;
+    // At most its own width, so its box never runs past its text and no gap
+    // opens before the slash.
+    expect(vault.style.minWidth).toBe("min(13ch, 80px)");
+    expect(vault).not.toHaveClass("min-w-[13ch]");
+    expect(vault).toHaveClass("shrink-[1000]");
   });
 
   it("on one line, cuts the vault first, and has the whole name in its title only while cut", () => {

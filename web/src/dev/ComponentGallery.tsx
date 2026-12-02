@@ -463,6 +463,15 @@ const sameName = [
   },
   unregisteredScratch,
 ];
+/**
+ * A vault of 13 narrow letters, narrower than 13ch: on one line its box is
+ * as wide as its text, so no gap opens before the slash.
+ */
+const narrowVault = {
+  registeredVault: { name: "kv-ui-lit-dev" },
+  vaultUri: "https://kv-ui-lit-dev.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
 
 /**
  * A Rotation binding's name where its vault isn't in view (BindingName):
@@ -488,10 +497,14 @@ function BindingNames() {
         .
       </p>
       <span className="mt-4 block text-xs text-fg-3">
-        One line, cut, in a box 240px wide: the vault first, down to about 12 characters
+        One line, cut, in a box 240px wide: the vault first, down to 12 characters, or its whole
+        text where that’s narrower
       </span>
-      <div className="mt-1.5 flex w-60 max-w-full flex-col gap-1 rounded-lg border border-border p-3 text-xs text-fg-2">
-        {sameName.map((b) => (
+      <div
+        data-testid="binding-names-one-line"
+        className="mt-1.5 flex w-60 max-w-full flex-col gap-1 rounded-lg border border-border p-3 text-xs text-fg-2"
+      >
+        {[...sameName, narrowVault].map((b) => (
           <span key={b.vaultUri} className="flex min-w-0 items-baseline gap-1">
             <span className="shrink-0">of </span>
             <a href="#names" className={cx(dataLinkStyles, "flex min-w-0")}>
