@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -910,23 +911,39 @@ func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
 		}
 		walk(r.Action, "", details)
 	}
+	vaultChecksRun.Add(1)
 	for m := range missing {
 		t.Errorf("%s records a Registered vault, which audit.TeamDetails doesn't leave out: "+
 			"add it to TeamDetails for that action, so an app registration's later Team isn't told it", m)
 	}
 }
 
+// vaultChecksRun counts the harnesses whose entries
+// checkRegisteredVaultsAreTeamDetails has checked, in this package's run.
+var vaultChecksRun atomic.Int64
+
 // checkEveryVaultTeamDetailSeen fails a whole run of this package's tests in
 // which an action that audit.TeamDetails leaves a Registered vault out of
 // was never seen recording one (checkRegisteredVaultsAreTeamDetails), so
-// removing the test that writes it can't leave its protection unchecked. A
-// run of some tests only (-run or -skip, as CI's shards and iterating run)
-// can't see every action, so it says nothing of those.
+// removing the test that writes it can't leave its protection unchecked.
+//
+// It says nothing unless every test ran: none did where no harness was ever
+// checked, whatever flags did that, such as -list, which
+// internal/testshard runs to split the package between CI's shards; and
+// some only, with -run or -skip, as those shards and iterating do, or with
+// -short, which a test may skip under. -count and -shuffle run every test
+// still, so it checks those runs.
 func checkEveryVaultTeamDetailSeen() error {
-	for _, name := range []string{"test.run", "test.skip"} {
+	if vaultChecksRun.Load() == 0 {
+		return nil
+	}
+	for _, name := range []string{"test.list", "test.run", "test.skip"} {
 		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
 			return nil
 		}
+	}
+	if f := flag.Lookup("test.short"); f != nil && f.Value.String() == "true" {
+		return nil
 	}
 	var unseen []string
 	for action, keys := range audit.TeamDetails {
