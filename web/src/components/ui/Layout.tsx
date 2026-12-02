@@ -102,7 +102,10 @@ export function PageHeader({
       )}
       {actions !== undefined && (
         // A TabbedPage's slot, while no tab fills it, takes no room on a phone.
-        <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">
+        // Under 860px the primary takes a line of its own, at the full
+        // width, and the rest follow it in their order, so two red ghosts
+        // apart in the group, such as Leave Team… and Delete Team…, stay apart.
+        <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:basis-full">
           {actions}
         </div>
       )}
