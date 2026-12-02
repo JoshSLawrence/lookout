@@ -239,10 +239,9 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
-	// Asking changes nothing in Entra: the worker's deletion is audited, as
-	// the person who asked, once it's done (#400, §8.8).
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": canWrite(
-		"it queues the cleanup: each client secret the worker deletes is audited then, as the Account that asked", audit.ExpiredCleanedUp),
+	// It deletes as it answers, and audits each client secret, as the
+	// person (#400, §10.9).
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": writes(actsAsTeamManager, audit.ExpiredCleanedUp),
 
 	// Preparing a bulk action changes nothing; starting and stopping one are
 	// audited, in the Organization role of whoever did it (§8.8). Each row's
@@ -315,8 +314,6 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.ConnectionRotationFailed:       "TestEveryWorkerChangeIsAudited",
 	audit.PlatformOperatorConfigRevoked:  "signin.TestRevokeDelistedOperatorsKeepsGrants",
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
-	// Clean up expired's, as the person who asked, and a bulk action's row's.
-	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
 	// The worker's, as the system, once a bulk action has no rows left.
 	audit.BulkActionFinished: "TestBulkCleanUpExpired",
 	// Nothing writes it since Clean up expired became synchronous; older
