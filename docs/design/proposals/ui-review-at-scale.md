@@ -1,6 +1,6 @@
 # UI review at scale
 
-**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 decided by the owner as recommended (§9). Slices 1 to 7 are built (§7, As built).** For #395, #396, #397 and #398.
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 decided by the owner as recommended (§9). Slices 1 to 8 are built (§7, As built).** For #395, #396, #397 and #398.
 
 **Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
 
@@ -559,6 +559,68 @@ The owner decided D12 to D15 as recommended (§9): the vault on a line above the
 | App registration, Client secrets: tallest row | 390px | 219px | 171px |
 
 The line above the vault's table is the same, 123 characters, as the test's vault has one Team, which is named. The binding's Client secrets table didn't change in this test (60px and 135px), as its client secret was adopted with a short name and has no cleanup error.
+
+### As built: slice 8
+
+**Requests** (`web/src/pages/org/RequestsPage.tsx`, §5.6), on To decide, Yours and a Team's pending requests beside Yours:
+
+- **The Request column takes the spare width** (`w-full`). Requested by is 170px: its name is a `Name` of two lines with `min-w-37.5` and `anywhere`, as the App registration lists' Team column. Submitted, Status and the actions are as wide as what's in them.
+- **The name** (the app registration's, or the person's for a Membership request) is a `Name` of two lines, `anywhere`, in a cell that keeps its `min-w-44`. Under it, one wrapping line: the kind's Pill, then "→" and the Team, a one-line `Name`, beside the Pill when it fits whole and on the next line, cut, when it doesn't, as slice 3's Entra tenant. A screen reader still hears "for" or "to join" before the Team. That line is `w-0 min-w-full`, so it's as wide as the cell and adds nothing to the column's width: built first without it, the one-line Team's whole width (about 600px) widened the column, and the table scrolled sideways by 249px at 1280px.
+- **Decided** keeps its columns: its Reason holds prose, and giving Request the spare width would squeeze it to 192px. Its Request cell is the same cell, so its name and Team changed too.
+- **On a phone** the cell is the same, over "Requester · Submitted" and the actions, as before.
+
+**The audit log and each Activity** (`web/src/components/AuditTable.tsx`, F24). Who's name is a `Name` of two lines, `anywhere`, at least 150px (`@min-[40rem]:min-w-37.5`), so Who is 170px; What, the sentence, takes the spare width (`w-full`), as the column that holds what matters. Stacked, the `Name` is an inline box as wide as the name, up to the row's width, so the role still follows a short name on its line; a long name is two lines, cut, and the role takes the line under it. What it holds, a link or plain text, has 4px of padding above and below, the link's tap area, and the box's margins take that back, so each line is still 24px (audit-table-phone.md) and a name sits on it as its role does. First built with the padding on links alone, a name that isn't a link, such as Lookout, sat 4px above its role; the 390px audit log's screenshot caught it. The gallery's stacked table has a long name now, and its What takes the spare width, as the audit log's.
+
+**Notifications, From your Teams** (`web/src/components/TeamEmail.tsx`, F25). A Team's name is a `Name` of two lines, around its link, which no longer breaks anywhere by a class of its own. Its role's Pill, "Team owner" or "Team member", was beside the name; it's now the first thing on the 12.5px line under it, before "Team digest: …", as a Pill never shares a line with a name (§Names). The page scrolled sideways on a phone because of the "Always sent:" sentence, which names every Team you own, the one with no spaces too: it now breaks anywhere.
+
+**The two descriptions** (F28, §5.7), one line each at 1280px, the rest left to the empty states and the rows:
+
+- App registrations: "Every app registration in this Organization’s Entra tenants, as Lookout last synced them." It dropped "Expand one to see its client secrets and certificates, or open it for its Entra owners and Notes."
+- Key Vaults: "The Key Vaults that Rotation bindings write to." It dropped "Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it." The Vaults tab's empty state says to register one and choose its Teams; the Register dialog has the connection.
+
+The owner settles the wording in the pull request (§5.7).
+
+**Measured**, in the pinned container, on the scale test's Organization (a 180-character app registration, a 100-character Team and member, and a Team with no spaces):
+
+| Page | Width | Before | After |
+|---|---|---|---|
+| Requests, To decide | 1280 | Request 176px, Requested by 677px; the table scrolls 332px; a 300px row | Request 351px, Requested by 170px; doesn't scroll; 103px |
+| Requests, Yours | 1280 | 142px row | 103px |
+| Requests, To decide / Yours | 390 | 309px / 338px rows | 191px / 220px |
+| Requests, To decide / Yours | 320 | 399px / 428px rows | 223px / 252px |
+| Audit log | 1280 | Who 249px, What 541px; rows 119px (Who) and 145px (What) | Who 170px, What 620px; those rows 77px and 145px |
+| An app registration's Activity | 1280 | 145px, 124px | 124px, 103px |
+| A Team's Activity, stacked beside the rail (580px) | 1280 | 135px to 207px | 159px to 231px |
+| Audit log, stacked | 390, 320 | Who 72px with the long name | 72px |
+| Notifications, From your Teams | 1280 | long names' rows 161px, others 120px | 111px, 91px |
+| Notifications | 390 | the page scrolls 321px; rows 318px, 248px | 0; 268px, 248px |
+| Notifications | 320 | the page scrolls 391px | 0 |
+| App registrations' description | 1280 / 390 / 320 | 2 / 4 / 5 lines | 1 / 2 / 2 |
+| Key Vaults' description | 1280 / 390 / 320 | 2 / 4 / 4 lines | 1 / 1 / 2 |
+
+No page here scrolls sideways at 1280px, 390px or 320px, and no table at 1280px.
+
+- **A Team's Activity is 24px taller** for a long name: at 580px the 100-character name used to fit two lines with the role after it; now the role takes the line under the two lines. On a phone a long name took three lines before, so the row's the same.
+- **Notifications on a phone**: a long name's row is 268px, not 318px; the Pill took a line of its own beside the wrapped name before.
+
+**Where the design was silent, or I departed from it:**
+
+1. **What takes the spare width.** §5.4 says only that Who is a `Name`. With Who's column as wide as before, the rows over 120px stayed as tall, as their height is What's; so Who is 170px, as Requested by, and the sentence gets the rest.
+2. **A cut name that isn't a link.** Who is plain text for Lookout and anyone not a member now, and Requested by is never a link, so a cut one is whole only in its tooltip, against §Names' "one click from whole". For Requested by, a Membership request's dialog names the person whole; a Claim request's doesn't. Linking Requested by to the member's page would fix it; it's not in this slice.
+3. **On a phone, "Requester · Submitted" stays text that wraps**, as the design doesn't show Requests on a phone: cutting the name would mean taking the time out of its line. A 100-character requester is three lines there.
+4. **The role's Pill in From your Teams** goes under the name rather than becoming words, as on the Overview (D8): the line under it already holds the Team digest, and the accent "Team owner" says why Needs attention is locked.
+5. **A deleted Team** in a request's line is a `Name` of plain text, cut, with its tooltip: it has no page to link to.
+
+**The scale test.** Four entries came out of `knownFailures`: Requests, To decide's sideways scroll and tall row, and Yours' tall row (F23), and Notifications' sideways scroll at 390px (F25). Three stay, with a new reason, as Who isn't what makes them tall any more: the audit log, an app registration's Activity and a Team's Activity, each with a row over 120px at 1280px. Each sentence in What names its objects whole, such as "Bound <180-character app registration> to the Key Vault secret <123-character name> in Payments production, adopting its current client secret" (124px), and a Team's Activity is a stacked table at 1280px, as the Team page's rail leaves it 580px; a stacked row is When, Who and then What, each on lines of its own. No slice of this design cuts a name inside a sentence; it needs a decision and an issue. The rest are #391's (a Team's Members) and #414's (Team members' choices, twice, and Email deliveries).
+
+**Screenshots.** New, in `visual.spec.ts`, with long names served for the purpose: Requests, To decide (`requests-to-decide-*.png`), and From your Teams (`from-your-teams-*.png`), at 1280px and 390px in both themes. Changed:
+
+- the App registrations list (`master-list-*`, `master-list-bindings-*`) and Key Vaults (`key-vaults-*`, and `key-vault-connections-*`, which has the same header): the one-line descriptions;
+- the audit log at 1280px (`audit-log-1280-*`) and a Team's Activity at 1440px (`team-activity-1440-*`), not stacked there: Who 170px and What the rest. At 390px, and the Team's at 1280px, stacked, nothing moved;
+- the component gallery (`gallery-*`, all eight): the stacked tables' row with a long name, and What taking the spare width.
+
+A seventh test in `scale.spec.ts`, at 1280px, 390px and 320px, checks: on Requests, the long name two lines, cut, with its tooltip, the Pill and the Team, one line, cut, under it, what a screen reader hears of the Team, no sideways scroll, and at 1280px Requested by 170px and two lines, Request the widest column and the row within 120px; in the audit log, Who two lines, cut, with its tooltip, 170px and What wider than When and Who together at 1280px, and stacked, 24px lines and the role under the cut name; on Notifications, a Team's name two lines, cut, its Pill under it, the name with no spaces two lines at most, and no sideways scroll; axe in both themes on each page at each width; and at 1280px the two descriptions one line each. Unit tests hold the markup: `Requests.test.tsx`, `AuditTable.test.tsx` and `Notifications.test.tsx`.
+
 
 ## 8. Tests
 
