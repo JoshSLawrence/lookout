@@ -149,7 +149,8 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await mallory.goto(`/o/${org.slug}/requests?tab=decided`);
   const decided = mallory.getByRole("table", { name: "Decided requests" });
   await expect(decided.getByRole("row", { name: new RegExp(team) })).toContainText(
-    /Approved.*by Dana Invitee.*Welcome aboard\./,
+    // A no-break space after "by", so the name starts on its line.
+    /Approved.*by\sDana Invitee.*Welcome aboard\./,
   );
 
   await dana.context().close();
