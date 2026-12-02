@@ -114,14 +114,17 @@ DELETE FROM bulk_actions WHERE id = @id;
 -- name: ListBulkActionItems :many
 -- A page of a bulk action's rows, in the list's order, after position
 -- after: those in state, unless it's NULL, and with reason, unless it's
--- NULL.
-SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    outcomes, finished_at, takes
-FROM bulk_action_items
-WHERE bulk_action_id = @bulk_action_id AND position > @after
-  AND (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
-  AND (sqlc.narg(reason)::text IS NULL OR reason = sqlc.narg(reason)::text)
-ORDER BY position
+-- NULL. Each has its Entra tenant's name, while the Organization still
+-- has the tenant.
+SELECT i.position, i.object_id, i.object_kind, i.name, i.entra_tenant_id, i.state, i.reason, i.message, i.writes,
+    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name
+FROM bulk_action_items i
+JOIN bulk_actions b ON b.id = i.bulk_action_id
+LEFT JOIN entra_tenants t ON t.tenant_id = i.entra_tenant_id AND t.organization_id = b.organization_id
+WHERE i.bulk_action_id = @bulk_action_id AND i.position > @after
+  AND (sqlc.narg(state)::text IS NULL OR i.state = sqlc.narg(state)::text)
+  AND (sqlc.narg(reason)::text IS NULL OR i.reason = sqlc.narg(reason)::text)
+ORDER BY i.position
 LIMIT @max_rows;
 
 -- name: PurgeBulkActions :execrows

@@ -2369,7 +2369,12 @@ type BulkActionItem struct {
 
 	// DeletedKeyIds The client secrets it deleted, by key ID.
 	DeletedKeyIds []openapi_types.UUID `json:"deletedKeyIds"`
-	FinishedAt    *time.Time           `json:"finishedAt,omitempty"`
+
+	// EntraTenantName An app registration's Entra tenant, by name, which tells apart
+	// two of one name. Left out for a row of no Entra tenant, and once
+	// the Organization no longer has the tenant.
+	EntraTenantName *string    `json:"entraTenantName,omitempty"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 
 	// Message What was done, or why not, in one line.
 	Message *string `json:"message,omitempty"`

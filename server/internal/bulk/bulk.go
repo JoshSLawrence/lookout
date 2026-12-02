@@ -543,6 +543,9 @@ type Item struct {
 	NextTryAt     *time.Time
 	FinishedAt    *time.Time
 	EntraTenantID *uuid.UUID
+	// EntraTenantName is its Entra tenant's name, while the Organization
+	// still has the tenant; nil for a row of no tenant.
+	EntraTenantName *string
 	// Takes is, for a Team's row that was to do as it was prepared, what
 	// deleting it takes with it, counted then, whatever the row's state
 	// now; nil for a row skipped as it was prepared, and for every other
@@ -735,6 +738,7 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			Position: int(r.Position), ObjectID: r.ObjectID, ObjectKind: deref(r.ObjectKind), Name: r.Name, State: State(r.State),
 			Reason: r.Reason, Message: r.Message,
 			DeletedKeyIDs: deleted, Outcomes: outcomes, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
+			EntraTenantName: r.EntraTenantName,
 		}
 		if r.State == string(StateRunning) {
 			out[i].NextTryAt = r.NotBefore

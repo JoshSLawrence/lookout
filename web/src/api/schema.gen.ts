@@ -6904,6 +6904,12 @@ export interface components {
             objectKind?: components["schemas"]["RequestKind"];
             /** @description The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team. */
             name: string;
+            /**
+             * @description An app registration's Entra tenant, by name, which tells apart
+             *     two of one name. Left out for a row of no Entra tenant, and once
+             *     the Organization no longer has the tenant.
+             */
+            entraTenantName?: string;
             state: components["schemas"]["BulkActionItemState"];
             /** @description Why it was skipped, as a code (`BulkActionSkip`). */
             reason?: string;
