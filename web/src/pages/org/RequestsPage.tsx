@@ -40,6 +40,7 @@ import {
   Highlight,
   ListFoot,
   ListStatus,
+  Name,
   PageHeader,
   SearchBox,
   Section,
@@ -116,10 +117,17 @@ type Variant = RequestsTab | "teams";
 /** Narrower than this, a table keeps only the Request column and what it can't do without. */
 const NARROW_WIDTH = 640;
 
+/**
+ * The Request column takes the spare width, as it holds the name
+ * (direction.md, Names): every other column is as wide as its content, and
+ * Requested by 170px, its name two lines at most.
+ */
+const requestColumn: Column = { label: "Request", className: "w-full" };
+
 const wideColumns: Record<Variant, Column[]> = {
-  decide: [expanderColumn, "Request", "Requested by", "Submitted", actionsColumn],
-  yours: [expanderColumn, "Request", "Status", "Submitted", actionsColumn],
-  teams: [expanderColumn, "Request", "Requested by", "Submitted"],
+  decide: [expanderColumn, requestColumn, "Requested by", "Submitted", actionsColumn],
+  yours: [expanderColumn, requestColumn, "Status", "Submitted", actionsColumn],
+  teams: [expanderColumn, requestColumn, "Requested by", "Submitted"],
   decided: ["Request", "Outcome", "Decided", "Reason"],
 };
 
@@ -924,26 +932,31 @@ function RequestsTable({
 
 /**
  * What a Request asks, which leads every row: the app registration or
- * person, its kind, then the Team. On a phone, what the row has no column
- * for goes under it.
+ * person, a Name of two lines at most, and under it, on one line, its kind's
+ * Pill and the Team, one line, cut, as the Team's page has it whole
+ * (direction.md, Names). On a phone, what the row has no column for goes
+ * under them.
  */
 function RequestCell({
   orgSlug,
   item,
   mark,
+  narrow = false,
   children,
 }: {
   orgSlug: string;
   item: RequestItem;
   /** What to mark, as what was searched for. */
   mark: string | undefined;
+  /** Whether the table is under 640px wide, as on a phone. */
+  narrow?: boolean;
   children?: ReactNode;
 }) {
   const team = item.request.team;
   const teamName = <Highlight text={team.name} query={mark ?? ""} />;
   const teamText =
     team.id === null ? (
-      teamName
+      <span>{teamName}</span>
     ) : (
       <Link
         to="/o/$orgSlug/teams/$teamId"
@@ -954,8 +967,12 @@ function RequestCell({
       </Link>
     );
   return (
-    <Cell className="min-w-44">
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    // At least 176px, or 136px under 640px, where Decided's Reason needs
+    // 128px of a 320px phone's, so the table can't squeeze it to a few
+    // characters; and breaking anywhere, so a name with no spaces can't
+    // widen it.
+    <Cell className={narrow ? "min-w-34" : "min-w-44"}>
+      <Name anywhere>
         {item.kind === "claim" ? (
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -969,12 +986,20 @@ function RequestCell({
             <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
           </span>
         )}
+      </Name>
+      {/* The Team follows the Pill on its line when it fits whole, and
+          otherwise takes the next, cut. The line is as wide as the cell
+          and adds nothing to the column's width: a Team's whole name, on
+          one line, would otherwise widen it. */}
+      <span className="mt-0.5 flex w-0 min-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
         <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
-      </span>
-      <span className="mt-0.5 block text-xs text-fg-2">
-        <span aria-hidden>→ </span>
-        <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
-        {teamText}
+        <span className="flex min-w-0 items-baseline gap-1 text-xs text-fg-2">
+          <span aria-hidden>→</span>
+          <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
+          <Name lines={1} anywhere>
+            {teamText}
+          </Name>
+        </span>
       </span>
       {children}
     </Cell>
@@ -988,7 +1013,8 @@ function capitalize(s: string): string {
 /** Who asked and when, as one line, for a phone's Request cell. */
 function Submitted({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
-    <span className="mt-1 block text-xs text-fg-2">
+    // A name with no spaces breaks rather than widening the table.
+    <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">
       <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} /> ·{" "}
       <Time at={item.request.createdAt} />
     </span>
@@ -1051,7 +1077,7 @@ function PendingRow({
           />
         </Cell>
         {narrow ? (
-          <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
             {variant === "yours" && <span className="mt-1.5 block">{pending}</span>}
             <Submitted item={item} mark={mark} />
             {actions && <div className="mt-2">{actions}</div>}
@@ -1062,8 +1088,11 @@ function PendingRow({
             {variant === "yours" ? (
               <Cell>{pending}</Cell>
             ) : (
-              <Cell className="whitespace-nowrap">
-                <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+              <Cell>
+                {/* 170px, two lines at most, as the Request column takes the rest. */}
+                <Name anywhere className="min-w-37.5">
+                  <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+                </Name>
               </Cell>
             )}
             <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
@@ -1080,12 +1109,23 @@ function PendingRow({
       {open && (
         <tr id={detailId}>
           <td colSpan={columns} className="bg-surface-2 py-3 pr-4 pl-12">
-            <p className="text-xs font-medium text-fg-3">
-              {item.kind === "claim" ? "Justification" : "Message"}
-            </p>
-            <p className="mt-1 max-w-[70ch] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
-            </p>
+            {/* Who asked, whole, as the row cuts it at two lines
+                (direction.md, Names), then what they wrote. Not on Yours,
+                where it's always you. */}
+            <dl className="max-w-[70ch] [overflow-wrap:anywhere]">
+              {variant !== "yours" && (
+                <>
+                  <dt className="mb-1 text-xs font-medium text-fg-3">Requested by</dt>
+                  <dd className="mb-3">{capitalize(requesterName(item))}</dd>
+                </>
+              )}
+              <dt className="text-xs font-medium text-fg-3">
+                {item.kind === "claim" ? "Justification" : "Message"}
+              </dt>
+              <dd className="mt-1 whitespace-pre-wrap">
+                {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
+              </dd>
+            </dl>
           </td>
         </tr>
       )}
@@ -1114,24 +1154,39 @@ function DecidedRow({
       {r.automatic && <Pill tone="outline">Automatic</Pill>}
     </span>
   );
+  // The time on one line; who decided under it, two lines at most and
+  // breaking anywhere, so a long name can't widen the table.
   const decided = (
     <>
-      {r.decidedAt && <Time at={r.decidedAt} />}
-      {r.decidedBy && <span className="block text-xs">by {r.decidedBy.displayName}</span>}
+      {r.decidedAt && (
+        <span className="block whitespace-nowrap">
+          <Time at={r.decidedAt} />
+        </span>
+      )}
+      {r.decidedBy && (
+        // 170px at least where it's a column, as Requested by. A no-break
+        // space after "by", so a name with no spaces starts on its line
+        // and has both lines, rather than "by" a line of its own.
+        <Name anywhere className={narrow ? undefined : "min-w-37.5 text-xs"}>
+          by{"\u00a0"}
+          {r.decidedBy.displayName}
+        </Name>
+      )}
     </>
   );
   return (
     <tr>
       {narrow ? (
-        <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+        <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
           <span className="mt-1.5 block">{outcome}</span>
+          {/* Who decided is a Name that breaks anywhere. */}
           <span className="mt-1 block text-xs text-fg-2">{decided}</span>
         </RequestCell>
       ) : (
         <>
           <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
           <Cell>{outcome}</Cell>
-          <Cell className="whitespace-nowrap text-fg-2 tabular-nums">{decided}</Cell>
+          <Cell className="text-fg-2 tabular-nums">{decided}</Cell>
         </>
       )}
       <Cell className={cx("text-fg-2", narrow ? "min-w-32 align-top" : "min-w-48")}>

@@ -126,7 +126,7 @@ export function AppRegistrationsPage() {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="App registrations"
-        description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them. Expand one to see its client secrets and certificates, or open it for its Entra owners and Notes."
+        description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them."
         actions={
           <Link
             to="/o/$orgSlug/notifications"

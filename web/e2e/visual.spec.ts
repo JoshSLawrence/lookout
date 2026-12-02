@@ -1220,6 +1220,126 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       }
     });
 
+    // Requests, To decide, and Notifications' From your Teams, with long
+    // names (ui-review-at-scale.md §5.4, §5.6): the Request column takes the
+    // spare width, its name two lines over the kind's Pill and the Team;
+    // Requested by is 170px, two lines; a Team's name is two lines, its
+    // role's Pill under it.
+    test("Requests and From your Teams, with long names", async ({ page }) => {
+      const base = sample.defaults.replace(/\/defaults$/, "");
+      const slug = base.split("/").at(-1) ?? "";
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      const longTeam =
+        "Payments Enterprise Site Reliability and IoT Modernisation Working Group Integration Service EMEA";
+      const longApp =
+        "Contoso Enterprise Resource Planning Integration Service for the Image Resizer Consolidation Programme (EU Data Boundary, Multi-region Active-Active Failover) Production";
+      const longPerson =
+        "Amara Meyer-Thompson (Contractor, Enterprise Identity and Access Management Platform Engineering, EMEA)";
+      const at = "2026-11-17T09:41:00Z";
+      const team = { id: teamId, name: longTeam };
+      const pending = {
+        status: "pending",
+        createdAt: at,
+        decidedAt: null,
+        decidedBy: null,
+        reason: null,
+        automatic: false,
+        canDecide: true,
+        canCancel: false,
+      };
+      const requests = [
+        {
+          kind: "claim",
+          claimRequest: {
+            ...pending,
+            id: "5e5e5e5e-0000-4000-8000-000000000001",
+            appRegistration: {
+              id: sample.appRegistration.split("/").at(-1),
+              displayName: longApp,
+              appId: "e1e1e1e1-0000-4000-8000-000000000001",
+              entraTenantId: tenantId,
+            },
+            team,
+            requestedBy: { id: "a1a1a1a1-0000-4000-8000-000000000001", displayName: longPerson },
+            justification: "We run the nightly export.",
+          },
+        },
+        {
+          kind: "membership",
+          membershipRequest: {
+            ...pending,
+            id: "6f6f6f6f-0000-4000-8000-000000000001",
+            team: { id: teamId, name: "Payments" },
+            requestedBy: { id: "a1a1a1a1-0000-4000-8000-000000000002", displayName: "Alex Chen" },
+            message: "I run the payments batch.",
+          },
+        },
+      ];
+      // To decide's list and the counts, and nothing else of Requests'.
+      await page.route(
+        (url) =>
+          url.pathname === `/api/v1/orgs/${slug}/requests` &&
+          (url.searchParams.get("tab") ?? "decide") === "decide",
+        (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({
+                json: { requests, total: requests.length, nextCursor: null, closeMatches: false },
+              })
+            : route.fallback(),
+      );
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/requests/counts`,
+        (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({ json: { toDecide: requests.length, yours: 0, teams: 0, decided: 0 } })
+            : route.fallback(),
+      );
+      // From your Teams: Payments with the long name.
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/team-email`,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          // An error answer goes to the page as it is.
+          if (!response.ok()) return route.fulfill({ response });
+          const body = (await response.json()) as {
+            teams?: { team: { id: string; name: string } }[];
+          };
+          for (const t of body.teams ?? []) if (t.team.id === teamId) t.team.name = longTeam;
+          await route.fulfill({ response, json: body });
+        },
+      );
+      const toDecide = page.getByRole("table", { name: "Requests to decide" });
+      const fromYourTeams = page.getByRole("region", { name: "From your Teams" });
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(`${base}/requests`);
+          await expect(toDecide.getByRole("link", { name: longApp, exact: true })).toBeVisible();
+          await expect(toDecide.getByText("Alex Chen").first()).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(toDecide)
+            .toHaveScreenshot(`requests-to-decide-${String(viewport.width)}-${colorScheme}.png`);
+
+          await page.goto(`${base}/notifications`);
+          await expect(
+            fromYourTeams.getByRole("link", { name: longTeam, exact: true }),
+          ).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await expect(fromYourTeams.locator(".animate-pulse")).toHaveCount(0);
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(fromYourTeams)
+            .toHaveScreenshot(`from-your-teams-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
+    });
+
     // Stacked at 390px; three columns at 1280px (#365).
     test("the audit log", async ({ page }) => {
       const teamId = sample.team.split("/").at(-1) ?? "";

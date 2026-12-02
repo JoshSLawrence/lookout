@@ -84,9 +84,12 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   // On a phone, what a request asks stays in view beside its actions,
   // rather than under them, and the page doesn't scroll sideways.
   await page.setViewportSize({ width: 390, height: 844 });
+  // The request's own row, with its actions: the expanded row under it,
+  // still open, names Mallory too.
   const row = page
     .getByRole("table", { name: "Requests to decide" })
-    .getByRole("row", { name: /Mallory Spoofer/ });
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: `Approve ${request}` }) });
   const approveButton = row.getByRole("button", { name: `Approve ${request}` });
   const summary = [
     row.getByText("Mallory Spoofer", { exact: true }),
@@ -146,7 +149,8 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await mallory.goto(`/o/${org.slug}/requests?tab=decided`);
   const decided = mallory.getByRole("table", { name: "Decided requests" });
   await expect(decided.getByRole("row", { name: new RegExp(team) })).toContainText(
-    /Approved.*by Dana Invitee.*Welcome aboard\./,
+    // A no-break space after "by", so the name starts on its line.
+    /Approved.*by\sDana Invitee.*Welcome aboard\./,
   );
 
   await dana.context().close();

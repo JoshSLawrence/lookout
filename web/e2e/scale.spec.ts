@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
 import { fakeContoso, signIn, unique } from "./helpers";
@@ -37,21 +37,24 @@ import { fakeContoso, signIn, unique } from "./helpers";
 
 /** The pages that don't pass yet, each with the finding and the slice or issue that fixes it. */
 const knownFailures = new Map<string, string>([
-  ["App registration, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
+  // Who is two lines at most since slice 8 (F24). What's sentence still
+  // names each object whole, such as the 180-character app registration
+  // and the 123-character Key Vault secret, and a Team's Activity is a
+  // stacked table at 1280px, beside the Team page's rail: #496
+  // (ui-review-at-scale.md, As built: slice 8).
+  [
+    "App registration, Activity at 1280px: Activity has a row taller than 120px",
+    "What's sentence, #496",
+  ],
   // A Team's members are #391's (ui-review-at-scale.md §10).
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
   // Found by this test, #414: a member's name in Team members' choices.
   ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
   ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
-  ["Team, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
+  ["Team, Activity at 1280px: Activity has a row taller than 120px", "What's sentence, #496"],
   // Found by this test, #414: a delivery's subject names the Team in full.
   ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
-  ["Requests, To decide at 1280px: Requests to decide scrolls sideways", "F23, slice 8"],
-  ["Requests, To decide at 1280px: Requests to decide has a row taller than 120px", "F23, slice 8"],
-  ["Requests, Yours at 1280px: Your requests has a row taller than 120px", "F23, slice 8"],
-  ["Audit log at 1280px: Audit log has a row taller than 120px", "F24, slice 8"],
-  // A Team's name with no spaces in From your Teams.
-  ["Notifications at 390px: the page scrolls sideways", "F25, slice 8"],
+  ["Audit log at 1280px: Audit log has a row taller than 120px", "What's sentence, #496"],
 ]);
 
 const widths = [1280, 390] as const;
@@ -256,6 +259,13 @@ test.beforeAll(async ({ browser }, testInfo) => {
     justification: "We run the CRM's nightly export.",
   });
   await api("POST", `${o}/invitations`, { email: `scale-${org.suffix}@fabrikam.example` });
+  // And one Avery denied, so Requests, Decided names who decided it.
+  const denied = await api<{ id: string }>(
+    "POST",
+    `${o}/app-registrations/${app("Contoso Payroll API").id}/claim-requests`,
+    { teamId: team.id, justification: "We run the payroll export." },
+  );
+  await api("POST", `${o}/claim-requests/${denied.id}/deny`, { reason: "Not this quarter." });
 
   const names: [string, string][] = [
     ...apps.map((a): [string, string] => [
@@ -1286,5 +1296,272 @@ test("a Rotation binding's page names its vault whole above its title, and the v
         ),
       ).toBe(0);
     });
+  }
+});
+
+// Requests' Request column takes the spare width, with its name two lines
+// and its kind's Pill and Team under it; Requested by is 170px. Who, in the
+// audit log, and a Team's name in Notifications' From your Teams are two
+// lines at most. The App registrations' and Key Vaults' descriptions are
+// one line (ui-review-at-scale.md §5.4, §5.6, §5.7; direction.md, Names).
+test("Requests, the audit log and Notifications cut long names at two lines, and page descriptions are one line", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(420_000);
+  await lengthenNames(page);
+  await signIn(page, /Avery Operator/);
+  const pathOf = (name: string) => scale.paths.find(([n]) => n === name)?.[1] ?? "";
+  const appName = scale.names.find(([fake]) => fake === "Contoso Legacy CRM")?.[1] ?? "";
+  // The member's is the last of the long names.
+  const memberName = scale.names.at(-1)?.[1] ?? "";
+
+  /**
+   * A Name's lines, whether it's cut and its tooltip: of what it cuts, the
+   * one element it holds or itself, its content's height over its line
+   * height.
+   */
+  const nameOf = (box: Element) => {
+    const cut = box.childNodes.length === 1 && box.firstElementChild ? box.firstElementChild : box;
+    const style = getComputedStyle(cut);
+    const height =
+      cut.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return {
+      lines: Math.round(height / parseFloat(style.lineHeight)),
+      cut: cut.scrollHeight > cut.clientHeight + 1 || cut.scrollWidth > cut.clientWidth,
+      title: box.getAttribute("title"),
+    };
+  };
+  /** Whether below's top is at or under above's bottom. */
+  const under = async (above: Locator, below: Locator) => {
+    const [a, b] = [await above.boundingBox(), await below.boundingBox()];
+    return !!a && !!b && b.y >= a.y + a.height - 1;
+  };
+  /** Waits for the page at path to load, its fonts too. */
+  const open = async (path: string, ready: Locator) => {
+    await page.goto(path);
+    await expect(ready).toBeVisible(pageReady);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(".animate-pulse")).toHaveCount(0, pageReady);
+    await page.evaluate(() => document.fonts.ready);
+  };
+  const pageScrolls = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+  const tableScrolls = (table: Locator) =>
+    table.evaluate((t) => {
+      const box = t.parentElement;
+      return box ? box.scrollWidth - box.clientWidth : -1;
+    });
+  const headingWidths = (table: Locator) =>
+    table
+      .locator("thead th")
+      .evaluateAll((ths) =>
+        Object.fromEntries(
+          ths.map((th) => [th.textContent, Math.round(th.getBoundingClientRect().width)]),
+        ),
+      );
+
+  for (const width of [1280, 390, 320]) {
+    await test.step(`at ${String(width)}px`, async () => {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      const wide = width === 1280;
+
+      // Requests, To decide: the claim request for the 180-character app
+      // registration, by the 100-character member, for the 100-character Team.
+      const requests = page.getByRole("table", { name: "Requests to decide" });
+      const row = requests
+        .getByRole("row")
+        .filter({ has: page.getByRole("link", { name: appName }) });
+      await open(pathOf("Requests, To decide"), row);
+      expect(await pageScrolls()).toBe(0);
+      expect(await tableScrolls(requests)).toBe(0);
+      const name = row
+        .locator("[data-name]")
+        .filter({ has: page.getByRole("link", { name: appName }) });
+      expect(await name.evaluate(nameOf)).toEqual({ lines: 2, cut: true, title: appName });
+      // The Pill and the Team are under the name, never on its line, and
+      // the Team is one line, cut.
+      const pill = row.getByText("Claim request", { exact: true });
+      expect(await pill.evaluate((p) => p.closest("[data-name]") === null)).toBe(true);
+      expect(await under(name, pill)).toBe(true);
+      const team = row
+        .locator("[data-name]")
+        .filter({ has: page.getByRole("link", { name: teamName }) });
+      expect(await team.evaluate(nameOf)).toEqual({ lines: 1, cut: true, title: teamName });
+      expect(await under(name, team)).toBe(true);
+      // A screen reader hears the arrow as words, apart from the Team's name.
+      await expect(
+        row.getByRole("cell", { name: `${appName} Claim request for ${teamName}` }),
+      ).toBeVisible();
+      if (wide) {
+        // The Request column takes the spare width; Requested by is 170px,
+        // its name two lines, cut.
+        const widths = await headingWidths(requests);
+        expect(widths["Requested by"]).toBe(170);
+        for (const [heading, w] of Object.entries(widths)) {
+          if (heading !== "Request") expect(widths.Request, heading).toBeGreaterThan(w);
+        }
+        const by = row.getByRole("cell").nth(3).locator("[data-name]");
+        expect(await by.evaluate(nameOf)).toEqual({ lines: 2, cut: true, title: memberName });
+        expect((await row.boundingBox())?.height).toBeLessThanOrEqual(tallestRow);
+      }
+      for (const violation of await axeInEachTheme(page, { include: "main" })) {
+        expect(violation, `axe on Requests at ${String(width)}px`).toBeUndefined();
+      }
+
+      // Requests, Decided: who decided is two lines at most, cut, and
+      // doesn't widen the table.
+      const decided = page.getByRole("table", { name: "Decided requests" });
+      const decidedRow = decided.getByRole("row").filter({ hasText: "Not this quarter." });
+      await open(pathOf("Requests, Decided"), decidedRow);
+      expect(await pageScrolls()).toBe(0);
+      expect(await tableScrolls(decided)).toBe(0);
+      const decider = decidedRow.locator("[data-name]").filter({ hasText: /^by\s/ });
+      expect(await decider.evaluate(nameOf)).toEqual({
+        lines: 2,
+        cut: true,
+        title: `by\u00a0${memberName}`,
+      });
+
+      // The audit log: Who is two lines, cut, in a 170px column at 1280px;
+      // stacked, the role follows it.
+      const log = page.getByRole("table", { name: "Audit log" });
+      const entry = log.getByRole("row").nth(1);
+      await open(pathOf("Audit log"), entry);
+      expect(await pageScrolls()).toBe(0);
+      const who = entry.getByRole("cell").nth(1);
+      const whoName = who.locator("[data-name]");
+      expect(await whoName.evaluate(nameOf)).toEqual({ lines: 2, cut: true, title: memberName });
+      if (wide) {
+        const widths = await headingWidths(log);
+        expect(widths.Who).toBe(170);
+        expect(widths.What).toBeGreaterThan((widths.When ?? 0) + (widths.Who ?? 0));
+      } else {
+        // Its link is its two 24px lines, the tap area, and no taller.
+        expect(
+          await whoName.evaluate((n) => {
+            const link = n.firstElementChild ?? n;
+            return [
+              getComputedStyle(link).lineHeight,
+              Math.round(link.getBoundingClientRect().height),
+            ];
+          }),
+        ).toEqual(["24px", 48]);
+        await expect(who).toContainText(/· (Organization admin|Team owner)$/);
+        expect(await under(whoName, who.getByText(/^(Organization admin|Team owner)$/))).toBe(true);
+      }
+      for (const violation of await axeInEachTheme(page, { include: "main" })) {
+        expect(violation, `axe on the audit log at ${String(width)}px`).toBeUndefined();
+      }
+
+      // Notifications, From your Teams: a Team's name is two lines, cut,
+      // with its role's Pill under it; one with no spaces breaks inside its
+      // box, and nothing widens the page.
+      const yourTeams = page.getByRole("list", { name: "Your Teams" });
+      const longTeam = yourTeams.getByRole("listitem", { name: teamName });
+      await open(pathOf("Notifications"), longTeam);
+      expect(await pageScrolls()).toBe(0);
+      const teamTitle = longTeam.locator("[data-name]");
+      expect(await teamTitle.evaluate(nameOf)).toEqual({ lines: 2, cut: true, title: teamName });
+      const role = longTeam.getByText("Team owner", { exact: true });
+      expect(await role.evaluate((p) => p.closest("[data-name]") === null)).toBe(true);
+      expect(await under(teamTitle, role)).toBe(true);
+      const unbrokenTitle = yourTeams
+        .getByRole("listitem", { name: unbrokenTeamName })
+        .locator("[data-name]");
+      expect((await unbrokenTitle.evaluate(nameOf)).lines).toBeLessThanOrEqual(2);
+      for (const violation of await axeInEachTheme(page, { include: "main" })) {
+        expect(violation, `axe on Notifications at ${String(width)}px`).toBeUndefined();
+      }
+    });
+  }
+
+  // The two descriptions are one line about the object at 1280px (§5.7).
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [where, description] of [
+    [
+      "App registrations",
+      "Every app registration in this Organization’s Entra tenants, as Lookout last synced them.",
+    ],
+    ["Key Vaults", "The Key Vaults that Rotation bindings write to."],
+  ] as const) {
+    // The paragraph that holds it, so a longer one is found too.
+    const text = page.getByRole("main").locator("p").filter({ hasText: description }).first();
+    await open(pathOf(where), text);
+    expect(
+      await text.evaluate((p) =>
+        Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)),
+      ),
+      where,
+    ).toBe(1);
+    await expect(text).toHaveText(description);
+  }
+});
+
+// A requester's and a decider's name with no spaces, as Avery's here,
+// breaks inside its cell on every tab of Requests rather than widening the
+// table, at 1280px and on a phone; and at 320px, Decided's Request and
+// Reason fit side by side (ui-review-at-scale.md, As built: slice 8).
+test("Requests don't scroll sideways with a requester's and decider's name that has no spaces", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(240_000);
+  // The member's is the last of the long names: made of one 100-character word.
+  const member = scale.names.at(-1)?.[0] ?? "";
+  const unbrokenMember = unbroken(`${member} Wolfeschlegelsteinhausen`, 100);
+  await lengthenNames(page, [...scale.names.slice(0, -1), [member, unbrokenMember]]);
+  await signIn(page, /Avery Operator/);
+
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+    for (const [tab, label] of [
+      ["Requests, To decide", "Requests to decide"],
+      ["Requests, Yours", "Your requests"],
+      ["Requests, Decided", "Decided requests"],
+    ] as const) {
+      await test.step(`${tab} at ${String(width)}px`, async () => {
+        const table = page.getByRole("table", { name: label });
+        await page.goto(scale.paths.find(([n]) => n === tab)?.[1] ?? "");
+        await expect(table.getByRole("row").nth(1)).toBeVisible(pageReady);
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(() => document.fonts.ready);
+        const scrolls = await table.evaluate((t) => {
+          const box = t.parentElement;
+          const doc = document.documentElement;
+          return {
+            table: box ? box.scrollWidth - box.clientWidth : -1,
+            page: doc.scrollWidth - doc.clientWidth,
+          };
+        });
+        expect(scrolls).toEqual({ table: 0, page: 0 });
+        if (label === "Decided requests") {
+          // The name starts on the line "by" is on, and fills both lines.
+          const decider = table.locator("[data-name]").filter({ hasText: /^by\s/ });
+          expect(
+            await decider.evaluate((box) => {
+              const texts: Text[] = [];
+              const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+              for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
+              const name = texts.find((t) => t.data.length > 3);
+              const top = (text: Text | undefined, at: number) => {
+                if (!text) return -1;
+                const range = document.createRange();
+                range.setStart(text, at);
+                range.setEnd(text, at + 1);
+                return Math.round(range.getBoundingClientRect().top);
+              };
+              const style = getComputedStyle(box);
+              return {
+                nameOnByLine: top(texts[0], 0) === top(name, 0),
+                lines: Math.round(box.clientHeight / parseFloat(style.lineHeight)),
+              };
+            }),
+          ).toEqual({ nameOnByLine: true, lines: 2 });
+        }
+      });
+    }
   }
 });

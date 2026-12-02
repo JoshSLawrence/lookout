@@ -646,7 +646,8 @@ function Tables() {
       </Table>
       <p className="mt-4 mb-2 text-sm text-fg-2">
         Stacked, for the audit log and each Activity: under 640px of its own width, each row’s cells
-        stack and the headings are visually hidden. In a 360px box, then at full width.
+        stack and the headings are visually hidden. Who’s name is two lines at most, then cut; What
+        takes the spare width. In a 360px box, then at full width.
       </p>
       <div className="max-w-[360px]">
         <StackedTable label="Example audit log, 360px wide" />
@@ -734,6 +735,19 @@ const auditRows = [
     ),
   },
   {
+    who: "Alexandra Montgomery-Fitzwilliam (Contractor, Enterprise Identity and Access Management Platform Engineering)",
+    role: "Team owner",
+    outcome: null,
+    what: (
+      <>
+        Created the Team{" "}
+        <a href="#tables" className={dataLinkStyles}>
+          Payments Platform
+        </a>
+      </>
+    ),
+  },
+  {
     who: "Lookout",
     role: "System",
     outcome: { tone: "danger" as const, label: "Failed" },
@@ -749,7 +763,12 @@ const auditRows = [
 /** A stacked Table, with the audit log's cells. */
 function StackedTable({ label, className }: { label: string; className?: string }) {
   return (
-    <Table head={["When", "Who", "What"]} label={label} stack className={className}>
+    <Table
+      head={["When", "Who", { label: "What", className: "w-full" }]}
+      label={label}
+      stack
+      className={className}
+    >
       {auditRows.map((r) => (
         <Row key={r.who}>
           <WhenCell>

@@ -397,6 +397,25 @@ describe("From your Teams", () => {
     expect(attention).not.toHaveAttribute("aria-disabled");
   });
 
+  // A long name is two lines at most, then cut, and its role's Pill is on
+  // the line under it (direction.md, Names). jsdom has no layout, so e2e
+  // (scale.spec.ts) checks the lines; this checks the markup that makes them.
+  it("puts each Team's name in a Name of two lines, and its role's Pill under it", async () => {
+    usePage();
+    renderApp("/o/contoso/notifications");
+    const identityRow = await row("Identity");
+    const link = within(identityRow).getByRole("link", { name: "Identity" });
+    const name = link.parentElement;
+    expect(name).toHaveAttribute("data-name");
+    expect(name).toHaveAttribute("data-lines", "2");
+    expect(name?.childNodes).toHaveLength(1);
+    const pill = within(identityRow).getByText(/^Team (owner|member)$/);
+    expect(pill.closest("[data-name]")).toBeNull();
+    // Under the name: in the line after the one that holds it.
+    expect(name?.compareDocumentPosition(pill)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(pill.closest("p")).toHaveTextContent(/^Team (owner|member)Team digest:/);
+  });
+
   it("locks a Team owner’s Needs attention on, saying why", async () => {
     usePage();
     const sent = useServerTeamEmail();

@@ -86,4 +86,27 @@ describe("AuditTable", () => {
     expect(within(who).getByText("·")).toHaveAttribute("aria-hidden");
     expect(what).toHaveTextContent(/^Failed.*Payroll API/);
   });
+
+  // Who's name is two lines at most, then cut, in a column of 170px, and
+  // What takes the spare width (direction.md, Names). jsdom has no layout,
+  // so e2e (scale.spec.ts) checks the widths; this checks the markup.
+  it("puts Who's name in a Name of two lines, and gives What the spare width", () => {
+    render(<AuditTable list={loaded([failed])} />);
+    const table = screen.getByRole("table", { name: "Audit log" });
+    expect(within(table).getByRole("columnheader", { name: "What" })).toHaveClass("w-full");
+    const row = within(table).getByRole("row", { name: /Payroll API/ });
+    const who = within(row).getAllByRole("cell")[1];
+    const name = who?.querySelector("[data-name]");
+    expect(name).toHaveAttribute("data-lines", "2");
+    expect(name).toHaveTextContent(/^Avery Operator$/);
+    // At least 150px from 640px of the table's width, and breaking anywhere,
+    // so a name with no spaces can't widen it; stacked, as wide as the name.
+    expect(name).toHaveClass("@min-[40rem]:min-w-37.5", "[overflow-wrap:anywhere]");
+    expect(name).not.toHaveClass("min-w-37.5");
+    // Stacked, what it holds is a block of 24px lines, which a link's
+    // padding would make taller (e2e: stacked.ts, audit-places.spec.ts).
+    expect(name).toHaveClass("@max-[40rem]:inline-block", "@max-[40rem]:align-top");
+    expect(who?.className).not.toMatch(/py-1/);
+    expect(name?.className).not.toMatch(/py-1|-my-1/);
+  });
 });
