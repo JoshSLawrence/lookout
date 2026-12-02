@@ -14,7 +14,7 @@ import { fakeContoso, signIn, unique } from "./helpers";
 //
 // - at 1280px and at 390px, the page doesn't scroll sideways;
 // - at 1280px, no table scrolls sideways, and no table row is taller than
-//   120px.
+//   120px, or on the App registration lists 130px (tallestRowOn).
 //
 // The pages that don't pass yet are in knownFailures, which only shrinks:
 // the test fails on a problem that isn't in it, and on one in it that has
@@ -62,10 +62,22 @@ const knownFailures = new Map<string, string>([
 
 const widths = [1280, 390] as const;
 // How long a page may take to show its heading and finish loading. It loads
-// 64 pages in one test, and in CI each is about twice as slow as here, in a
+// 66 pages in one test, and in CI each is about twice as slow as here, in a
 // browser in the container, over a websocket, on two cores the stack shares.
 const pageReady = { timeout: 20_000 };
 const tallestRow = 120;
+/**
+ * Pages whose tables may have taller rows, and how tall. The App
+ * registration lists' rows may reach 130px, as the name, its Pills and the
+ * line under them take up to five lines: the owner's decision D1, 2 Dec
+ * 2026 (ui-review-at-scale.md, As built: slice 3; direction.md, Detail page
+ * layout).
+ */
+const tallestRowOn = new Map<string, number>([
+  ["App registrations", 130],
+  ["Team, App registrations", 130],
+  ["Entra tenant, App registrations", 130],
+]);
 
 /** Words to make a name long with: a name a person might choose. */
 const filler =
@@ -294,6 +306,10 @@ test.beforeAll(async ({ browser }, testInfo) => {
       ["Team, Activity", `${teamPath}?tab=activity`],
       ["Entra tenants", `${base}/entra-tenants`],
       ["Entra tenant", `${base}/entra-tenants/${tenantId}`],
+      [
+        "Entra tenant, App registrations",
+        `${base}/entra-tenants/${tenantId}?tab=app-registrations`,
+      ],
       ["Key Vaults", `${base}/key-vaults`],
       ["Key Vaults, Connections", `${base}/key-vaults/connections`],
       ["Key Vault connection", `${base}/key-vaults/connections/${connection.id}`],
@@ -356,7 +372,11 @@ async function lengthenNames(page: Page, names: [string, string][] = scale.names
  * What's wrong with the page as it is, at width: each problem, keyed by what
  * it is and the table it's in, and what shows it.
  */
-async function problems(page: Page, width: number): Promise<[string, string][]> {
+async function problems(
+  page: Page,
+  width: number,
+  tallest = tallestRow,
+): Promise<[string, string][]> {
   const measured = await page.evaluate(() => {
     const shown = (el: Element) => el.getClientRects().length > 0;
     const doc = document.documentElement;
@@ -393,9 +413,9 @@ async function problems(page: Page, width: number): Promise<[string, string][]> 
     if (t.scrolls > 1) {
       found.push([`${t.name} scrolls sideways`, `by ${String(t.scrolls)}px`]);
     }
-    if (t.tallest > tallestRow) {
+    if (t.tallest > tallest) {
       found.push([
-        `${t.name} has a row taller than ${String(tallestRow)}px`,
+        `${t.name} has a row taller than ${String(tallest)}px`,
         `${String(t.tallest)}px: “${t.tallestText}…”`,
       ]);
     }
@@ -423,7 +443,7 @@ test("no page scrolls sideways, and no table is too wide or too tall, with long 
         await page.waitForLoadState("networkidle");
         await expect(page.locator(".animate-pulse")).toHaveCount(0, pageReady);
         await page.evaluate(() => document.fonts.ready);
-        for (const [problem, where] of await problems(page, width)) {
+        for (const [problem, where] of await problems(page, width, tallestRowOn.get(name))) {
           found.set(`${name} at ${String(width)}px: ${problem}`, where);
         }
       });
