@@ -664,7 +664,7 @@ So every entry that names a binding records `registeredVaultId` and `registeredV
 
 **Where the design was silent, or I departed from it:**
 
-1. **"Unregistered vault" in the Rotation bindings table.** Before, a binding on an unregistered vault had "Unregistered vault" where the vault's name goes, wherever the Team uses Registered vaults, and its host only where it doesn't. §5.8 puts the host on that line, so two unregistered bindings with one name can be told apart. To keep what the word said, which the tests of an Organization that allows only Registered vaults rely on, it's an outline Pill among the row's state Pills. It costs a line on rows with two state Pills: 25px at 1280px (below). Dropping it, the host in mono alone says it's unregistered, as only those are named by a host.
+1. **"Unregistered vault" in the Rotation bindings table.** Before, a binding on an unregistered vault had "Unregistered vault" where the vault's name goes, wherever the Team uses Registered vaults, and its host only where it doesn't. §5.8 puts the host on that line, so two unregistered bindings with one name can be told apart. **The owner chose option C (2 Dec 2026):** the outline Pill "Unregistered vault", among the row's state Pills, only where the Organization allows only Registered vaults, as a binding there can't move within its vault. Elsewhere the host, in mono on the vault's line, says it's unregistered, as only those are named by a host. The binding's own page is as it was. A Pill wherever the Team has a Registered vault, as first built, cost a line on rows with two state Pills, 25px at 1280px; with C those rows are as short as on `main` (below).
 2. **Dialog titles.** §5.8 fixes "Force a rotation". Repair and Edit, which were "Repair test-secret" and "Edit test-secret", are "Repair the Rotation binding" and "Edit the Rotation binding", as Delete already was.
 3. **A new or saved binding's toast** names it as the API saved it, from its answer, not by the vault chosen in the form: a URI typed that's a Registered vault's shared with the Team goes onto that vault.
 4. **The binding's page's own accessible names** say the pair, though its header shows the vault: they're heard out of the page's order, and the brief lists them.
@@ -679,8 +679,8 @@ So every entry that names a binding records `registeredVaultId` and `registeredV
 
 | Page | Width | Before | After |
 |---|---|---|---|
-| Rotation bindings, seven bindings (`visual.spec.ts`) | 1280px | every row 62px; 434px | 62px, but 87px for one Rotating and 67px for one Rotation queued, each with "Unregistered vault"; 464px |
-| Rotation bindings, seven bindings | 390px | 139px to 160px; 1,015px | 135px to 162px, 4px less without the line's margin, 22px more for those two; 1,039px |
+| Rotation bindings, seven bindings (`visual.spec.ts`, unregistered vaults allowed) | 1280px | every row 62px; 434px | every row 62px; 434px |
+| Rotation bindings, seven bindings | 390px | 139px to 160px; 1,015px | 135px to 156px, 4px less without the line's margin; 987px |
 | Rotation bindings, 100-character vault (`scale.spec.ts`) | 1280px | 62px | 62px |
 | Rotation bindings, 100-character vault | 390px | 234px, the vault in three lines | 198px, the vault in one cut line |
 | Client secrets, seven bindings | 1280px / 390px | 71, 89, 100px / 181, 199, 255px | the same |
