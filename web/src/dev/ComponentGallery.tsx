@@ -380,9 +380,7 @@ function Names() {
         </div>
       </div>
       <div className="mt-4">
-        <span className="text-xs text-fg-3">
-          One line, at most 96px, as the App registration lists’ Team
-        </span>
+        <span className="text-xs text-fg-3">One line, in a box at most 96px wide</span>
         <div data-testid="names-one-line" className="mt-1.5">
           <Name lines={1} className="w-max max-w-24">
             <a href="#names" className={dataLinkStyles}>

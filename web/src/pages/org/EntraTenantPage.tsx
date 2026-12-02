@@ -162,6 +162,7 @@ function EntraTenantView({
           orgSlug={orgSlug}
           filters={{ entraTenantId: t.tenantId }}
           filtered={false}
+          within="entra-tenant"
           empty={<NoAppRegistrations tenant={t} />}
         />
       ),

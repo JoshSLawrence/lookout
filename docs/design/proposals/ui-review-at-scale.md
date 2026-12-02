@@ -362,6 +362,50 @@ Each slice removes its pages from the scale test's list of known failures, so th
 - **The title.** No page had a mono title: the Rotation binding's title, the Key Vault secret's name, was the sans title font, as in the mock. So the rule is for a title that's an identifier: `PageHeader`'s `identifier` breaks it anywhere and makes it 18px on 24px under 640px. Only the binding's page sets it. direction.md says so in Names and in the type scale, in place of "a mono title".
 - **The scale test** had no known failures of this slice's: F14, F15 and F26 are about a crumb's width and a title's size, which it doesn't measure. A second test in it opens the Rotation binding's page with the long names: at 1280px the two short crumbs are whole, the 180-character app registration's is cut after at least its first 26 characters, with its tooltip, and the open page is cut and wider than it; at 390px only the parent, a link, and the open page show, the parent with 50% to 60% of the bar, and the title is 18px (22px at 1280px). The gallery's Breadcrumbs, in three bars, are checked in `components.spec.ts`.
 
+### As built: slice 3
+
+**The row** (`web/src/pages/org/AppRegistrationsPage.tsx`), on the three App registration lists, is §5.1 A and §6.5:
+
+- **The name** is a `Name` of two lines around its link, with `anywhere`, so a name with no spaces breaks inside the column; the cell keeps its own `min-w-52` (`min-w-34` on a phone), as its padding differs there. The link no longer always has a `title`: the `Name` gives one while the name is cut.
+- **The line under it**, at 1280px: the management Pill (and its +N), "3 need attention" when some do, then in 12px the Entra tenant and the Rotation bindings hint. Each is an item of one wrapping flex line, and the hint's own box is `display: contents`, so its parts are items too and pack after the tenant as words would; the spaces between them are still in the text a screen reader reads. The "·" after the tenant is CSS generated content (`data-after`), so the tenant's tooltip doesn't have it. The 1100px rule for "3 need attention" is gone: it's always after the management Pill.
+- **The Entra tenant is one line, cut**, a `Name` with `lines={1}`, here and on a phone, not two: the app registration's header has it whole, so §Names allows the cut, and a long tenant costs the row one line at most. As two lines, the mock's 72-character tenant made the longest row 137px at 1280px.
+- **The Entra tenant column** is gone; its filter stays. **The Team column** is 170px: its `Name` has `min-w-37.5` (150px, with the cell's 10px padding each side) and `anywhere`, two lines, then cut. "Unclaimed" is outside the `Name`, as before.
+- **On a phone**, under the name, "Entra tenant · Team" is two `Name`s on a wrapping line: the tenant, one line, then the Team's data link, or "Unclaimed", two lines at most, beside it when it fits and else on the next line. First built as one `Name` over both, a tenant of 37 characters or more at 320px (72 at 390px) cut the Team off entirely, and its link, still in the tab order, took focus unseen, with its ring clipped. Then the Rotation bindings hint on its own line, then the next expiry and the Pills, as in the mock. `block truncate` and the tenant's own `title` are gone. The Team isn't in the expanded row on a phone, as it's under the name.
+- **A Team's list doesn't name the Team, and an Entra tenant's doesn't name the Entra tenant** (`AppRegistrationList`'s `within`). §5.1 says those lists have no Team column and no tenant to show; as built, both had them, so this slice takes them out: no Team column, nor the Team under the name or in the expanded row, on the Team's tab; no tenant on the line under the name on the Entra tenant's.
+- **Unchanged:** the box column and the selection bar; the Team column from 940px of list width, and under that, down to 640px, the Team in the expanded row (§5.1 is silent there); the accessible names of the row's box, expander, links and buttons; the Client secrets column, a number alone in its cell, so D5 changes nothing here.
+
+**Row heights**, measured in the pinned container's browser, on rows that differ only in name, Pills and claim, for an Entra tenant of 20 characters ("Contoso Customer IAM") and of 72 (the mock's "Fabrikam Loyalty Rewards Customer Identity (B2C, North America and EMEA)"); before, the tenant had a column of its own, so its length didn't change a row. The claimed rows' Team is the scale test's 100-character name. "Pill" has the management Pill alone; "claimed" adds "No Rotation bindings"; "attention" is Managed, "3 need attention" and "6 Rotation bindings · 1 rotating"; "Partially managed" adds "1 unmanaged" to that. The long name is 180 characters.
+
+| Master list | 1280 before | after, 20 / 72 | 390 before | after, 20 / 72 | 320 before | after, 20 / 72 |
+|---|---|---|---|---|---|---|
+| Short name, Pill | 47 | 64 / 82 | 86 | 86 / 102 | 114 | 130 / 130 |
+| Short name, claimed | 59 | 82 / 100 | 104 | 141 / 141 | 132 | 169 / 169 |
+| Short name, attention | 85 | 100 / 100 | 132 | 169 / 169 | 176 | 218 / 218 |
+| Long name, Pill | 47 | 85 / 103 | 86 | 107 / 123 | 114 | 151 / 151 |
+| Long name, claimed | 59 | 103 / 121 | 104 | 162 / 162 | 132 | 190 / 190 |
+| Long name, attention | 85 | **121 / 121** | 132 | 190 / 190 | 176 | 239 / 239 |
+| Long name, Partially managed, attention | — | **121 / 121** | — | 239 / 239 | — | 239 / 239 |
+
+| A Team's tab, 1280px (a 216px Name column) | before | after, 20 / 72 |
+|---|---|---|
+| Short name: Pill, claimed, attention | 59, 77, 103 | 82, 100, 100 |
+| Long name: Pill, claimed, attention | 59, 77, 103 | 103, **121**, **121** |
+| Long name, Partially managed, attention | — | **163** |
+
+- **At 1280px** the Name column is 318px, from 279px; the Team column 170px, from 116px. The plainest row is 64px, not the 56px §5.1 estimated: a 20px name line, a 2px gap, a 22px Pill and the cell's 18px of padding. The before rows were one line because the name was cut to one, at about 30 characters.
+- **The tallest at 1280px** is a 180-character name, two lines, then the Pills, then the tenant and bindings, which take two lines more when they don't fit beside the Pills: 121px, within these lists' 130px (D1, below). **Over it:** on a Team's tab, whose Name column is 216px, a 180-character name that's Partially managed with "3 need attention" is 163px, as its two Pills and its bindings each take two lines. The scale test's fixture has no such row, so it doesn't see this.
+- **On a phone** the Team takes a line or two of its own when the tenant leaves it no room, as the 100-character Team does here; with a short tenant and Team, "Contoso · Payments" is one line.
+- **Sideways:** no list scrolls sideways, nor its page, at 1280, 390 or 320px, before or after.
+
+**D1, decided by the owner on 2 Dec 2026, after seeing it built:** keep this layout, and let the three App registration lists' rows reach 130px, as the name, its Pills and the line under it take up to five lines; most rows are 64 to 100px. direction.md says so in the lists' paragraph. §5.1 B, a column, isn't built.
+
+**The scale test** had no known failures on these lists, so none is removed. Its fixture is more realistic now: the Entra tenant's name is "Contoso Customer Identity" and the run's suffix, 38 characters, and HR Portal, claimed by the Team with the long name, is answered as having 6 Rotation bindings, 3 needing attention (its one real binding can't fail on cue). Two rows are 121px at 1280px, on App registrations (the 180-character name with no spaces, Partially managed) and on a Team's App registrations (HR Portal, with "3 need attention"): over the 120px of other tables, and within these lists' 130px. The test reads each page's limit from `tallestRowOn`: 130px for App registrations, a Team's App registrations and an Entra tenant's App registrations, a tab the test now loads too, and 120px everywhere else. It isn't a `knownFailures` entry.
+
+**Tests:**
+
+- **Unit** (`AppRegistrations.test.tsx`): the columns at each width, with no Entra tenant column; on a phone, the tenant, one line, with its drawn "·", then "Unclaimed", each a `Name`; the Pills never inside the name's `Name`; "3 need attention" after the management Pill at every width; the line under the name is the Pills, the tenant, one line, with its "·", then the bindings, last; no "·" where nothing follows the tenant; a Team's list has no Team column and no Team in the row or in its expanded row, wide, at 700px (the Team's tab at 1280px) and on a phone. `EntraTenantPage.test.tsx`: an Entra tenant's list has the Team column and no tenant in its rows.
+- **e2e** (`scale.spec.ts`), with the long names, Payroll API's 60 characters and a 49-character tenant: at 1280px no Entra tenant column; the 180-character name is two lines and cut, with its whole name in its tooltip and none on its link; the 60-character name is whole with no tooltip; the Pills and the tenant, one line, under the name; the Team column 170px, the 100-character Team two lines at most, with its tooltip; the accessible names as they were. At 390 and 320px the tenant, one line, then the Team's link, focused from the keyboard with its ring unclipped, or "Unclaimed", whole, over the Pills. A Team's list and an Entra tenant's at 1280 and 390px leave themselves out, a Team's expanded row too. Nothing scrolls sideways. `master-list.spec.ts`'s 1280px test checks a name over one line of Pills and tenant, rather than one line, and `bindings.spec.ts` the "need attention" Pill under the name at every width.
+
 ### As built: slice 5
 
 **The count and its dialog** (§5.3 A, §6.3).

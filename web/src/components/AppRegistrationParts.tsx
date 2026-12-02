@@ -3,7 +3,7 @@ import { Popover } from "radix-ui";
 import { Fragment, type ReactNode } from "react";
 
 import type { AppRegistration, ClientSecret, Management } from "../api/client";
-import { needAttention } from "../bindings";
+import { hasBindingsHint, needAttention } from "../bindings";
 import {
   clientSecretBadge,
   connectionKind,
@@ -216,12 +216,24 @@ export function RowPills({ app }: { app: AppRegistration }) {
  * Client secrets and named "2 unmanaged client secrets of Payroll API";
  * and for one with exempt client secrets, "1 exempt", plain text, which a
  * screen reader hears as "1 exempt client secret". The short forms keep the
- * line on one line at 1280px. Nothing for one that's unclaimed and has
- * none.
+ * line short. Nothing for one that's unclaimed and has none.
+ *
+ * As `items`, for a flex line that has Pills and the Entra tenant before
+ * it, its own box goes (`display: contents`), so each part is an item of
+ * that line, and they pack onto it as words would. The spaces between them
+ * are still there for a screen reader, and a flex line doesn't draw them.
  */
-export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+export function BindingsHint({
+  orgSlug,
+  app,
+  items = false,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  items?: boolean;
+}) {
   const { total, needingAttention, rotating } = app.rotationBindings;
-  if (total === 0 && !app.teamId) return null;
+  if (!hasBindingsHint(app)) return null;
   const count = plural(total, "Rotation binding");
   // The one link to them in the row, whose name says it all out of context.
   const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
@@ -279,7 +291,12 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
   // Each part may wrap, on the narrowest phones; the "·" after it stays with it.
   const sep = "\u00a0·";
   return (
-    <span className="min-w-0 text-xs whitespace-normal text-fg-3">
+    <span
+      className={cx(
+        "text-xs text-fg-3",
+        items ? "contents *:whitespace-nowrap" : "min-w-0 whitespace-normal",
+      )}
+    >
       {parts.map((p, i) => (
         <Fragment key={p.key}>
           {i > 0 && " "}
