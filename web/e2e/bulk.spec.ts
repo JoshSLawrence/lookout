@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { createOrganization, csrf, fakeContoso, signIn, unique } from "./helpers";
+import { createOrganization, csrf, fakeContoso, inviteDana, signIn, unique } from "./helpers";
 
 // Selection and bulk actions on the app registration lists (#400, slice 3
 // of docs/design/proposals/bulk-actions.md): tick rows, select all that
@@ -575,5 +575,189 @@ for (const width of [390, 320]) {
     await expect(page.getByRole("main").getByRole("status").first()).toHaveText("4 Teams · 4 done");
     expect(await pageWidth()).toBe(width);
     expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+}
+
+// Members in bulk (slice 8 of bulk-actions.md): Remove from a Team's
+// Members tab, Remove from the Organization's Members, and Revoke and
+// Resend from its Invitations, on a phone, where nothing scrolls sideways,
+// with axe on the list and the dialog in both themes.
+
+/** The page's width, as it scrolls, which must be the window's. */
+const scrollWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth);
+
+/** Whether the table's own container needs no sideways scroll. */
+const fitsIn = (table: Locator) =>
+  table.evaluate((t) => {
+    const wrap = t.parentElement as HTMLElement;
+    return wrap.scrollWidth <= wrap.clientWidth;
+  });
+
+/** An Organization of Avery's, with Dana a member of it, and Avery's Team Payments, with Dana on it. */
+async function setUpMembers(page: Page, browser: Browser) {
+  const org = unique("E2E Bulk Members");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const headers = await csrf(page);
+  const team = await page.request.post(`${api}/teams`, { headers, data: { name: "Payments" } });
+  expect(team.status()).toBe(201);
+  const { id: teamId } = (await team.json()) as { id: string };
+  const { members } = (await (await page.request.get(`${api}/members`)).json()) as {
+    members: { account: { id: string; displayName: string } }[];
+  };
+  const dana = members.find((m) => m.account.displayName === "Dana Invitee");
+  expect(dana).toBeDefined();
+  const added = await page.request.post(`${api}/teams/${teamId}/members`, {
+    headers,
+    data: { accountId: dana?.account.id, role: "member" },
+  });
+  expect(added.status()).toBe(201);
+  return { o: `/o/${org.slug}`, teamId };
+}
+
+for (const width of [390, 320]) {
+  test(`at ${String(width)}px, revoke Invitations in bulk, skipping one revoked already`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const org = unique("E2E Bulk Invitations");
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    const api = `/api/v1/orgs/${org.slug}`;
+    const headers = await csrf(page);
+    const ids: string[] = [];
+    for (const who of ["kim", "lee", "max", "ned"]) {
+      const sent = await page.request.post(`${api}/invitations`, {
+        headers,
+        data: { email: `${who}@adatum.example` },
+      });
+      expect(sent.status()).toBe(201);
+      ids.push(((await sent.json()) as { id: string }).id);
+    }
+    const revoked = await page.request.post(`${api}/invitations/${ids[0] ?? ""}/revoke`, {
+      headers,
+    });
+    expect(revoked.status()).toBe(200);
+
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/o/${org.slug}/members?tab=invitations`);
+    const invitationsBar = page.getByRole("toolbar", {
+      name: "Actions for the selected Invitations",
+    });
+    await page.getByRole("checkbox", { name: "Select all 4 shown" }).check();
+    // Two actions fit a phone: Resend, then Revoke, the one that revokes last.
+    await expect(invitationsBar.getByRole("button")).toHaveText([
+      "Clear",
+      "Resend 3 of 4…",
+      "Revoke 3 of 4…",
+    ]);
+    const table = page.getByRole("main").locator("table").first();
+    expect(await scrollWidth(page)).toBe(width);
+    expect(await fitsIn(table)).toBe(true);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await invitationsBar.getByRole("button", { name: "Revoke 3 of 4…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Revoke 3 Invitations" });
+    await expect(dialog).toContainText("1 of the 4 selected is skipped");
+    await expect(dialog).toContainText("Already revoked.");
+    const verb = dialog.getByRole("button", { name: "Revoke 3 Invitations" });
+    await expect(verb).toHaveAttribute("aria-disabled", "true");
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    expect(await scrollWidth(page)).toBe(width);
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await dialog
+      .getByRole("textbox", { name: /Type revoke 3 Invitations to confirm/ })
+      .fill("Revoke 3 invitations");
+    await verb.click();
+    await expect(dialog).toBeHidden();
+    // The worker revokes them within seconds.
+    await expect(
+      page.getByRole("main").locator("b", { hasText: "Revoked 3 Invitations." }),
+    ).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(page.getByRole("row", { name: /lee@adatum\.example/ })).toContainText("Revoked");
+    expect(await scrollWidth(page)).toBe(width);
+    await page.getByRole("link", { name: "See each result" }).click();
+    await expect(page.getByRole("heading", { name: "Revoke Invitations" })).toBeVisible();
+    await expect(page.getByRole("row", { name: /max@adatum\.example/ })).toContainText("Revoked.");
+    expect(await scrollWidth(page)).toBe(width);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+
+  test(`at ${String(width)}px, remove a Team's members in bulk, as its Team owner`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const { o, teamId } = await setUpMembers(page, browser);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${o}/teams/${teamId}`);
+    const membersBar = page.getByRole("toolbar", { name: "Actions for the selected members" });
+    await page.getByRole("checkbox", { name: "Select all 2 shown" }).check();
+    // Avery's own row is theirs to leave from the header.
+    await expect(membersBar.getByRole("button")).toHaveText(["Clear", "Remove 1 of 2…"]);
+    const table = page.getByRole("table", { name: "Members of Payments" });
+    expect(await scrollWidth(page)).toBe(width);
+    expect(await fitsIn(table)).toBe(true);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await membersBar.getByRole("button", { name: "Remove 1 of 2…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove 1 member" });
+    await expect(dialog).toContainText("They leave the Payments Team. You can add them back.");
+    await expect(dialog).toContainText("That's you. Leave from the Team's page.");
+    // One row asks for nothing typed, as one Remove doesn't.
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await dialog.getByRole("button", { name: "Remove 1 member" }).click();
+    await expect(
+      page.getByRole("main").locator("b", { hasText: "Removed 1 member from the Payments Team." }),
+    ).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(table.getByRole("row", { name: /Dana Invitee/ })).toHaveCount(0);
+    expect(await scrollWidth(page)).toBe(width);
+    await page.getByRole("link", { name: "See each result" }).click();
+    await expect(page).toHaveURL(new RegExp(`/teams/${teamId}/bulk-actions/`));
+    await expect(page.getByRole("row", { name: /Dana Invitee/ })).toContainText(
+      "Removed from the Payments Team.",
+    );
+    expect(await scrollWidth(page)).toBe(width);
+  });
+
+  test(`at ${String(width)}px, remove members from the Organization in bulk`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const { o } = await setUpMembers(page, browser);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${o}/members`);
+    const membersBar = page.getByRole("toolbar", { name: "Actions for the selected members" });
+    await page.getByRole("checkbox", { name: "Select all 2 shown" }).check();
+    await expect(membersBar.getByRole("button")).toHaveText(["Clear", "Remove 1 of 2…"]);
+    expect(await scrollWidth(page)).toBe(width);
+    expect(await fitsIn(page.getByRole("main").locator("table").first())).toBe(true);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await membersBar.getByRole("button", { name: "Remove 1 of 2…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove 1 member" });
+    await expect(dialog).toContainText("1 of the 2 selected is skipped");
+    await expect(dialog).toContainText(
+      "That's you. To leave the Organization, remove yourself from your own row.",
+    );
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await dialog.getByRole("button", { name: "Remove 1 member" }).click();
+    await expect(
+      page.getByRole("main").locator("b", { hasText: "Removed 1 member from the Organization." }),
+    ).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(page.getByRole("row", { name: /Dana Invitee/ })).toHaveCount(0);
+    expect(await scrollWidth(page)).toBe(width);
   });
 }
