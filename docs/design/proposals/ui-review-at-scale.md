@@ -1,6 +1,6 @@
 # UI review at scale
 
-**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 are new and wait on the owner (§9). Slices 1 and 2 are built (§7, As built).** For #395, #396, #397 and #398.
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 decided by the owner as recommended (§9). Slices 1 to 7 are built (§7, As built).** For #395, #396, #397 and #398.
 
 **Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
 
@@ -506,6 +506,59 @@ At 1280px the tallest row is 77px (61px before): the name's two lines and the ro
 4. **Headings stay vertically centred**, as the mock's: a one-line heading beside a two-line one is in the middle of the row.
 5. **Blocks under 760px of the table's width, not 640px**, which §5.5 and §6.2 say: under 760px the full table would scroll (above). §6.2 asks for blocks where a table would scroll under 640px; this table would scroll above that too, so it's blocks there as well.
 
+### As built: slice 7
+
+The owner decided D12 to D15 as recommended (§9): the vault on a line above the binding's title (§5.8 A), in a table the vault on a small line above the secret's name, in a sentence "contoso-prod / test-secret", and emails in an issue of their own.
+
+**The binding's page** (`web/src/pages/org/BindingPage.tsx`, §5.8 A, §6.6).
+
+- **`PageHeader`'s `above`** (`web/src/components/ui/Layout.tsx`) is a 13px line over the title, inside the `h1`: "Key Vault" in `--fg-3`, then the vault, `BindingVault` (`web/src/components/Bindings.tsx`): a Registered vault's name, 500, a data link for Organization admins and plain text for everyone else; or an unregistered vault's host in mono, with the outline Pill "Unregistered vault" once its Team has a Registered vault to bind to or needs one, as the rail said it before. It wraps, at `overflow-wrap: anywhere`, and is never cut. The title stays the Key Vault secret's name, `identifier`, so it's 18px under 640px, as slice 2 built it. It's in the component gallery's Layouts, with a 68-character vault name.
+- **The heading's name** is "Key Vault contoso-prod test-secret", with no comma. A comma only a screen reader hears would have to be an element of its own, and browsers put the space around such an element differently, so the name would read "contoso-prod , test-secret" in one and "contoso-prod,test-secret" in another. The line is a block, so a screen reader still hears it as a line of its own. A space follows the line in the markup, which a browser drops at the start of the title's line, so the name doesn't run the two together where the line isn't a block, as in jsdom.
+- **The title's Pills** follow the title's last line, as in the mock: with `above`, the `h1` is inline, its `above` line a block inside it, and the Pills an `inline-flex` span after it, about 10px after the title, a space with `word-spacing: 4px`, or at the start of the next line where the last line has no room, at the title's left edge, as that space collapses there. Laid out beside the `h1`'s box instead, they sat after the longer of the two lines, 86px after a short title, and under it with a long vault.
+- **The line under it** is "Rotation binding on Payroll API (prod)", without "writing to …" and, as in the mock, without a full stop.
+- **The rail's Details** start with Vault URI, the URI in mono, then the health Pill for Organization admins. No Key Vault secret row and no Vault row. App registration is a `Name`, two lines at most, and the Team has a row of its own, a `Name` with a data link to its page. The rest is as it was.
+- **The Client secrets table**: a cleanup's error is two lines at most (`line-clamp-2`), with the whole of it in its `title`, as a failed rotation's error already is.
+
+**The app registration's Client secrets tab** (`web/src/pages/org/AppRegistrationPage.tsx`). "Current of" and "Superseded of" the binding's Key Vault secret: the name is a one-line `Name` around its link, so it's cut, with its `title`, and the link goes to the binding's page, where it's whole. Its line is `w-0 min-w-full`, so a long name doesn't widen the column. A cleanup's error, a binding's or an Expired client secret's, and the warning that Lookout can't tell yet, are two lines at most with the whole text in its `title`.
+
+**The Registered vault's bindings** (`web/src/pages/org/RegisteredVaultPage.tsx`).
+
+- **The line above the table** is "**48** Rotation bindings · 8 failing · 19 Teams · 3 unregistered". "8 failing" is the vault's `failingBindingCount`, those on it that are failing, and only when there are some. Up to three Teams are named, each a data link to its page, with its count: "Payments 38 · Platform 3". With four or more, "19 Teams" is a `CountButton` that opens a `ListDialog`, "Teams with Rotation bindings on this vault": "Team name contains…", Team (a `Name` with `min-w-32` and `anywhere`, a data link) and Rotation bindings, right-aligned. Its accessible name is "19 Teams with Rotation bindings on this vault". "3 unregistered" stays last, as before, so the parts still add up to the count. With no Team on the vault, as when every binding reaches it unregistered, there's no Teams part.
+- **The table, 860px wide or more** (`useWidth` on the table's box), keeps its four columns. The Key Vault secret is a one-line `Name`, cut with its `title`, in a column of 36% (`w-[36%] max-w-0`), as the app registration page's table gives its name 42%. The app registration is a `Name` with `min-w-44` and `anywhere`, and the Team a `Name` with `min-w-28` and `anywhere`.
+- **Narrower, each binding is a block** in one column, "Rotation binding": the Key Vault secret, a three-line `Name`; its state Pills and `BindingStateLine`; its app registration, a `Name` in 12px; then "Entra tenant · Team" in 12px `--fg-3`, the Team a data link, on one line, a one-line `Name`, cut, as slice 4's blocks cut theirs: the Team links to its page, and the Entra tenant is on the app registration's. So the table doesn't scroll sideways on a phone (F21), and with the scale test's names a block is 169px at 390px and 320px, where a wrapping last line made it 217px at 320px.
+
+**direction.md.** Page header gets a line on `above`. Detail page layout gets §6.6's second part, word for word, in place of the binding page's old header. It's joined to the rest of that paragraph with "Every action is in the header:", where it read ", and every action in the header:", as §6.6's text ends in a sentence. It also gets a sentence on the Registered vault page's count and table and on the Client secrets tables, and the vault paragraph's "above its vault URI" becomes "above its title". **§6.6's first part waits for slice 9.** That part is the rule for naming a binding vault first everywhere else ("contoso-prod / test-secret" in toasts, dialogs, accessible names and audit sentences), and it names `BindingName` and `bindingLabel`, which slice 9 builds. Added now, it would describe code that isn't there.
+
+**Where the design was silent, or I departed from it:**
+
+1. **Narrow is under 860px**, not under 640px of the table, for the vault's bindings: with four columns, the State column's 248px and the app registration's and Team's minimums leave the Key Vault secret about 80px at 1024px. So the "three lines at most where it's narrow" of §5.4 is the block's.
+2. **The block's order** is the binding's name, then its state, then where it belongs, as §6.2's block is: the name first, then its Pills, then the rest. The table's columns put the app registration first.
+3. **The Teams in the line above the table are links**, as §6.3's three named Teams are. Before, they were plain text.
+4. **The count opens a dialog, not §5.3's popover**: each Team has a second value to compare, its count, which §6.3 gives to a dialog, as slice 5 decided.
+5. **"Unregistered vault" in the header** keeps the rail's condition: only once the Team has a Registered vault to bind to or needs one. Otherwise the host stands alone, as on the Rotation bindings tab.
+6. **The client secret's own name isn't cut**, on either table. It has no page, so a cut name wouldn't be one click from whole (§Names), and Lookout's names end in the date and the attempt ("Lookout: <secret> 2026-11-16 · 6a1b2c3d"), which a cut would hide. So a 123-character Key Vault secret's client secret still takes four lines or so of the column, and F17's rows are shorter only where a cleanup error made them tall.
+
+**Left for slice 9:** `BindingName` and `bindingLabel`; the Rotation bindings table's cell, with the vault above the secret's name (D13); "Current of contoso-prod / test-secret", where this slice only cuts the name to one line; toasts, dialogs' `subject`s, accessible names (Edit, Write now, Repair, Clean up, the rail's "About test-secret", the Note's label, "Client secrets of test-secret") and audit sentences; §6.6's first part in direction.md; the Lock's Callout and its dialog, which name a binding "Rotation binding of Payroll API" (slice 5); §8's checks that no two rows' buttons share an accessible name, of the toast after Repair and of a Team's Activity. D15, emails, is an issue of its own after slice 9.
+
+**The scale test.** Its one entry of this slice's, "Registered vault at 1280px: Rotation bindings has a row taller than 120px" (F20), is gone from `knownFailures`. F21, the same table scrolling sideways at 390px, isn't one of its entries, as it measures a table's scroll only at 1280px. A fourth test checks this slice at 1280px, 390px and 320px, with a 100-character vault name given to these pages alone, as the Key Vaults pages aren't this slice's. On the binding's page: the heading's name, the vault's line whole in 13px and wrapping, the title 22px or 18px and not cut, its Pill 6px to 14px after the title's last line where that line has room (always at 1280px) or else at the start of the next, at the title's edge, the rail starting with Vault URI, and axe in both themes. On the vault's page: four columns or one block, no sideways scroll, the Key Vault secret one line or three, its title there exactly when it's cut, the Team named in the line above the table, a row of 120px or less at 1280px and a block of 175px or less at 390px and 320px, and axe in both themes. On the Client secrets tab: "of" the binding's name one line with its title, a row of 120px or less at 1280px, and no sideways scroll. The breadcrumb's test now expects the vault's line in the heading. In `key-vaults.spec.ts`, four bindings named `test-secret` in contoso-dev, contoso-test, contoso-staging and contoso-prod, two on one app registration: each page's heading is "Key Vault contoso-… test-secret", the vault's line first, a link, the breadcrumb's crumb "test-secret" alone, axe in both themes; contoso-prod's page names its binding alone. Its vault test checks the State column, 248px or more, at 1280px and at 1176px, where the table is 860px to 865px wide, the narrowest with four columns; and one block column at 1024px. In `components.spec.ts`, the gallery's header with a line above its title has its Pills 6px to 14px after the title where there's room, and at the title's left edge where there isn't.
+
+**Measured** in the pinned container, on the scale test's Organization with the vault's name 100 characters long, before (`origin/main` at 529d847a) and after:
+
+| Page | Width | Before | After |
+|---|---|---|---|
+| Rotation binding: heading | 1280px | 84px | 124px, with the vault's two lines |
+| Rotation binding: Details card | 1280px | 892px | 642px |
+| Rotation binding: page | 1280px | 1,377px | 1,131px |
+| Rotation binding: heading | 390px | 96px | 136px |
+| Rotation binding: Details card | 390px | 834px | 642px |
+| Rotation binding: page | 390px | 2,195px | 2,003px |
+| Registered vault: tallest binding row | 1280px | 140px | 77px |
+| Registered vault: tallest binding row | 390px | 261px | 201px, a block |
+| Registered vault: table's sideways scroll | 390px | 338px | 0 |
+| App registration, Client secrets: tallest row | 1280px | 109px | 61px |
+| App registration, Client secrets: tallest row | 390px | 219px | 171px |
+
+The line above the vault's table is the same, 123 characters, as the test's vault has one Team, which is named. The binding's Client secrets table didn't change in this test (60px and 135px), as its client secret was adopted with a short name and has no cleanup error.
 
 ## 8. Tests
 
@@ -537,10 +590,10 @@ At 1280px the tallest row is 77px (61px before): the name's two lines and the ro
 
 ### New, from D7
 
-12. **The binding's page: the vault on a line above the title** (§5.8 A), rather than one "vault / secret" title (B)? With it: the rail drops both names and starts with Vault URI, and the breadcrumb's crumb stays the secret's name alone. **Recommended: the line above the title.** The title stays the binding's own name, the vault can be a link, and neither name is cut.
-13. **In a table: the vault on a small line above the secret's name, in one cell**, rather than a Vault column before it? **Recommended: one cell.** It's the same shape as the page's header and the phone's block, and it costs no width. A column would let the vaults line up and could be sorted later; it costs about 150px, which the Rotation bindings table has at 1280px and not at 1024px.
-14. **In a sentence: "contoso-prod / test-secret"**, rather than "test-secret in contoso-prod"? **Recommended: the slash form.** It's vault first, as you asked, it's one unit a link can cover, and it's the order of the secret's own address in Azure. "In" reads more like a sentence but puts the secret first.
-15. **Emails name a binding the same way**, as a separate issue? Heads-up, Rotated, Rotation failed and the digests name bindings, and I didn't look at them here. **Recommended: yes, a new issue**, designed against `email.md`, after slice 9.
+12. **The binding's page: the vault on a line above the title** (§5.8 A), rather than one "vault / secret" title (B)? With it: the rail drops both names and starts with Vault URI, and the breadcrumb's crumb stays the secret's name alone. **Recommended: the line above the title.** The title stays the binding's own name, the vault can be a link, and neither name is cut. **Decided: as recommended.**
+13. **In a table: the vault on a small line above the secret's name, in one cell**, rather than a Vault column before it? **Recommended: one cell.** It's the same shape as the page's header and the phone's block, and it costs no width. A column would let the vaults line up and could be sorted later; it costs about 150px, which the Rotation bindings table has at 1280px and not at 1024px. **Decided: as recommended.**
+14. **In a sentence: "contoso-prod / test-secret"**, rather than "test-secret in contoso-prod"? **Recommended: the slash form.** It's vault first, as you asked, it's one unit a link can cover, and it's the order of the secret's own address in Azure. "In" reads more like a sentence but puts the secret first. **Decided: as recommended.**
+15. **Emails name a binding the same way**, as a separate issue? Heads-up, Rotated, Rotation failed and the digests name bindings, and I didn't look at them here. **Recommended: yes, a new issue**, designed against `email.md`, after slice 9. **Decided: as recommended.**
 
 ## 10. Out of scope, for the other designers
 

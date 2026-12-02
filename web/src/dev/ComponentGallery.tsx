@@ -1215,6 +1215,27 @@ function Layouts() {
           </Pill>
         }
       />
+      {/* What the object is in, above its title and inside its heading, as a
+          Rotation binding's Key Vault: whole, like the title. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        above={
+          <>
+            Key Vault{" "}
+            <a href="#links" className={cx("font-medium", dataLinkStyles)}>
+              Northwind subsidiary Key Vault for the EMEA data platform migration
+            </a>
+          </>
+        }
+        title="test-secret"
+        identifier
+        pills={
+          <Pill tone="success" dot>
+            Active
+          </Pill>
+        }
+        description="Rotation binding on Payroll API (prod)"
+      />
       {/* A page header while what the page belongs to couldn't be reloaded,
           such as its Organization: the error goes under it. */}
       <div className="rounded-lg border border-border bg-surface p-4">

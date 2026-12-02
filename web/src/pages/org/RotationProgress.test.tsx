@@ -182,7 +182,8 @@ async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {
 async function showPage(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   serve(b, over);
   renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
-  await screen.findByRole("heading", { level: 1, name });
+  // Its title is the Key Vault secret's name, under the line naming its vault.
+  await screen.findByRole("heading", { level: 1, name: (h) => h.endsWith(` ${name}`) });
   return screen.getByRole("main");
 }
 

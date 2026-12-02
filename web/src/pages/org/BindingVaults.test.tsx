@@ -884,15 +884,24 @@ describe("where the Organization allows only Registered vaults", () => {
 });
 
 describe("the vault on a Rotation binding's row, and its page", () => {
-  /** The binding's page, as open shows the app registration's. */
+  /**
+   * The binding's page, as open shows the app registration's: the line
+   * above its title, inside its heading, that names its vault.
+   */
   async function openPage(...args: Parameters<typeof open>) {
     const [d] = args;
     server.use(...d.bindings.map((b) => handlers.rotationBinding(b)));
     open(...args);
     await userEvent.click(await screen.findByRole("link", { name: "storefront" }));
-    await screen.findByRole("heading", { level: 1, name: "storefront" });
-    return screen.getByText("Vault", { selector: "dt" }).nextElementSibling as HTMLElement;
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: (name) => name.endsWith(" storefront"),
+    });
+    return heading.firstElementChild as HTMLElement;
   }
+
+  /** The vault's URI, which the binding page's rail starts with. */
+  const uri = () => screen.getByText("Vault URI", { selector: "dt" }).nextElementSibling;
 
   it("links its Registered vault's name on its page for Organization admins only", async () => {
     server.use(handlers.registeredVaults([]), handlers.registeredVaultNotFound());
@@ -901,7 +910,7 @@ describe("the vault on a Rotation binding's row, and its page", () => {
       "href",
       `/o/contoso/key-vaults/${production.id}`,
     );
-    expect(vault).toHaveTextContent(production.vaultUri);
+    expect(uri()).toHaveTextContent(production.vaultUri);
   });
 
   it("names it, without a link, on its page for everyone else", async () => {
@@ -955,10 +964,11 @@ describe("the vault on a Rotation binding's row, and its page", () => {
       detail({ bindings: [unregistered], canManageBindings: false }),
       [production],
     ],
-  ])("doesn't mark it on its page %s, but names its URI", async (_, d, vaults) => {
+  ])("doesn't mark it on its page %s, but names its host, and its URI", async (_, d, vaults) => {
     const vault = await openPage(d, vaults);
-    expect(vault).toHaveTextContent(unregistered.vaultUri);
-    expect(vault).not.toHaveTextContent("Unregistered vault");
+    expect(vault).toHaveTextContent(/^Key Vault kv-contoso-legacy\.vault\.azure\.net$/);
+    expect(uri()).toHaveTextContent(unregistered.vaultUri);
+    expect(screen.queryByText("Unregistered vault")).toBeNull();
   });
 });
 

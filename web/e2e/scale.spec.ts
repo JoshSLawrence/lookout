@@ -44,7 +44,6 @@ const knownFailures = new Map<string, string>([
   ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
   ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
   ["Team, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
-  ["Registered vault at 1280px: Rotation bindings has a row taller than 120px", "F20, slice 7"],
   // Found by this test, #414: a delivery's subject names the Team in full.
   ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
   ["Requests, To decide at 1280px: Requests to decide scrolls sideways", "F23, slice 8"],
@@ -506,7 +505,8 @@ test("on a Rotation binding's page, the breadcrumb keeps a way up, and the title
   await test.step("at 1280px", async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(path);
-    await expect(title).toHaveText(secretName, pageReady);
+    // The vault's line, then the title.
+    await expect(title).toHaveText(`Key Vault Payments production ${secretName}`, pageReady);
     await page.evaluate(() => document.fonts.ready);
     const all = await shown();
     expect(all).toHaveLength(4);
@@ -1100,6 +1100,191 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
       for (const violation of await axeInEachTheme(page, { include: "main" })) {
         expect(violation, `axe at ${String(width)}px`).toBeUndefined();
       }
+    });
+  }
+});
+
+// A Rotation binding's page names its Key Vault above its title, inside its
+// heading, and neither is cut; its rail starts with the vault's URI. The
+// Registered vault's bindings are a table whose Key Vault secret is one
+// line, cut, where it's wide, and a block of lines on a phone, which
+// doesn't scroll sideways; the line above it counts its Teams. The app
+// registration's Client secrets cut the binding's name to one line
+// (direction.md §3, Names and Detail page layout; ui-review-at-scale.md
+// §5.4, §5.8). The vault's name is long here only, as the Key Vaults
+// pages aren't this test's.
+test("a Rotation binding's page names its vault whole above its title, and the vault's page and Client secrets cut the binding's name", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(240_000);
+  const vaultName = lengthen("Payments production", 100);
+  await lengthenNames(page, [...scale.names, ["Payments production", vaultName]]);
+  await signIn(page, /Avery Operator/);
+  const pathOf = (name: string) => scale.paths.find(([n]) => n === name)?.[1] ?? "";
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading", { level: 1 });
+
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+    [320, 568],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const phone = width < 640;
+
+    await test.step(`the binding's page at ${String(width)}px`, async () => {
+      await page.goto(pathOf("Rotation binding"));
+      await expect(title).toHaveAccessibleName(`Key Vault ${vaultName} ${secretName}`, pageReady);
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      const measured = await title.evaluate((h) => {
+        const line = h.firstElementChild as HTMLElement;
+        const style = getComputedStyle(line);
+        return {
+          line: line.textContent,
+          lineSize: style.fontSize,
+          lineHeight: parseFloat(style.lineHeight),
+          lineLines: Math.round(line.getBoundingClientRect().height / parseFloat(style.lineHeight)),
+          lineCut: line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight + 1,
+          lineClips: style.overflow !== "visible" || style.textOverflow !== "clip",
+          titleSize: getComputedStyle(h).fontSize,
+          // The heading is inline, so its box is the one around it.
+          titleCut: ((box) => box.scrollWidth > box.clientWidth)(h.parentElement as HTMLElement),
+          titleText: h.lastChild?.textContent,
+          pageScrolls: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(measured).toMatchObject({
+        line: `Key Vault ${vaultName}`,
+        lineSize: "13px",
+        lineCut: false,
+        lineClips: false,
+        titleSize: phone ? "18px" : "22px",
+        titleCut: false,
+        titleText: secretName,
+        pageScrolls: 0,
+      });
+      // The vault's 100 characters wrap rather than being cut.
+      expect(measured.lineLines, "the vault's line wraps").toBeGreaterThan(1);
+      await expect(title.getByRole("link", { name: vaultName })).toBeVisible();
+      // The title's Pills follow its last line, as a word would: about 10px
+      // after it where that line has room for them, else at the start of
+      // the next line.
+      const pill = await title.evaluate((h) => {
+        const text = h.lastChild as Text;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const lines = [...range.getClientRects()];
+        const last = lines[lines.length - 1] as DOMRect;
+        // After the heading, a space, then the Pills.
+        const pills = h.nextElementSibling?.nextElementSibling as HTMLElement;
+        const box = (h.parentElement as HTMLElement).getBoundingClientRect();
+        const first = (pills.firstElementChild as HTMLElement).getBoundingClientRect();
+        return {
+          gap: first.left - last.right,
+          sameLine: first.top < last.bottom && first.bottom > last.top,
+          room: box.right - last.right >= 10 + pills.getBoundingClientRect().width,
+          fromLeft: first.left - box.left,
+        };
+      });
+      if (pill.room || width === 1280) {
+        expect(pill, "the Pill follows the title's last line").toMatchObject({ sameLine: true });
+        expect(pill.gap).toBeGreaterThanOrEqual(6);
+        expect(pill.gap).toBeLessThanOrEqual(14);
+      } else {
+        expect(pill, "the Pill starts the next line").toMatchObject({ sameLine: false });
+        // At the title's left edge: the gap before it collapses there.
+        expect(Math.abs(pill.fromLeft), "the wrapped Pill's indent").toBeLessThanOrEqual(0.5);
+      }
+      const terms = await page
+        .getByRole("complementary", { name: `About ${secretName}` })
+        .getByRole("term")
+        .allTextContents();
+      expect(terms[0]).toBe("Vault URI");
+      expect(terms).not.toContain("Key Vault secret");
+      expect(terms).not.toContain("Vault");
+      expect(await axeInEachTheme(page, {})).toEqual([]);
+    });
+
+    await test.step(`the Registered vault's page at ${String(width)}px`, async () => {
+      await page.goto(pathOf("Registered vault"));
+      const table = main.getByRole("table", { name: `Rotation bindings on ${vaultName}` });
+      const secret = table.getByRole("link", { name: secretName });
+      await expect(secret).toBeVisible(pageReady);
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      // Its one Team is named, and links to it.
+      const count = main.getByRole("status").filter({ hasText: /Rotation binding\b/ });
+      await expect(count).toHaveText(/^1 Rotation binding · /);
+      await expect(count).toContainText(`${teamName} 1`);
+      await expect(count.getByRole("link", { name: teamName })).toBeVisible();
+      const measured = await table.evaluate((t) => {
+        // The box it scrolls in: the nearest one that scrolls sideways.
+        let box = t.parentElement as HTMLElement;
+        while (box.parentElement && !/auto|scroll/.test(getComputedStyle(box).overflowX)) {
+          box = box.parentElement;
+        }
+        const name = t
+          .querySelector("tbody [data-name] a[href*='/bindings/']")
+          ?.closest("[data-name]");
+        const row = t.querySelector("tbody tr");
+        return {
+          columns: t.querySelectorAll("thead th").length,
+          scrolls: box.scrollWidth - box.clientWidth,
+          lines: name?.getAttribute("data-lines"),
+          title: name?.getAttribute("title") ?? null,
+          // What's cut is the link in it, its one element.
+          cut: ((link) =>
+            !!link &&
+            (link.scrollWidth > link.clientWidth || link.scrollHeight > link.clientHeight + 1))(
+            name?.firstElementChild,
+          ),
+          rowHeight: Math.round(row?.getBoundingClientRect().height ?? 0),
+          pageScrolls: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(measured).toMatchObject({
+        columns: phone ? 1 : 4,
+        scrolls: 0,
+        // One line where the table is wide, three at most where it isn't.
+        lines: phone ? "3" : "1",
+        pageScrolls: 0,
+      });
+      // Where the table is wide, its 123 characters are cut; on a phone three
+      // lines may hold them. Cut, it's whole in its title, and on its page.
+      if (!phone) expect(measured.cut).toBe(true);
+      expect(measured.title).toBe(measured.cut ? secretName : null);
+      // Where the table is wide, the limit is every table's. On a phone a
+      // block is no taller than its lines: three of the Key Vault secret,
+      // its Pills and state, two of its app registration and one of the
+      // rest. A line of the rest that wrapped would add 16px or more.
+      expect(measured.rowHeight, "the tallest binding's row").toBeLessThanOrEqual(
+        phone ? 175 : tallestRow,
+      );
+      expect(await axeInEachTheme(page, {})).toEqual([]);
+    });
+
+    await test.step(`the app registration's Client secrets at ${String(width)}px`, async () => {
+      await page.goto(pathOf("App registration, Client secrets"));
+      const table = main.getByRole("table", { name: /^Client secrets of / });
+      const link = table.getByRole("link", { name: secretName });
+      await expect(link).toBeVisible(pageReady);
+      await page.evaluate(() => document.fonts.ready);
+      // "Current of" the binding's name: one line, cut, whole in its title
+      // and on the binding's page.
+      const name = link.locator("xpath=ancestor::*[@data-name][1]");
+      await expect(name).toHaveAttribute("data-lines", "1");
+      await expect(name).toHaveAttribute("title", secretName);
+      const row = link.locator("xpath=ancestor::tr[1]");
+      if (!phone) {
+        expect((await row.boundingBox())?.height ?? 0).toBeLessThanOrEqual(tallestRow);
+      }
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ),
+      ).toBe(0);
     });
   }
 });

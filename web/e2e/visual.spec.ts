@@ -681,7 +681,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   }
 
   /** Waits until the page's title, inside main, shows. */
-  function title(page: Page, name: string) {
+  function title(page: Page, name: string | RegExp) {
     return () =>
       expect(page.getByRole("main").getByRole("heading", { name, level: 1 })).toBeVisible();
   }
@@ -1035,7 +1035,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         (route) => route.fulfill({ json: { vault, teamBindings: [], teamDefaults: [] } }),
       );
       await compare(page, "binding-page", path, async () => {
-        await title(page, kvName)();
+        // The title, under the line that names its vault.
+        await title(page, new RegExp(` ${kvName}$`))();
         await expect(page.getByRole("button", { name: `Write now to ${kvName}` })).toBeVisible();
         await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
       });
@@ -1108,7 +1109,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           }),
       );
       const ready = async () => {
-        await title(page, kvName)();
+        // The title, under the line that names its vault.
+        await title(page, new RegExp(` ${kvName}$`))();
         await expect(page.getByText("Interrupted rotation", { exact: true })).toBeVisible();
       };
       await compare(page, "binding-page-interrupted", path, ready);

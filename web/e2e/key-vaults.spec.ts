@@ -6,6 +6,7 @@ import { axeInBothThemes } from "./axe";
 import {
   allowUnregisteredVaults,
   createOrganization,
+  fakeContoso,
   createTeam,
   csrf,
   inviteMallory,
@@ -216,13 +217,38 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).toContainText(
       "Unregistered vault",
     );
-    // Its State column has room for its line, ahead of the others.
-    await page.setViewportSize({ width: 1024, height: 800 });
+    // Where the table is wide, its State column has room for its line,
+    // ahead of the others: 248px. At 1280px, and at 1176px, where the
+    // table is 860px to 865px wide, the narrowest it has four columns, and
+    // the column has least room.
+    const table = page.getByRole("table", { name: "Rotation bindings on Payments production" });
     const state = page
       .getByRole("row", { name: /Contoso Payroll API/ })
       .getByRole("cell")
       .last();
-    expect((await state.boundingBox())?.width).toBeGreaterThanOrEqual(248);
+    for (const width of [1280, 1176]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (width === 1176) {
+        const tableWidth = (await table.boundingBox())?.width ?? 0;
+        expect(tableWidth, "the table at 1176px").toBeGreaterThanOrEqual(860);
+        expect(tableWidth, "the table at 1176px").toBeLessThan(866);
+      }
+      await expect(table.getByRole("columnheader")).toHaveText([
+        "App registration",
+        "Key Vault secret",
+        "Team",
+        "State",
+      ]);
+      expect(
+        await state.evaluate((cell) => cell.getBoundingClientRect().width),
+        `the State column at ${String(width)}px`,
+      ).toBeGreaterThanOrEqual(248);
+    }
+    // At 1024px the table is under 860px wide, so each binding is a block,
+    // in one column.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expect(table.getByRole("columnheader")).toHaveText(["Rotation binding"]);
+    await expect(state).toContainText("Unregistered vault");
     await page.setViewportSize({ width: 1280, height: 720 });
     // What the test finds is said in a status region that's there, empty,
     // before it's pressed, so a screen reader announces it.
@@ -505,14 +531,19 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(bindingRow(mallory)).not.toContainText(host("kv-p"));
     expect(await axeInBothThemes(mallory)).toEqual([]);
     await bindingRow(mallory).getByRole("link", { name: kvName }).click();
+    // The vault is named above the title, in the heading; the rail has its URI.
+    const vaultLine = (p: Page) =>
+      p.getByRole("main").getByRole("heading", { level: 1 }).locator("> span").first();
     const rail = (p: Page) => p.getByRole("complementary", { name: `About ${kvName}` });
-    await expect(rail(mallory)).toContainText("Payments production");
+    await expect(vaultLine(mallory)).toHaveText("Key Vault Payments production");
     await expect(rail(mallory)).toContainText(uri("kv-p"));
-    await expect(rail(mallory).getByRole("link", { name: "Payments production" })).toHaveCount(0);
+    await expect(
+      mallory.getByRole("main").getByRole("link", { name: "Payments production" }),
+    ).toHaveCount(0);
     // Only Organization admins may open the vault's page.
     await page.goto(appPath);
     await bindingRow(page).getByRole("link", { name: kvName }).click();
-    await rail(page).getByRole("link", { name: "Payments production" }).click();
+    await vaultLine(page).getByRole("link", { name: "Payments production" }).click();
     await expect(
       page.getByRole("heading", { name: "Payments production", level: 1 }),
     ).toBeVisible();
@@ -790,4 +821,118 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
       if (width === 390) expect(await axeInBothThemes(page)).toEqual([]);
     });
   }
+});
+
+// A Key Vault secret's name is unique only within its vault, so four
+// Rotation bindings can all be test-secret: a binding's page names its
+// vault first, above its title and inside its heading, and a Registered
+// vault's own page, which is the vault, names each by the name alone
+// (direction.md §3, Detail page layout; ui-review-at-scale.md §5.8, §8).
+test("four bindings named test-secret, in four vaults, each say which vault first", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const org = unique("E2E Same name");
+  await signIn(page, /Avery Operator/);
+  const headers = await csrf(page);
+  const api = async <T>(path: string, data: object) => {
+    const res = await page.request.post(`/api/v1${path}`, { headers, data });
+    expect(res.ok(), `${path}: ${String(res.status())} ${await res.text()}`).toBe(true);
+    return (await res.json()) as T;
+  };
+  await api("/platform/organizations", { name: org.name, slug: org.slug });
+  const o = `/orgs/${org.slug}`;
+  const entraTenantId = randomUUID();
+  await api(`${o}/entra-tenants`, {
+    tenantId: entraTenantId,
+    displayName: `Contoso ${org.suffix}`,
+    clientId: fakeContoso.clientId,
+    clientSecret: fakeContoso.clientSecret,
+  });
+  const team = await api<{ id: string }>(`${o}/teams`, { name: `Payments ${org.suffix}` });
+  // The worker syncs the Entra tenant's six app registrations.
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (
+            await page.request.get(`/api/v1${o}/app-registrations`)
+          ).json()) as AppRegistrations
+        ).appRegistrations.length,
+      { timeout: 45_000 },
+    )
+    .toBe(6);
+
+  const vaults = ["contoso-dev", "contoso-test", "contoso-staging", "contoso-prod"];
+  const registered = new Map<string, string>();
+  for (const name of vaults) {
+    const host = `${name.replace("contoso-", "kv-")}-${org.suffix}`.slice(0, 24).replace(/-$/, "");
+    const v = await register(page, org.slug, {
+      name,
+      vaultUri: `https://${host}.vault.azure.net/`,
+      connection: { kind: "entra", id: entraTenantId },
+      sharing: { allTeams: true },
+    });
+    registered.set(name, v.id);
+  }
+  const vaultId = (name: string) => registered.get(name) ?? "";
+
+  // Two of them on one app registration: its client secret, and one Lookout
+  // creates.
+  const teamPath = `/teams/${team.id}`;
+  const hr = await claim(page, org.slug, teamPath, "Contoso HR Portal");
+  const crm = await claim(page, org.slug, teamPath, "Contoso Legacy CRM");
+  const pipeline = await claim(page, org.slug, teamPath, "Contoso Build Pipeline");
+  const bind = async (
+    app: AppRegistrations["appRegistrations"][number],
+    vault: string,
+    start: object,
+  ) => {
+    const b = await api<{ id: string }>(`${o}/app-registrations/${app.id}/bindings`, {
+      registeredVaultId: vaultId(vault),
+      keyVaultSecretName: "test-secret",
+      ...start,
+    });
+    return { vault, path: `/o/${org.slug}/app-registrations/${app.id}/bindings/${b.id}` };
+  };
+  const existing = (app: AppRegistrations["appRegistrations"][number]) => ({
+    clientSecretId: app.clientSecrets[0]?.id,
+    adoptCurrentValue: true,
+  });
+  const bindings = [
+    await bind(hr, "contoso-dev", existing(hr)),
+    await bind(hr, "contoso-test", { startFrom: "new" }),
+    // These have no client secret of their own to start from.
+    await bind(crm, "contoso-staging", { startFrom: "new" }),
+    await bind(pipeline, "contoso-prod", { startFrom: "new" }),
+  ];
+
+  const heading = page.getByRole("main").getByRole("heading", { level: 1 });
+  for (const b of bindings) {
+    await test.step(`${b.vault} / test-secret's page names its vault first`, async () => {
+      await page.goto(b.path);
+      await expect(heading).toHaveAccessibleName(`Key Vault ${b.vault} test-secret`);
+      // The vault's line is the heading's first, and links to its page for
+      // an Organization admin; the title, the Key Vault secret's name, is last.
+      const line = heading.locator("> span").first();
+      await expect(line).toHaveText(`Key Vault ${b.vault}`);
+      await expect(line.getByRole("link", { name: b.vault })).toHaveAttribute(
+        "href",
+        `/o/${org.slug}/key-vaults/${vaultId(b.vault)}`,
+      );
+      expect(await heading.evaluate((h) => h.lastChild?.textContent)).toBe("test-secret");
+      // The breadcrumb's crumb is the name alone, as the header names the vault.
+      await expect(
+        page.getByRole("navigation", { name: "Breadcrumb" }).locator("[aria-current=page]"),
+      ).toHaveText("test-secret");
+    });
+  }
+  expect(await axeInBothThemes(page)).toEqual([]);
+
+  await test.step("a Registered vault's page names its bindings alone", async () => {
+    await page.goto(`/o/${org.slug}/key-vaults/${vaultId("contoso-prod")}`);
+    const table = page.getByRole("table", { name: "Rotation bindings on contoso-prod" });
+    await expect(table.getByRole("link", { name: "test-secret", exact: true })).toBeVisible();
+    await expect(table).not.toContainText("contoso-prod");
+  });
 });

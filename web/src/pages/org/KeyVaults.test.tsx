@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -242,6 +242,34 @@ function asAdmin() {
   server.use(handlers.keyVaultConnections(connectionsOf([workforce, b2c], [writer])));
   server.use(handlers.teams({ teams: [payments, platform, identity, storefront] }));
   server.use(handlers.keyVaultSettings(allowed), handlers.unregisteredVaults(inUse()));
+}
+
+/** The line above a Registered vault's Rotation bindings that counts them. */
+function countLine(): HTMLElement {
+  const line = screen
+    .getAllByRole("status")
+    .find((s) => /^[\d,]+ Rotation bindings?\b/.test(s.textContent));
+  if (!line) throw new Error("There's no line counting the Rotation bindings");
+  return line;
+}
+
+/** Has the page measure the width of what it measures, which it does with a ResizeObserver, as width. */
+function stubWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      disconnect() {
+        // Nothing to stop.
+      }
+    },
+  );
 }
 
 /** Collects the bodies a handler was sent. */
@@ -678,12 +706,128 @@ describe("A Registered vault", () => {
       `/o/contoso/app-registrations/${id(201)}`,
     );
     expect(table.getByText("Failing")).toBeInTheDocument();
-    // The count above, with the Teams' on it; the foot, what's shown.
-    expect(main.getByText(/Payments 38/)).toHaveTextContent(
-      "41 Rotation bindings · Payments 38 · Platform 3",
+    // The count above, with the Teams' on it, each a link; the foot,
+    // what's shown.
+    expect(countLine()).toHaveTextContent(/^41 Rotation bindings · Payments 38 · Platform 3$/);
+    // A Team's count never wraps away from its name.
+    expect(countLine().textContent).toContain("Platform\u00a03");
+    expect(within(countLine()).getByRole("link", { name: "Platform" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${platform.id}`,
     );
     expect(main.getByText(/^Showing/)).toHaveTextContent("Showing 2 of 41");
     expect(table.queryByText("Unregistered vault")).not.toBeInTheDocument();
+  });
+
+  it("counts its failing bindings, and its Teams once there are more than three, which the count opens", async () => {
+    asAdmin();
+    const teams = [payments, platform, identity, storefront];
+    server.use(
+      ...vaultPage(
+        detail({
+          vault: vault({ failingBindingCount: 8 }),
+          teamBindings: teams.map((t, i) => ({
+            teamId: t.id,
+            teamName: t.name,
+            bindings: [20, 12, 6, 3][i] ?? 0,
+          })),
+        }),
+      ),
+    );
+    renderApp(path);
+    await screen.findByRole("link", { name: "checkout-api" });
+    expect(countLine()).toHaveTextContent(/^41 Rotation bindings · 8 failing · 4 Teams$/);
+    expect(within(countLine()).queryByRole("link")).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "4 Teams with Rotation bindings on this vault" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Teams with Rotation bindings on this vault" }),
+    );
+    const rows = () => dialog.getAllByRole("row").slice(1);
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "Payments20",
+      "Platform12",
+      "Identity6",
+      "Storefront3",
+    ]);
+    expect(dialog.getByRole("link", { name: "Identity" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${identity.id}`,
+    );
+    await userEvent.type(dialog.getByRole("searchbox", { name: "Search Teams" }), "store");
+    expect(rows().map((r) => r.textContent)).toEqual(["Storefront3"]);
+  });
+
+  it("says nothing of Teams when every binding reaches it unregistered", async () => {
+    asAdmin();
+    server.use(
+      ...vaultPage(
+        detail({
+          vault: vault({ bindingCount: 0, unregisteredBindingCount: 2 }),
+          teamBindings: [],
+          bindings: [
+            binding(3, "old-job", { registered: false }),
+            binding(4, "old-sync", { registered: false }),
+          ],
+          bindingsTotal: 2,
+        }),
+      ),
+    );
+    renderApp(path);
+    await screen.findByRole("link", { name: "old-job" });
+    expect(countLine()).toHaveTextContent(/^2 Rotation bindings · 2 unregistered$/);
+  });
+
+  it("puts each binding's Key Vault secret on one line where the table is wide, and each binding in a block where it's narrow", async () => {
+    asAdmin();
+    server.use(...vaultPage(detail()));
+    const table = () =>
+      within(screen.getByRole("table", { name: "Rotation bindings on Payments production" }));
+    const secret = () =>
+      table().getByRole("link", { name: "ledger-sync-client-secret" }).closest("[data-name]");
+    try {
+      stubWidth(900);
+      renderApp(path);
+      await screen.findByRole("link", { name: "checkout-api" });
+      expect(
+        table()
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["App registration", "Key Vault secret", "Team", "State"]);
+      expect(secret()).toHaveAttribute("data-lines", "1");
+      cleanup();
+
+      stubWidth(859);
+      renderApp(path);
+      await screen.findByRole("link", { name: "checkout-api" });
+      expect(
+        table()
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["Rotation binding"]);
+      expect(secret()).toHaveAttribute("data-lines", "3");
+      const row = secret()?.closest("tr") as HTMLTableRowElement;
+      expect(row.cells).toHaveLength(1);
+      // Its name, its state, then its app registration, Entra tenant and Team.
+      expect(row).toHaveTextContent(
+        new RegExp(
+          `^ledger-sync-client-secretFailing.*ledger-sync${workforce.displayName} · Payments$`,
+        ),
+      );
+      expect(within(row).getByRole("link", { name: "ledger-sync" })).toHaveAttribute(
+        "href",
+        `/o/contoso/app-registrations/${id(202)}`,
+      );
+      const team = within(row).getByRole("link", { name: "Payments" });
+      expect(team).toHaveAttribute("href", `/o/contoso/teams/${payments.id}`);
+      // The Entra tenant and Team are one 12px line, cut.
+      expect(team.closest("[data-name]")).toHaveAttribute("data-lines", "1");
+      expect(team.closest("[data-name]")).toHaveTextContent(`${workforce.displayName} · Payments`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("links each binding to its page, and says how it's doing in a line", async () => {
@@ -829,8 +973,8 @@ describe("A Registered vault", () => {
     expect(screen.queryByText(/including/)).not.toBeInTheDocument();
     // The count's parts add up to it: 38 and 3 on the vault, and 2 that
     // reach it unregistered.
-    expect(screen.getByText(/Payments 38/)).toHaveTextContent(
-      "43 Rotation bindings · Payments 38 · Platform 3 · 2 unregistered",
+    expect(countLine()).toHaveTextContent(
+      /^43 Rotation bindings · Payments 38 · Platform 3 · 2 unregistered$/,
     );
     await userEvent.click(screen.getByRole("button", { name: "Review these bindings" }));
     expect(scrolled).toHaveBeenCalled();
