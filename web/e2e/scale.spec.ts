@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { fakeContoso, signIn, unique } from "./helpers";
+import { fakeContoso, pageReady, signIn, unique } from "./helpers";
 
 // No page scrolls sideways when the names in it are long, and no table
 // makes rows that can't be scanned (docs/design/direction.md §3, Names and
@@ -56,10 +56,9 @@ const knownFailures = new Map<string, string>([
 ]);
 
 const widths = [1280, 390] as const;
-// How long a page may take to show its heading and finish loading. It loads
+// Each page gets pageReady to show its heading and finish loading. It loads
 // 66 pages in one test, and in CI each is about twice as slow as here, in a
 // browser in the container, over a websocket, on two cores the stack shares.
-const pageReady = { timeout: 20_000 };
 const tallestRow = 120;
 /**
  * Pages whose tables may have taller rows, and how tall. The App

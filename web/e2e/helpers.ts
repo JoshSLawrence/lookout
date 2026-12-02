@@ -182,6 +182,15 @@ export async function inviteMallory(
 }
 
 /**
+ * How long a page, or a part of it, may take to settle where that's slow: a
+ * first load on a Vite dev server that compiles on demand, a dialog's open
+ * animation on a loaded machine, or a browser in the screenshot container.
+ * Pass it as an assertion's options. CI's runners are about twice as slow as
+ * a laptop.
+ */
+export const pageReady = { timeout: 20_000 };
+
+/**
  * The fake Graph's Contoso connection (docs/setup/entra-connection.md): a
  * Tenant-wide tenant with six app registrations. In fake mode any tenant ID
  * works with it, as a copy of fake Contoso.
