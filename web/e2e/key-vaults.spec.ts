@@ -744,6 +744,10 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
       await expect(failing).toBeVisible();
       expect(await scrolls(vaultsTable)).toBe(0);
       expect(await pageScrolls()).toBe(0);
+      // No block is taller than its lines: two of the name, the host, the
+      // Pills and three 12px lines are 161px. A name wrapping in a 12px line
+      // adds 16px or more.
+      expect(await tallest(vaultsTable), "the tallest vault's block").toBeLessThanOrEqual(170);
       // Its name, its host, its Pills, then one line of the rest.
       await expect(row).toContainText(host("kv-p"));
       await expect(row.getByText("Healthy", { exact: true })).toBeVisible();
@@ -775,10 +779,6 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
       await expect(page.getByRole("dialog").getByRole("link", { name: loneTeam })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(oneCount).toBeFocused();
-      // No block is taller than its lines: two of the name, the host, the
-      // Pills and three 12px lines are 161px. A name wrapping in a 12px line
-      // adds 16px or more.
-      expect(await tallest(vaultsTable), "the tallest vault's block").toBeLessThanOrEqual(170);
       if (width === 390) expect(await axeInBothThemes(page)).toEqual([]);
 
       await page.goto(`/o/${org.slug}/key-vaults/connections`);
