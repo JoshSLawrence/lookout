@@ -436,16 +436,20 @@ func (s *Service) removeTeamMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 	replacement, bulkActionID *uuid.UUID,
 ) error {
 	if bulkActionID != nil {
+		// A bulk action's row checks it still runs before anything else, as
+		// a bulk Delete's does: a Stop that came first leaves the row not
+		// started, even if the Team has gone meanwhile.
 		BeforeBulkAct(ctx)
+		if _, err := lockAsMember(ctx, q, m); err != nil {
+			return err
+		}
+		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
 	}
 	a, err := lockTeam(ctx, q, m, teamID)
 	if err != nil {
 		return err
-	}
-	if bulkActionID != nil {
-		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
-			return err
-		}
 	}
 	leaving := accountID == m.AccountID
 	if leaving && bulkActionID != nil {

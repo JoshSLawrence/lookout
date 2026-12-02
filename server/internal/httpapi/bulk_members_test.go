@@ -922,3 +922,35 @@ func TestBulkMembersNeverRemoveThePersonAsTheyRun(t *testing.T) {
 		}
 	}
 }
+
+// TestBulkTeamRemoveStopsBeforeItsTeamIsRead: a row of a Team's Remove
+// checks its bulk action still runs before it reads the Team, as a bulk
+// Delete's row does. A Stop that lands as the row begins, with the Team
+// deleted meanwhile, leaves the rows not started, rather than failed for
+// the Team.
+func TestBulkTeamRemoveStopsBeforeItsTeamIsRead(t *testing.T) {
+	parallel(t)
+	o := newBulkMembersOrg(t)
+	h := o.h
+	a := h.mustPrepareMembers(o.avery, bulk.RemoveTeamMembers,
+		api.BulkSelection{TeamId: &o.payments.Id, Ids: &[]uuid.UUID{o.gale.accountID, o.hana.accountID}})
+	h.mustStartBulk(o.avery, a)
+	r := h.memberWorkerRunner()
+	r.Parallel = 1
+	stopped := false
+	r.BeforeAct = func(int) {
+		if !stopped {
+			stopped = true
+			wantStatus(t, h.call(o.avery, http.MethodPost, bulkActionPath(a.Id)+"/stop", nil), http.StatusOK)
+			h.exec(`DELETE FROM teams WHERE id = $1`, o.payments.Id)
+		}
+	}
+	h.runBulk(r, a.Id)
+	if !stopped {
+		t.Fatal("no row came to act")
+	}
+	got := h.bulkAction(o.avery, a.Id)
+	if got.Counts.NotStarted != 2 || got.Counts.Failed != 0 || got.Counts.Done != 0 {
+		t.Errorf("after a Stop, with the Team gone: %+v, want both not started, none failed", got.Counts)
+	}
+}
