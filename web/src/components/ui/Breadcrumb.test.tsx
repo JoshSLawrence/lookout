@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Breadcrumb, type Crumb } from "./Breadcrumb";
 
-// jsdom lays nothing out, so these check what each crumb is and the rules
-// it carries. How the browser lays them out, at 1280px and 390px with long
-// names, is in e2e/components.spec.ts and e2e/scale.spec.ts.
+// jsdom lays nothing out, so these check what each crumb is. How the
+// browser lays them out, at 1280px and 390px with long names, is in
+// e2e/components.spec.ts and e2e/scale.spec.ts.
 
 const appName = "Litware SharePoint Migration Function App (legacy)";
 const secretName =
@@ -49,12 +49,6 @@ async function renderTrail(crumbs: Crumb[]) {
   return screen.queryByRole("navigation", { name: "Breadcrumb" });
 }
 
-const item = (nav: HTMLElement, text: string) => {
-  const li = within(nav).getByText(text).closest("li");
-  if (!li) throw new Error(`No crumb ${text}`);
-  return li;
-};
-
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -80,32 +74,16 @@ describe("Breadcrumb", () => {
     expect(within(nav).getByText(secretName)).toHaveAttribute("aria-current", "page");
   });
 
-  it("keeps a crumb you can click to 26 characters, and the open page takes what's left", async () => {
+  it("puts each crumb on one line, cut where it's too long", async () => {
     const nav = await renderTrail(trail);
     if (!nav) throw new Error("No breadcrumb");
     for (const name of ["Contoso", "App registrations", appName]) {
-      const link = within(nav).getByRole("link", { name });
-      // One line, cut, in a box of at most 26 characters.
-      expect(link.parentElement).toHaveAttribute("data-lines", "1");
-      expect(link.parentElement).toHaveClass("max-w-[26ch]");
+      expect(within(nav).getByRole("link", { name }).parentElement).toHaveAttribute(
+        "data-lines",
+        "1",
+      );
     }
-    const open = within(nav).getByText(secretName);
-    expect(open.parentElement).toHaveAttribute("data-lines", "1");
-    expect(open.parentElement).not.toHaveClass("max-w-[26ch]");
-    expect(item(nav, secretName)).toHaveClass("flex-1");
-  });
-
-  it("on a phone shows only the parent, as a link, and the open page", async () => {
-    const nav = await renderTrail(trail);
-    if (!nav) throw new Error("No breadcrumb");
-    expect(item(nav, "Contoso")).toHaveClass("max-[860px]:hidden");
-    expect(item(nav, "App registrations")).toHaveClass("max-[860px]:hidden");
-    const parent = item(nav, appName);
-    expect(parent).not.toHaveClass("max-[860px]:hidden");
-    expect(parent).toHaveClass("max-[860px]:max-w-[60%]");
-    // Its slash goes with the crumbs before it.
-    expect(within(parent).getByText("/")).toHaveClass("max-[860px]:hidden");
-    expect(item(nav, secretName)).not.toHaveClass("max-[860px]:hidden");
+    expect(within(nav).getByText(secretName).parentElement).toHaveAttribute("data-lines", "1");
   });
 
   it("gives a cut crumb its whole name in its tooltip, and one that fits none", async () => {
