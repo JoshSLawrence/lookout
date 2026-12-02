@@ -1010,13 +1010,18 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Who asked, "by Blake Owner", under a decided claim's Request cell. */
+/**
+ * Who asked, "by Blake Owner", under a decided claim's Request cell: two
+ * lines at most, as every name on Requests is, breaking anywhere so a name
+ * with no spaces can't widen the table. A no-break space after "by", as
+ * after who decided, so "by" isn't a line of its own.
+ */
 function RequestedBy({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
-    // A name with no spaces breaks rather than widening the table.
-    <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">
-      by <Highlight text={requesterName(item)} query={mark ?? ""} />
-    </span>
+    <Name anywhere className="mt-1 text-xs text-fg-2">
+      by{"\u00a0"}
+      <Highlight text={requesterName(item)} query={mark ?? ""} />
+    </Name>
   );
 }
 

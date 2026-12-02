@@ -50,12 +50,12 @@ var ObjectTypes = []string{
 // Team's. The rest are offered as ListAuditObjects says, by the reader's
 // part in each: a claim request to its Team's members and its requester, a
 // Membership request to its Team's owners and its requester, a Team's
-// settings to its members, a Team's extra address to its owners, and a
-// Subscription to the member whose it is. The kinds left out are
-// Organization admins' pages: a member's (ADR-0012), an Entra tenant's, a
-// Key Vault connection's, a Registered vault's (ADR-0013), the Mail
-// connection's, the Invitations, the Organization's settings and its
-// digest's extra addresses.
+// settings to its members, a Team's extra address to its owners, a
+// Subscription to the member whose it is, and a bulk action to the member
+// who prepared it. The kinds left out are Organization admins' pages: a
+// member's (ADR-0012), an Entra tenant's, a Key Vault connection's, a
+// Registered vault's (ADR-0013), the Mail connection's, the Invitations,
+// the Organization's settings and its digest's extra addresses.
 var MemberObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetClientSecret,
 	TargetClaimRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
