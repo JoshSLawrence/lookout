@@ -132,21 +132,24 @@ function ListDialogBody({
   head: Column[];
   rows: ListDialogRow[];
 }) {
-  // The search the box settles on. The rows narrow as it's typed.
+  // The search the box settles on, 150ms after typing stops, which the
+  // status line counts, so it isn't read out at every key. The rows narrow
+  // as it's typed.
   const [search, setSearch] = useState<string>();
   const box = useSearchBox({ search, onSearch: setSearch });
   const typed = box.text.trim();
   const shown = typed === "" ? rows : rows.filter((r) => matches(r.search, typed));
+  const counted = search === undefined ? rows : rows.filter((r) => matches(r.search, search));
   return (
     <>
       <SearchBox box={box} label={searchLabel} placeholder={placeholder} />
       <ListStatus
         className="mt-3 mb-2.5"
-        count={shown.length}
-        of={typed === "" ? undefined : rows.length}
+        count={counted.length}
+        of={search === undefined ? undefined : rows.length}
         noun={noun}
         plural={plural}
-        qualifiers={typed === "" ? qualifiers : [`“${typed}”`]}
+        qualifiers={search === undefined ? qualifiers : [`“${search}”`]}
       />
       <Table
         head={head}

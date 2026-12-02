@@ -902,9 +902,14 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
         .map((b) => b.textContent),
     ).toEqual(["Close"]);
 
-    // The rows narrow as it's typed, and the count follows.
+    // The rows narrow as it's typed. The count follows once typing stops,
+    // so it isn't read out at every key.
     await userEvent.type(search, "commerce");
-    expect(status).toHaveTextContent("3 of 64 Teams · “commerce”");
+    expect(bodyRows(table)).toHaveLength(3);
+    expect(status).toHaveTextContent("64 Teams · 7 Locked");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("3 of 64 Teams · “commerce”");
+    });
     expect(bodyRows(table).map((r) => r.textContent)).toEqual([
       "Commerce90 days",
       "Commerce EMEA90 days",
@@ -912,7 +917,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       "Commerce SquadLocked365 daysLocked",
     ]);
     await userEvent.type(search, " qzx");
-    expect(status).toHaveTextContent("0 of 64 Teams · “commerce qzx”");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("0 of 64 Teams · “commerce qzx”");
+    });
     expect(bodyRows(table).map((r) => r.textContent)).toEqual(["No Team matches “commerce qzx”."]);
 
     // Escape first empties the search, then closes, with focus on the count.
@@ -1020,9 +1027,11 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       within(dialog).getByRole("searchbox", { name: "Search Team defaults and overrides" }),
       "hr sync",
     );
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "1 of 8 Team defaults and overrides · “hr sync”",
-    );
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
+        "1 of 8 Team defaults and overrides · “hr sync”",
+      );
+    });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(more).toHaveFocus();
   });
