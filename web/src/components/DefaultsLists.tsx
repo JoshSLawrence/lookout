@@ -118,7 +118,12 @@ export function TeamsSetTheirOwn({
   return (
     <p className="text-xs text-fg-3">
       <ListDialog
-        trigger={<CountButton>{teams.length} Teams</CountButton>}
+        // Named for its setting too, as each setting can have its count.
+        trigger={
+          <CountButton aria-label={`${String(teams.length)} Teams that set their own ${name}`}>
+            {teams.length} Teams
+          </CountButton>
+        }
         title={`Teams that set their own ${name}`}
         description={`The Organization default is ${String(defaultDays)} days.`}
         searchLabel="Search Teams"
@@ -371,7 +376,14 @@ export function PolicyCapMessage({ cap, after = "" }: { cap: PolicyCap; after?: 
         </PopoverButton>
       ) : (
         <ListDialog
-          trigger={<CountButton>{cap.count}</CountButton>}
+          // Named for its limit too, as each limit can have its count.
+          trigger={
+            <CountButton
+              aria-label={`${cap.count} whose policies limit client secrets to ${String(cap.limit)} days`}
+            >
+              {cap.count}
+            </CountButton>
+          }
           title={what.charAt(0).toUpperCase() + what.slice(1)}
           searchLabel="Search Entra tenants"
           placeholder="Entra tenant name contains…"

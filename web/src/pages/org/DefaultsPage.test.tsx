@@ -853,10 +853,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     const four = screen.getByText(/set their own, 1 of them Locked\.$/);
     expect(four).toHaveTextContent(/^4 Teams set their own, 1 of them Locked\.$/);
     expect(within(four).queryByRole("link")).not.toBeInTheDocument();
-    expect(within(four).getByRole("button", { name: "4 Teams" })).toHaveAttribute(
-      "aria-haspopup",
-      "dialog",
-    );
+    expect(
+      within(four).getByRole("button", { name: "4 Teams that set their own rotation threshold" }),
+    ).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByText(/Search \(20 days\)/)).not.toBeInTheDocument();
   });
 
@@ -873,7 +872,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    const count = await screen.findByRole("button", { name: "64 Teams" });
+    const count = await screen.findByRole("button", {
+      name: "64 Teams that set their own Lifetime",
+    });
     expect(count.parentElement).toHaveTextContent("64 Teams set their own, 7 of them Locked.");
     await userEvent.click(count);
 
@@ -945,7 +946,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       if (request.method !== "GET") sent.push(`${request.method} ${request.url}`);
     });
     renderApp("/o/contoso/defaults");
-    const count = await screen.findByRole("button", { name: "12 Teams" });
+    const count = await screen.findByRole("button", {
+      name: "12 Teams that set their own Lifetime",
+    });
 
     // Nothing changed: it opens and closes with no save bar.
     await userEvent.click(count);
@@ -994,7 +997,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await screen.findByRole("button", { name: "7 Teams" });
+    await screen.findByRole("button", { name: "7 Teams that set their own Lifetime" });
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
 
     expect(
@@ -1059,7 +1062,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       handlers.rotationOverrides({ overrides: [], teamDefaults: teamDefaults(manyTeams(5)) }),
     );
     renderApp("/o/contoso/defaults");
-    await screen.findByRole("button", { name: "5 Teams" });
+    await screen.findByRole("button", { name: "5 Teams that set their own Lifetime" });
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
     const list = await screen.findByRole("list", {
       name: "Team defaults and overrides the Lock clears",
