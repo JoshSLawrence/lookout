@@ -977,14 +977,14 @@ test("the master list and the Team's list say how many Rotation bindings an app 
           if (width === 320) expect(fit.tight).toEqual([]);
           expect(fit.over).toBeLessThanOrEqual(0);
           expect(fit.name).toBeGreaterThanOrEqual(64);
-          // It's beside the name where the list has room for both, as it has
-          // at 1440px without the Team page's rail, and else under it.
+          // It's under the name at every width: a Pill never shares a line
+          // with a name (direction.md, Names).
           const [pillBox, nameBox] = [
             await pill.boundingBox(),
             await row.getByRole("link", { name: /^Contoso HR Portal/ }).boundingBox(),
           ];
           const under = (pillBox?.y ?? 0) >= (nameBox?.y ?? 0) + (nameBox?.height ?? 0);
-          expect(under).toBe(width < 1440 || list !== "master list");
+          expect(under).toBe(true);
           if (width !== 800) expect(await pageAxeViolations(page)).toEqual([]);
         }
       }

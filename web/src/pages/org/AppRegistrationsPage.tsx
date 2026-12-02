@@ -26,6 +26,7 @@ import {
   PopoverButton,
   RowPills,
 } from "../../components/AppRegistrationParts";
+import { hasBindingsHint } from "../../bindings";
 import { claim, cleanUpExpired, matchesWhat, request, selectionWords } from "../../bulkActions";
 import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { ClaimActions } from "../../components/Claims";
@@ -198,30 +199,39 @@ export function AppRegistrationsPage() {
 }
 
 /**
- * Which columns the list has room for. Name with its pill, and the actions,
- * always show. The rest go, least important first, as the list narrows,
- * and the expanded row shows them instead; on a phone the next expiry goes
- * under the name, and the actions one over the other. How many Rotation
- * bindings need attention goes beside the name where there's room for
- * both, and else under it.
+ * The page a list is on, when it's one Team's or one Entra tenant's: its
+ * rows then leave out what the page is, the Team or the Entra tenant.
+ */
+export type ListWithin = "team" | "entra-tenant";
+
+/**
+ * Which columns the list has room for. Name, with its Pills and its Entra
+ * tenant on the line under it (direction.md, Detail page layout), and the
+ * actions always show. The rest go, least important first, as the list
+ * narrows, and the expanded row shows them instead; on a phone the Team
+ * goes under the name, after the Entra tenant, the next expiry with the
+ * Pills, and the actions one over the other.
  */
 interface Layout {
-  attention: boolean;
+  /** Whether the rows name their Entra tenant: not on the Entra tenant's own page. */
   tenant: boolean;
+  /** Whether the rows name their Team anywhere: not on the Team's own page. */
+  teamShown: boolean;
+  /** Whether the Team has a column. */
   team: boolean;
   count: boolean;
   expiry: boolean;
   writeAccess: boolean;
 }
 
-function layoutFor(width: number): Layout {
+function layoutFor(width: number, within: ListWithin | undefined): Layout {
   // Unmeasured, such as before the first layout, assume room for all.
   const w = width === 0 ? Number.POSITIVE_INFINITY : width;
   return {
-    attention: w >= 1100,
-    team: w >= 940,
+    tenant: within !== "entra-tenant",
+    teamShown: within !== "team",
+    team: within !== "team" && w >= 940,
     count: w >= 940,
-    tenant: w >= 800,
     expiry: w >= 640,
     writeAccess: w >= 640,
   };
@@ -232,7 +242,6 @@ function columnsFor(layout: Layout): Column[] {
     // On a phone the expander is under the row's box, in its column.
     ...(layout.expiry ? [{ label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" }] : []),
     { label: "Name", className: "w-full" },
-    ...(layout.tenant ? ["Entra tenant"] : []),
     ...(layout.team ? ["Team"] : []),
     // Two-word headings may wrap, to spare the width a one-line row needs.
     ...(layout.count
@@ -288,6 +297,7 @@ export function AppRegistrationList({
   searchBox,
   besideCount,
   empty,
+  within,
   className,
 }: {
   orgSlug: string;
@@ -302,6 +312,8 @@ export function AppRegistrationList({
   besideCount?: ReactNode;
   /** What to show when there are none at all, rather than "No app registrations yet". */
   empty?: ReactNode;
+  /** The Team's or Entra tenant's page it's on, whose rows leave that out. */
+  within?: ListWithin;
   className?: string;
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
@@ -352,7 +364,7 @@ export function AppRegistrationList({
   const quoted = searched !== undefined && `“${searched}”`;
   const closest = list.data?.pages[0]?.appRegistrations.length ?? 0;
   const root = useRef<HTMLDivElement>(null);
-  const layout = layoutFor(useWidth(root));
+  const layout = layoutFor(useWidth(root), within);
   const columns = columnsFor(layout);
 
   // Selection (bulk-actions.md §4, §5): any change to the query, its page
@@ -1373,9 +1385,11 @@ function Row({
   );
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
-  // reads as two rows.
+  // reads as two rows, and on a phone the Team goes after it.
   const moved: Definition[] = [
-    ...(layout.team ? [] : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
+    ...(layout.team || phone || !layout.teamShown
+      ? []
+      : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
     ...(layout.count ? [] : [{ term: "Client secrets", detail: app.clientSecretCount }]),
     ...(layout.writeAccess
       ? []
@@ -1401,63 +1415,71 @@ function Row({
           {phone ? expander : undefined}
         </SelectCell>
         {!phone && <Cell className="w-6 pr-0 pl-0">{expander}</Cell>}
-        {/* The name column takes the room the others leave. Short of it,
-            the name shortens, with the whole of it on hover and in its
-            accessible name; its pills never do. Under it go its Rotation
-            bindings. Without a tenant column, the tenant goes under the name
-            too; on a phone, with the next expiry and the pills. */}
+        {/* The name column takes the room the others leave. The name is
+            two lines at most, then cut, with the whole of it in its tooltip
+            and on its page (direction.md, Names); a name with no spaces
+            breaks inside the column rather than widening it. On the line
+            under it, its Pills, which never shorten, then in 12px its Entra
+            tenant and its Rotation bindings. On a phone, "Entra tenant ·
+            Team" is under the name, then its Rotation bindings, then the
+            next expiry with the Pills, each on a line of its own. */}
         {/* data-cell names it for the e2e tests, wherever the box and the
             expander put it, whether or not the name is cut. */}
         <Cell
           data-cell="name"
           className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}
         >
-          <div className="flex items-center gap-1.5">
+          <Name anywhere>
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
-              title={app.displayName}
-              className={cx("mr-0.5 min-w-16 truncate font-medium", dataLinkStyles)}
+              className={cx("font-medium", dataLinkStyles)}
             >
               <Highlight text={app.displayName} query={mark ?? ""} />
             </Link>
-            {!phone && <RowPills app={app} />}
-            {layout.attention && attention}
-          </div>
-          {!layout.tenant && (
-            <TenantName tenant={tenant} className="mt-0.5 block truncate text-xs text-fg-3" />
-          )}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 not-empty:mt-0.5">
-            <BindingsHint orgSlug={orgSlug} app={app} />
-            {!layout.attention && !phone && attention}
-          </div>
-          {phone && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <ExpiryPill endAt={app.nextExpiryAt} />
+          </Name>
+          {phone ? (
+            <>
+              {(layout.tenant || layout.teamShown) && (
+                <Name anywhere className="mt-0.5 text-xs text-fg-3">
+                  {layout.tenant && <TenantName tenant={tenant} />}
+                  {layout.tenant && layout.teamShown && " · "}
+                  {layout.teamShown && <TeamLink orgSlug={orgSlug} app={app} />}
+                </Name>
+              )}
+              {hasBindingsHint(app) && (
+                <div className="mt-0.5">
+                  <BindingsHint orgSlug={orgSlug} app={app} />
+                </div>
+              )}
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <ExpiryPill endAt={app.nextExpiryAt} />
+                <RowPills app={app} />
+                {attention}
+              </div>
+            </>
+          ) : (
+            // Each part of the line is an item of its own, so they pack as
+            // words would. The "·" ends the Entra tenant's last line, so the
+            // Rotation bindings can start the next.
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <RowPills app={app} />
               {attention}
+              {layout.tenant && (
+                <Name anywhere className="text-xs text-fg-3">
+                  <TenantName tenant={tenant} dot={hasBindingsHint(app)} />
+                </Name>
+              )}
+              <BindingsHint orgSlug={orgSlug} app={app} items />
             </div>
           )}
         </Cell>
-        {layout.tenant && (
-          <Cell>
-            {/* One line, at most 112px: an exception to the Names rule until
-                slice 3 of ui-review-at-scale.md changes the list's rows
-                (direction.md, Names; §5.1). It was 128px until the box
-                column (bulk-actions.md §5) needed 16px of the row at
-                1280px, so a claimed row's line under its name stays one. */}
-            <Name lines={1} className="w-max max-w-28">
-              <TenantName tenant={tenant} titled={false} />
-            </Name>
-          </Cell>
-        )}
         {layout.team && (
           <Cell>
-            {/* One line, at most 96px, as before: an exception to the Names
-                rule until slice 3 changes the list's rows. Unclaimed isn't a
-                name, and is never cut. */}
+            {/* Two lines at most, in a column 170px wide, as the name's
+                takes the rest. Unclaimed isn't a name, and is never cut. */}
             {app.teamId ? (
-              <Name lines={1} className="w-max max-w-24">
+              <Name anywhere className="min-w-37.5">
                 <TeamLink orgSlug={orgSlug} app={app} />
               </Name>
             ) : (
@@ -1516,21 +1538,16 @@ function Row({
 }
 
 /**
- * The Entra tenant's name. Cut to one line with className, it's whole in
- * its title; in a Name, which sets the title only while it's cut, it has
- * none of its own (titled false).
+ * The Entra tenant's name, in a Name, which gives it a title while it's cut.
+ * With dot, a "·" after it, which the title leaves out: what follows it is
+ * an item of its own.
  */
-function TenantName({
-  tenant,
-  className,
-  titled = true,
-}: {
-  tenant: EntraTenant | undefined;
-  className?: string;
-  titled?: boolean;
-}) {
+function TenantName({ tenant, dot = false }: { tenant: EntraTenant | undefined; dot?: boolean }) {
   return (
-    <span title={titled ? tenant?.displayName : undefined} className={className}>
+    <span
+      data-after={dot ? "\u00a0·" : undefined}
+      className={dot ? "after:content-[attr(data-after)]" : undefined}
+    >
       {tenant?.displayName ?? "—"}
     </span>
   );

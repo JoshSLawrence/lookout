@@ -241,6 +241,43 @@ describe("an Entra tenant's page", () => {
     expect(panel).toHaveTextContent("Its last sync found none.");
   });
 
+  // The page is the Entra tenant, so its rows don't name it
+  // (ui-review-at-scale.md §5.1); they name the Team, or Unclaimed.
+  it("lists its app registrations without naming the Entra tenant on each row", async () => {
+    server.use(
+      ...tenantHandlers(),
+      // A claimed row's Release asks which Teams the person manages.
+      handlers.teams({ teams: [] }),
+      handlers.appRegistrations({
+        appRegistrations: [
+          payroll,
+          {
+            ...payroll,
+            id: "c1c1c1c1-0000-4000-8000-000000000002",
+            displayName: "Ledger Export",
+            teamId: "0a0a0a0a-0000-4000-8000-000000000001",
+            teamName: "Payments",
+            claimedAt: "2026-11-10T00:00:00Z",
+          },
+        ],
+        nextCursor: null,
+        total: 2,
+      }),
+    );
+    renderApp(`${path}?tab=app-registrations`);
+    const panel = await screen.findByRole("tabpanel", { name: /App registrations/ });
+    const ledger = await within(panel).findByRole("row", { name: /Ledger Export/ });
+    const headings = within(panel)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headings).toContain("Team");
+    expect(headings).not.toContain("Entra tenant");
+    expect(within(ledger).getByRole("link", { name: "Payments" })).toBeInTheDocument();
+    for (const row of [ledger, within(panel).getByRole("row", { name: /Payroll API/ })]) {
+      expect(within(row).queryByText("Contoso production")).toBeNull();
+    }
+  });
+
   it("shows its Activity, the audit entries related to it", async () => {
     const asked: URL[] = [];
     const entry: AuditEntry = {

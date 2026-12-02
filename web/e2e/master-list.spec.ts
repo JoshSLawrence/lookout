@@ -255,7 +255,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
 test.describe("at 1280px", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("every master list row stays one line, with a claimed one’s Rotation bindings under its name", async ({
+  test("every master list row is its name over one line of its Pills and Entra tenant, with a claimed one’s Rotation bindings after them", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -296,9 +296,9 @@ test.describe("at 1280px", () => {
     await expect(rows).toHaveCount(9);
     // Only a claimed one says it has no Rotation bindings.
     await expect(claimed).toContainText("No Rotation bindings");
-    const oneLine = rows.filter({ hasNotText: "No Rotation bindings" });
-    await expect(oneLine).toHaveCount(8);
-    const heights = await oneLine.evaluateAll((trs) =>
+    const others = rows.filter({ hasNotText: "No Rotation bindings" });
+    await expect(others).toHaveCount(8);
+    const heights = await others.evaluateAll((trs) =>
       trs.map((tr) => tr.getBoundingClientRect().height),
     );
     const heightOf = async (row: typeof claimed) => {
@@ -306,18 +306,24 @@ test.describe("at 1280px", () => {
       if (!box) throw new Error("the row isn't rendered");
       return box.height;
     };
-    // One line of content, with 28px buttons or 22px pills: two lines of
-    // text would be 60px or more.
-    for (const h of heights) expect(h).toBeLessThanOrEqual(52);
-    // The claimed one, Partially managed, says so on that line too, which
-    // stays one line of 16px: "No Rotation bindings · 1 unmanaged".
+    // Two lines: the name, of 20px, and under it the line of 22px Pills
+    // and the Entra tenant (direction.md, Detail page layout), 64px. This
+    // test names its Entra tenants with its Organization's slug, about 30
+    // characters, so a tenant can take the line after the Pills: three
+    // lines, but never four.
+    for (const h of heights) expect(h).toBeLessThanOrEqual(64 + 18 + 2);
+    expect(Math.min(...heights)).toBeLessThanOrEqual(64 + 2);
+    // The claimed one, Partially managed, says so after its Entra tenant,
+    // each part of it one line of 16px: "No Rotation bindings · 1 unmanaged".
     await expect(claimed).toContainText("No Rotation bindings · 1 unmanaged");
-    const hint = claimed.getByText(/^No Rotation bindings/).locator("..");
-    expect((await hint.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
-    // The claimed one has that one more line, of 18px, and is no taller.
-    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 20);
-    expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 20);
-    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
+    const part = claimed.getByText(/^No Rotation bindings/);
+    expect((await part.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
+    // Its Entra tenant and its Rotation bindings take a line each at most,
+    // so it's no more than two lines taller.
+    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(
+      2 * (18 + 2),
+    );
+    expect(await heightOf(claimed)).toBeLessThanOrEqual(64 + 2 * (18 + 2));
 
     // Beside the sidebar, every column fits: nothing scrolls sideways.
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
@@ -327,20 +333,20 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
-    // Every name stays readable: whole, or at least 4rem of it. Its pill
-    // and +N fit beside it, inside the cell. A name's link is the one with
-    // its title; a Partially managed row's count is a link too.
+    // Every name is whole: on a line of its own, nothing takes its room. A
+    // name is its Name's one link (direction.md, Names), which has a title
+    // only while it's cut.
     // The name's cell is marked, wherever the box and the expander put it.
-    const names = table.locator('tbody > tr > td[data-cell="name"] a[title]');
+    const names = table.locator('tbody > tr > td[data-cell="name"] > [data-name]');
     await expect(names).toHaveCount(9);
-    const unreadable = await names.evaluateAll((links) =>
-      links
-        .filter((a) => a.clientWidth + 1 < Math.min(a.scrollWidth, 64))
-        .map((a) => a.textContent),
+    const cut = await names.evaluateAll((spans) =>
+      spans
+        .filter((n) => n.hasAttribute("title") || n.firstElementChild?.tagName !== "A")
+        .map((n) => n.textContent),
     );
-    expect(unreadable).toEqual([]);
-    // Every pill in the rows shows its text whole: none is cut short, or
-    // cut off by its cell.
+    expect(cut).toEqual([]);
+    // Every pill in the rows shows its text whole, none cut short or cut
+    // off by its cell, and none on its name's line.
     const pills = table.locator("tbody .rounded-pill");
     expect(await pills.count()).toBeGreaterThanOrEqual(18);
     const cutPills = await pills.evaluateAll((els) =>
@@ -349,18 +355,20 @@ test.describe("at 1280px", () => {
           const cell = p.closest("td") as HTMLElement;
           const box = p.getBoundingClientRect();
           const cellBox = cell.getBoundingClientRect();
+          const name = cell.querySelector(":scope > [data-name]");
           return (
             p.scrollWidth > p.clientWidth + 1 ||
             box.right > cellBox.right + 1 ||
-            box.left < cellBox.left - 1
+            box.left < cellBox.left - 1 ||
+            (name !== null && box.top < name.getBoundingClientRect().bottom - 1)
           );
         })
         .map((p) => p.textContent),
     );
     expect(cutPills).toEqual([]);
-    const overflowing = await names.evaluateAll((links) =>
-      links
-        .map((a) => a.parentElement as HTMLElement)
+    const overflowing = await names.evaluateAll((spans) =>
+      spans
+        .map((n) => n.closest("td") as HTMLElement)
         .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
         .map((cell) => cell.textContent),
     );
@@ -422,8 +430,8 @@ test.describe("at 1280px", () => {
       ).toBeInViewport({ ratio: 1 });
       const fabrikam = page.getByRole("row", { name: /Fabrikam Website/ });
       await expect(fabrikam.getByText(/^Expires in/)).toBeInViewport({ ratio: 1 });
-      // With no room for its column, the Entra tenant shows under the name,
-      // so the same name in two tenants reads as two rows.
+      // The Entra tenant shows under the name, at every width, so the same
+      // name in two tenants reads as two rows.
       await expect(soonest.getByText(`Contoso ${org.slug}`)).toBeInViewport({ ratio: 1 });
       await expect(fabrikam.getByText(`Fabrikam ${org.slug}`)).toBeInViewport({ ratio: 1 });
     }

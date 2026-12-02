@@ -644,7 +644,7 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
   for (const [link, cut] of [
     [names.getByRole("link", { name: "Payments" }), false],
     [names.getByRole("link", { name: /^Enterprise Site Reliability/ }), true],
-    // One line, as the App registration lists' Team.
+    // One line, cut.
     [page.getByTestId("names-one-line").getByRole("link"), true],
   ] as const) {
     // From the keyboard, so the ring is :focus-visible's.

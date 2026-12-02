@@ -468,6 +468,7 @@ export function TeamPage() {
                     orgSlug={orgSlug}
                     filters={{ teamId }}
                     filtered={false}
+                    within="team"
                     besideCount={
                       <Link
                         to="/o/$orgSlug/app-registrations"
