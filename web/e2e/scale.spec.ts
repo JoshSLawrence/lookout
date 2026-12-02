@@ -977,16 +977,20 @@ test("the app registration lists put the Pills and the Entra tenant under a name
   }
 });
 
-// The Overview's Your Teams (ui-review-at-scale.md §5.5, slice 6): at
-// 1280px it fits the page, the Team's name takes the spare width with its
-// role under it, and each numeric heading is two lines at most; under 640px
-// each Team is a block, its counts under their labels, so the page doesn't
-// scroll sideways, at 390px nor at 320px.
-test("the Overview's Your Teams fits the page at every width, its headings two lines and each Team a block on a phone", async ({
+// The Overview's Your Teams (ui-review-at-scale.md §5.5, slice 6): the full
+// table, where it has 760px or more, fits the page, the Team's name takes
+// the spare width with its role under it, and each numeric heading is two
+// lines at most; under 760px each Team is a block, its counts under their
+// labels. Neither the table nor the page scrolls sideways, at any width:
+// beside the sidebar the table is 314px narrower than the window, so at
+// 1080px it's 766px and the full table, and at 1070px 756px and blocks, as
+// at 960px, where the full table, under the 640px threshold others have,
+// scrolled and hid To decide.
+test("the Overview's Your Teams fits the page at every width, its headings two lines and each Team a block under 760px", async ({
   page,
 }) => {
   requirePinnedBrowser(test.info().project);
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await lengthenNames(page);
   await signIn(page, /Avery Operator/);
   const path = scale.paths.find(([name]) => name === "Overview")?.[1] ?? "";
@@ -1012,9 +1016,9 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
     return Math.round(height / parseFloat(style.lineHeight));
   };
 
-  for (const width of [1280, 390, 320]) {
+  for (const width of [1280, 1080, 1070, 960, 390, 320]) {
     await test.step(`at ${String(width)}px`, async () => {
-      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.setViewportSize({ width, height: width >= 860 ? 800 : 844 });
       await page.goto(path);
       await expect(longRow).toBeVisible(pageReady);
       await page.waitForLoadState("networkidle");
@@ -1036,7 +1040,12 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
         expect(await name.evaluate(linesOf)).toBeLessThanOrEqual(2);
       }
 
-      if (width === 1280) {
+      // Blocks under 760px of the table's width: just under that at 1070px.
+      const tableWidth = await yourTeams.evaluate((section) => section.clientWidth);
+      const full = width >= 1080;
+      expect(tableWidth < 760, `blocks at ${String(tableWidth)}px`).toBe(!full);
+
+      if (full) {
         // The Team's role is words under its name, and the numeric
         // headings wrap rather than widening the table.
         const headings = table.locator("thead th");
@@ -1062,7 +1071,7 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
         const [team, ...rest] = await headings.evaluateAll((ths) =>
           ths.map((th) => th.getBoundingClientRect().width),
         );
-        for (const other of rest) expect(team).toBeGreaterThan(2 * other);
+        for (const other of rest) expect(team).toBeGreaterThan(width === 1280 ? 2 * other : other);
       } else {
         // One column: the name, a line of the role and the app
         // registrations, then each count under its label.

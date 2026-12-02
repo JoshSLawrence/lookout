@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { delay } from "msw";
 import { HttpResponse, http } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -720,7 +721,7 @@ describe("the Overview", () => {
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
   });
 
-  it("shows each Team as a block, its counts under their labels, where the table is under 640px wide", async () => {
+  it("shows each Team as a block, its counts under their labels, where the table is under 760px wide", async () => {
     width.px = 358;
     serve({
       org: fabrikam,
@@ -771,6 +772,60 @@ describe("the Overview", () => {
       expect(visibleText(billingRow)).toMatch(/^BillingTeam member · 4 app registrations/);
     });
     expect(within(billingRow).queryByText("To decide")).not.toBeInTheDocument();
+  });
+
+  // The full table needs about 703px with To decide, so it's blocks under
+  // 760px of its width, not 640px as elsewhere.
+  it("is blocks up to 760px of the table's width, and the full table from there", async () => {
+    serve({ org: fabrikam, teams: [billing, payments] });
+    for (const [px, columns] of [
+      [759, 1],
+      [760, 6],
+    ] as const) {
+      width.px = px;
+      const { unmount } = renderApp("/o/fabrikam");
+      const table = await yourTeamsTable();
+      expect(within(table).getAllByRole("columnheader"), `at ${String(px)}px`).toHaveLength(
+        columns,
+      );
+      unmount();
+    }
+  });
+
+  it("says a block's app registrations in words while they load, and when they couldn't be counted", async () => {
+    width.px = 358;
+    serve({
+      org: fabrikam,
+      teams: [billing, payments],
+      fail: (q) => q.get("teamId") === billing.id,
+    });
+    // Payments' count never arrives.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registration-summary", async ({ request }) => {
+        if (new URL(request.url).searchParams.get("teamId") !== payments.id) return undefined;
+        await delay("infinite");
+      }),
+    );
+    renderApp("/o/fabrikam");
+    const table = await yourTeamsTable();
+    /** The line under the Team's name, as a screen reader hears it and as it shows. */
+    const line = (team: string) => {
+      const name = within(row(table, team)).getByRole("link", { name: team });
+      const el = name.closest("[data-name]")?.nextElementSibling as HTMLElement;
+      const spoken = el.cloneNode(true) as HTMLElement;
+      for (const hidden of spoken.querySelectorAll("[aria-hidden]")) hidden.remove();
+      return { spoken: spoken.textContent.replace(/\s+/g, " ").trim(), shown: visibleText(el) };
+    };
+    await waitFor(() => {
+      expect(line("Billing")).toEqual({
+        spoken: "Team member · Couldn’t count its app registrations",
+        shown: "Team member · – app registrations",
+      });
+    });
+    expect(line("Payments")).toEqual({
+      spoken: "Team owner · Counting app registrations",
+      shown: "Team owner · app registrations",
+    });
   });
 
   it("tells a member on no Team how to find one, and still links Requests", async () => {

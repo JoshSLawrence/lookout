@@ -32,6 +32,7 @@ import {
   Name,
   PageHeader,
   Section,
+  Skeleton,
   SkeletonRows,
   StatCard,
   StatCardGrid,
@@ -657,12 +658,17 @@ function RequestsCount({
 // --- Your Teams -------------------------------------------------------------
 
 /**
- * Under 640px of the table's own width, as on a phone, each Team is a block:
- * its name, a line of your role and its app registrations, then its counts
- * with their labels, so the table never scrolls sideways (direction.md §3,
- * Tables).
+ * Under 760px of the table's own width, each Team is a block: its name, a
+ * line of your role and its app registrations, then its counts with their
+ * labels, so the table never scrolls sideways (direction.md §3, Tables).
+ * Not 640px, as elsewhere: the full table can't be narrower than about
+ * 703px with To decide (the Team's 192px, each numeric column's two-line
+ * heading, and their padding), and its Pills widen it by up to about 35px
+ * with five-digit counts. So between 640px and that, as in a 960px window
+ * beside the sidebar, it scrolled and hid To decide (ui-review-at-scale.md,
+ * As built: slice 6).
  */
-const COMPACT_WIDTH = 640;
+const COMPACT_WIDTH = 760;
 
 /**
  * The Account's Teams, up to the first ten by name, each with its claimed
@@ -874,7 +880,12 @@ function TeamName({ orgSlug, team }: { orgSlug: string; team: Team }) {
   );
 }
 
-/** "420 app registrations", or its placeholder while it loads, or a dash if it failed. */
+/**
+ * "420 app registrations", for the line under a Team's name in its block.
+ * While it loads, a placeholder, which a screen reader hears as "Counting
+ * app registrations"; if it failed, a dash, heard as "Couldn’t count its
+ * app registrations". So the line reads as words in each.
+ */
 function AppRegistrationsCount({
   summary,
   failed,
@@ -883,9 +894,21 @@ function AppRegistrationsCount({
   failed: boolean;
 }) {
   if (summary) return <>{counted(summary.appRegistrations.total, "app registration")}</>;
+  if (failed) {
+    return (
+      <>
+        <span aria-hidden>– app registrations</span>
+        <span className="sr-only">Couldn’t count its app registrations</span>
+      </>
+    );
+  }
   return (
     <>
-      <CountValue count={undefined} failed={failed} /> app registrations
+      <span className="sr-only">Counting </span>
+      <span className="inline-flex align-middle">
+        <Skeleton className="h-3 w-6" />
+      </span>{" "}
+      app registrations
     </>
   );
 }
