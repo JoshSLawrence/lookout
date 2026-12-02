@@ -87,9 +87,10 @@ func LockTeam(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUI
 // TeamReleaser lets go of everything a Team holds, inside the transaction
 // that deletes it, under the Organization's lock: package claims releases
 // its claimed app registrations and cancels its pending claim requests.
-// actor is who's deleting the Team.
+// actor is who's deleting the Team; bulkActionID, for a bulk Delete's row,
+// the bulk action, which each audit entry names.
 type TeamReleaser interface {
-	ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID) error
+	ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID, bulkActionID *uuid.UUID) error
 }
 
 // Option configures a Service.

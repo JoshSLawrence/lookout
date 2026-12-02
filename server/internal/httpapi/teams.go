@@ -30,13 +30,8 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 		return nil, err
 	}
 	p := req.Params
-	f := tenancy.TeamFilter{Limit: tenancy.DefaultTeamLimit}
-	if p.Q != nil {
-		f.Query = *p.Q
-	}
-	if p.Mine != nil {
-		f.Mine = *p.Mine
-	}
+	f := teamListFilter(p.Q, p.Mine)
+	f.Limit = tenancy.DefaultTeamLimit
 	if p.Limit != nil {
 		f.Limit = *p.Limit
 	}
@@ -67,6 +62,20 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 		out.Teams[i] = teamJSON(t)
 	}
 	return api.ListTeams200JSONResponse(out), nil
+}
+
+// teamListFilter is the Teams list's search and toggle: what the list and a
+// bulk action's selection of it (teamQuery) share, so a selection's rows
+// are the list's.
+func teamListFilter(q *string, mine *bool) tenancy.TeamFilter {
+	var f tenancy.TeamFilter
+	if q != nil {
+		f.Query = *q
+	}
+	if mine != nil {
+		f.Mine = *mine
+	}
+	return f
 }
 
 // CreateTeam implements POST /api/v1/orgs/{orgSlug}/teams.

@@ -481,21 +481,34 @@ func (s *Service) DeleteTeam(ctx context.Context, m Membership, teamID uuid.UUID
 		if confirmName != a.team.Name {
 			return ErrTeamNameMismatch
 		}
-		if err := s.cancelTeamRequests(ctx, tx, q, m, a.managerActor(), teamID); err != nil {
+		return s.deleteTeamIn(ctx, tx, q, m, a, nil)
+	})
+}
+
+// deleteTeamIn deletes the Team a, which the caller has locked to manage, in
+// q's transaction, as one Delete Team does: it cancels the Team's pending
+// Membership requests, has the TeamReleaser release every app registration
+// it claims and cancel its pending claim requests, deletes it with every
+// membership of it, and audits each. For a bulk Delete's row, bulkActionID
+// names the bulk action in each of those audit entries.
+func (s *Service) deleteTeamIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, a teamAccess, bulkActionID *uuid.UUID) error {
+	teamID := a.team.ID
+	if err := s.cancelTeamRequests(ctx, tx, q, m, a.managerActor(), teamID, bulkActionID); err != nil {
+		return err
+	}
+	if s.releaser != nil {
+		if err := s.releaser.ReleaseTeam(ctx, q, a.managerActor(), m.OrgID, teamID, bulkActionID); err != nil {
 			return err
 		}
-		if s.releaser != nil {
-			if err := s.releaser.ReleaseTeam(ctx, q, a.managerActor(), m.OrgID, teamID); err != nil {
-				return err
-			}
-		}
-		if _, err := q.DeleteTeam(ctx, dbq.DeleteTeamParams{OrganizationID: m.OrgID, ID: teamID}); err != nil {
-			return fmt.Errorf("delete Team: %w", err)
-		}
-		return recordTeam(ctx, q, m.OrgID, a.managerActor(), audit.TeamDeleted, teamID, map[string]any{
-			"team": a.team.Name, "memberCount": a.team.MemberCount,
-		})
-	})
+	}
+	if _, err := q.DeleteTeam(ctx, dbq.DeleteTeamParams{OrganizationID: m.OrgID, ID: teamID}); err != nil {
+		return fmt.Errorf("delete Team: %w", err)
+	}
+	details := map[string]any{"team": a.team.Name, "memberCount": a.team.MemberCount}
+	if bulkActionID != nil {
+		details["bulkActionId"] = bulkActionID.String()
+	}
+	return recordTeam(ctx, q, m.OrgID, a.managerActor(), audit.TeamDeleted, teamID, details)
 }
 
 func teamMember(ctx context.Context, q *dbq.Queries, orgID, teamID, accountID uuid.UUID) (dbq.GetTeamMemberRow, error) {

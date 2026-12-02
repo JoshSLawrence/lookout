@@ -25,6 +25,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -129,13 +130,19 @@ type Runner struct {
 	// check under the Organization's lock (tenancy.WithBeforeBulkDecide),
 	// with its position. Tests stop the bulk action there.
 	BeforeDecide func(position int)
+	// BeforeDelete, if set, runs as a row of a Delete of Teams is about to
+	// delete its Team, inside the delete's transaction, after the job's own
+	// look at the bulk action's status and before the check under the
+	// Organization's lock (tenancy.WithBeforeBulkDelete), with its position.
+	// Tests stop the bulk action there.
+	BeforeDelete func(position int)
 }
 
 // NewRunner returns a Runner that cleans up Expired client secrets with
 // rotator, claims and requests app registrations, and decides and cancels
-// claim requests, with claimer, decides and cancels Membership requests
-// with teams, and sends the emails a bulk action's rows held, once it ends,
-// with emails.
+// claim requests, with claimer, decides and cancels Membership requests,
+// and deletes Teams, with teams, and sends the emails a bulk action's rows
+// held, once it ends, with emails.
 func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, claimer *claims.Service, teams *tenancy.Service, emails *notify.Recorder,
 	log *slog.Logger,
 ) *Runner {
@@ -381,6 +388,8 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 		out = r.request(rowCtx, log, action, it)
 	case Approve, Deny, Cancel:
 		out = r.decide(rowCtx, log, action, it)
+	case DeleteTeams:
+		out = r.deleteTeam(rowCtx, log, action, it)
 	default:
 		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
 	}
@@ -864,6 +873,71 @@ func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBul
 		return outcome{state: StateFailed, message: "Lookout no longer has its app registration: its Entra tenant may have been removed."}
 	}
 	return r.unexpected(ctx, log, it, err)
+}
+
+// deleteTeam deletes one Team, as the person, now, through one Delete
+// Team's own code (tenancy.Service.DeleteTeamForBulk): it releases the
+// app registrations the Team claims, deleting their Rotation bindings,
+// cancels its pending requests and ends every membership of it, only if one
+// Delete Team by them would, at that moment. It deletes only while its bulk
+// action runs, checked under the bulk action's lock, and records on its row
+// that it did, in the delete's transaction: so a row taken again, after a
+// crash, knows, and a Stop that came first leaves it not started. A Team
+// someone else deleted first is skipped; one the person may no longer
+// delete, as they're no longer its Team owner or an Organization admin,
+// fails, with why. A rotation, or a cleanup of an expired client secret,
+// running on one of its app registrations holds it up: the row tries again
+// after 1, 5 and 15 minutes, then fails, saying so. Deleting a Team emails
+// no one, as one Delete Team doesn't.
+func (r *Runner) deleteTeam(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
+	done := outcome{state: StateDone, message: "Deleted."}
+	if it.AskedAt != nil {
+		// It deleted in a take whose outcome wasn't recorded, as when its job
+		// died.
+		return done
+	}
+	if cur, err := r.q.GetBulkActionToRun(ctx, action.ID); err == nil && Status(cur.Status) != StatusRunning {
+		return notStarted
+	}
+	if r.teams == nil {
+		return r.unexpected(ctx, log, it, errors.New("the worker was started without Teams (worker.WithClaims), so it can't delete Teams"))
+	}
+	m, failed := r.member(ctx, log, action, it)
+	if failed != nil {
+		return *failed
+	}
+	if r.BeforeDelete != nil {
+		ctx = tenancy.WithBeforeBulkDelete(ctx, func() { r.BeforeDelete(int(it.Position)) })
+	}
+	err := r.teams.DeleteTeamForBulk(ctx, m, it.ObjectID, action.ID)
+	switch running := (*expiredcleanup.RunningError)(nil); {
+	case err == nil:
+		return done
+	case errors.Is(err, tenancy.ErrBulkActionStopped):
+		return notStarted
+	case errors.Is(err, tenancy.ErrTeamNotFound):
+		return outcome{state: StateSkipped, reason: "already_deleted", message: teamAlreadyDeleted}
+	case errors.Is(err, tenancy.ErrForbidden):
+		return outcome{state: StateFailed, message: fmt.Sprintf(
+			"The person who started this bulk action is no longer a Team owner of the %s Team or an Organization admin, so Lookout left it.", it.Name)}
+	case errors.Is(err, claims.ErrRotationInProgress):
+		return r.heldUp(it, "Lookout is rotating the client secret of one of its app registrations' Rotation bindings, and will try again once it's done.",
+			"Lookout was rotating the client secret of one of its app registrations' Rotation bindings each time it tried, so it left it. Delete it once the rotation is done.")
+	case errors.As(err, &running):
+		return r.heldUp(it, fmt.Sprintf("Lookout is cleaning up an expired client secret of %s, and will try again once it's done.", running.AppRegistration),
+			fmt.Sprintf("Lookout was cleaning up an expired client secret of %s each time it tried, so it left it. Delete it once that's done.", running.AppRegistration))
+	}
+	return r.unexpected(ctx, log, it, err)
+}
+
+// heldUp is the outcome of a row that something else, which finishes on its
+// own, holds up: tried again after 1, 5 and 15 minutes, saying waiting,
+// then failed, saying gaveUp.
+func (r *Runner) heldUp(it row, waiting, gaveUp string) outcome {
+	if int(it.Retries) >= MaxRetries {
+		return outcome{giveUp: true, message: gaveUp}
+	}
+	return outcome{retry: retryWait(int(it.Retries) + 1), countRetry: true, message: waiting}
 }
 
 // capitalize is s with its first letter a capital.

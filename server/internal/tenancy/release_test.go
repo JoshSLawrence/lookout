@@ -46,7 +46,7 @@ type failingReleaser struct{}
 
 var errReleaseFailed = errors.New("release failed")
 
-func (failingReleaser) ReleaseTeam(ctx context.Context, q *dbq.Queries, _ audit.Actor, orgID, teamID uuid.UUID) error {
+func (failingReleaser) ReleaseTeam(ctx context.Context, q *dbq.Queries, _ audit.Actor, orgID, teamID uuid.UUID, _ *uuid.UUID) error {
 	ids, err := q.ListTeamClaimsForUpdate(ctx, dbq.ListTeamClaimsForUpdateParams{OrganizationID: orgID, TeamID: teamID})
 	if err != nil {
 		return err

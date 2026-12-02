@@ -328,3 +328,44 @@ func (lq *teamListQuery) closeMatches(ctx context.Context, tx pgx.Tx, q search.Q
 	}
 	return out, nil
 }
+
+// TeamSelection is which of the Organization's Teams a bulk action is of
+// (bulk-actions.md §4): IDs ticked by hand, or, with Filter, every Team the
+// Teams list holds for its search and toggle. Filter's Limit, After and
+// CountOnly don't matter.
+type TeamSelection struct {
+	IDs    []uuid.UUID
+	Filter *TeamFilter
+}
+
+// TeamsMatchingSQL is a query of the Teams sel holds, as the Teams list
+// has them for m (ListTeams): with Filter, by the list's own conditions and
+// in its own order, best match first with a search, then by name; by ID,
+// those of m's Organization, by name. Each row is position, id and name,
+// position counting from 1 in that order. Close matches, which the list
+// shows when nothing matches a search, are never selected: all that match
+// such a search is none. It fails with ErrInvalidTeamFilter, wrapped with
+// why, for a search the list would refuse.
+func TeamsMatchingSQL(m Membership, sel TeamSelection) (string, pgx.NamedArgs, error) {
+	f := TeamFilter{}
+	if sel.Filter != nil {
+		f = *sel.Filter
+	}
+	q, err := search.Parse(f.Query)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %w", ErrInvalidTeamFilter, err)
+	}
+	lq := buildTeamList(m, q, f)
+	where := lq.where[:len(lq.where):len(lq.where)]
+	if sel.Filter == nil {
+		lq.args["selected_ids"] = sel.IDs
+		where = append(where, "t.id = ANY (@selected_ids::uuid[])")
+	}
+	order := "lower(t.name), t.id"
+	if lq.ranked {
+		order = lq.tier + ", " + order
+	}
+	return `SELECT row_number() OVER (ORDER BY ` + order + `)::integer AS position, t.id, t.name
+` + teamListFrom + `
+WHERE ` + strings.Join(where, "\n  AND "), lq.args, nil
+}
