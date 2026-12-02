@@ -89,7 +89,7 @@ export function ListDialog({
   rows: ListDialogRow[];
 }) {
   return (
-    <Dialog trigger={trigger} title={title} description={description} footer={<CloseButton />}>
+    <Dialog trigger={trigger} title={title} description={description} footer={<CloseButton />} fill>
       <ListDialogBody
         title={title}
         searchLabel={searchLabel}
@@ -151,9 +151,11 @@ function ListDialogBody({
       <Table
         head={head}
         label={title}
-        // Under its sticky heading, the table scrolls inside the dialog,
-        // which keeps its search, its count and Close in view.
-        maxHeight="min(24rem, max(10rem, calc(100dvh - 19rem)))"
+        // Under its sticky heading, the table scrolls inside the dialog. It
+        // takes the height left, up to 24rem, and shrinks to a row or so in
+        // a short window, so the search, the count and Close stay in view.
+        maxHeight="24rem"
+        className="min-h-24"
       >
         {shown.length === 0 ? (
           <Row>

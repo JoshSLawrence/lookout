@@ -553,6 +553,8 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
     [1280, 800],
     [390, 844],
     [320, 568],
+    // A phone on its side: Close stays in view.
+    [844, 390],
   ] as const) {
     await test.step(`at ${String(width)}px`, async () => {
       await page.setViewportSize({ width, height });
@@ -575,6 +577,9 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
         tableScrollsSideways: 0,
         tableScrollsDown: true,
       });
+      // However short the window, Close is in view without scrolling the
+      // dialog: the table gives way.
+      await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
       // The heading stays at the top as the table scrolls inside the dialog.
       const scroller = table.locator("..");
       await scroller.evaluate((el) => {

@@ -45,6 +45,7 @@ export function Dialog({
   description,
   footer,
   form,
+  fill = false,
   className,
   children,
 }: {
@@ -74,6 +75,13 @@ export function Dialog({
    * React carries events up through the portal.
    */
   form?: { label: string; onSubmit: () => void };
+  /**
+   * Its fields take the height left between the title and the footer, as a
+   * column, so a part of them that shrinks, such as a Table with a
+   * maxHeight and a min-h-* of its own, scrolls inside it and the footer
+   * stays in view however short the window (ListDialog).
+   */
+  fill?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -81,7 +89,11 @@ export function Dialog({
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const body = (
     <>
-      {children !== undefined && <div className="px-[18px] py-3">{children}</div>}
+      {children !== undefined && (
+        <div className={cx("px-[18px] py-3", fill && "flex min-h-0 flex-1 flex-col")}>
+          {children}
+        </div>
+      )}
       {footer !== undefined && <DialogFooter>{footer}</DialogFooter>}
     </>
   );
@@ -117,7 +129,9 @@ export function Dialog({
             )}
           >
             <PopoverContainer value={frame}>
-              <div className="min-h-0 overflow-y-auto rounded-[inherit]">
+              <div
+                className={cx("min-h-0 overflow-y-auto rounded-[inherit]", fill && "flex flex-col")}
+              >
                 <div className="px-[18px] pt-4 pb-1">
                   <RadixDialog.Title className="text-heading">
                     {title}
@@ -138,6 +152,7 @@ export function Dialog({
                 </div>
                 {form ? (
                   <form
+                    className={fill ? "flex min-h-0 flex-1 flex-col" : undefined}
                     aria-label={form.label}
                     onSubmit={(e) => {
                       e.preventDefault();
