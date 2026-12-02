@@ -1,12 +1,14 @@
 package bulk
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 )
 
@@ -155,6 +157,27 @@ func TestReasonsAreEveryReasonWritten(t *testing.T) {
 	for _, r := range Reasons {
 		if !slices.Contains(written, r) {
 			t.Errorf("Reasons has %q, which no row is given", r)
+		}
+	}
+}
+
+// A row skipped as a Team already claims its app registration names the
+// Team when the error does, and is skipped all the same when it doesn't: a
+// plain claims.ErrAlreadyClaimed isn't a failure (#451).
+func TestAlreadyClaimed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&claims.ClaimedByError{Team: "Payments"}, "Already claimed by Payments."},
+		{fmt.Errorf("claim: %w", &claims.ClaimedByError{Team: "Payments"}), "Already claimed by Payments."},
+		{claims.ErrAlreadyClaimed, "Already claimed by another Team."},
+		{fmt.Errorf("insert the claim: %w", claims.ErrAlreadyClaimed), "Already claimed by another Team."},
+	} {
+		got := alreadyClaimed(tc.err)
+		if got.state != StateSkipped || got.reason != "already_claimed" || got.message != tc.want {
+			t.Errorf("alreadyClaimed(%v) = %+v, want skipped, already_claimed, %q", tc.err, got, tc.want)
 		}
 	}
 }
