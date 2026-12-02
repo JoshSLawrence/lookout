@@ -4278,11 +4278,12 @@ export interface components {
          *     Entra, on its app registration's Client secrets tab. An
          *     `extra_address` is a Team's or the Organization digest's. A
          *     `team_settings`' ID is its Team's: the Team's Defaults and Team
-         *     digest.
+         *     digest. A `bulk_action` is one whose result page is still kept, 30
+         *     days after it ends.
          */
         AuditObject: {
             /** @enum {string} */
-            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription";
+            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription" | "bulk_action";
             /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID. */
             id: string;
         };

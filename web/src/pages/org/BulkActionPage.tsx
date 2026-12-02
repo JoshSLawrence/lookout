@@ -19,8 +19,8 @@ import {
   teamQuery,
 } from "../../api/queries";
 import {
-  bulkActionPath,
   bulkActionTitles,
+  bulkResultPage,
   onRequests,
   onTeams,
   pollEvery,
@@ -226,23 +226,8 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
             setRetry(undefined);
           }}
           onStarted={(started) => {
-            // Where its list is, as this one's (BulkResultLink).
-            if (started.action === "team_members.remove" && started.teamId !== undefined) {
-              void navigate({
-                to: "/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId",
-                params: { orgSlug, teamId: started.teamId, bulkActionId: started.id },
-              });
-            } else if (onMembers(started.action)) {
-              void navigate({
-                to: "/o/$orgSlug/members/bulk-actions/$bulkActionId",
-                params: { orgSlug, bulkActionId: started.id },
-              });
-            } else {
-              void navigate({
-                to: bulkActionPath(started.action),
-                params: { orgSlug, bulkActionId: started.id },
-              });
-            }
+            // Where its list is, as this one's.
+            void navigate(bulkResultPage(orgSlug, started));
           }}
         />
       )}

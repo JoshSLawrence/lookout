@@ -230,7 +230,7 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 			},
 		})
 		// And the kinds named by target, by an Account.
-		for _, typ := range []string{audit.TargetClaimRequest, audit.TargetInvitation, audit.TargetSubscription, audit.TargetOrganization} {
+		for _, typ := range []string{audit.TargetClaimRequest, audit.TargetInvitation, audit.TargetSubscription, audit.TargetBulkAction, audit.TargetOrganization} {
 			id := uuid.NewString()
 			if typ == audit.TargetOrganization {
 				id = s.org.String()
@@ -348,6 +348,8 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 		// A Team's settings are named by the Team.
 		{"team_settings", our.teams[0], their.teams[0], uuid.New(), byDetail("teamId")},
 		{"subscription", our.subscriptions[0], their.subscriptions[0], uuid.New(), byTarget(audit.TargetSubscription)},
+		// A bulk action, which the reader prepared; one purged is gone.
+		{"bulk_action", our.bulkActions[0], their.bulkActions[0], uuid.New(), byTarget(audit.TargetBulkAction)},
 	}
 	// Every kind has a case, but the Organization's settings, which
 	// TestPageObjectsOfferTheOrganization covers.
@@ -557,6 +559,7 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 	owner, reader, admin := rows.members[0], rows.members[1], rows.members[2]
 	onTeam, owned, otherTeam := rows.teams[0], rows.teams[1], rows.teams[2]
 	readerClaim, readerRequest, readerSubscription, adminSubscription := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	readerBulkAction := uuid.New()
 	for _, step := range []struct {
 		sql  string
 		args []any
@@ -572,6 +575,9 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			[]any{readerRequest, org, otherTeam, reader}},
 		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds) VALUES ($1, $3, $4, ARRAY['rotated']), ($2, $3, $5, ARRAY['rotated'])`,
 			[]any{readerSubscription, adminSubscription, org, reader, admin}},
+		{`INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before, status, started_at, ended_at)
+			VALUES ($1, $2, $3, 'app_registrations.clean_up_expired', '{}', now(), 'finished', now(), now())`,
+			[]any{readerBulkAction, org, reader}},
 	} {
 		if _, err := d.Owner.Exec(ctx, step.sql, step.args...); err != nil {
 			t.Fatalf("%s: %v", step.sql, err)
@@ -593,6 +599,7 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 		audit.TargetMembershipRequest: append(slices.Clone(rows.memberships), readerRequest),
 		audit.TargetSubscription:      append(slices.Clone(rows.subscriptions), readerSubscription, adminSubscription),
 		audit.TargetInvitation:        rows.invitations,
+		audit.TargetBulkAction:        append(slices.Clone(rows.bulkActions), readerBulkAction),
 		audit.TargetOrganization:      {org},
 	}
 	for typ, ids := range targets {
@@ -654,6 +661,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			// The Team they own's only.
 			"extra_address": sorted(rows.teamExtras[1]),
 			"subscription":  sorted(readerSubscription),
+			// The one they prepared, and not another member's.
+			"bulk_action": sorted(readerBulkAction),
 		})
 	})
 	t.Run("an Organization admin on no Team", func(t *testing.T) {
@@ -671,6 +680,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"organization":       sorted(org),
 			// Their own, and not another member's.
 			"subscription": sorted(adminSubscription),
+			// Everyone's, as the result page is.
+			"bulk_action": sorted(append(slices.Clone(rows.bulkActions), readerBulkAction)...),
 		})
 	})
 }

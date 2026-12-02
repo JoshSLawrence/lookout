@@ -41,7 +41,7 @@ var ObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetAccount,
 	TargetEntraTenant, TargetKeyVaultConnection, TargetKeyVault, TargetMailConnection,
 	TargetClientSecret, TargetClaimRequest, TargetMembershipRequest, TargetInvitation,
-	ObjectExtraAddress, ObjectTeamSettings, TargetOrganization, TargetSubscription,
+	ObjectExtraAddress, ObjectTeamSettings, TargetOrganization, TargetSubscription, TargetBulkAction,
 }
 
 // MemberObjectTypes are the kinds an Organization member who isn't an
@@ -59,6 +59,7 @@ var ObjectTypes = []string{
 var MemberObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetClientSecret,
 	TargetClaimRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
+	TargetBulkAction,
 }
 
 // ObjectIDKeys are the keys in an entry's details that hold the ID of an
@@ -116,9 +117,9 @@ var NotObjectIDKeys = map[string]string{
 	// case with Microsoft.
 	"graphRequestId":       "Microsoft Graph's ID for a request it answered: no page",
 	"graphClientRequestId": "Microsoft Graph's client request ID for a request it answered: no page",
-	// The bulk action that made a change (bulk-actions.md §8.8), whose
-	// result page comes with the web app's selection.
-	"bulkActionId": "a bulk action, whose result page no sentence links yet",
+	// The bulk action that made a change (bulk-actions.md §8.8). Its own
+	// entries name it as their target, which links its result page.
+	"bulkActionId": "a bulk action, which a change's sentence doesn't name: its own entries link it",
 }
 
 // objectsOf returns the objects that entries name, as they'll be sent,
@@ -236,6 +237,7 @@ func objectsOf(ctx context.Context, db dbq.DBTX, orgID, reader uuid.UUID, entrie
 		ExtraAddressIds:                ids(ObjectExtraAddress),
 		TeamSettingsIds:                ids(ObjectTeamSettings),
 		SubscriptionIds:                ids(TargetSubscription),
+		BulkActionIds:                  ids(TargetBulkAction),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read which objects the audit log names exist: %w", err)
