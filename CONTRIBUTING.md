@@ -43,8 +43,10 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
   really the right answer, explain why in the pull request.
 - `openapi.yaml` is the source of truth for the API. After changing it or a
   SQL query, run `mise run gen` and commit the generated code.
-- After a deliberate UI change, run `mise run test:e2e:update-snapshots`
-  and review the changed screenshots before committing them. After a
+- After a deliberate UI change, run `mise run test:e2e:update-snapshots`,
+  or name the spec files to re-render only theirs, such as
+  `mise run test:e2e:update-snapshots visual`, and review the changed
+  screenshots before committing them. After a
   deliberate change to the colour tokens, run
   `mise run test:e2e --update-snapshots --all` instead: a small change to every
   colour can stay inside the screenshots' tolerance, so the first rewrites
