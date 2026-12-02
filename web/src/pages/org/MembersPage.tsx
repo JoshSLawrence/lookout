@@ -1193,7 +1193,9 @@ function InvitationRow({
       )}
       <Cell actions>
         {open && (
-          <ActionGroup>
+          // Under 640px Resend goes over Revoke, so the address keeps the
+          // room the box column takes on a 320px phone.
+          <ActionGroup stacked={compact}>
             <Button
               size="sm"
               disabled={busy}
