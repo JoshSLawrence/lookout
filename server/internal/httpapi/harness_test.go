@@ -359,6 +359,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// Whatever the test wrote to the audit log places each ID in its
 	// details. It runs before the server and the database go.
 	t.Cleanup(func() { checkAuditDetailIDsArePlaced(t, out) })
+	t.Cleanup(func() { checkRegisteredVaultsAreTeamDetails(t, out) })
 	return out
 }
 

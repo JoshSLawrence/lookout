@@ -842,6 +842,71 @@ func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
 	}
 }
 
+// checkRegisteredVaultsAreTeamDetails checks that wherever an audit entry
+// that an app registration's Activity can show records the Registered vault
+// a Rotation binding is on, by name or ID, audit.TeamDetails leaves it out
+// for those outside the binding's Team (ADR-0013, #398). A binding is
+// recorded as an object with its keyVaultSecretName, at any depth: the
+// entry's details, a change's from and to, or each item of a list, such as
+// the overrides a Lock cleared, which TeamDetails names as "cleared.key".
+// Like checkAuditDetailIDsArePlaced, every harness runs it over every entry
+// its test wrote, so the actions it covers are those the code writes, and a
+// new one that records the vault without leaving it out fails here. Entries
+// related to no app registration are left out of no one's: only its
+// Activity reads them for those outside a Team (Filter.TeamDetailsSeenBy).
+func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
+	t.Helper()
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(),
+		`SELECT action, details FROM audit_entries WHERE app_registration_id IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	var walk func(action, path string, v any)
+	walk = func(action, path string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			_, binding := v["keyVaultSecretName"]
+			for k, x := range v {
+				key := k
+				if path != "" {
+					key = path + "." + k
+				}
+				if binding && (k == "registeredVault" || k == "registeredVaultId") &&
+					!slices.Contains(audit.TeamDetails[audit.Action(action)], key) {
+					missing[action+" "+key] = true
+				}
+				walk(action, key, x)
+			}
+		case []any:
+			// withoutKeys reaches each item of a list by the list's own key.
+			for _, x := range v {
+				walk(action, path, x)
+			}
+		}
+	}
+	for _, r := range all {
+		var details any
+		if err := json.Unmarshal(r.Details, &details); err != nil {
+			t.Fatal(err)
+		}
+		walk(r.Action, "", details)
+	}
+	for m := range missing {
+		t.Errorf("%s records the Registered vault a Rotation binding is on, which audit.TeamDetails doesn't leave out: "+
+			"add it to TeamDetails for that action, so an app registration's later Team isn't told it", m)
+	}
+}
+
 // TestAuditRulesCoverEveryChange fails when an operation that changes
 // something has no audit rule, a rule names no roleMatrix row, or an
 // action in package audit's specs is written by no rule and not listed in
