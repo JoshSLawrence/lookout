@@ -1512,3 +1512,158 @@ describe("the client secrets a deleted Rotation binding left", () => {
     });
   });
 });
+
+// A Key Vault secret's name is unique only within its vault, so a sentence
+// names a Rotation binding vault first, "contoso-prod / test-secret": by
+// the Registered vault the entry records, where the reader may know it, or
+// else by its vault URI's host; an entry with neither, written before
+// entries recorded the vault, names it alone (ui-review-at-scale.md §5.8).
+describe("a Rotation binding, named vault first (#398)", () => {
+  const onVault = {
+    ...binding,
+    keyVaultSecretName: "test-secret",
+    vaultUri: "https://kv-prod.vault.azure.net/",
+    registeredVaultId: "v1",
+    registeredVault: "contoso-prod",
+  };
+  // As a reader outside its Team gets it, or an entry from before.
+  const unregistered = {
+    ...binding,
+    keyVaultSecretName: "test-secret",
+    vaultUri: "https://kv-prod.vault.azure.net/",
+  };
+  const P = `[contoso-prod / test-secret](rotation_binding ${appId}/${bindingId})`;
+  const H = `[kv-prod.vault.azure.net / test-secret](rotation_binding ${appId}/${bindingId})`;
+
+  it.each([
+    ["rotation_binding.rotated", {}, `Rotated ${A}’s client secret into ${P}`],
+    ["rotation_binding.rotation_failed", {}, `Rotation of ${A} into ${P} failed`],
+    [
+      "rotation_binding.rotation_refused",
+      { untagged: true },
+      `Refused to rotate ${A} into ${P}: something other than Lookout wrote its latest version; the binding is failing`,
+    ],
+    ["rotation_binding.rotation_forced", {}, `Forced a rotation of ${A} into ${P}`],
+    [
+      "rotation_binding.write_now_requested",
+      {},
+      `Asked Lookout to write ${P} to Key Vault without waiting`,
+    ],
+    [
+      "rotation_binding.broken",
+      {},
+      `The Rotation binding ${P} of ${A} is broken: its current client secret is gone from Entra`,
+    ],
+    [
+      "rotation_binding.recovered",
+      {},
+      `The Rotation binding ${P} of ${A} is no longer broken: its current client secret is in Entra`,
+    ],
+    ["rotation_binding.paused", {}, `Paused the Rotation binding ${P}: ${A} was deleted in Entra`],
+    [
+      "rotation_binding.resumed",
+      {},
+      `Resumed the Rotation binding ${P}: ${A} was restored in Entra`,
+    ],
+    [
+      "rotation_binding.extra_address_added",
+      { address: "oncall@contoso.example" },
+      `Added oncall@contoso.example to the Rotation binding ${P} of ${A}`,
+    ],
+  ])("names it in %s", (action, more, want) => {
+    expect(marked(entry({ action, details: { ...onVault, ...more } }))).toBe(want);
+    // By its host where the entry names no Registered vault.
+    expect(marked(entry({ action, details: { ...unregistered, ...more } }))).toBe(
+      want.replaceAll(P, H),
+    );
+    // Alone where it names no vault at all.
+    expect(marked(entry({ action, details: { ...binding, ...more } }))).toBe(
+      want.replaceAll(P, `[payroll](rotation_binding ${appId}/${bindingId})`),
+    );
+  });
+
+  it("gives what draws it the binding, and only where it has a vault", () => {
+    const part = (details: Record<string, unknown>) =>
+      auditSentence(entry({ action: "rotation_binding.rotated", details })).find(
+        (p) => typeof p !== "string" && p.type === "rotation_binding",
+      );
+    expect(part(onVault)).toMatchObject({
+      name: "contoso-prod / test-secret",
+      binding: {
+        registeredVault: { name: "contoso-prod" },
+        vaultUri: "https://kv-prod.vault.azure.net/",
+        keyVaultSecretName: "test-secret",
+      },
+    });
+    expect(part(unregistered)).toMatchObject({
+      binding: { registeredVault: null, vaultUri: "https://kv-prod.vault.azure.net/" },
+    });
+    expect(part(binding)).not.toHaveProperty("binding");
+  });
+
+  it("names it on a Note", () => {
+    const e = entry({
+      action: "note.edited",
+      target: { type: "rotation_binding", id: bindingId },
+      details: { ...onVault, bindingId },
+    });
+    expect(marked(e)).toBe(`Edited the Note on the Rotation binding ${P} of ${A}`);
+  });
+
+  it("names it alone where creating it names its Registered vault, and vault first where not", () => {
+    const created = (details: Record<string, unknown>) =>
+      marked(entry({ action: "rotation_binding.created", details: { ...details, adopted: true } }));
+    expect(created(onVault)).toBe(
+      `Bound ${A} to the Key Vault secret [test-secret](rotation_binding ${appId}/${bindingId}) in [contoso-prod](key_vault v1), adopting its current client secret`,
+    );
+    expect(created(unregistered)).toBe(
+      `Bound ${A} to the Key Vault secret ${H}, adopting its current client secret`,
+    );
+  });
+
+  it("names a deleted one, which is gone, as plain text, vault first where nothing else names it", () => {
+    const deleted = (details: Record<string, unknown>) =>
+      marked(entry({ action: "rotation_binding.deleted", details: { ...details, kept: {} } }));
+    expect(deleted(onVault)).toBe(
+      `Deleted the Rotation binding test-secret of ${A} in [contoso-prod](key_vault v1): the binding had no client secret yet`,
+    );
+    expect(deleted(unregistered)).toBe(
+      `Deleted the Rotation binding kv-prod.vault.azure.net / test-secret of ${A}: the binding had no client secret yet`,
+    );
+  });
+
+  it("names each override a Lock cleared vault first", () => {
+    const e = entry({
+      action: "app_registration.overrides_cleared",
+      target: { type: "app_registration", id: appId },
+      details: {
+        appRegistration: app,
+        appRegistrationId: appId,
+        cleared: [
+          {
+            kind: "rotation_binding",
+            id: "b1",
+            appRegistration: app,
+            keyVaultSecretName: "test-secret",
+            vaultUri: "https://kv-prod.vault.azure.net/",
+            registeredVault: "contoso-prod",
+            field: "rotationThresholdDays",
+            old: 20,
+          },
+          {
+            kind: "rotation_binding",
+            id: "b2",
+            appRegistration: app,
+            keyVaultSecretName: "test-secret",
+            vaultUri: "https://kv-dev.vault.azure.net/",
+            field: "lifetimeDays",
+            old: 90,
+          },
+        ],
+      },
+    });
+    expect(describeAuditEntry(e)).toContain(
+      "rotation threshold 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API",
+    );
+  });
+});

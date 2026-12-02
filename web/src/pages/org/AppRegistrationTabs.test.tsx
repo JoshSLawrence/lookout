@@ -743,6 +743,46 @@ describe("a binding's row", () => {
     expect(document.body).toHaveFocus();
   });
 
+  // A Key Vault secret's name is unique only within its vault, so one app
+  // registration can write test-secret to several (ui-review-at-scale.md
+  // §5.8, §8): each row names its vault above, and no two rows' buttons
+  // share an accessible name.
+  it("tells rows with one Key Vault secret's name apart by their vault", async () => {
+    const vault = (id: number, name: string) => ({
+      id: `aaaaaaaa-0000-4000-8000-00000000008${String(id)}`,
+      name,
+    });
+    const same = [
+      binding(1, "test-secret", { registeredVault: vault(1, "contoso-dev") }),
+      binding(2, "test-secret", {
+        registeredVault: vault(2, "contoso-test"),
+        rotationQueued: true,
+        rotation,
+      }),
+      binding(3, "test-secret", { registeredVault: vault(3, "contoso-staging") }),
+      binding(4, "test-secret", { vaultUri: "https://kv-contoso-prod.vault.azure.net/" }),
+    ];
+    await show(same);
+    const rows = within(panel())
+      .getAllByRole("link", { name: "test-secret" })
+      .map((link) => link.closest("tr") as HTMLElement);
+    expect(rows.map((r) => r.querySelector("td")?.textContent)).toEqual([
+      "contoso-devtest-secret",
+      "contoso-testtest-secret",
+      "contoso-stagingtest-secret",
+      "kv-contoso-prod.vault.azure.net" + "test-secret",
+    ]);
+    const buttons = rows.flatMap((r) =>
+      within(r)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    );
+    expect(buttons).toContain("More actions for contoso-dev / test-secret");
+    expect(buttons).toContain("Write now to contoso-test / test-secret");
+    expect(buttons).toContain("More actions for kv-contoso-prod.vault.azure.net / test-secret");
+    expect(new Set(buttons).size).toBe(buttons.length);
+  });
+
   it("names its vault on a line above its name, one line, cut, as it may be long", async () => {
     await show([onFailingVault, healthy]);
     for (const [name, vault] of [
