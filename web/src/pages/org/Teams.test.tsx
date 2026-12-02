@@ -51,28 +51,11 @@ function account(a: { id: string; displayName: string }): AccountSummary {
 /** What member search finds: everyone, as these tests search. */
 const everyone = { accounts: [account(avery), account(blake), account(dana)] };
 
-/** The Team digest the Team page's rail shows. */
-const paymentsDigest = {
-  cadence: "weekly",
-  time: "08:00",
-  weekday: "monday",
-  timeZone: "Europe/London",
-  nextDigestAt: "2026-11-23T08:00:00Z",
-  canManage: true,
-  canSendToSelf: true,
-  recipients: 3,
-  members: 3,
-  membersReceiving: 3,
-  extraAddresses: 0,
-  sendsToRecipientsLeft: 3,
-} as const;
-
-/** What the Team page loads besides the Team and its members: its rail and tab counts. */
+/** What the Team page loads besides the Team and its members: At a glance and its tab counts. */
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
     handlers.appRegistrationSummary(summary()),
-    handlers.teamDigest(paymentsDigest),
   ];
 }
 
@@ -87,6 +70,24 @@ async function toasts() {
 
 /** Long enough for a request that was sent to have arrived. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+/**
+ * Holds the reload of the sidebar's count of requests, which a change
+ * waits for, as it's on every page, until the function it returns is
+ * called.
+ */
+function holdRequestCounts() {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get("*/api/v1/orgs/:orgSlug/requests/counts", async () => {
+      await held;
+    }),
+  );
+  return release;
+}
 
 /** Answers one operation with a 409, once refuse is called, and records each request to it. */
 function refusedLater(method: "post" | "delete", path: string) {
@@ -880,21 +881,6 @@ describe("Teams", () => {
     expect(screen.getByRole("table", { name: "Team owners of Payments" })).toBeInTheDocument();
   });
 
-  /** Holds the Team digest's reload, which a change waits for, until the function it returns is called. */
-  function holdDigest() {
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
-        await held;
-        return HttpResponse.json(paymentsDigest);
-      }),
-    );
-    return release;
-  }
-
   it("keeps Leave Team… open while it's sent, though a reload says you've left and its button has gone (#391)", async () => {
     const member = { ...payments, owners: [dana], myRole: "member" as const, canManage: false };
     let release: () => void = () => undefined;
@@ -904,9 +890,9 @@ describe("Teams", () => {
       handlers.team(member),
       handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
       handlers.removeTeamMember(() => {
-        // The Team reloads at once, without Avery; the digest, late.
+        // The Team reloads at once, without Avery; the count of requests, late.
         server.use(handlers.team({ ...member, memberCount: 1, myRole: null }));
-        release = holdDigest();
+        release = holdRequestCounts();
       }),
       ...teamPageExtras(),
     );
@@ -940,7 +926,7 @@ describe("Teams", () => {
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
       handlers.removeTeamMember(() => {
         server.use(handlers.teamMembers({ members: [teamMember(avery, "owner")] }));
-        release = holdDigest();
+        release = holdRequestCounts();
       }),
       ...teamPageExtras(),
     );
@@ -1307,9 +1293,9 @@ describe("Teams", () => {
     return copy.textContent;
   }
 
-  /** The Team page's At a glance, as term and value pairs as they show, once its counts load. */
+  /** The Team page's At a glance strip, as term and value pairs as they show, once its counts load. */
   async function atAGlance() {
-    const card = await screen.findByRole("region", { name: "At a glance" });
+    const card = await screen.findByRole("region", { name: "Payments at a glance" });
     await waitFor(() => {
       expect(within(card).queryByText("Loading…")).toBeNull();
     });
@@ -1351,9 +1337,9 @@ describe("Teams", () => {
     renderApp(`/o/contoso/teams/${payments.id}`);
 
     const { card, rows } = await atAGlance();
+    // Its members, its app registrations and when it was created are the
+    // tabs' counts and the header's.
     expect(rows).toEqual([
-      ["Members", "2"],
-      ["Claimed app registrations", "27"],
       ["Partially managed", "6"],
       ["Expired, unmanaged", "14 · 19%"],
       ["Expiring in 30 days, unmanaged", "3 · 12%"],
@@ -1361,9 +1347,15 @@ describe("Teams", () => {
       ["Exempt client secrets", "3"],
       ["Rotating in 30 days", "4"],
       ["Superseded, still working", "2"],
-      ["Created", expect.any(String)],
     ]);
     expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
+    // Between the header and the tabs, as it's said of the page whichever
+    // tab is open, and not in a rail.
+    expect(
+      card.compareDocumentPosition(screen.getByRole("tablist", { name: "Team" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(card.closest("aside")).toBeNull();
 
     // Coverage, so uncoloured, linking to the list of them.
     const partial = within(card).getByRole("link", {
@@ -1443,8 +1435,7 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 9)).toEqual([
-      ["Claimed app registrations", "18"],
+    expect(rows).toEqual([
       ["Partially managed", "0"],
       ["Expired, unmanaged", "0"],
       ["Expiring in 30 days, unmanaged", "0"],
@@ -1467,17 +1458,8 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 9).map(([, value]) => value)).toEqual([
-      "–",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–",
-    ]);
-    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(8);
+    expect(rows.map(([, value]) => value)).toEqual(["–", "–", "–", "–", "–", "–", "–"]);
+    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(7);
   });
 
   it("keeps a member's page, and an open dialog, when a reload fails, and gives way once they've gone", async () => {
@@ -2151,8 +2133,8 @@ describe("A Team role change", () => {
     // Avery isn't an Organization admin now, and so does the Team's,
     // saying Dana has left as Team owner, so Avery, still a Team owner in
     // the rows on screen, would be the last one. The Team's members, and
-    // the Team digest, whose reload the change waits for, answer only once
-    // released, so the dialog is still sending. (The members are a paged
+    // the sidebar's count of requests, whose reload the change waits for,
+    // answer only once released, so the dialog is still sending. (The members are a paged
     // list, whose reload the change doesn't wait for: lists-at-scale.md
     // §4.5.)
     let release: () => void = () => undefined;
@@ -2164,9 +2146,8 @@ describe("A Team role change", () => {
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
         HttpResponse.json({ ...payments, owners: [avery], myRole: "owner", canManage: true }),
       ),
-      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
+      http.get("*/api/v1/orgs/:orgSlug/requests/counts", async () => {
         await held;
-        return HttpResponse.json(paymentsDigest);
       }),
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/members", async () => {
         await held;
@@ -2201,20 +2182,13 @@ describe("A Team role change", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Make yourself a Team member of Payments?" });
     const verb = within(dialog).getByRole("button", { name: "Make yourself a Team member" });
-    // The Team reloads at once: Avery can't manage it now. The digest, late.
+    // The Team reloads at once: Avery can't manage it now. The sidebar's
+    // count of requests, late.
     server.use(
       handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
     );
-    let release: () => void = () => undefined;
-    server.use(
-      http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", async () => {
-        await new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        return HttpResponse.json(paymentsDigest);
-      }),
-    );
+    const release = holdRequestCounts();
     await userEvent.click(verb);
     await waitFor(() => {
       expect(screen.queryByRole("columnheader", { name: "Actions" })).not.toBeInTheDocument();

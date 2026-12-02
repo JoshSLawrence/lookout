@@ -124,7 +124,7 @@ function filterOptions() {
   ];
 }
 
-/** What the Team page loads besides the Team: its members, rail and tab counts. */
+/** What the Team page loads besides the Team: its members, At a glance and tab counts. */
 function teamPage(team: Team) {
   return [
     handlers.team(team),
@@ -132,20 +132,6 @@ function teamPage(team: Team) {
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
     // What the Team page counts of them: nothing.
     handlers.emptySummary(),
-    handlers.teamDigest({
-      cadence: "weekly",
-      time: "08:00",
-      weekday: "monday",
-      timeZone: "Europe/London",
-      nextDigestAt: "2026-11-23T08:00:00Z",
-      canManage: false,
-      canSendToSelf: false,
-      recipients: 3,
-      members: 3,
-      membersReceiving: 3,
-      extraAddresses: 0,
-      sendsToRecipientsLeft: null,
-    }),
   ];
 }
 

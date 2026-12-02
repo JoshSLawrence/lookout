@@ -177,7 +177,7 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     await page.goto(`${teamPath}?tab=notifications`);
 
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });

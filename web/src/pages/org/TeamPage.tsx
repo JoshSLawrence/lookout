@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, SearchX, UserMinus, UserPlus } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
 
 import {
   ApiError,
@@ -35,14 +34,12 @@ import { removeTeamMembers } from "../../bulkMembers";
 import { TeamActivity } from "../../components/Activity";
 import { BulkLines } from "../../components/BulkActions";
 import { MemberSearch } from "../../components/MemberSearch";
-import { TeamDigestCard } from "../../components/Digests";
 import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamDefaultsPanel } from "../../components/TeamDefaults";
 import { TeamNotifications } from "../../components/TeamNotifications";
 import {
-  CountValue,
   ExpiredCount,
   ExpiringCount,
   ExemptCount,
@@ -57,7 +54,6 @@ import {
   Avatar,
   Button,
   Callout,
-  Card,
   Cell,
   Dialog,
   DialogClose,
@@ -233,7 +229,6 @@ export function TeamPage() {
   useEffect(() => {
     if (refused) refuse();
   }, [refused]);
-  const notificationsPanel = useRef<HTMLDivElement>(null);
 
   // The Team, and the Requests view's counts and lists: adding someone who
   // asked to join approves their request, and a Team role decides who may
@@ -419,141 +414,118 @@ export function TeamPage() {
         </div>
       )}
 
-      <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
-        <Tabs
-          label="Team"
-          className="min-w-0"
-          // A linked tab this person can't see opens Members instead.
-          value={(tab === "activity" || tab === "defaults") && !canSeeActivity ? "members" : tab}
-          onValueChange={(v) => {
-            openTab(v as TabValue);
-          }}
-          tabs={[
-            {
-              value: "members",
-              label: "Members",
-              count: canSeeMembers ? wholeCount : t.memberCount,
-              content: !canSeeMembers ? (
-                <TeamOwners team={t} />
-              ) : (
-                <>
-                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
-                  <MembersPanel
-                    team={t}
-                    q={search.q}
-                    box={box}
-                    typed={typed}
-                    paged={members}
-                    wholeCount={wholeCount}
-                    myId={myAccount?.id}
-                    showSignIns={showSignIns}
-                    orgAdmin={orgAdmin}
-                    ownerCount={ownerCount}
-                    orgSlug={orgSlug}
-                    changeMember={change}
-                    onReload={(teamGone) => {
-                      titleOnceGone.current = teamGone;
-                      void refresh();
-                    }}
-                  />
-                </>
-              ),
-            },
-            {
-              value: "app-registrations",
-              label: "App registrations",
-              count: claimed.data,
-              content: panel(
-                "app-registrations",
-                <>
-                  <AppRegistrationList
-                    orgSlug={orgSlug}
-                    filters={{ teamId }}
-                    filtered={false}
-                    within="team"
-                    besideCount={
-                      <Link
-                        to="/o/$orgSlug/app-registrations"
-                        params={{ orgSlug }}
-                        search={{ teamId }}
-                        className={linkStyles}
-                      >
-                        Open in the master list
-                      </Link>
-                    }
-                    empty={
-                      <EmptyState title="No app registrations yet">
-                        The {t.name} Team hasn’t claimed any. Claim them from the master list.
-                      </EmptyState>
-                    }
-                  />
-                </>,
-              ),
-            },
-            {
-              value: "notifications",
-              label: "Notifications",
-              content: (
-                <div ref={notificationsPanel} tabIndex={-1} className="outline-none">
-                  {panel(
-                    "notifications",
-                    <TeamNotifications
-                      key={teamId}
+      <AtAGlance orgSlug={orgSlug} team={t} />
+      <Tabs
+        label="Team"
+        // A linked tab this person can't see opens Members instead.
+        value={(tab === "activity" || tab === "defaults") && !canSeeActivity ? "members" : tab}
+        onValueChange={(v) => {
+          openTab(v as TabValue);
+        }}
+        tabs={[
+          {
+            value: "members",
+            label: "Members",
+            count: canSeeMembers ? wholeCount : t.memberCount,
+            content: !canSeeMembers ? (
+              <TeamOwners team={t} />
+            ) : (
+              <>
+                <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
+                <MembersPanel
+                  team={t}
+                  q={search.q}
+                  box={box}
+                  typed={typed}
+                  paged={members}
+                  wholeCount={wholeCount}
+                  myId={myAccount?.id}
+                  showSignIns={showSignIns}
+                  orgAdmin={orgAdmin}
+                  ownerCount={ownerCount}
+                  orgSlug={orgSlug}
+                  changeMember={change}
+                  onReload={(teamGone) => {
+                    titleOnceGone.current = teamGone;
+                    void refresh();
+                  }}
+                />
+              </>
+            ),
+          },
+          {
+            value: "app-registrations",
+            label: "App registrations",
+            count: claimed.data,
+            content: panel(
+              "app-registrations",
+              <>
+                <AppRegistrationList
+                  orgSlug={orgSlug}
+                  filters={{ teamId }}
+                  filtered={false}
+                  within="team"
+                  besideCount={
+                    <Link
+                      to="/o/$orgSlug/app-registrations"
+                      params={{ orgSlug }}
+                      search={{ teamId }}
+                      className={linkStyles}
+                    >
+                      Open in the master list
+                    </Link>
+                  }
+                  empty={
+                    <EmptyState title="No app registrations yet">
+                      The {t.name} Team hasn’t claimed any. Claim them from the master list.
+                    </EmptyState>
+                  }
+                />
+              </>,
+            ),
+          },
+          {
+            value: "notifications",
+            label: "Notifications",
+            content: panel(
+              "notifications",
+              <TeamNotifications
+                key={teamId}
+                orgSlug={orgSlug}
+                teamId={teamId}
+                teamName={t.name}
+                // Who gets it is for the Team's own members and Organization admins.
+                showWho={canSeeActivity}
+                myId={me.data?.account.id}
+              />,
+            ),
+          },
+          ...(canSeeActivity
+            ? [
+                {
+                  value: "defaults",
+                  label: "Defaults",
+                  content: panel(
+                    "defaults",
+                    <TeamDefaultsPanel orgSlug={orgSlug} teamId={teamId} teamName={t.name} />,
+                  ),
+                },
+                {
+                  value: "activity",
+                  label: "Activity",
+                  content: panel(
+                    "activity",
+                    <TeamActivity
                       orgSlug={orgSlug}
-                      teamId={teamId}
-                      teamName={t.name}
-                      // Who gets it is for the Team's own members and Organization admins.
-                      showWho={canSeeActivity}
-                      myId={me.data?.account.id}
+                      team={{ id: teamId, name: t.name }}
+                      filters={filters}
                     />,
-                  )}
-                </div>
-              ),
-            },
-            ...(canSeeActivity
-              ? [
-                  {
-                    value: "defaults",
-                    label: "Defaults",
-                    content: panel(
-                      "defaults",
-                      <TeamDefaultsPanel orgSlug={orgSlug} teamId={teamId} teamName={t.name} />,
-                    ),
-                  },
-                  {
-                    value: "activity",
-                    label: "Activity",
-                    content: panel(
-                      "activity",
-                      <TeamActivity
-                        orgSlug={orgSlug}
-                        team={{ id: teamId, name: t.name }}
-                        filters={filters}
-                      />,
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-
-        <aside
-          aria-label={`About ${t.name}`}
-          className="flex flex-col gap-4 min-[1024px]:sticky min-[1024px]:top-16"
-        >
-          <AtAGlance orgSlug={orgSlug} team={t} />
-          <TeamDigestCard
-            orgSlug={orgSlug}
-            teamId={teamId}
-            onEdit={() => {
-              flushSync(() => {
-                openTab("notifications");
-              });
-              notificationsPanel.current?.focus();
-            }}
-          />
-        </aside>
-      </div>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
     </main>
   );
 }
@@ -598,74 +570,73 @@ function TeamOwners({ team }: { team: Team }) {
 }
 
 /**
- * The Team in numbers, for the rail: one count of its claimed app
- * registrations, as Your Teams on the Overview shows it. Expired client
- * secrets are toned by their share of all the Team's client secrets, and
- * expiring ones by their share of its active ones. What Lookout rotates
- * itself is plain counts.
+ * The Team in numbers, a strip between the page's header and its tabs, as
+ * it's said of the page whichever tab is open (direction.md §3, Detail page
+ * layout): one count of its claimed app registrations, as Your Teams on the
+ * Overview shows it. Expired client secrets are toned by their share of all
+ * the Team's client secrets, and expiring ones by their share of its active
+ * ones. What Lookout rotates itself is plain counts, after a rule: it needs
+ * nobody. Its members, its app registrations and when it was created are
+ * the tabs' counts and the header's.
+ *
+ * It measures its own width, not the window's: one row from 900px, the
+ * five and then the two under them, in the same columns, from 560px, and
+ * narrower, a list, a label on the left and its value on the right.
  */
 function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
   const s = summary.data;
   const failed = summary.isError;
-  // Ruled rows have a rule above them: what Lookout rotates itself, which
-  // needs nobody, stands apart from what does.
-  const rows: { term: string; detail: ReactNode; ruled?: boolean }[] = [
-    { term: "Members", detail: team.memberCount.toLocaleString() },
-    {
-      term: "Claimed app registrations",
-      detail: <CountValue count={s?.appRegistrations.total} failed={failed} />,
-    },
-    {
-      term: "Partially managed",
-      detail: (
-        <PartiallyManagedCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />
-      ),
-    },
-    {
-      term: expiredLabel,
-      detail: <ExpiredCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: expiringLabel,
-      detail: <ExpiringCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: "Unmanaged client secrets",
-      detail: <UnmanagedCount summary={s} failed={failed} />,
-    },
-    {
-      term: "Exempt client secrets",
-      detail: <ExemptCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: `Rotating in ${String(expiringWithinDays)} days`,
-      detail: <RotatingCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-      ruled: true,
-    },
-    {
-      term: "Superseded, still working",
-      detail: <SupersededCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    { term: "Created", detail: <Time at={team.createdAt} />, ruled: true },
+  const counts = { orgSlug, teamId: team.id, summary: s, failed };
+  const needsSomeone: [string, ReactNode][] = [
+    ["Partially managed", <PartiallyManagedCount key="p" {...counts} />],
+    [expiredLabel, <ExpiredCount key="x" {...counts} />],
+    [expiringLabel, <ExpiringCount key="e" {...counts} />],
+    ["Unmanaged client secrets", <UnmanagedCount key="u" summary={s} failed={failed} />],
+    ["Exempt client secrets", <ExemptCount key="ex" {...counts} />],
   ];
+  const rotatesItself: [string, ReactNode][] = [
+    [`Rotating in ${String(expiringWithinDays)} days`, <RotatingCount key="r" {...counts} />],
+    ["Superseded, still working", <SupersededCount key="s" {...counts} />],
+  ];
+  const list = (rows: [string, ReactNode][], className: string) => (
+    <dl
+      className={cx(
+        "flex flex-col gap-2 @min-[560px]:grid @min-[560px]:grid-cols-subgrid",
+        className,
+      )}
+    >
+      {rows.map(([term, detail]) => (
+        <div
+          key={term}
+          className="flex min-w-0 items-center justify-between gap-3 @min-[560px]:grid @min-[560px]:grid-rows-[2rem_auto] @min-[560px]:content-start @min-[560px]:justify-stretch @min-[560px]:gap-1.5"
+        >
+          <dt className="text-sm text-fg-2 @min-[560px]:line-clamp-2 @min-[560px]:self-end @min-[560px]:text-xs @min-[560px]:font-medium @min-[560px]:text-fg-3">
+            {term}
+          </dt>
+          <dd className="flex min-h-[22px] items-center font-semibold text-fg tabular-nums">
+            {/* One flex item, so the spaces inside a count, as in "9 · 15%", stay. */}
+            <span>{detail}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
   return (
-    <Card region title="At a glance">
-      <dl className="flex flex-col gap-2 text-sm">
-        {rows.map((r) => (
-          <div
-            key={r.term}
-            className={cx(
-              "flex items-center justify-between gap-3",
-              r.ruled && "mt-1 border-t border-border pt-3",
-            )}
-          >
-            <dt className="text-fg-2">{r.term}</dt>
-            <dd className="text-right font-semibold text-fg tabular-nums">{r.detail}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
+    <div className="@container mb-5">
+      <div
+        role="region"
+        aria-label={`${team.name} at a glance`}
+        className="flex flex-col rounded-lg border border-border bg-surface px-4 py-3 text-fg shadow-sm @min-[560px]:grid @min-[560px]:grid-cols-[repeat(5,minmax(0,1fr))] @min-[560px]:gap-x-4 @min-[900px]:grid-cols-[repeat(5,minmax(0,1fr))_1px_repeat(2,minmax(0,1fr))]"
+      >
+        {list(needsSomeone, "@min-[560px]:col-span-5")}
+        <div
+          aria-hidden
+          className="my-3 h-px bg-border @min-[560px]:col-span-5 @min-[900px]:col-span-1 @min-[900px]:my-0 @min-[900px]:h-auto"
+        />
+        {list(rotatesItself, "@min-[560px]:col-span-2")}
+      </div>
+    </div>
   );
 }
 

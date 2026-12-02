@@ -4,7 +4,6 @@ import { axeInEachTheme, axeViolations } from "./axe";
 import {
   createOrganization,
   csrf,
-  expectRailBesideThenAfter,
   inviteDana,
   orgTab,
   pickMember,
@@ -44,9 +43,8 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
-  // Beside the sidebar and the rail the members table is under 640px wide,
-  // so it doesn't scroll sideways: each row's role and actions are in view.
-  // Avery's own row has her role change, beside her name or in its ⋯ when
+  // The members table doesn't scroll sideways: each row's role and actions
+  // are in view. Avery's own row has her role change, beside her name or in its ⋯ when
   // the table is narrower, but no way to leave: that's in the header.
   const table = page.getByRole("table", { name: `Members of ${team}` });
   for (const width of [1280, 1024]) {
@@ -66,8 +64,30 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
     ).toBeLessThanOrEqual(0);
   }
   await expect(table.getByText(/Leave/)).toHaveCount(0);
-  // The rail is beside it, and after it with less room.
-  await expectRailBesideThenAfter(page, `About ${team}`);
+  // The page has no rail (direction.md §3, Detail page layout): At a
+  // glance is a strip between the header and the tabs at every width, and
+  // the tabs have the page's width.
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+  const glance = page.getByRole("region", { name: `${team} at a glance` });
+  const tabs = page.getByRole("tablist", { name: "Team" });
+  for (const width of [1280, 1024, 390]) {
+    const at = `at ${String(width)}px`;
+    await page.setViewportSize({ width, height: 900 });
+    const [g, t, main] = await Promise.all(
+      [glance, tabs, page.getByRole("main")].map(async (l) => l.boundingBox()),
+    );
+    if (!g || !t || !main) throw new Error(`At a glance or the tabs aren't showing ${at}`);
+    expect(g.y + g.height, `At a glance above the tabs ${at}`).toBeLessThanOrEqual(t.y);
+    expect(Math.round(g.width), `At a glance as wide as the tabs ${at}`).toBe(Math.round(t.width));
+    const padding = await page.getByRole("main").evaluate((m) => {
+      const style = getComputedStyle(m);
+      return parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    });
+    expect(Math.round(t.width), `the tabs as wide as the page ${at}`).toBe(
+      Math.round(main.width - padding),
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // On her own member page, she previews handing her Teams to Dana.

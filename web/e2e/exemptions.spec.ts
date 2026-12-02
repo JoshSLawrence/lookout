@@ -93,7 +93,7 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await orgTab(page, "Teams").click();
   await page.getByRole("link", { name: team }).click();
   await page
-    .getByRole("region", { name: "At a glance" })
+    .getByRole("region", { name: `${team} at a glance` })
     .getByRole("link", { name: "1 exempt client secret" })
     .click();
   await expect(status).toHaveText(/^1 app registration · /);
