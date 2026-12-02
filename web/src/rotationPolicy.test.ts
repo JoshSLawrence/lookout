@@ -182,7 +182,7 @@ describe("policyCaps", () => {
       [545, ["Fabrikam"]],
     ]);
     expect(caps[0]?.message).toBe(
-      "The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less, or ask an Entra admin to relax the policies.",
+      "The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies.",
     );
     expect(caps[1]?.message).toBe(
       'The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the allowed Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy.',
@@ -194,7 +194,7 @@ describe("policyCaps", () => {
     const [cap, allowed] = policyCaps({ ...d, lifetime: { ...d.lifetime, days: 545 } }, four);
     expect(cap).toMatchObject({ rule: "lifetime_policy_cap", count: "4 Entra tenants" });
     expect(cap?.message).toBe(
-      "The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse a Lifetime of 545 days. Choose a Lifetime of 365 days or less, or ask an Entra admin to relax the policies.",
+      "The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse a Lifetime of 545 days. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policies.",
     );
     expect(allowed).toMatchObject({
       rule: "allowed_lifetimes_policy_cap",

@@ -1066,7 +1066,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     const description = () =>
       document.getElementById(lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "");
     expect([...(description()?.children ?? [])].map((p) => p.textContent)).toEqual([
-      "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less, or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
+      "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
       'Warning: The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the allowed Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy. Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.',
     ]);
 
@@ -1074,7 +1074,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     await userEvent.selectOptions(lifetime, "545");
     expect(lifetime).toHaveAttribute("aria-invalid", "true");
     expect(lifetime).toHaveAccessibleDescription(
-      /The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\. Choose a Lifetime of 365 days or less, or ask an Entra admin to relax the policies\./,
+      /The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policies\./,
     );
     expect(description()?.textContent.match(/a Lifetime of 545 days/g)).toHaveLength(1);
   });

@@ -332,7 +332,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
     const open = [fix, { locked: null, text: relax(ps.length) }]
       .filter((f) => f.locked === null)
       .map((f) => f.text)
-      .join(", or ");
+      .join(" or ");
     return {
       field,
       rule,
