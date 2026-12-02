@@ -721,7 +721,7 @@ describe("the Overview", () => {
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
   });
 
-  it("shows each Team as a block, its counts under their labels, where the table is under 760px wide", async () => {
+  it("shows each Team as a block, its counts under their labels, where the table is under 800px wide", async () => {
     width.px = 358;
     serve({
       org: fabrikam,
@@ -774,13 +774,13 @@ describe("the Overview", () => {
     expect(within(billingRow).queryByText("To decide")).not.toBeInTheDocument();
   });
 
-  // The full table needs about 703px with To decide, so it's blocks under
-  // 760px of its width, not 640px as elsewhere.
-  it("is blocks up to 760px of the table's width, and the full table from there", async () => {
+  // The full table needs about 752px with To decide and five-digit counts,
+  // so it's blocks under 800px of its width, not 640px as elsewhere.
+  it("is blocks up to 800px of the table's width, and the full table from there", async () => {
     serve({ org: fabrikam, teams: [billing, payments] });
     for (const [px, columns] of [
-      [759, 1],
-      [760, 6],
+      [799, 1],
+      [800, 6],
     ] as const) {
       width.px = px;
       const { unmount } = renderApp("/o/fabrikam");
