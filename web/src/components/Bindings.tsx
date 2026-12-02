@@ -1613,11 +1613,8 @@ function BindingForm({
         extraRecipients: parseRecipients(recipients),
         ...(overwrite ? { overwriteExisting: true } : {}),
       };
-      if (binding) {
-        await updateRotationBinding(orgSlug, app.id, binding.id, body);
-        return;
-      }
-      await createRotationBinding(orgSlug, app.id, {
+      if (binding) return updateRotationBinding(orgSlug, app.id, binding.id, body);
+      return createRotationBinding(orgSlug, app.id, {
         ...body,
         ...(fresh
           ? { startFrom: "new" as const, adoptCurrentValue: false }
@@ -1625,18 +1622,11 @@ function BindingForm({
         ...(note.trim() ? { note } : {}),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await reload();
-      // Vault first, as it was saved: the vault chosen and the name typed.
-      const chosen =
-        choice?.kind === "registered"
-          ? [...vaults, ...(kept ? [kept] : [])].find((v) => v.id === choice.id)
-          : undefined;
-      const named = bindingLabel({
-        registeredVault: chosen ?? null,
-        vaultUri: choice?.kind === "uri" ? vaultUri.trim() : "",
-        keyVaultSecretName: name.trim(),
-      });
+      // Vault first, as the API saved it: a URI typed that's a Registered
+      // vault's goes onto that vault, so the form's choice may not say it.
+      const named = bindingLabel(saved);
       onDone(
         binding
           ? `Saved ${named}.`

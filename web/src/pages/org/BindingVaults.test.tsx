@@ -199,6 +199,23 @@ const uriField = (form: HTMLElement) => within(form).getByLabelText("Vault URI")
 describe("choosing a new Rotation binding's vault", () => {
   it("lists the vaults shared with the Team, and sends only the one chosen", async () => {
     const { sent } = open(detail(), [production, platform]);
+    // The API answers with it as saved, on the vault chosen.
+    server.use(
+      handlers.createRotationBinding(
+        {
+          ...registered,
+          registeredVault: { id: platform.id, name: platform.name },
+          vaultUri: platform.vaultUri,
+          keyVaultSecretName: "storefront-client-secret",
+        },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push(body));
+        },
+      ),
+    );
     const form = await openCreate();
     const options = within(group(form)).getAllByRole("radio");
     expect(options).toHaveLength(3);
@@ -241,6 +258,36 @@ describe("choosing a new Rotation binding's vault", () => {
     });
     expect(sent[0]).toMatchObject({ vaultUri: "https://kv-contoso-x.vault.azure.net/" });
     expect(sent[0]).not.toHaveProperty("registeredVaultId");
+  });
+
+  // The API puts a URI that's a Registered vault's shared with the Team onto
+  // that vault, so what's said of it is the answer's, not the form's choice
+  // (#398, slice 9).
+  it("names a new binding by the vault the API put it on, not the URI typed", async () => {
+    const { sent } = open(detail(), [production]);
+    server.use(
+      handlers.createRotationBinding(
+        { ...registered, keyVaultSecretName: "storefront-client-secret" },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push(body));
+        },
+      ),
+    );
+    const form = await openCreate();
+    await userEvent.click(option(form, another));
+    await userEvent.type(uriField(form), production.vaultUri);
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ vaultUri: production.vaultUri });
+    expect(
+      await screen.findByText(/^Created Payments production \/ storefront-client-secret\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Created kv-contoso-pay-prod/)).toBeNull();
   });
 
   it("never sends a URI left behind by choosing a vault after all", async () => {

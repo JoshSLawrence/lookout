@@ -262,12 +262,16 @@ describe("creating a Rotation binding", () => {
         },
       }),
       handlers.appRegistration(detail()),
-      handlers.createRotationBinding({ ...binding, rotationQueued: true }, (r) => {
-        void r
-          .clone()
-          .json()
-          .then((b: unknown) => sent.push(b));
-      }),
+      // The API answers with it as saved, with the name typed.
+      handlers.createRotationBinding(
+        { ...binding, keyVaultSecretName: "payroll-client-secret", rotationQueued: true },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((b: unknown) => sent.push(b));
+        },
+      ),
     );
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
