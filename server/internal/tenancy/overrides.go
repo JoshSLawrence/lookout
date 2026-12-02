@@ -241,8 +241,8 @@ func auditClearedTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UU
 // a default cleared: enough to see what it was, and to set it again.
 // Migration 00029 writes the same shape, without the vault, which entries
 // record since bindings are named vault first (#398): its vault URI, and
-// its Registered vault, if it's on one, which audit.TeamDetails leaves out
-// for those outside its Team.
+// its Registered vault, null on an unregistered one, as other entries
+// record it, which audit.TeamDetails leaves out for those outside its Team.
 type clearedOverride struct {
 	Kind               string     `json:"kind"`
 	ID                 uuid.UUID  `json:"id"`
@@ -250,8 +250,8 @@ type clearedOverride struct {
 	AppRegistration    string     `json:"appRegistration"`
 	KeyVaultSecretName string     `json:"keyVaultSecretName,omitempty"`
 	VaultURI           string     `json:"vaultUri,omitempty"`
-	RegisteredVaultID  *uuid.UUID `json:"registeredVaultId,omitempty"`
-	RegisteredVault    *string    `json:"registeredVault,omitempty"`
+	RegisteredVaultID  *uuid.UUID `json:"registeredVaultId"`
+	RegisteredVault    *string    `json:"registeredVault"`
 	Field              string     `json:"field"`
 	Old                int        `json:"old"`
 }

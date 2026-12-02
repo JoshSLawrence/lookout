@@ -1650,20 +1650,32 @@ describe("a Rotation binding, named vault first (#398)", () => {
             field: "rotationThresholdDays",
             old: 20,
           },
+          // An unregistered one, as entries record it now.
           {
             kind: "rotation_binding",
             id: "b2",
             appRegistration: app,
             keyVaultSecretName: "test-secret",
             vaultUri: "https://kv-dev.vault.azure.net/",
+            registeredVaultId: null,
+            registeredVault: null,
             field: "lifetimeDays",
             old: 90,
+          },
+          // One from before entries recorded the vault.
+          {
+            kind: "rotation_binding",
+            id: "b3",
+            appRegistration: app,
+            keyVaultSecretName: "old-secret",
+            field: "headsUpOffsetDays",
+            old: 45,
           },
         ],
       },
     });
     expect(describeAuditEntry(e)).toContain(
-      "rotation threshold 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API",
+      "rotation threshold 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API; heads-up offset 45 days on the Rotation binding old-secret of Payroll API",
     );
   });
 });

@@ -206,7 +206,11 @@ func TestLockedOverridesNameTheirVault(t *testing.T) {
 	if got := cleared(o.blake, o.hr.Id); got["vaultUri"] != testVault || got["registeredVault"] != v.Name || got["registeredVaultId"] != v.Id.String() {
 		t.Errorf("hr-portal's cleared override: %v", got)
 	}
-	if got := cleared(o.blake, o.build.Id); got["vaultUri"] != otherVault || got["registeredVault"] != nil {
+	// On an unregistered vault, null for both, as other entries record it.
+	got := cleared(o.blake, o.build.Id)
+	vault, hasVault := got["registeredVault"]
+	vaultID, hasID := got["registeredVaultId"]
+	if got["vaultUri"] != otherVault || !hasVault || !hasID || vault != nil || vaultID != nil {
 		t.Errorf("ci's cleared override: %v", got)
 	}
 
@@ -214,7 +218,7 @@ func TestLockedOverridesNameTheirVault(t *testing.T) {
 	// without the Registered vault, and with the rest.
 	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
 	wantStatus(t, h.claim(o.avery, o.hr.Id, o.ops.Id), http.StatusOK)
-	got := cleared(o.dana, o.hr.Id)
+	got = cleared(o.dana, o.hr.Id)
 	if _, ok := got["registeredVault"]; ok {
 		t.Errorf("the later Team reads the Registered vault: %v", got)
 	}

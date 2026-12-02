@@ -22,6 +22,7 @@ func TestWithoutKeys(t *testing.T) {
 		"cleared": [
 			{"keyVaultSecretName": "a", "registeredVault": "Payments production", "registeredVaultId": "v1"},
 			{"keyVaultSecretName": "b"},
+			{"keyVaultSecretName": "c", "registeredVault": null, "registeredVaultId": null},
 			"not an object"
 		]
 	}`
@@ -40,7 +41,7 @@ func TestWithoutKeys(t *testing.T) {
 		"from": {"vaultUri": "https://a.vault.azure.net/"},
 		"to": null,
 		"name": "plain",
-		"cleared": [{"keyVaultSecretName": "a"}, {"keyVaultSecretName": "b"}, "not an object"]
+		"cleared": [{"keyVaultSecretName": "a"}, {"keyVaultSecretName": "b"}, {"keyVaultSecretName": "c"}, "not an object"]
 	}`), &want); err != nil {
 		t.Fatal(err)
 	}

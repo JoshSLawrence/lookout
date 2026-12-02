@@ -1023,8 +1023,8 @@ func TestLockingClearsOverrides(t *testing.T) {
 	}
 	// The audit entry lists each one cleared, with its old value...
 	want := fmt.Sprintf(`[
-		{"kind": "rotation_binding", "id": %[1]q, "appRegistrationId": %[2]q, "appRegistration": "Contoso Build Pipeline", "keyVaultSecretName": "contoso-build-pipeline-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "field": "rotationThresholdDays", "old": 21},
-		{"kind": "rotation_binding", "id": %[3]q, "appRegistrationId": %[4]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "field": "rotationThresholdDays", "old": 21}
+		{"kind": "rotation_binding", "id": %[1]q, "appRegistrationId": %[2]q, "appRegistration": "Contoso Build Pipeline", "keyVaultSecretName": "contoso-build-pipeline-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "registeredVaultId": null, "registeredVault": null, "field": "rotationThresholdDays", "old": 21},
+		{"kind": "rotation_binding", "id": %[3]q, "appRegistrationId": %[4]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "registeredVaultId": null, "registeredVault": null, "field": "rotationThresholdDays", "old": 21}
 	]`, ci.Id, o.build.Id, b.Id, o.hr.Id)
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
 		AND details->'clearedOverrides' = $1::jsonb`, want); n != 1 {
