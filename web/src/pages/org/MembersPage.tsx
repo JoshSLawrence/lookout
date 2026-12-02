@@ -582,8 +582,10 @@ function MemberRow({
         <div className="flex items-center gap-2.5">
           <Avatar name={account.displayName} size="sm" />
           <div className="min-w-0">
-            {/* A name column that can run short of room (direction.md, Names). */}
-            <Name className="min-w-40" anywhere>
+            {/* A name column that can run short of room (direction.md, Names).
+                Under 640px it has the row to itself, but for the box and the
+                ⋯, and no minimum, so a 320px phone doesn't scroll sideways. */}
+            <Name className={compact ? undefined : "min-w-40"} anywhere>
               <Link
                 to="/o/$orgSlug/members/$accountId"
                 params={{ orgSlug, accountId: account.id }}

@@ -157,7 +157,12 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
       return ids;
     },
     onSuccess: (ids) => {
-      setRetry({ ids });
+      // A Team's Remove's rows are the Team's members: the Team goes with them.
+      setRetry(
+        b.action === "team_members.remove" && b.teamId !== undefined
+          ? { teamId: b.teamId, ids }
+          : { ids },
+      );
     },
   });
   const tryAgain = useRef<HTMLButtonElement>(null);

@@ -795,7 +795,9 @@ function MembersPanel({
         applies: (m) => removeTeamMembers.applies({ self: m.account.id === myId }),
       },
     ],
-    query: (except) => ({ teamId: team.id, memberQuery: q === undefined ? {} : { q }, except }),
+    query: (except) => ({ memberQuery: q === undefined ? {} : { q }, except }),
+    // A Team's members, by IDs or by its search, are of the Team.
+    scope: { teamId: team.id },
     afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
   });
   const status = (covered: boolean) =>

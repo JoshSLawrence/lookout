@@ -406,7 +406,7 @@ describe("removing a Team's members in bulk", () => {
     expect(asked.prepare).toEqual([
       {
         action: "team_members.remove",
-        selection: { ids: [blake.id, gale.id] },
+        selection: { teamId: payments.id, ids: [blake.id, gale.id] },
       },
     ]);
   });
@@ -528,5 +528,47 @@ describe("a Remove's result page", () => {
     expect(within(rows).getByText("Blake Member")).toBeVisible();
     expect(within(rows).queryByRole("link", { name: "Blake Member" })).not.toBeInTheDocument();
     expect(rows).toHaveTextContent("Removed from the Organization.");
+  });
+
+  it("tries a Team's failed rows again for the same Team", async () => {
+    const ended = bulk(
+      "team_members.remove",
+      {
+        status: "finished",
+        teamId: payments.id,
+        teamName: "Payments",
+        startedAt: "2026-11-29T14:05:00Z",
+        endedAt: "2026-11-29T14:05:02Z",
+      },
+      { total: 1, skipped: 0, waiting: 0, failed: 1 },
+    );
+    const asked = serveBulk(bulk("team_members.remove", { confirmPhrase: undefined }), ended);
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id/items", () =>
+        HttpResponse.json({
+          items: [
+            {
+              position: 1,
+              objectId: gale.id,
+              name: "Gale Garcia",
+              state: "failed",
+              message: "Lookout hit an error it didn't expect each time it tried, so it stopped.",
+              deletedKeyIds: [],
+              attempts: 4,
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}/bulk-actions/${bulkId}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Try the 1 failed again" }));
+    await screen.findByRole("dialog");
+    expect(asked.prepare).toEqual([
+      { action: "team_members.remove", selection: { teamId: payments.id, ids: [gale.id] } },
+    ]);
   });
 });

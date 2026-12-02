@@ -34,6 +34,7 @@ export function useMemberBulkSelection<Row>({
   plural,
   actions,
   query,
+  scope = {},
   afterStart,
 }: {
   orgSlug: string;
@@ -52,6 +53,8 @@ export function useMemberBulkSelection<Row>({
   actions: MemberBarAction<Row>[];
   /** The selection of all that match, less those unticked, as the API takes it. */
   query: (except: string[]) => BulkSelection;
+  /** What every selection from the list is of, by IDs or by its query: a Team's members' Team. */
+  scope?: Pick<BulkSelection, "teamId">;
   /** Where focus goes once one has started: the table's heading. */
   afterStart: () => HTMLElement | null | undefined;
 }): {
@@ -76,7 +79,9 @@ export function useMemberBulkSelection<Row>({
           plural,
         });
   const sent = (state: SelectionState): BulkSelection =>
-    state.kind === "ids" ? { ids: [...state.ids] } : query([...state.except]);
+    state.kind === "ids"
+      ? { ...scope, ids: [...state.ids] }
+      : { ...scope, ...query([...state.except]) };
   // An action is there only if it applies to a selected row; with all that
   // match, the browser can't know, so it is, with no count (§3).
   const barActions = actions.flatMap((a): SelectionAction[] => {
