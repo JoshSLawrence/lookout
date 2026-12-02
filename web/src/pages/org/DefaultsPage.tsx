@@ -281,11 +281,17 @@ function check(values: Values, saved: OrganizationDefaults, policies: TenantPoli
   // changes, and holds each Rotation binding to its own Entra tenant's.
   const lifetimeWarnings: PolicyCap[] = [];
   const caps = new Map<string, PolicyCap>();
+  // What validateDefaults, as the API, says of each Entra tenant's limit,
+  // which the page says once for all of them instead.
+  const perTenant = new Set<string>();
   if (defaults) {
     const lifetimeUnchanged = sameLifetime(defaults.lifetime, saved.lifetime);
     for (const v of validateDefaults(defaults, policies)) {
       // One for each Entra tenant: said for each limit, below.
-      if (POLICY_CAP_RULES.includes(v.rule)) continue;
+      if (POLICY_CAP_RULES.includes(v.rule)) {
+        perTenant.add(v.message);
+        continue;
+      }
       (errors[v.field] ??= []).push(v.message);
     }
     for (const cap of policyCaps(defaults, policies)) {
@@ -308,7 +314,7 @@ function check(values: Values, saved: OrganizationDefaults, policies: TenantPoli
       errors[LIST_SYNC_INTERVAL_FIELD] = [listSyncIntervalRange];
     }
   }
-  return { defaults, errors, lifetimeWarnings, caps };
+  return { defaults, errors, lifetimeWarnings, caps, perTenant };
 }
 
 function DefaultsForm({
@@ -394,7 +400,7 @@ function DefaultsForm({
   const draft = form.values;
   const changed = form.isChanged;
 
-  const { errors, lifetimeWarnings, caps } = check(draft, saved, policies);
+  const { errors, lifetimeWarnings, caps, perTenant } = check(draft, saved, policies);
   /** An error, with any count of Entra tenants in it that opens their names. */
   const rich = (message: string) => {
     const cap = caps.get(message);
@@ -403,11 +409,11 @@ function DefaultsForm({
   // The API has the last word, in case it knows a rule this page doesn't.
   const refused = form.errorOf("defaults");
   if (refused instanceof ValidationFailedError) {
-    const capped = [...caps.values()];
     for (const v of refused.violations) {
       // The API says a policy's limit once for each Entra tenant; the page
-      // already says it once for all, where it knows the policies.
-      if (capped.some((c) => c.rule === v.rule && c.field === v.field)) continue;
+      // already says it once for all of those it knows. Another tenant's,
+      // which it doesn't know yet, stays.
+      if (perTenant.has(v.message)) continue;
       const list = (errors[v.field] ??= []);
       if (!list.includes(v.message)) list.push(v.message);
     }

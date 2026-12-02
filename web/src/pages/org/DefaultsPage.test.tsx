@@ -1177,6 +1177,48 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     await expectSaveRefused(/^Lifetime$/);
   });
 
+  it("keeps what the API refused for an Entra tenant the page doesn't know yet", async () => {
+    useDefaults();
+    const perTenant = (tenant: string, limit: number) =>
+      `The app management policy of Entra tenant "${tenant}" limits client secrets to ${String(limit)} days (passwordLifetime), so a Lifetime of 730 days would be refused. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policy.`;
+    server.use(
+      handlers.setOrgDefaultsInvalid({
+        code: "invalid_organization_defaults",
+        message: "The Organization defaults break a rule.",
+        violations: [
+          ["Contoso", 365],
+          ["Fabrikam", 545],
+        ].map(([t, limit]) => ({
+          field: "lifetime.days",
+          rule: "lifetime_policy_cap" as const,
+          message: perTenant(String(t), Number(limit)),
+        })),
+      }),
+    );
+    const { queryClient } = renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    await userEvent.selectOptions(lifetime, "730");
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Fabrikam"/);
+    });
+
+    // It knows Contoso's policy now, and says it itself; Fabrikam's, which
+    // only the API knows, stays.
+    server.use(handlers.entraTenants({ entraTenants: [entraTenant("Contoso", 365)] }));
+    await queryClient.refetchQueries({ queryKey: entraTenantsQuery("contoso").queryKey });
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/so it would refuse the allowed Lifetimes/);
+    });
+    const description = lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "";
+    const messages = [...(document.getElementById(description)?.children ?? [])].map(
+      (p) => p.textContent,
+    );
+    expect(messages.filter((m) => m === perTenant("Contoso", 365))).toHaveLength(1);
+    expect(messages).toContain(perTenant("Fabrikam", 545));
+  });
+
   it("doesn't repeat what the API refused for each Entra tenant, where the page says it once", async () => {
     useDefaults();
     const perTenant = (tenant: string) =>
