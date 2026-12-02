@@ -1208,7 +1208,7 @@ test("a Rotation binding's page names its vault whole above its title, and the v
         expect(Math.abs(pill.fromLeft), "the wrapped Pill's indent").toBeLessThanOrEqual(0.5);
       }
       const terms = await page
-        .getByRole("complementary", { name: `About ${secretName}` })
+        .getByRole("complementary", { name: `About ${vaultName} / ${secretName}` })
         .getByRole("term")
         .allTextContents();
       expect(terms[0]).toBe("Vault URI");
@@ -1278,14 +1278,26 @@ test("a Rotation binding's page names its vault whole above its title, and the v
     await test.step(`the app registration's Client secrets at ${String(width)}px`, async () => {
       await page.goto(pathOf("App registration, Client secrets"));
       const table = main.getByRole("table", { name: /^Client secrets of / });
-      const link = table.getByRole("link", { name: secretName });
+      // Its name is vault first, as the vault isn't in view here (§5.8).
+      const named = `${vaultName} / ${secretName}`;
+      const link = table.getByRole("link", { name: named });
       await expect(link).toBeVisible(pageReady);
       await page.evaluate(() => document.fonts.ready);
-      // "Current of" the binding's name: one line, cut, whole in its title
-      // and on the binding's page.
-      const name = link.locator("xpath=ancestor::*[@data-name][1]");
-      await expect(name).toHaveAttribute("data-lines", "1");
-      await expect(name).toHaveAttribute("title", secretName);
+      // "Current of" the binding's name: one line, cut, the vault first
+      // down to about 12 characters, then the secret's name, whole in its
+      // title and on the binding's page.
+      await expect(link.locator("[title]")).toHaveAttribute("title", named);
+      const parts = await link.evaluate((a) =>
+        [...(a.firstElementChild?.children ?? [])].map((part) => {
+          const box = part.getBoundingClientRect();
+          return { text: part.textContent, width: box.width, height: box.height };
+        }),
+      );
+      expect(parts.map((p) => p.text)).toEqual([vaultName, " / ", secretName]);
+      // One line: every part the height of one line of 12px text.
+      for (const p of parts) expect(p.height).toBeLessThan(20);
+      // The vault keeps about 12 characters, more than nothing.
+      expect(parts[0]?.width ?? 0).toBeGreaterThan(40);
       const row = link.locator("xpath=ancestor::tr[1]");
       if (!phone) {
         expect((await row.boundingBox())?.height ?? 0).toBeLessThanOrEqual(tallestRow);

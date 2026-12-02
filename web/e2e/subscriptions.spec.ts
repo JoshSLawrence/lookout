@@ -146,7 +146,9 @@ test("subscribe to a master list filter, and get emailed when a matching event h
     .fill(`https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`);
   await binding.getByRole("button", { name: "Create and rotate" }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Created contoso-hr-portal-client-secret." }),
+    page.getByRole("status").filter({
+      hasText: `Created e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret.`,
+    }),
   ).toBeVisible();
 
   // Dana, who isn't on the Team, is emailed through her Subscription.

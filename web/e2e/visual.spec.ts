@@ -837,9 +837,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       const ready = (page: Page) => async () => {
         await title(page, "Contoso Payroll API")();
         await expect(
-          page
-            .getByRole("row", { name: kvName })
-            .getByRole("button", { name: `More actions for ${kvName}` }),
+          page.getByRole("row", { name: kvName }).getByRole("button", {
+            name: `More actions for contoso-payments.vault.azure.net / ${kvName}`,
+          }),
         ).toBeVisible();
       };
 
@@ -950,7 +950,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             await expect(
               page
                 .getByRole("table", { name: "Client secrets of Contoso Payroll API" })
-                .getByRole("button", { name: `Clean up payroll-prod of ${kvName}` }),
+                .getByRole("button", {
+                  name: `Clean up payroll-prod of contoso-payments.vault.azure.net / ${kvName}`,
+                }),
             ).toBeVisible();
           },
         );
@@ -1037,7 +1039,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       await compare(page, "binding-page", path, async () => {
         // The title, under the line that names its vault.
         await title(page, new RegExp(` ${kvName}$`))();
-        await expect(page.getByRole("button", { name: `Write now to ${kvName}` })).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: `Write now to ${vault.name} / ${kvName}` }),
+        ).toBeVisible();
         await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
       });
     });

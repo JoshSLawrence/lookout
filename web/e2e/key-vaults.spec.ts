@@ -350,8 +350,10 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
 
     await mallory.reload();
     const name = "contoso-build-pipeline-client-secret";
-    await mallory.getByRole("button", { name: `Edit ${name}` }).click();
-    const form = mallory.getByRole("form", { name: `Edit ${name}` });
+    // Named vault first, by its host, as its vault isn't registered (#398).
+    const named = `${host("kv-raw")} / ${name}`;
+    await mallory.getByRole("button", { name: `Edit ${named}` }).click();
+    const form = mallory.getByRole("form", { name: `Edit ${named}` });
     await expect(form.getByRole("radio", { name: host("kv-raw") })).toBeChecked();
     await form.getByLabel("Key Vault secret name").fill("renamed");
     await expect(form).toContainText("Another name moves this Rotation binding");
@@ -524,7 +526,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
           .filter({
             has: mallory.getByText("hr-portal", { exact: true }),
           }),
-      ).toContainText(`Superseded of ${kvName}`, { timeout: 2_000 });
+      ).toContainText(`Superseded of Payments production / ${kvName}`, { timeout: 2_000 });
     }).toPass({ timeout: 60_000 });
     await mallory.getByRole("tab", { name: /^Rotation bindings/ }).click();
     await expect(bindingRow(mallory)).toContainText("Payments production");
@@ -534,7 +536,10 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     // The vault is named above the title, in the heading; the rail has its URI.
     const vaultLine = (p: Page) =>
       p.getByRole("main").getByRole("heading", { level: 1 }).locator("> span").first();
-    const rail = (p: Page) => p.getByRole("complementary", { name: `About ${kvName}` });
+    const rail = (p: Page) =>
+      p.getByRole("complementary", {
+        name: `About Payments production / ${kvName}`,
+      });
     await expect(vaultLine(mallory)).toHaveText("Key Vault Payments production");
     await expect(rail(mallory)).toContainText(uri("kv-p"));
     await expect(
@@ -559,12 +564,14 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     );
     expect(unshared.status()).toBe(200);
     await mallory.goto(appPath);
-    const form = mallory.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" });
+    const form = mallory.getByRole("form", {
+      name: "Edit Payments production / contoso-hr-portal-client-secret",
+    });
     const kept = form.getByRole("radio", {
       name: `Payments production no longer shared with ${teamName}`,
     });
     await bindingRow(mallory)
-      .getByRole("button", { name: `More actions for ${kvName}` })
+      .getByRole("button", { name: `More actions for Payments production / ${kvName}` })
       .click();
     await mallory.getByRole("menuitem", { name: "Edit…" }).click();
     await expect(kept).toBeChecked();
@@ -928,6 +935,159 @@ test("four bindings named test-secret, in four vaults, each say which vault firs
     });
   }
   expect(await axeInBothThemes(page)).toEqual([]);
+
+  // Elsewhere, where the vault isn't in view, each is named vault first,
+  // "contoso-dev / test-secret" (ui-review-at-scale.md §5.8, §8).
+  const hrPath = `/o/${org.slug}/app-registrations/${hr.id}`;
+  const table = page.getByRole("table", { name: "Rotation bindings of Contoso HR Portal" });
+  const rowOf = (vault: string) =>
+    table.getByRole("row").filter({ has: page.getByText(vault, { exact: true }) });
+  const scrolls = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+
+  await test.step("HR Portal's two rows say their vault above the name, and no two buttons share a name", async () => {
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(hrPath);
+      await expect(table.getByRole("link", { name: "test-secret", exact: true })).toHaveCount(2);
+      for (const vault of ["contoso-dev", "contoso-test"]) {
+        const row = rowOf(vault);
+        const line = row.getByText(vault, { exact: true });
+        const name = row.getByRole("link", { name: "test-secret", exact: true });
+        const [lineBox, nameBox] = [await line.boundingBox(), await name.boundingBox()];
+        if (!lineBox || !nameBox) throw new Error(`${vault}'s row isn't showing`);
+        // Above, on one line of its own, in the same cell.
+        expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(nameBox.y + 1);
+        expect(lineBox.height).toBeLessThan(20);
+        await expect(
+          row.getByRole("button", { name: `More actions for ${vault} / test-secret` }),
+        ).toBeVisible();
+      }
+      const names = await table
+        .getByRole("button")
+        .evaluateAll((buttons) =>
+          buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent),
+        );
+      expect(new Set(names).size, names.join(", ")).toBe(names.length);
+      expect(await scrolls()).toBe(0);
+      expect(await axeInBothThemes(page)).toEqual([]);
+    }
+  });
+
+  await test.step("its Client secrets tab says which binding each is Current of, vault first", async () => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(`${hrPath}?tab=client-secrets`);
+    const link = page.getByRole("link", { name: "contoso-dev / test-secret", exact: true });
+    await expect(link).toHaveText("contoso-dev / test-secret");
+    await expect(
+      page.getByRole("row").filter({ has: link }).getByText("Current", { exact: true }),
+    ).toBeVisible();
+    expect(await link.evaluate((a) => a.getAttribute("href"))).toBe(bindings[0]?.path);
+  });
+
+  await test.step("Repair says which binding it repaired, vault first", async () => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const dev = bindings[0]?.path.split("/").at(-1) ?? "";
+    const detailApi = `/api/v1/orgs/${org.slug}/app-registrations/${hr.id}`;
+    let repaired = false;
+    // The binding can't break here: its app registration's page says it's
+    // Broken, with a client secret to adopt, until the repair is answered.
+    await page.route(
+      (url) => url.pathname === detailApi,
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          appRegistration: { clientSecrets: Record<string, unknown>[] };
+          bindings: Record<string, unknown>[];
+        };
+        if (!repaired) {
+          const [first] = body.appRegistration.clientSecrets;
+          if (first) {
+            body.appRegistration.clientSecrets.push({
+              ...first,
+              id: randomUUID(),
+              keyId: randomUUID(),
+              displayName: "restored-by-hand",
+              managed: false,
+              exemption: null,
+            });
+          }
+          body.bindings = body.bindings.map((b) =>
+            b.id === dev
+              ? {
+                  ...b,
+                  state: "broken",
+                  brokenAt: new Date().toISOString(),
+                  rotationQueued: false,
+                  rotation: null,
+                }
+              : b,
+          );
+        }
+        await route.fulfill({ response, json: body });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === `${detailApi}/bindings/${dev}/repair`,
+      async (route) => {
+        repaired = true;
+        const response = await page.request.get(`${detailApi}/bindings/${dev}`);
+        await route.fulfill({ json: (await response.json()) as object });
+      },
+    );
+    await page.goto(hrPath);
+    await rowOf("contoso-dev")
+      .getByRole("button", { name: "More actions for contoso-dev / test-secret" })
+      .click();
+    await page.getByRole("menuitem", { name: "Repair…" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Repair the Rotation binding contoso-dev / test-secret",
+    });
+    await expect(dialog).toBeVisible();
+    expect(await axeInBothThemes(page)).toEqual([]);
+    await dialog.getByRole("button", { name: "Adopt as current" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("status").filter({ hasText: "Repaired" })).toHaveText(
+      "Repaired contoso-dev / test-secret.",
+    );
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  await test.step("the Team's Activity names each binding vault first, four different links", async () => {
+    // A Note on each, whose entry names its binding.
+    for (const b of bindings) {
+      const res = await page.request.put(`${b.path.replace(/^\/o\//, "/api/v1/orgs/")}/note`, {
+        headers,
+        data: { body: `Read by the ${b.vault} job.`, version: 0 },
+      });
+      expect(res.ok(), await res.text()).toBe(true);
+    }
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`/o/${org.slug}/teams/${team.id}?tab=activity`);
+      const activity = page.getByRole("table", { name: `Activity of Payments ${org.suffix}` });
+      const links = activity.getByRole("link", {
+        name: /^contoso-\w+ \/ test-secret, Rotation binding$/,
+      });
+      // The Notes' entries, and the rotations', name the four: each link
+      // says which, where the Key Vault secret's name alone wouldn't.
+      await expect(links.first()).toBeVisible();
+      expect(new Set(await links.allTextContents())).toEqual(
+        new Set(vaults.map((v) => `${v} / test-secret`)),
+      );
+      for (const vault of vaults) {
+        await expect(
+          activity.getByRole("row").filter({
+            hasText: `Edited the Note on the Rotation binding ${vault} / test-secret of`,
+          }),
+        ).toHaveCount(1);
+      }
+      expect(await scrolls()).toBe(0);
+      expect(await axeInBothThemes(page)).toEqual([]);
+    }
+  });
 
   await test.step("a Registered vault's page names its bindings alone", async () => {
     await page.goto(`/o/${org.slug}/key-vaults/${vaultId("contoso-prod")}`);
