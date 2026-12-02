@@ -1,6 +1,6 @@
 # Bulk actions, and cleaning up expired client secrets
 
-**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slices 1 (§10.9), 2 (§8.9), 3 (§9.4), 4 (§8.10), 5 (§8.11), 6 (§8.12) and 7 (§8.13) are built; the rest isn't.
+**Status: decided by the owner on 29 Nov 2026 (§15).** D1 to D29 are decided: D7, D18, D27 and D29 changed, the rest as recommended. One recommendation, D30, is recorded for the owner to change if they wish. Design for #399 and #400. Slices 1 (§10.9), 2 (§8.9), 3 (§9.4), 4 (§8.10), 5 (§8.11), 6 (§8.12) and 7 (§8.14) are built; the rest isn't.
 
 **Mockup:** [`bulk-actions/mock.html`](bulk-actions/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. Its first frame works: tick rows, tick the heading's box, press "Select all 886 that match", press an action, confirm it, and watch it run. It also runs the owner's workflow of §10.3: search, select all that match, claim for a Team, clean up. The rest shows the selection bar state by state, the confirm dialogs, the result page, one app registration's Client secrets tab, two more tables, 390px, and the alternatives.
 
@@ -562,7 +562,7 @@ Slice 6 follows §6, §7, §8.7, §8.8, §9.2 and §12 for Approve, Deny and Can
 - **Tests.** `bulk_decide_test.go` approves claim requests and denies Membership requests, counting the emails and what each names; prepares each skip by its reason, and never a request the person can't see; holds the selection to the tab; runs each row as the person now; stops, and finds a crashed row done; and takes migration 00076 down and up. `held_test.go` covers which of a bulk Approve's emails merge. The web's `RequestsBulk.test.tsx`, `bulkActions.test.ts` and `labels.test.ts`; `bulk.spec.ts` approves from To decide and cancels from Yours at 390px, with axe; the gallery has an Approve's line.
 - **Not yet:** e2e doesn't select all that match past 25 requests, as each member may submit 10 Requests an hour (as lists-at-scale.md's slice 7 found); the web's unit test and `TestBulkRequestSelectionIsTheTab` cover it. The Requests view still doesn't say which bulk Request submitted a claim request (§8.11).
 
-### 8.13 As built (slice 7)
+### 8.14 As built (slice 7)
 
 Slice 7 follows §6, §7.3, §8, §9 and §12 for Delete, on the Teams list, but for what's said here.
 
