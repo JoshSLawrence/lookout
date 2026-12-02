@@ -332,10 +332,10 @@ function LockClearsDialog({
       // What its search looks in.
       searchLabel={
         overrides.length === 0
-          ? "Search by Team"
+          ? "Search Teams"
           : teamDefaults.length === 0
-            ? "Search by Key Vault secret or app registration"
-            : "Search by Team, Key Vault secret or app registration"
+            ? "Search Key Vault secrets and app registrations"
+            : "Search Teams, Key Vault secrets and app registrations"
       }
       placeholder="Name contains…"
       noun={noun}

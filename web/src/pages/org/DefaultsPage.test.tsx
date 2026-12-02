@@ -1048,7 +1048,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     );
     await userEvent.type(
       within(dialog).getByRole("searchbox", {
-        name: "Search by Team, Key Vault secret or app registration",
+        name: "Search Teams, Key Vault secrets and app registrations",
       }),
       "hr sync",
     );
