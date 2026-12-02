@@ -1228,6 +1228,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           await page.getByRole("button", { name: "64 Teams" }).click();
           const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
           await expect(dialog.getByRole("status")).toHaveText("64 Teams · 7 Locked");
+          // Off the rows, so none is tinted as under the pointer.
+          await page.mouse.move(0, 0);
           await page.evaluate(() => document.fonts.ready);
           await expect
             .soft(dialog)
