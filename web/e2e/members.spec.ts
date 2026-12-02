@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
+import {
+  cellUnder,
+  createOrganization,
+  inviteDana,
+  orgTab,
+  pickMember,
+  signIn,
+  unique,
+} from "./helpers";
 
 /** The axe violations inside selector, in the light and dark themes. */
 function axeViolations(page: Page, selector: string) {
@@ -158,17 +166,11 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   await expect(dana.getByRole("heading", { level: 1, name: team })).toBeFocused();
   await expect(dana.getByRole("button", { name: /^Make Team / })).toHaveCount(0);
   await expect(
-    dana
-      .getByRole("row", { name: /Avery Operator/ })
-      .getByRole("cell")
-      .nth(1),
+    cellUnder(dana.getByRole("row", { name: /Avery Operator/ }), "Team role"),
   ).toHaveText("Team owner");
-  await expect(
-    dana
-      .getByRole("row", { name: /Dana Invitee/ })
-      .getByRole("cell")
-      .nth(1),
-  ).toHaveText("Team member");
+  await expect(cellUnder(dana.getByRole("row", { name: /Dana Invitee/ }), "Team role")).toHaveText(
+    "Team member",
+  );
 
   expect(asked).toEqual([]);
   await danaContext.close();

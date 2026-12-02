@@ -407,3 +407,17 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
   ];
   return fleet.slice(0, n);
 }
+
+/**
+ * The cell of row under the column headed header, found by the heading's
+ * place among its table's, so it stays right when a column is added before
+ * it, such as the box column of a table with selection. header is the
+ * heading's text, exactly.
+ */
+export function cellUnder(row: Locator, header: string): Locator {
+  if (header.includes('"'))
+    throw new Error(`a heading with a double quote can't be named here: ${header}`);
+  return row.locator(
+    `xpath=td[count(ancestor::table[1]/thead/tr/th[normalize-space(.)="${header}"]/preceding-sibling::th) + 1]`,
+  );
+}

@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
 import {
+  cellUnder,
   createOrganization,
   createTeam,
   csrf,
@@ -370,10 +371,7 @@ test("a Team role change and an Organization role change ask first, and say they
   await test.step("making Dana an Organization admin asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
     await orgTab(page, "Members").click();
-    const orgRole = page
-      .getByRole("row", { name: /Dana Invitee/ })
-      .getByRole("cell")
-      .nth(1);
+    const orgRole = cellUnder(page.getByRole("row", { name: /Dana Invitee/ }), "Role");
     await expect(orgRole).toHaveText("Member");
     const promote = page.getByRole("button", { name: "Make Organization admin: Dana Invitee" });
     await promote.click();
@@ -427,12 +425,9 @@ test("a Team role change and an Organization role change ask first, and say they
     await dialog.getByRole("button", { name: "Make Dana Invitee a member" }).click();
     await expect(dialog).toBeHidden();
     await expect(toasts).toContainText("Dana Invitee is no longer an Organization admin.");
-    await expect(
-      page
-        .getByRole("row", { name: /Dana Invitee/ })
-        .getByRole("cell")
-        .nth(1),
-    ).toHaveText("Member");
+    await expect(cellUnder(page.getByRole("row", { name: /Dana Invitee/ }), "Role")).toHaveText(
+      "Member",
+    );
     await settle(page);
     expect(sent).toHaveLength(1);
   });
