@@ -445,7 +445,7 @@ Each slice removes its pages from the scale test's list of known failures, so th
 9. **`Setting`'s errors and warnings** may be more than text, so one can hold a count that opens a list.
 10. `teamsThatSetTheirOwn` in `labels.ts`, a string, gave way to the component; `overrideFieldName` gives a setting's name.
 
-**How many Teams the overrides' answer holds (§11).** `GET /defaults/overrides` isn't capped: its queries have no `LIMIT`, and `maxItems: 100000` in `openapi.yaml` is only a schema bound. So it holds every Team's values, and filtering in the browser is right for this slice. It's one of the lists #478 says aren't paged yet (`listlimits_test.go`); paging the dialog waits for it.
+**How many Teams the overrides' answer holds (§11).** `GET /defaults/overrides` isn't capped: its queries have no `LIMIT`, and `maxItems: 100000` in `openapi.yaml` is only a schema bound. So it holds every Team's values, and filtering in the browser is right for this slice. It's one of the lists accepted unpaged on 2 Dec 2026, as it grows with the Teams, which are few (`listlimits_test.go`); paging the dialog waits until that hurts.
 
 **The scale test.** No entry in `knownFailures` was this slice's: it measures sideways scroll and row heights, and the Defaults page had neither problem; its wall of text (F11, F12) isn't measured. A third test in `scale.spec.ts` uses its 64 Teams: at 1280px, 390px and 320px the sentence, the dialog's status, its 64 rows, that the dialog fits the window, its table scrolls down and not sideways under a heading that sticks, where "Locked" goes, the search and a Team's link, and Escape's focus; axe on the open dialog in both themes; then the Lock's five and "and 59 more", and the question on leaving from a link inside that dialog.
 

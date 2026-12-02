@@ -37,10 +37,12 @@ const (
 	// one object's own parts, not with the Organization's people, Teams or
 	// app registrations (§3.4, "small by nature").
 	small
-	// notYet: it can grow with the Organization, and isn't paged yet. It's
-	// a known gap, tracked in #478: this list only shrinks, as each is
-	// paged.
-	notYet
+	// accepted: it grows with something bigger than one object's parts,
+	// such as a Team's members or Rotation bindings, or the Organization's
+	// Teams, and is accepted unpaged while none of these hurts at today's
+	// scale (decided 2 Dec 2026). Its why says what it grows with and why
+	// that's acceptable; page one when it hurts, and take it out.
+	accepted
 )
 
 type unpaged struct {
@@ -102,22 +104,29 @@ var unpagedLists = map[string]unpaged{
 	"listAllOrganizations organizations":  {kind: small, why: "the deployment's Organizations, for Platform operators"},
 	"listPlatformOperators operators":     {kind: small, why: "the deployment's Platform operators"},
 
-	// Not paged yet: each can grow with the Organization (§3.4). #478 tracks
-	// all nine.
-	"getTeamEmail choices": {kind: notYet,
-		why: "a Team's Notifications tab: each Team member's choice, a row a member, saved with the page's one Save"},
-	"listMyTeamEmail teams": {kind: notYet,
-		why: "Notifications' From your Teams: a row for each of the signed-in Account's Teams"},
-	"getRegisteredVault teamBindings": {kind: notYet, why: "a Registered vault's Rotation bindings counted per Team, a row a Team"},
-	"getRegisteredVault teamDefaults": {kind: notYet, why: "the Teams whose default Key Vault a vault is, a row a Team"},
-	"getKeyVaultSettings teamDefaultVaultUris": {kind: notYet,
-		why: "the Teams whose default Key Vault is an unregistered vault, a row a Team"},
-	"listRotationOverrides overrides": {kind: notYet,
-		why: "every value a Rotation binding sets for itself, which the Defaults page lists before a Lock clears them"},
-	"listRotationOverrides teamDefaults": {kind: notYet, why: "every value a Team sets for its Rotation bindings, a row a Team and value"},
-	"listTeamRotationOverrides overrides": {kind: notYet,
-		why: "every value a Team's Rotation bindings set for themselves, which its Rotation defaults list before a Lock clears them"},
-	"listTeamRotationOverrides bindingVaults": {kind: notYet, why: "the vaults of a Team's Rotation bindings that a Lock would move"},
+	// Accepted unpaged (§3.4): each grows with more than one object's parts,
+	// and none hurts at today's scale (decided 2 Dec 2026). Each says what
+	// it grows with and why that's acceptable for now.
+	"getTeamEmail choices": {kind: accepted,
+		why: "grows with a Team's members, a row a member, saved with the page's one Save; a Team stays small enough to load whole"},
+	"listMyTeamEmail teams": {kind: accepted,
+		why: "grows with the signed-in Account's own Teams, a row a Team; one person is on few Teams"},
+	"getRegisteredVault teamBindings": {kind: accepted,
+		why: "grows with the Teams that have Rotation bindings on one vault, a count a Team; Teams are few"},
+	"getRegisteredVault teamDefaults": {kind: accepted,
+		why: "grows with the Teams whose default Key Vault one vault is, a row a Team; Teams are few"},
+	"getKeyVaultSettings teamDefaultVaultUris": {kind: accepted,
+		why: "grows with the Teams whose default Key Vault is an unregistered vault, a row a Team; Teams are few"},
+	"listRotationOverrides overrides": {kind: accepted,
+		why: "grows with the Organization's Rotation bindings that set a value for themselves, which the Defaults page lists " +
+			"before a Lock clears them; few bindings override a default"},
+	"listRotationOverrides teamDefaults": {kind: accepted,
+		why: "grows with the Teams that set a value for their Rotation bindings, a row a Team and value; Teams are few"},
+	"listTeamRotationOverrides overrides": {kind: accepted,
+		why: "grows with one Team's Rotation bindings that set a value for themselves, which its Rotation defaults list " +
+			"before a Lock clears them; few of a Team's bindings override a default"},
+	"listTeamRotationOverrides bindingVaults": {kind: accepted,
+		why: "grows with the vaults one Team's Rotation bindings write to, that a Lock would move; a Team uses few vaults"},
 }
 
 // TestListEndpointsTakeALimit is the guard: each GET's answer in
