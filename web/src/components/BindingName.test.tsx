@@ -77,6 +77,27 @@ describe("BindingName", () => {
     expect(vault).toHaveClass("shrink-[1000]");
   });
 
+  it("on one line, never cuts a vault of 12 characters, however wide, once it's measured", () => {
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => DOMRect.fromRect({ width: 140, height: 16 }),
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    });
+    const { container } = render(
+      <BindingName
+        binding={{ ...onVault, registeredVault: { name: "WMWMWMWMWMWM" } }}
+        form="inline"
+        oneLine
+      />,
+    );
+    const vault = container.firstElementChild?.firstElementChild as HTMLElement;
+    expect(vault).toHaveClass("shrink-0");
+    expect(vault).not.toHaveClass("shrink-[1000]");
+    expect(vault.style.minWidth).toBe("");
+  });
+
   it("on one line, cuts the vault first, and has the whole name in its title only while cut", () => {
     const widths = vi
       .spyOn(HTMLElement.prototype, "scrollWidth", "get")

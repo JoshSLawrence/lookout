@@ -995,7 +995,7 @@ test("a binding's name on one line has the slash a space after its vault, cut or
 }) => {
   await openGallery(page);
   const links = page.getByTestId("binding-names-one-line").getByRole("link");
-  await expect(links).toHaveCount(4);
+  await expect(links).toHaveCount(5);
   const measured = await links.evaluateAll((all) =>
     all.map((a) => {
       const [vault, separator] = [...(a.firstElementChild?.children ?? [])];
@@ -1021,6 +1021,8 @@ test("a binding's name on one line has the slash a space after its vault, cut or
     ["Northwind subsidiary Key Vault for the EMEA data platform migration", true],
     ["kv-payroll-scratch.vault.azure.net", true],
     ["kv-ui-lit-dev", false],
+    // 12 wide letters are never cut, though the box is short of room.
+    ["WMWMWMWMWMWM", false],
   ]);
   for (const m of measured) {
     // One space of 12px text, and no more.

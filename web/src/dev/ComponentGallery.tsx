@@ -472,6 +472,12 @@ const narrowVault = {
   vaultUri: "https://kv-ui-lit-dev.vault.azure.net/",
   keyVaultSecretName: "test-secret",
 };
+/** 12 wide letters, which keep their whole width: the secret's name gives way. */
+const wideVault = {
+  registeredVault: { name: "WMWMWMWMWMWM" },
+  vaultUri: "https://kv-wide.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
 
 /**
  * A Rotation binding's name where its vault isn't in view (BindingName):
@@ -504,7 +510,7 @@ function BindingNames() {
         data-testid="binding-names-one-line"
         className="mt-1.5 flex w-60 max-w-full flex-col gap-1 rounded-lg border border-border p-3 text-xs text-fg-2"
       >
-        {[...sameName, narrowVault].map((b) => (
+        {[...sameName, narrowVault, wideVault].map((b) => (
           <span key={b.vaultUri} className="flex min-w-0 items-baseline gap-1">
             <span className="shrink-0">of </span>
             <a href="#names" className={cx(dataLinkStyles, "flex min-w-0")}>

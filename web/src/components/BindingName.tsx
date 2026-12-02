@@ -89,11 +89,12 @@ function textWidth(el: Element | null): number | undefined {
 }
 
 /**
- * The inline form on one line, cut: the vault gives way first, keeping 12
- * characters and its ellipsis (13ch), or its whole text where that's
- * narrower, as 13 narrow letters can be, so its box is never wider than its
- * text and no gap opens before the slash; a longer one shrinks a thousand
- * times faster than the secret's name, which then gives way. Its title is
+ * The inline form on one line, cut: a vault of 12 characters or fewer is
+ * never cut, however wide its letters. A longer one gives way first, a
+ * thousand times faster than the secret's name, keeping 12 characters and
+ * its ellipsis (13ch), or its whole text where that's narrower, as 13
+ * narrow letters can be, so its box is never wider than its text and no gap
+ * opens before the slash; then the secret's name gives way. Its title is
  * the whole name while either is cut.
  */
 function OneLine({
@@ -129,7 +130,8 @@ function OneLine({
       resized?.disconnect();
     };
   }, [vault, b.keyVaultSecretName]);
-  // Until its text is measured, by its length.
+  // Longer than 12 characters, it may be cut; until its text is measured,
+  // down to 13ch.
   const long = vault.length > 12;
   return (
     <span
@@ -139,11 +141,16 @@ function OneLine({
     >
       <span
         ref={vaultRef}
-        style={natural === undefined ? undefined : { minWidth: `min(13ch, ${String(natural)}px)` }}
+        style={
+          long && natural !== undefined
+            ? { minWidth: `min(13ch, ${String(natural)}px)` }
+            : undefined
+        }
         className={cx(
           "truncate",
           host && "font-mono",
-          natural === undefined && !long ? "shrink-0" : "shrink-[1000]",
+          // 12 characters or fewer are never cut, however wide their letters.
+          long ? "shrink-[1000]" : "shrink-0",
           natural === undefined && long && "min-w-[13ch]",
         )}
       >
