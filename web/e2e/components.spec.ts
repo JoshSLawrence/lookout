@@ -141,6 +141,16 @@ for (const palette of palettes) {
           expect(await axeViolations(page)).toEqual([]);
         });
 
+        test("with a count's list open in a dialog", async ({ page }) => {
+          await page.getByRole("button", { name: "12 Teams" }).click();
+          const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+          await expect(dialog.getByRole("status")).toHaveText("12 Teams · 2 Locked");
+          expect(await axeViolations(page)).toEqual([]);
+          await dialog.getByRole("searchbox", { name: "Search Teams" }).fill("commerce");
+          await expect(dialog.getByRole("status")).toHaveText("2 of 12 Teams · “commerce”");
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
         test("with a Combobox's list open", async ({ page }) => {
           await openTeams(page);
           expect(await axeViolations(page)).toEqual([]);

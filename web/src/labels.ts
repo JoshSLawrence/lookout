@@ -1711,6 +1711,11 @@ const overrideFieldNames: Record<string, string> = {
   deletionWarningOffsetDays: "deletion-warning offset",
 };
 
+/** The name of the default an override's field sets, in a sentence: "rotation threshold". */
+export function overrideFieldName(field: string): string {
+  return overrideFieldNames[field] ?? field;
+}
+
 /** What keeps an override, and which value it is. */
 type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
   /**
@@ -1741,22 +1746,6 @@ export function describeTeamDefault(
   t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
 ): string {
   return `${overrideFieldNames[t.field] ?? t.field} ${String(t.days)} days, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
-}
-
-/**
- * The Teams that set their own value of one Organization default, as a
- * sentence: "2 Teams set their own: Payments (45 days, Locked) and Identity
- * (20 days)."
- */
-export function teamsThatSetTheirOwn(
-  teams: Pick<TeamDefaultOverride, "team" | "days" | "locked">[],
-): string {
-  const each = teams.map((t) => `${t.team} (${String(t.days)} days${t.locked ? ", Locked" : ""})`);
-  const list =
-    each.length > 1
-      ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
-      : (each[0] ?? "");
-  return `${teams.length === 1 ? "1 Team sets its own" : `${String(teams.length)} Teams set their own`}: ${list}.`;
 }
 
 /**

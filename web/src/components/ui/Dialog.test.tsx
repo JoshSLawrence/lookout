@@ -121,6 +121,29 @@ describe("Dialog", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("empties a search box with text on Escape, and closes on the next", async () => {
+    render(
+      <Dialog trigger={<Button>Teams</Button>} title="Teams">
+        <Input type="search" aria-label="Search Teams" defaultValue="" />
+      </Dialog>,
+    );
+    const trigger = screen.getByRole("button", { name: "Teams" });
+    await userEvent.click(trigger);
+    const search = screen.getByRole("searchbox", { name: "Search Teams" });
+    await userEvent.type(search, "pay");
+
+    // The dialog leaves that Escape to the box: a SearchBox empties itself
+    // on it, as a browser's own search input does.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Teams" })).toBeInTheDocument();
+
+    // Empty, Escape is the dialog's.
+    await userEvent.clear(search);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it("closes from Cancel", async () => {
     render(<ClaimDialog />);
     await userEvent.click(screen.getByRole("button", { name: "Claim" }));

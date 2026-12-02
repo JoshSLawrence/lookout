@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeInEachTheme } from "./axe";
 import { fakeContoso, signIn, unique } from "./helpers";
 
 // No page scrolls sideways when the names in it are long, and no table
@@ -505,5 +506,194 @@ test("on a Rotation binding's page, the breadcrumb keeps a way up, and the title
     expect(open.width, "the open page shows").toBeGreaterThan(50);
     expect(parent.inBar && open.inBar).toBe(true);
     await expect(crumbs.getByRole("link", { name: appName })).toBeVisible();
+  });
+});
+
+// A setting's help names up to three Teams that set their own value of it;
+// more are a count that opens them in a dialog, and a Lock's Callout lists
+// five, then the rest in the same kind of dialog (direction.md, Counts that
+// stand for a list; ui-review-at-scale.md §5.3). The dialog only reads, so
+// the page's one Save, and the question on leaving, are as they were.
+test("on Defaults, the 64 Teams that set their own Lifetime are a count that opens them", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(180_000);
+  await signIn(page, /Avery Operator/);
+  const path = scale.paths.find(([name]) => name === "Defaults")?.[1] ?? "";
+  const main = page.getByRole("main");
+  const count = main.getByRole("button", { name: "64 Teams" });
+  const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+  const search = dialog.getByRole("searchbox", { name: "Search Teams" });
+  const status = dialog.getByRole("status");
+  const table = dialog.getByRole("table", { name: "Teams that set their own Lifetime" });
+  const rows = table.locator("tbody tr");
+  const bar = page.getByRole("region", { name: "Unsaved changes" });
+
+  /** Whether the page, the dialog and its table fit the window, without scrolling sideways. */
+  const fits = () =>
+    page.evaluate(() => {
+      const doc = document.documentElement;
+      const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+      const scroller = document.querySelector('[role="dialog"] table')?.parentElement;
+      return {
+        pageScrolls: doc.scrollWidth - doc.clientWidth,
+        inWindow:
+          box !== undefined &&
+          box.left >= 0 &&
+          box.top >= 0 &&
+          box.right <= window.innerWidth &&
+          box.bottom <= window.innerHeight,
+        tableScrollsSideways: scroller ? scroller.scrollWidth - scroller.clientWidth : -1,
+        tableScrollsDown: scroller ? scroller.scrollHeight > scroller.clientHeight : false,
+      };
+    });
+
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+    [320, 568],
+    // A phone on its side, and a small one: Close stays in view, and
+    // nothing runs under it.
+    [844, 390],
+    [568, 320],
+  ] as const) {
+    await test.step(`at ${String(width)}px`, async () => {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await expect(count).toBeVisible(pageReady);
+      await expect(count.locator("..")).toHaveText("64 Teams set their own, 6 of them Locked.");
+      // The three other defaults name no Team.
+      await expect(main.getByText(/set their own|sets its own/)).toHaveCount(1);
+
+      await count.click();
+      await expect(dialog).toHaveAccessibleDescription("The Organization default is 180 days.");
+      await expect(search).toBeFocused();
+      await expect(search).toHaveAttribute("placeholder", "Team name contains…");
+      await expect(status).toHaveText("64 Teams · 6 Locked");
+      await expect(rows).toHaveCount(64);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await fits()).toEqual({
+        pageScrolls: 0,
+        inWindow: true,
+        tableScrollsSideways: 0,
+        tableScrollsDown: true,
+      });
+      // However short the window, Close is in view without scrolling the
+      // dialog: the table gives way, and what's shown of it ends above Close.
+      const close = dialog.getByRole("button", { name: "Close" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      const [tableBottom, closeTop] = await Promise.all([
+        // The table's bottom as it's drawn: cut by each box around it that
+        // doesn't let what it holds spill out.
+        table.evaluate((el) => {
+          let bottom = el.getBoundingClientRect().bottom;
+          for (let box = el.parentElement; box; box = box.parentElement) {
+            if (getComputedStyle(box).overflowY !== "visible") {
+              bottom = Math.min(bottom, box.getBoundingClientRect().bottom);
+            }
+          }
+          return bottom;
+        }),
+        close.evaluate((el) => el.getBoundingClientRect().top),
+      ]);
+      expect(tableBottom, "the table ends above Close").toBeLessThanOrEqual(closeTop + 0.5);
+      // The heading stays at the top as the table scrolls inside the dialog.
+      const scroller = table.locator("..");
+      await scroller.evaluate((el) => {
+        el.scrollTop = 400;
+      });
+      const [heading, box] = await Promise.all([
+        table.locator("thead th").first().boundingBox(),
+        scroller.boundingBox(),
+      ]);
+      expect(Math.abs((heading?.y ?? 0) - (box?.y ?? 0)), "the heading sticks").toBeLessThan(2);
+
+      // A Locked Team: in the Lock column, or on a phone under its name.
+      const locked = rows.filter({ hasText: "Payments Platform 01 Operations" });
+      const lockColumn = locked.locator("td").nth(2);
+      const underName = locked.locator("td").first().getByText("Locked");
+      if (width >= 640) {
+        await expect(lockColumn).toHaveText("Locked");
+        await expect(underName).toBeHidden();
+      } else {
+        await expect(lockColumn).toBeHidden();
+        await expect(underName).toBeVisible();
+        await expect(table.getByRole("columnheader", { name: "Lock" })).toBeHidden();
+      }
+
+      // It narrows as it's typed, and each Team links to its Defaults tab.
+      await search.fill("07");
+      await expect(status).toHaveText("1 of 64 Teams · “07”");
+      await expect(rows).toHaveCount(1);
+      await expect(
+        rows.getByRole("link", { name: "Payments Platform 07 Operations" }),
+      ).toHaveAttribute("href", /\/teams\/[0-9a-f-]+\?tab=defaults$/);
+
+      if (width === 1280) {
+        for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
+          expect(violation, "axe, with the dialog open").toBeUndefined();
+        }
+      }
+
+      // Escape empties the search, then closes, with focus on the count.
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveValue("");
+      await expect(status).toHaveText("64 Teams · 6 Locked");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(count).toBeFocused();
+      // Opening and closing it changed nothing.
+      await expect(bar).toBeHidden();
+    });
+  }
+
+  await test.step("a Lock lists five of what it clears, and the rest in a dialog", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await main.getByRole("checkbox", { name: "Lock the Lifetime" }).check();
+    await expect(bar).toContainText("1 unsaved change");
+    await expect(main.getByText("Locking clears 64 Team defaults:")).toBeVisible();
+    const list = main.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
+    await expect(list.getByRole("listitem")).toHaveCount(5);
+    const more = main.getByRole("button", { name: "and 59 more" });
+    await more.click();
+    const clears = page.getByRole("dialog", {
+      name: "Team defaults and overrides the Lock clears",
+    });
+    await expect(clears.getByRole("status")).toHaveText("64 Team defaults · 6 Locked");
+    await expect(clears.locator("tbody tr")).toHaveCount(64);
+    for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
+      expect(violation, "axe, with what a Lock clears open").toBeUndefined();
+    }
+    await clears.getByRole("button", { name: "Close" }).click();
+    await expect(more).toBeFocused();
+    // The Lock is still the one change.
+    await expect(bar).toContainText("1 unsaved change");
+
+    // A Team's link, with the Lock unsaved, asks first; Keep editing stays,
+    // with the dialog it was in.
+    await more.click();
+    await clears.getByRole("link", { name: "Payments Platform 02 Operations" }).click();
+    const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(leave).toBeHidden();
+    await expect(clears).toBeVisible();
+    await expect(page).toHaveURL(path);
+    // While the dialog is open, the page under it is hidden from the
+    // accessibility tree, the bar too; closed, the change is still there.
+    await page.keyboard.press("Escape");
+    await expect(clears).toBeHidden();
+    await expect(more).toBeFocused();
+    await expect(bar).toContainText("1 unsaved change");
+
+    // Discard changes goes to the Team's Defaults tab, and nothing was saved.
+    await more.click();
+    await clears.getByRole("link", { name: "Payments Platform 02 Operations" }).click();
+    await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(/\/teams\/[0-9a-f-]+\?tab=defaults$/);
+    await page.goto(path);
+    await expect(count).toBeVisible(pageReady);
+    await expect(main.getByRole("checkbox", { name: "Lock the Lifetime" })).not.toBeChecked();
   });
 });

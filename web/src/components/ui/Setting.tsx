@@ -45,9 +45,10 @@ export function Setting({
    * before its label, and "not saved" after it. Its Lock has its own.
    */
   changed?: boolean;
-  errors?: string[];
+  /** Each a sentence: text, or text with a count that opens a list. */
+  errors?: ReactNode[];
   /** Each shown after "Warning:". */
-  warnings?: string[];
+  warnings?: ReactNode[];
   lock?: SettingLock;
   /**
    * Whether the input is a group of controls, such as a radiogroup, which
@@ -86,14 +87,14 @@ export function Setting({
         </p>
         {children}
         <div id={`${id}-errors`}>
-          {errors.map((message) => (
-            <p key={message} className="mt-1 text-xs text-danger">
+          {errors.map((message, i) => (
+            <p key={messageKey(message, i)} className="mt-1 text-xs text-danger">
               {message}
             </p>
           ))}
-          {warnings.map((message) => (
+          {warnings.map((message, i) => (
             <p
-              key={message}
+              key={messageKey(message, i)}
               className="mt-1.5 rounded-sm bg-warning-soft px-2 py-1.5 text-xs text-warning-soft-fg"
             >
               Warning: {message}
@@ -122,6 +123,11 @@ export function Setting({
       </div>
     </div>
   );
+}
+
+/** A message's key: its text, or where it is when it's more than text. */
+function messageKey(message: ReactNode, i: number): string {
+  return typeof message === "string" ? message : `#${String(i)}`;
 }
 
 /** A Setting whose input is a number, or a list of them, typed as text. */

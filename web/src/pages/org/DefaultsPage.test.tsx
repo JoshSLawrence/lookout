@@ -3,8 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 
-import { CSRF_HEADER, type EntraTenant } from "../../api/client";
-import { orgDefaultsQuery, orgQuery, rotationOverridesQuery } from "../../api/queries";
+import { CSRF_HEADER, type EntraTenant, type TeamDefaultOverride } from "../../api/client";
+import {
+  entraTenantsQuery,
+  orgDefaultsQuery,
+  orgQuery,
+  rotationOverridesQuery,
+} from "../../api/queries";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -701,12 +706,13 @@ describe("Organization defaults", () => {
     );
     renderApp("/o/contoso/defaults");
     await field("Rotation threshold (days)");
-    expect(
-      await screen.findByText(
-        "2 Teams set their own: Identity (20 days) and Payments (45 days, Locked).",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("1 Team sets its own: Payments (365 days).")).toBeInTheDocument();
+    const twoTeams = await screen.findByText(/^2 Teams set their own:/);
+    expect(twoTeams).toHaveTextContent(
+      "2 Teams set their own: Identity (20 days) and Payments (45 days, Locked).",
+    );
+    expect(screen.getByText(/^1 Team sets its own:/)).toHaveTextContent(
+      "1 Team sets its own: Payments (365 days).",
+    );
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation threshold" }));
     expect(
@@ -784,6 +790,474 @@ describe("Organization defaults", () => {
 
     await userEvent.click(lock);
     expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
+  });
+});
+
+/** Teams that set their own value of field, the first locked of them Locked. */
+function teamDefaults(
+  names: string[],
+  field: TeamDefaultOverride["field"] = "lifetimeDays",
+  locked = 0,
+  days = 90,
+): TeamDefaultOverride[] {
+  return names.map((team, i) => ({
+    teamId: `a0a0a0a0-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+    team,
+    field,
+    days,
+    locked: i < locked,
+  }));
+}
+
+/** n Teams' names: "Payments Platform 01 Operations" and on. */
+function manyTeams(n: number) {
+  return Array.from(
+    { length: n },
+    (_, i) => `Payments Platform ${String(i + 1).padStart(2, "0")} Operations`,
+  );
+}
+
+/** The rows of a table, but its heading's. */
+function bodyRows(table: HTMLElement) {
+  return within(table).getAllByRole("row").slice(1);
+}
+
+describe("Organization defaults, when many Teams set their own (#397)", () => {
+  it("names up to three Teams, as links to their Defaults tabs, and counts four", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [],
+        teamDefaults: [
+          ...teamDefaults(["Analytics", "Identity", "Payments Platform"], "lifetimeDays", 1),
+          ...teamDefaults(
+            ["Analytics", "Identity", "Payments", "Search"],
+            "rotationThresholdDays",
+            1,
+            20,
+          ),
+        ],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const three = await screen.findByText(/^3 Teams set their own:/);
+    expect(three).toHaveTextContent(
+      "3 Teams set their own: Analytics (90 days, Locked), Identity (90 days) and Payments Platform (90 days).",
+    );
+    expect(
+      within(three)
+        .getAllByRole("link")
+        .map((a) => [a.textContent, a.getAttribute("href")]),
+    ).toEqual([
+      ["Analytics", "/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000001?tab=defaults"],
+      ["Identity", "/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000002?tab=defaults"],
+      ["Payments Platform", "/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000003?tab=defaults"],
+    ]);
+
+    // Four are a count, which names none of them.
+    const four = screen.getByText(/set their own, 1 of them Locked\.$/);
+    expect(four).toHaveTextContent(/^4 Teams set their own, 1 of them Locked\.$/);
+    expect(within(four).queryByRole("link")).not.toBeInTheDocument();
+    expect(
+      within(four).getByRole("button", { name: "4 Teams that set their own rotation threshold" }),
+    ).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.queryByText(/Search \(20 days\)/)).not.toBeInTheDocument();
+  });
+
+  it("opens the Teams from the count in a dialog that filters as you type, and Escape gives focus back to the count", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [],
+        teamDefaults: teamDefaults(
+          [...manyTeams(61), "Commerce", "Commerce EMEA", "Commerce Squad"],
+          "lifetimeDays",
+          6,
+        ).map((t) => (t.team === "Commerce Squad" ? { ...t, locked: true, days: 365 } : t)),
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const count = await screen.findByRole("button", {
+      name: "64 Teams that set their own Lifetime",
+    });
+    expect(count.parentElement).toHaveTextContent("64 Teams set their own, 7 of them Locked.");
+    await userEvent.click(count);
+
+    const dialog = screen.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+    expect(dialog).toHaveAccessibleDescription("The Organization default is 180 days.");
+    const search = within(dialog).getByRole("searchbox", { name: "Search Teams" });
+    expect(search).toHaveFocus();
+    expect(search).toHaveAttribute("placeholder", "Team name contains…");
+    const status = within(dialog).getByRole("status");
+    expect(status).toHaveTextContent("64 Teams · 7 Locked");
+    const table = within(dialog).getByRole("table", { name: "Teams that set their own Lifetime" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Team", "Lifetime", "Lock"]);
+    expect(bodyRows(table)).toHaveLength(64);
+    const first = within(table).getByRole("link", { name: "Payments Platform 01 Operations" });
+    expect(first).toHaveAttribute(
+      "href",
+      "/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000001?tab=defaults",
+    );
+    expect(
+      within(dialog)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Close"]);
+
+    // The rows narrow as it's typed. The count follows once typing stops,
+    // so it isn't read out at every key.
+    await userEvent.type(search, "commerce");
+    expect(bodyRows(table)).toHaveLength(3);
+    expect(status).toHaveTextContent("64 Teams · 7 Locked");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("3 of 64 Teams · “commerce”");
+    });
+    expect(bodyRows(table).map((r) => r.textContent)).toEqual([
+      "Commerce90 days",
+      "Commerce EMEA90 days",
+      // Locked, under the name on a phone, and in its column.
+      "Commerce SquadLocked365 daysLocked",
+    ]);
+    await userEvent.type(search, " qzx");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("0 of 64 Teams · “commerce qzx”");
+    });
+    expect(bodyRows(table).map((r) => r.textContent)).toEqual(["No Team matches “commerce qzx”."]);
+
+    // Escape first empties the search, then closes, with focus on the count.
+    await userEvent.keyboard("{Escape}");
+    expect(search).toHaveValue("");
+    expect(status).toHaveTextContent("64 Teams · 7 Locked");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(count).toHaveFocus();
+
+    // It opens again with its search empty.
+    await userEvent.click(count);
+    expect(screen.getByRole("searchbox", { name: "Search Teams" })).toHaveValue("");
+  });
+
+  it("only reads: the save bar keeps its changes, and opening it adds none", async () => {
+    useDefaults();
+    const sent: string[] = [];
+    server.use(
+      handlers.rotationOverrides({ overrides: [], teamDefaults: teamDefaults(manyTeams(12)) }),
+    );
+    server.events.on("request:start", ({ request }) => {
+      if (request.method !== "GET") sent.push(`${request.method} ${request.url}`);
+    });
+    renderApp("/o/contoso/defaults");
+    const count = await screen.findByRole("button", {
+      name: "12 Teams that set their own Lifetime",
+    });
+
+    // Nothing changed: it opens and closes with no save bar.
+    await userEvent.click(count);
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search Teams" }), "01");
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(count).toHaveFocus();
+    expect(bar()).not.toBeInTheDocument();
+
+    // One change: the bar keeps it through the dialog.
+    await changeThreshold();
+    expect(within(theBar()).getByText("1 unsaved change")).toBeInTheDocument();
+    await userEvent.click(count);
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search Teams" }), "02{Enter}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(within(theBar()).getByText("1 unsaved change")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    server.events.removeAllListeners("request:start");
+  });
+
+  it("lists five of what a Lock clears, then the rest in a dialog", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso HR Sync",
+            keyVaultSecretName: "hr-sync-secret",
+            field: "lifetimeDays",
+            days: 365,
+          },
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000002",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: null,
+            field: "lifetimeDays",
+            days: 180,
+          },
+        ],
+        teamDefaults: teamDefaults(manyTeams(7), "lifetimeDays", 2),
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await screen.findByRole("button", { name: "7 Teams that set their own Lifetime" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
+
+    expect(
+      await screen.findByText("Locking clears 7 Team defaults and 2 overrides:"),
+    ).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Lifetime 90 days, the Team default of Payments Platform 01 Operations, Locked",
+      "Lifetime 90 days, the Team default of Payments Platform 02 Operations, Locked",
+      "Lifetime 90 days, the Team default of Payments Platform 03 Operations",
+      "Lifetime 90 days, the Team default of Payments Platform 04 Operations",
+      "Lifetime 90 days, the Team default of Payments Platform 05 Operations",
+    ]);
+    const more = screen.getByRole("button", { name: "and 4 more" });
+    await userEvent.click(more);
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Team defaults and overrides the Lock clears",
+    });
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "9 Team defaults and overrides · 2 Locked",
+    );
+    const table = within(dialog).getByRole("table");
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Team or Rotation binding", "Lifetime", "Lock"]);
+    expect(bodyRows(table)).toHaveLength(9);
+    // A binding without a Key Vault secret's name is named once.
+    expect(
+      bodyRows(table)
+        .map((r) => r.textContent)
+        .filter((t) => t.includes("Contoso Payroll API")),
+    ).toEqual(["Rotation binding of Contoso Payroll API180 days"]);
+    expect(within(table).getByRole("link", { name: "hr-sync-secret" })).toHaveAttribute(
+      "href",
+      "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1b1b1b1-0000-4000-8000-000000000001",
+    );
+    await userEvent.type(
+      within(dialog).getByRole("searchbox", {
+        name: "Search Teams, Key Vault secrets and app registrations",
+      }),
+      "hr sync",
+    );
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
+        "1 of 9 Team defaults and overrides · “hr sync”",
+      );
+    });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(more).toHaveFocus();
+  });
+
+  it("lists all five a Lock clears, with no more", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({ overrides: [], teamDefaults: teamDefaults(manyTeams(5)) }),
+    );
+    renderApp("/o/contoso/defaults");
+    await screen.findByRole("button", { name: "5 Teams that set their own Lifetime" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
+    const list = await screen.findByRole("list", {
+      name: "Team defaults and overrides the Lock clears",
+    });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: /more$/ })).not.toBeInTheDocument();
+  });
+
+  it("warns once for the Entra tenants that share a passwordLifetime limit", async () => {
+    useDefaults([
+      entraTenant("Contoso", 365),
+      entraTenant("Fabrikam", 545),
+      entraTenant("Northwind Traders", 365),
+    ]);
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/Northwind/);
+    });
+    const description = () =>
+      document.getElementById(lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "");
+    expect([...(description()?.children ?? [])].map((p) => p.textContent)).toEqual([
+      "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
+      'Warning: The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the allowed Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy. Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.',
+    ]);
+
+    // A changed Lifetime over the limit is one error for the two.
+    await userEvent.selectOptions(lifetime, "545");
+    expect(lifetime).toHaveAttribute("aria-invalid", "true");
+    expect(lifetime).toHaveAccessibleDescription(
+      /The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policies\./,
+    );
+    expect(description()?.textContent.match(/a Lifetime of 545 days/g)).toHaveLength(1);
+  });
+
+  it("counts more than three Entra tenants in the warning, and the count lists them", async () => {
+    const names = ["Contoso", "Fabrikam", "Litware", "Northwind Traders"];
+    useDefaults(names.map((n) => entraTenant(n, 365)));
+    renderApp("/o/contoso/defaults");
+    const count = await screen.findByRole("button", {
+      name: "4 Entra tenants: Contoso, Fabrikam, Litware, Northwind Traders",
+    });
+    expect(count.closest("p")).toHaveTextContent(
+      "Warning: The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days.",
+    );
+    await userEvent.click(count);
+    const popover = screen.getByRole("dialog", {
+      name: "The Entra tenants whose policies limit client secrets to 365 days",
+    });
+    expect(popover).toHaveTextContent("ContosoFabrikamLitwareNorthwind Traders");
+  });
+
+  it("names each setting's count for its setting", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [],
+        teamDefaults: [
+          ...teamDefaults(manyTeams(4), "lifetimeDays"),
+          ...teamDefaults(manyTeams(4), "headsUpOffsetDays", 0, 45),
+        ],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const lifetime = await screen.findByRole("button", {
+      name: "4 Teams that set their own Lifetime",
+    });
+    const headsUp = screen.getByRole("button", {
+      name: "4 Teams that set their own heads-up offset",
+    });
+    // Each name starts with what it shows.
+    expect(lifetime).toHaveTextContent(/^4 Teams$/);
+    expect(headsUp).toHaveTextContent(/^4 Teams$/);
+  });
+
+  it("opens more than ten Entra tenants of a warning in a dialog, and an error for them blocks Save", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `Contoso ${String(i + 1).padStart(2, "0")}`);
+    useDefaults(names.map((n) => entraTenant(n, 365)));
+    renderApp("/o/contoso/defaults");
+    const count = await screen.findByRole("button", {
+      name: "12 Entra tenants whose policies limit client secrets to 365 days",
+    });
+    expect(count).toHaveTextContent(/^12 Entra tenants$/);
+    expect(count.closest("p")).toHaveTextContent(
+      "Warning: The app management policies of 12 Entra tenants limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days.",
+    );
+    await userEvent.click(count);
+    const dialog = screen.getByRole("dialog", {
+      name: "Entra tenants whose policies limit client secrets to 365 days",
+    });
+    expect(within(dialog).getByRole("status")).toHaveTextContent("12 Entra tenants");
+    expect(bodyRows(within(dialog).getByRole("table")).map((r) => r.textContent)).toEqual(names);
+    expect(within(dialog).getByRole("searchbox", { name: "Search Entra tenants" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(count).toHaveFocus();
+
+    // A Lifetime over their limit is an error, which Save names and doesn't send.
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    await userEvent.selectOptions(lifetime, "545");
+    expect(lifetime).toHaveAttribute("aria-invalid", "true");
+    expect(lifetime).toHaveAccessibleDescription(
+      /The app management policies of 12 Entra tenants limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\./,
+    );
+    expect(lifetime).not.toHaveAccessibleDescription(/Warning/);
+    await expectSaveRefused(/^Lifetime$/);
+  });
+
+  it("keeps what the API refused for an Entra tenant the page doesn't know yet", async () => {
+    useDefaults();
+    const perTenant = (tenant: string, limit: number) =>
+      `The app management policy of Entra tenant "${tenant}" limits client secrets to ${String(limit)} days (passwordLifetime), so a Lifetime of 730 days would be refused. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policy.`;
+    server.use(
+      handlers.setOrgDefaultsInvalid({
+        code: "invalid_organization_defaults",
+        message: "The Organization defaults break a rule.",
+        violations: [
+          ["Contoso", 365],
+          ["Fabrikam", 545],
+        ].map(([t, limit]) => ({
+          field: "lifetime.days",
+          rule: "lifetime_policy_cap" as const,
+          message: perTenant(String(t), Number(limit)),
+        })),
+      }),
+    );
+    const { queryClient } = renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    await userEvent.selectOptions(lifetime, "730");
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Fabrikam"/);
+    });
+
+    // It knows Contoso's policy now, and says it itself; Fabrikam's, which
+    // only the API knows, stays.
+    server.use(handlers.entraTenants({ entraTenants: [entraTenant("Contoso", 365)] }));
+    await queryClient.refetchQueries({ queryKey: entraTenantsQuery("contoso").queryKey });
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/so it would refuse the allowed Lifetimes/);
+    });
+    const description = lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "";
+    const messages = [...(document.getElementById(description)?.children ?? [])].map(
+      (p) => p.textContent,
+    );
+    expect(messages.filter((m) => m === perTenant("Contoso", 365))).toHaveLength(1);
+    expect(messages).toContain(perTenant("Fabrikam", 545));
+  });
+
+  it("doesn't repeat what the API refused for each Entra tenant, where the page says it once", async () => {
+    useDefaults();
+    const perTenant = (tenant: string) =>
+      `The app management policy of Entra tenant "${tenant}" limits client secrets to 365 days (passwordLifetime), so a Lifetime of 545 days would be refused. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policy.`;
+    server.use(
+      handlers.setOrgDefaultsInvalid({
+        code: "invalid_organization_defaults",
+        message: "The Organization defaults break a rule.",
+        violations: ["Contoso", "Northwind Traders"].map((t) => ({
+          field: "lifetime.days",
+          rule: "lifetime_policy_cap" as const,
+          message: perTenant(t),
+        })),
+      }),
+    );
+    const { queryClient } = renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    // Lookout doesn't know the policies yet, so the API says why, for each.
+    await userEvent.selectOptions(lifetime, "545");
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Northwind Traders"/);
+    });
+    expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Contoso"/);
+
+    // Now it knows them, and says it once for both.
+    server.use(
+      handlers.entraTenants({
+        entraTenants: [entraTenant("Contoso", 365), entraTenant("Northwind Traders", 365)],
+      }),
+    );
+    await queryClient.refetchQueries({ queryKey: entraTenantsQuery("contoso").queryKey });
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(
+        /The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\./,
+      );
+    });
+    expect(lifetime).not.toHaveAccessibleDescription(/Entra tenant "/);
   });
 });
 
