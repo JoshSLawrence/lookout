@@ -460,6 +460,33 @@ describe("the Requests view", () => {
     expect(membership).toHaveTextContent(/Membership request→to join Payments/);
   });
 
+  // Requested by is cut at two lines, and a Claim request names its
+  // requester nowhere else, so the expanded row has the name whole
+  // (direction.md, Names: a cut name is one click from whole).
+  it("names who asked, whole, above what they wrote, in the expanded row", async () => {
+    useOrg();
+    const longName =
+      "Amara Meyer-Thompson (Contractor, Enterprise Identity and Access Management Platform Engineering, EMEA)";
+    serveRequests({
+      claimPending: [{ ...claimRequest, requestedBy: { ...avery, displayName: longName } }],
+    });
+    renderApp("/o/contoso/requests");
+    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    await userEvent.click(
+      within(table).getByRole("button", {
+        name: "Show the justification of the Payments Team’s request for Data Export",
+      }),
+    );
+    const details = within(table).getAllByRole("definition")[0]?.closest("dl");
+    if (!details) throw new Error("the expanded row has no list of details");
+    expect([...details.querySelectorAll("dt, dd")].map((el) => el.textContent)).toEqual([
+      "Requested by",
+      longName,
+      "Justification",
+      "Payments runs the nightly export.",
+    ]);
+  });
+
   it("offers to clear filters when nothing matches them", async () => {
     useOrg();
     serveRequests({ membershipPending: [membershipRequest] });

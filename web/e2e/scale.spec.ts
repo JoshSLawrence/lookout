@@ -40,24 +40,21 @@ const knownFailures = new Map<string, string>([
   // Who is two lines at most since slice 8 (F24). What's sentence still
   // names each object whole, such as the 180-character app registration
   // and the 123-character Key Vault secret, and a Team's Activity is a
-  // stacked table at 1280px, beside the Team page's rail: in no slice
+  // stacked table at 1280px, beside the Team page's rail: #496
   // (ui-review-at-scale.md, As built: slice 8).
   [
     "App registration, Activity at 1280px: Activity has a row taller than 120px",
-    "What's sentence, no slice yet",
+    "What's sentence, #496",
   ],
   // A Team's members are #391's (ui-review-at-scale.md §10).
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
   // Found by this test, #414: a member's name in Team members' choices.
   ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
   ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
-  [
-    "Team, Activity at 1280px: Activity has a row taller than 120px",
-    "What's sentence, no slice yet",
-  ],
+  ["Team, Activity at 1280px: Activity has a row taller than 120px", "What's sentence, #496"],
   // Found by this test, #414: a delivery's subject names the Team in full.
   ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
-  ["Audit log at 1280px: Audit log has a row taller than 120px", "What's sentence, no slice yet"],
+  ["Audit log at 1280px: Audit log has a row taller than 120px", "What's sentence, #496"],
 ]);
 
 const widths = [1280, 390] as const;
@@ -262,6 +259,13 @@ test.beforeAll(async ({ browser }, testInfo) => {
     justification: "We run the CRM's nightly export.",
   });
   await api("POST", `${o}/invitations`, { email: `scale-${org.suffix}@fabrikam.example` });
+  // And one Avery denied, so Requests, Decided names who decided it.
+  const denied = await api<{ id: string }>(
+    "POST",
+    `${o}/app-registrations/${app("Contoso Payroll API").id}/claim-requests`,
+    { teamId: team.id, justification: "We run the payroll export." },
+  );
+  await api("POST", `${o}/claim-requests/${denied.id}/deny`, { reason: "Not this quarter." });
 
   const names: [string, string][] = [
     ...apps.map((a): [string, string] => [
@@ -1407,6 +1411,20 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
         expect(violation, `axe on Requests at ${String(width)}px`).toBeUndefined();
       }
 
+      // Requests, Decided: who decided is two lines at most, cut, and
+      // doesn't widen the table.
+      const decided = page.getByRole("table", { name: "Decided requests" });
+      const decidedRow = decided.getByRole("row").filter({ hasText: "Not this quarter." });
+      await open(pathOf("Requests, Decided"), decidedRow);
+      expect(await pageScrolls()).toBe(0);
+      expect(await tableScrolls(decided)).toBe(0);
+      const decider = decidedRow.locator("[data-name]").filter({ hasText: /^by / });
+      expect(await decider.evaluate(nameOf)).toEqual({
+        lines: 2,
+        cut: true,
+        title: `by ${memberName}`,
+      });
+
       // The audit log: Who is two lines, cut, in a 170px column at 1280px;
       // stacked, the role follows it.
       const log = page.getByRole("table", { name: "Audit log" });
@@ -1479,5 +1497,47 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
       where,
     ).toBe(1);
     await expect(text).toHaveText(description);
+  }
+});
+
+// A requester's and a decider's name with no spaces, as Avery's here,
+// breaks inside its cell on every tab of Requests rather than widening the
+// table, at 1280px and on a phone; and at 320px, Decided's Request and
+// Reason fit side by side (ui-review-at-scale.md, As built: slice 8).
+test("Requests don't scroll sideways with a requester's and decider's name that has no spaces", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(240_000);
+  // The member's is the last of the long names: made of one 100-character word.
+  const member = scale.names.at(-1)?.[0] ?? "";
+  const unbrokenMember = unbroken(`${member} Wolfeschlegelsteinhausen`, 100);
+  await lengthenNames(page, [...scale.names.slice(0, -1), [member, unbrokenMember]]);
+  await signIn(page, /Avery Operator/);
+
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+    for (const [tab, label] of [
+      ["Requests, To decide", "Requests to decide"],
+      ["Requests, Yours", "Your requests"],
+      ["Requests, Decided", "Decided requests"],
+    ] as const) {
+      await test.step(`${tab} at ${String(width)}px`, async () => {
+        const table = page.getByRole("table", { name: label });
+        await page.goto(scale.paths.find(([n]) => n === tab)?.[1] ?? "");
+        await expect(table.getByRole("row").nth(1)).toBeVisible(pageReady);
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(() => document.fonts.ready);
+        const scrolls = await table.evaluate((t) => {
+          const box = t.parentElement;
+          const doc = document.documentElement;
+          return {
+            table: box ? box.scrollWidth - box.clientWidth : -1,
+            page: doc.scrollWidth - doc.clientWidth,
+          };
+        });
+        expect(scrolls).toEqual({ table: 0, page: 0 });
+      });
+    }
   }
 });

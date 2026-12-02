@@ -941,12 +941,15 @@ function RequestCell({
   orgSlug,
   item,
   mark,
+  narrow = false,
   children,
 }: {
   orgSlug: string;
   item: RequestItem;
   /** What to mark, as what was searched for. */
   mark: string | undefined;
+  /** Whether the table is under 640px wide, as on a phone. */
+  narrow?: boolean;
   children?: ReactNode;
 }) {
   const team = item.request.team;
@@ -964,9 +967,11 @@ function RequestCell({
       </Link>
     );
   return (
-    // At least 176px, so the table can't squeeze it to a few characters,
-    // and breaking anywhere, so a name with no spaces can't widen it.
-    <Cell className="min-w-44">
+    // At least 176px, or 136px under 640px, where Decided's Reason needs
+    // 128px of a 320px phone's, so the table can't squeeze it to a few
+    // characters; and breaking anywhere, so a name with no spaces can't
+    // widen it.
+    <Cell className={narrow ? "min-w-34" : "min-w-44"}>
       <Name anywhere>
         {item.kind === "claim" ? (
           <Link
@@ -1008,7 +1013,8 @@ function capitalize(s: string): string {
 /** Who asked and when, as one line, for a phone's Request cell. */
 function Submitted({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
-    <span className="mt-1 block text-xs text-fg-2">
+    // A name with no spaces breaks rather than widening the table.
+    <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">
       <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} /> ·{" "}
       <Time at={item.request.createdAt} />
     </span>
@@ -1071,7 +1077,7 @@ function PendingRow({
           />
         </Cell>
         {narrow ? (
-          <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
             {variant === "yours" && <span className="mt-1.5 block">{pending}</span>}
             <Submitted item={item} mark={mark} />
             {actions && <div className="mt-2">{actions}</div>}
@@ -1103,12 +1109,18 @@ function PendingRow({
       {open && (
         <tr id={detailId}>
           <td colSpan={columns} className="bg-surface-2 py-3 pr-4 pl-12">
-            <p className="text-xs font-medium text-fg-3">
-              {item.kind === "claim" ? "Justification" : "Message"}
-            </p>
-            <p className="mt-1 max-w-[70ch] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
-            </p>
+            {/* Who asked, whole, as the row cuts it at two lines
+                (direction.md, Names), then what they wrote. */}
+            <dl className="max-w-[70ch] [overflow-wrap:anywhere]">
+              <dt className="text-xs font-medium text-fg-3">Requested by</dt>
+              <dd className="mt-1">{capitalize(requesterName(item))}</dd>
+              <dt className="mt-3 text-xs font-medium text-fg-3">
+                {item.kind === "claim" ? "Justification" : "Message"}
+              </dt>
+              <dd className="mt-1 whitespace-pre-wrap">
+                {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
+              </dd>
+            </dl>
           </td>
         </tr>
       )}
@@ -1137,24 +1149,35 @@ function DecidedRow({
       {r.automatic && <Pill tone="outline">Automatic</Pill>}
     </span>
   );
+  // The time on one line; who decided under it, two lines at most and
+  // breaking anywhere, so a long name can't widen the table.
   const decided = (
     <>
-      {r.decidedAt && <Time at={r.decidedAt} />}
-      {r.decidedBy && <span className="block text-xs">by {r.decidedBy.displayName}</span>}
+      {r.decidedAt && (
+        <span className="block whitespace-nowrap">
+          <Time at={r.decidedAt} />
+        </span>
+      )}
+      {r.decidedBy && (
+        // 170px at least where it's a column, as Requested by.
+        <Name anywhere className={narrow ? undefined : "min-w-37.5 text-xs"}>
+          by {r.decidedBy.displayName}
+        </Name>
+      )}
     </>
   );
   return (
     <tr>
       {narrow ? (
-        <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+        <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
           <span className="mt-1.5 block">{outcome}</span>
-          <span className="mt-1 block text-xs text-fg-2">{decided}</span>
+          <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">{decided}</span>
         </RequestCell>
       ) : (
         <>
           <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
           <Cell>{outcome}</Cell>
-          <Cell className="whitespace-nowrap text-fg-2 tabular-nums">{decided}</Cell>
+          <Cell className="text-fg-2 tabular-nums">{decided}</Cell>
         </>
       )}
       <Cell className={cx("text-fg-2", narrow ? "min-w-32 align-top" : "min-w-48")}>
