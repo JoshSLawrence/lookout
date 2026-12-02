@@ -995,6 +995,64 @@ describe("SettingsForm, with a way out during a save from the bar", () => {
     });
   }
 
+  it("stops saying why a save it didn't start failed once Save and leave starts", async () => {
+    const { settle } = await linkDuringASave();
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    settle(true);
+    const status = within(dialog).getByRole("status");
+    await waitFor(() => {
+      expect(status).toHaveTextContent("The b part didn’t save: b is no longer allowed.");
+    });
+    // Save and leave sends B again, which never answers this time.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and leave" }));
+    await waitFor(() => {
+      expect(status).toHaveTextContent(/^$/);
+    });
+  });
+
+  it("doesn't ask on Sign out once nothing is unsaved, while the save reloads: it goes once it ends", async () => {
+    const guards = new LeaveGuards();
+    let server: Values = { ...saved };
+    let finishReload = () => {};
+    const reload = new Promise<void>((resolve) => {
+      finishReload = resolve;
+    });
+    const parts: SettingsPart<Values>[] = [
+      {
+        name: "a part",
+        keys: ["a"],
+        queryKey: sampleKey,
+        // Its answer is what's saved now, which takes A's change out of the count.
+        save: (values) => {
+          server = { ...server, a: values.a };
+          return Promise.resolve(server);
+        },
+      },
+    ];
+    renderSample({ saved, parts, server: () => server, guards, onSettled: () => reload });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    // A has answered, and nothing is unsaved; the save's reload is still out.
+    await waitFor(() => {
+      expect(input("A")).toHaveAccessibleName("A");
+    });
+    expect(theBar()).toHaveTextContent("Saving 1 change…");
+    let signedOut: boolean | undefined;
+    void guards.confirm().then((go) => {
+      signedOut = go;
+    });
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    // Nothing to ask about: no "0 unsaved changes", and it waits for the save.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(signedOut).toBeUndefined();
+    finishReload();
+    await waitFor(() => {
+      expect(signedOut).toBe(true);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("opens it for Sign out too, which goes once the save has saved", async () => {
     const guards = new LeaveGuards();
     const { settle } = await linkDuringASave({ guards });
@@ -1014,6 +1072,22 @@ describe("SettingsForm, with a way out during a save from the bar", () => {
 describe("SettingsForm, with a save that never answers", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("ends the save once its reload has had 30 seconds", async () => {
+    const { parts } = partsFor();
+    renderSample({ saved, parts, onSettled: () => new Promise<void>(() => undefined) });
+    await screen.findByRole("form", { name: "Sample settings" });
+    await change("A", "2");
+    vi.useFakeTimers();
+    fireEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1);
+    expect(theBar()).toHaveTextContent("Saving 1 change…");
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await waitFor(() => {
+      expect(theBar()).toHaveTextContent("Saved 1 change.");
+    });
   });
 
   it("fails it after 30 seconds, as the bar says, and the question waiting on it says why (#417)", async () => {

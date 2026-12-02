@@ -58,6 +58,7 @@ import {
   Input,
   Name,
   Pill,
+  SAVE_TIMEOUT_MS,
   Skeleton,
   Switch,
   Table,
@@ -66,6 +67,7 @@ import {
   dataLinkStyles,
   linkStyles,
   useToast,
+  withinTime,
   type SettingsFormState,
 } from "./ui";
 
@@ -364,13 +366,23 @@ function TeamEmailRow({
    */
   const turnOff = useMutation({
     mutationFn: async (group: TeamEmailGroup) => {
-      await form.afterSave()?.catch(() => false);
+      // Each wait has a save's time limit, so a hang becomes a failure the
+      // dialog says, and it can be closed.
+      const saving = form.afterSave();
+      if (saving)
+        await withinTime(
+          saving.catch(() => false),
+          SAVE_TIMEOUT_MS,
+        );
       const list = queryClient.getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey);
       const now = list ? list.teams.find((t) => t.team.id === teamId) : team;
       // The Team has left the list meanwhile, as the Account has left it:
       // there's nothing of it to turn off.
       if (!now) return null;
-      return saveMyTeamEmail(queryClient, orgSlug, teamId, { ...now.receives, [group]: false });
+      return withinTime(
+        saveMyTeamEmail(queryClient, orgSlug, teamId, { ...now.receives, [group]: false }),
+        SAVE_TIMEOUT_MS,
+      );
     },
     onSuccess: (saved, group) => {
       if (!saved) return;

@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   MyTeamEmailList,
@@ -10,6 +10,7 @@ import type {
   TeamDigest,
   TeamEmailReceives,
 } from "../../api/client";
+import { SAVE_TIMEOUT_MS, tooSlow } from "../../components/ui/useSettingsForm";
 import { browser } from "../../signIn";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -1462,6 +1463,29 @@ describe("From your Teams", () => {
       expect(attention).not.toBeChecked();
       expect(attention).toHaveAccessibleName("Needs attention from Identity");
       expect(theForm().querySelector("[data-changed]")).toBeNull();
+    });
+
+    it("says why, and can be closed, when Turn off gets no answer in 30 seconds", async () => {
+      usePage();
+      const sent = useServerTeamEmail(() => new Promise<Response | undefined>(() => undefined));
+      renderApp(stopLink(identity, "attention"));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Identity Team?",
+      });
+      vi.useFakeTimers();
+      try {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+        await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+        // And what the failure then schedules, such as the query client's notice.
+        await vi.advanceTimersByTimeAsync(50);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(tooSlow);
+      expect(sent).toHaveLength(1);
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep getting them" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
     });
 
     it("changes nothing on Keep getting them", async () => {

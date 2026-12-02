@@ -247,12 +247,17 @@ export function SettingsForm({
    * only Keep editing to press until it ends: if everything saved, the
    * group goes, as leaving does, as the question answers itself once
    * nothing is unsaved; if not, the question stays, saying why (#417).
+   * With nothing unsaved, as late in a save whose parts have all answered
+   * and only its reload is left, it doesn't ask: it goes once the save
+   * ends, unless that left something unsaved, as a link then does.
    */
   const shouldBlock = useCallback(
-    (through: WayOut): Promise<boolean> =>
-      waiting.current.length > 0 || dirtyRef.current || afterSave()
-        ? wait(through)
-        : Promise.resolve(false),
+    (through: WayOut): Promise<boolean> => {
+      if (waiting.current.length > 0 || dirtyRef.current) return wait(through);
+      const saving = afterSave();
+      if (!saving) return Promise.resolve(false);
+      return saving.then(() => (dirtyRef.current ? wait(through) : false));
+    },
     [wait, afterSave],
   );
   const ask = useCallback(() => shouldBlock("sign out").then((block) => !block), [shouldBlock]);

@@ -133,12 +133,18 @@ export function teamEmailPartName(teamName: string): string {
   return `email from the ${teamName} Team`;
 }
 
+/** The latest request to save each Team's email choices, by Organization and Team. */
+const latestTeamEmailSave = new Map<string, number>();
+let teamEmailSaves = 0;
+
 /**
  * Saves the Account's choices of a Team's email, all three groups. Its
  * answer is that Team, so it's written into the cached list of every Team,
  * cancelling any load of the list first, as the form does for a part's own
  * query: a load from before the save, landing between two Teams' answers,
- * would put back the first.
+ * would put back the first. Only the latest request for a Team writes its
+ * answer: an earlier one answering late, as after it ran out of time,
+ * would put back what was saved before.
  */
 export async function saveMyTeamEmail(
   queryClient: QueryClient,
@@ -147,7 +153,11 @@ export async function saveMyTeamEmail(
   receives: TeamEmailReceives,
 ): Promise<MyTeamEmail> {
   const listKey = myTeamEmailQuery(orgSlug).queryKey;
+  const which = `${orgSlug}/${teamId}`;
+  const mine = ++teamEmailSaves;
+  latestTeamEmailSave.set(which, mine);
   const saved = await setMyTeamEmail(orgSlug, teamId, receives);
+  if (latestTeamEmailSave.get(which) !== mine) return saved;
   await queryClient.cancelQueries({ queryKey: listKey, exact: true });
   queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
     old ? { ...old, teams: old.teams.map((t) => (t.team.id === teamId ? saved : t)) } : old,

@@ -162,8 +162,11 @@ export const SAVE_TIMEOUT_MS = 30_000;
 export const tooSlow =
   "Lookout didn’t answer within 30 seconds, so it may not have saved. Check your connection, then save again.";
 
-/** What promise answers, or a failure once ms have passed without an answer. */
-function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
+/**
+ * What promise answers, or a failure once ms have passed without an
+ * answer (tooSlow). The request itself isn't cancelled.
+ */
+export function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -173,6 +176,14 @@ function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, late]).finally(() => {
     clearTimeout(timer);
   });
+}
+
+/**
+ * Waits for each, whatever each does, but no longer than SAVE_TIMEOUT_MS:
+ * a reload that hangs counts as done, so a save can always end.
+ */
+async function settleWithinTime(promises: unknown[]): Promise<void> {
+  await withinTime(Promise.allSettled(promises), SAVE_TIMEOUT_MS).catch(() => undefined);
 }
 
 /** What the bar calls a part at the start of a sentence. */
@@ -450,7 +461,7 @@ export function useSettingsForm<V extends SettingValues>({
     });
     restoreFocus();
     // Theirs, which the cache may not have yet.
-    await Promise.allSettled([
+    await settleWithinTime([
       part.queryKey && queryClient.invalidateQueries({ queryKey: part.queryKey, exact: true }),
       Promise.resolve().then(() => latest.current.onSettled?.()),
     ]);
@@ -563,7 +574,8 @@ export function useSettingsForm<V extends SettingValues>({
           const refused = refusedFirst.get(part.name);
           if (refused) throw refused;
           // A save that hangs fails, as the bar can say so; if it answers
-          // after all, what it answers is dropped.
+          // after all, the form doesn't write what it answers (a part that
+          // writes its own answer, as a Team's email does, decides that).
           const answer = await withinTime(part.save(toSend), SAVE_TIMEOUT_MS);
           // Cancel, then write: a reload that started during the save may
           // have read what was saved before.
@@ -626,8 +638,8 @@ export function useSettingsForm<V extends SettingValues>({
       // Both, whatever either does: a reload of theirs may still be coming
       // when onSettled fails, and the decision after the save needs it in.
       // onSettled runs inside a then, so even a throw from it is one of the
-      // results, not the save's.
-      await Promise.allSettled([
+      // results, not the save's. Neither may hold the save for good.
+      await settleWithinTime([
         Promise.resolve().then(() => now.onSettled?.()),
         theirs && queryClient.invalidateQueries({ queryKey: theirs, exact: true }),
       ]);
