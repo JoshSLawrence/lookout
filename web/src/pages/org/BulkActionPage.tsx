@@ -22,6 +22,7 @@ import {
   bulkActionPath,
   bulkActionTitles,
   onRequests,
+  onTeams,
   pollEvery,
   rowNoun,
 } from "../../bulkActions";
@@ -106,7 +107,7 @@ export function BulkActionPage() {
   const { bulkActionId } = useParams({ strict: false });
   if (bulkActionId === undefined) {
     throw new Error(
-      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId and /o/$orgSlug/requests/bulk-actions/$bulkActionId",
+      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId, /o/$orgSlug/requests/bulk-actions/$bulkActionId and /o/$orgSlug/teams/bulk-actions/$bulkActionId",
     );
   }
   const one = useQuery({
@@ -260,7 +261,8 @@ function countOf(b: BulkAction, outcome: OutcomeFilter | undefined): number {
 /**
  * Who started it, when, and from which list: "Started by Avery Operator,
  * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged", or
- * "· from Requests · To decide · Claim requests · “payroll”".
+ * "· from Requests · To decide · Claim requests · “payroll”", or "· from
+ * Teams · Your Teams · “legacy”".
  */
 function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   const query: AppRegistrationFilters = b.selection.query ?? {};
@@ -273,6 +275,8 @@ function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
       {" · from "}
       {onRequests(b.action) ? (
         <FromRequests orgSlug={orgSlug} b={b} />
+      ) : onTeams(b.action) ? (
+        <FromTeams orgSlug={orgSlug} b={b} />
       ) : (
         <>
           <Link
@@ -325,6 +329,31 @@ function FromRequests({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
         Requests
       </Link>
       {said.map((s) => ` · ${s}`).join("")}
+    </>
+  );
+}
+
+/** The Teams list's toggle and search an action on Teams came from, linked: " · Your Teams · “legacy”". */
+function FromTeams({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const query = b.selection.teamQuery ?? {};
+  const said = [
+    b.selection.kind === "query" && (query.mine === true ? "Your Teams" : "All Teams"),
+    query.q !== undefined && `“${query.q}”`,
+  ].filter((x): x is string => typeof x === "string");
+  return (
+    <>
+      <Link
+        to="/o/$orgSlug/teams"
+        params={{ orgSlug }}
+        search={{
+          ...(query.mine === true ? { mine: true } : {}),
+          ...(query.q === undefined ? {} : { q: query.q }),
+        }}
+        className={dataLinkStyles}
+      >
+        Teams
+      </Link>
+      {said.map((x) => ` · ${x}`).join("")}
     </>
   );
 }
@@ -388,7 +417,13 @@ function Rows({
       {items.length > 0 && (
         <Table head={head} label="Each row of the bulk action">
           {items.map((i) => (
-            <ItemRow key={i.position} orgSlug={orgSlug} item={i} narrow={narrow} />
+            <ItemRow
+              key={i.position}
+              orgSlug={orgSlug}
+              item={i}
+              narrow={narrow}
+              team={onTeams(b.action)}
+            />
           ))}
         </Table>
       )}
@@ -402,10 +437,13 @@ function ItemRow({
   orgSlug,
   item,
   narrow,
+  team,
 }: {
   orgSlug: string;
   item: BulkActionItem;
   narrow: boolean;
+  /** Whether its row is a Team's, which links to the Team's page only while it may still be there. */
+  team: boolean;
 }) {
   const pill = outcomePills[item.state];
   const outcome = (
@@ -419,9 +457,21 @@ function ItemRow({
     </span>
   );
   // A request has no page of its own: its row names its app registration
-  // and Team, or who asked to join which, as it was.
+  // and Team, or who asked to join which, as it was. Nor has a Team the
+  // action deleted, or that was deleted first: its name is as it was.
+  const gone = team && (item.state === "done" || item.reason === "already_deleted");
   const name =
-    item.objectKind === undefined ? (
+    item.objectKind !== undefined || gone ? (
+      <span className="font-medium [overflow-wrap:anywhere]">{item.name}</span>
+    ) : team ? (
+      <Link
+        to="/o/$orgSlug/teams/$teamId"
+        params={{ orgSlug, teamId: item.objectId }}
+        className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
+      >
+        {item.name}
+      </Link>
+    ) : (
       <Link
         to="/o/$orgSlug/app-registrations/$appRegistrationId"
         params={{ orgSlug, appRegistrationId: item.objectId }}
@@ -429,8 +479,6 @@ function ItemRow({
       >
         {item.name}
       </Link>
-    ) : (
-      <span className="font-medium [overflow-wrap:anywhere]">{item.name}</span>
     );
   if (narrow) {
     return (

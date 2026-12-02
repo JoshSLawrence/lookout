@@ -2550,6 +2550,16 @@ export interface paths {
          *     in Entra, or whose requester is on the Team already.
          *     `waitingRequests` counts the requests still to do of each kind.
          *
+         *     `teams.delete` deletes each Team, as one Delete Team does: it ends
+         *     every membership of it, releases every app registration it claims,
+         *     deleting their Rotation bindings, and cancels its pending requests.
+         *     It selects from the Teams list: `ids`, or `teamQuery`, the
+         *     `GET /teams` list's own search and toggle, so the rows are exactly
+         *     the list's, in its order. A Team the person isn't a Team owner of,
+         *     unless they're an Organization admin, is skipped (`forbidden`).
+         *     `teamsTake` sums what the Teams to do take with them, and each row
+         *     to do says its own (`takes`).
+         *
          *     A prepared bulk action can be started for 15 minutes, by the
          *     Account that prepared it; then it's deleted.
          */
@@ -2654,6 +2664,10 @@ export interface paths {
          *     Team's owners get one email about their Team's claim requests that
          *     it decided, and each person who asked to join a Team one about
          *     theirs, once it ends.
+         *
+         *     A `teams.delete`'s phrase is "delete 3 Teams". One of a single Team
+         *     asks for that Team's name instead, typed exactly, as one Delete Team
+         *     does. It emails no one, as one Delete Team doesn't.
          *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409
@@ -6568,6 +6582,17 @@ export interface components {
             order?: "asc" | "desc";
         };
         /**
+         * @description The Teams list's search and toggle: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/teams`, as an object, but for `cursor`,
+         *     `limit`, `countOnly` and `match`. Each means what its parameter does
+         *     there, and the server parses both with the same code, so its rows
+         *     are exactly those the list totals.
+         */
+        TeamListQuery: {
+            q?: string;
+            mine?: boolean;
+        };
+        /**
          * @description The Requests view's tab, filters and search: the query parameters of
          *     `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
          *     `cursor`, `limit` and `countOnly`. Each means what its parameter does
@@ -6588,11 +6613,12 @@ export interface components {
          *     registration for a Team; `app_registrations.request` submits a claim
          *     request for each, for a Team, with one justification;
          *     `requests.approve` and `requests.deny` decide each request, a claim
-         *     request or a Membership request, with one optional reason; and
-         *     `requests.cancel` withdraws each of the person's own requests.
+         *     request or a Membership request, with one optional reason;
+         *     `requests.cancel` withdraws each of the person's own requests; and
+         *     `teams.delete` deletes each Team.
          * @enum {string}
          */
-        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel";
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel" | "teams.delete";
         /**
          * @description `prepared`, until it's started; then `running`, until it has no rows
          *     left to do, when it's `finished`; or `stopped`.
@@ -6610,14 +6636,16 @@ export interface components {
         /**
          * @description Which rows: `ids`, those ticked by hand, or every row of the list
          *     that matches a query, less `except`: `query` for an app registration
-         *     list, `requestQuery` for the Requests view. Exactly one of `ids`,
-         *     `query` and `requestQuery`, and the query of the action's own list.
+         *     list, `requestQuery` for the Requests view, `teamQuery` for the
+         *     Teams list. Exactly one of `ids`, `query`, `requestQuery` and
+         *     `teamQuery`, and the query of the action's own list.
          */
         BulkSelection: {
             ids?: string[];
             query?: components["schemas"]["AppRegistrationListQuery"];
             requestQuery?: components["schemas"]["RequestListQuery"];
-            /** @description Rows the query matches that were unticked, by ID. Only with `query` or `requestQuery`. */
+            teamQuery?: components["schemas"]["TeamListQuery"];
+            /** @description Rows the query matches that were unticked, by ID. Only with `query`, `requestQuery` or `teamQuery`. */
             except?: string[];
         };
         PrepareBulkActionRequest: {
@@ -6669,7 +6697,11 @@ export interface components {
              *     Team, or whoever asked to join, gone; for an Approve, of a claim
              *     request, `connection_app_registration`, `already_claimed` or
              *     `deleted_in_entra`, and of a Membership request,
-             *     `already_on_team`; and for a Cancel, `not_requester`.
+             *     `already_on_team`; and for a Cancel, `not_requester`. For a
+             *     Delete of Teams: as it was prepared or as it ran, `forbidden`,
+             *     when the person isn't a Team owner of it or an Organization
+             *     admin; or as it ran, `already_deleted`, when someone else deleted
+             *     it first.
              */
             reason: string;
             /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
@@ -6718,8 +6750,10 @@ export interface components {
              * @description While it's prepared, the phrase `start` asks for, such as "clean up
              *     668 expired client secrets". A Claim's is followed by "for" and
              *     the name of the Team `start` names: "claim 25 app registrations"
-             *     asks for "claim 25 app registrations for Payments". Absent when it
-             *     acts on one row or none, which need none.
+             *     asks for "claim 25 app registrations for Payments". A Delete of
+             *     one Team's is that Team's name, which `start` asks for exactly, as
+             *     one Delete Team does. Absent otherwise when it acts on one row or
+             *     none, which need none.
              */
             confirmPhrase?: string;
             /**
@@ -6745,6 +6779,21 @@ export interface components {
              */
             ownersReadAt?: string;
             waitingRequests?: components["schemas"]["BulkActionRequestKinds"];
+            teamsTake?: components["schemas"]["BulkActionTeamTakes"];
+        };
+        /**
+         * @description For a Delete of Teams, what deleting Teams takes with them, as each
+         *     was prepared: their members, the app registrations they claim, which
+         *     are released, the Rotation bindings on those, which are deleted, and
+         *     their pending claim requests and Membership requests, which are
+         *     cancelled. On a bulk action, summed over its rows still to do; on a
+         *     row, that Team's. Absent for other actions.
+         */
+        BulkActionTeamTakes: {
+            members: number;
+            claims: number;
+            bindings: number;
+            requests: number;
         };
         /** @description For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions. */
         BulkActionRequestKinds: {
@@ -6757,6 +6806,7 @@ export interface components {
             kind: "ids" | "query";
             query?: components["schemas"]["AppRegistrationListQuery"];
             requestQuery?: components["schemas"]["RequestListQuery"];
+            teamQuery?: components["schemas"]["TeamListQuery"];
             /** @description How many IDs were sent, for `ids`. */
             ids?: number;
             /** @description How many rows were unticked, for `query`. */
@@ -6789,6 +6839,7 @@ export interface components {
             nextTryAt?: string;
             /** Format: date-time */
             finishedAt?: string;
+            takes?: components["schemas"]["BulkActionTeamTakes"];
         };
         BulkActionItemPage: {
             items: components["schemas"]["BulkActionItem"][];

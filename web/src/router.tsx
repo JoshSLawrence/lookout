@@ -259,6 +259,17 @@ const teamsRoute = createRoute({
   component: TeamsPage,
 });
 
+// A Delete of Teams' result page (bulk-actions.md slice 7), the same page,
+// whose crumb is the Teams list it came from.
+const teamBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: teamsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 const teamRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams/$teamId",
@@ -585,6 +596,7 @@ export const routeTree = rootRoute.addChildren([
       membersRoute,
       memberRoute,
       teamsRoute,
+      teamBulkActionRoute,
       teamRoute,
       invitationsRoute,
       entraTenantsRoute,

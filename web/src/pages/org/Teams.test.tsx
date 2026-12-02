@@ -478,11 +478,11 @@ describe("The Teams list", () => {
     renderApp("/o/contoso/teams");
     const more = await screen.findByRole("button", { name: "2 more Team owners of Billing" });
     expect(more).toHaveTextContent("+2");
-    const row = screen.getByRole("row", { name: /^Billing/ });
+    const row = screen.getByRole("row", { name: /^Select Billing / });
     expect(row).toHaveTextContent("Ana Schmidt, Anders Jansen +2");
     expect(within(row).queryByText(/Bo Li/)).toBeNull();
     // One owner, no +N.
-    expect(screen.getByRole("row", { name: /^Payroll/ })).toHaveTextContent("Blake Member");
+    expect(screen.getByRole("row", { name: /^Select Payroll / })).toHaveTextContent("Blake Member");
 
     await userEvent.click(more);
     const popover = await screen.findByRole("dialog", { name: "2 more Team owners of Billing" });
@@ -517,10 +517,10 @@ describe("The Teams list", () => {
         expect(within(table).queryByRole("columnheader", { name: "Team owners" })).toBeNull();
       });
       expect(within(table).queryByRole("columnheader", { name: "Members" })).toBeNull();
-      expect(screen.getByRole("row", { name: /^Payments/ })).toHaveTextContent(
+      expect(screen.getByRole("row", { name: /^Select Payments / })).toHaveTextContent(
         "Payments3 Team owners · 502 members · Team owner",
       );
-      expect(screen.getByRole("row", { name: /^Billing/ })).toHaveTextContent(
+      expect(screen.getByRole("row", { name: /^Select Billing / })).toHaveTextContent(
         "BillingBlake Member · 1 member",
       );
     } finally {
