@@ -15,8 +15,9 @@ ALTER TABLE bulk_actions ADD CONSTRAINT bulk_actions_action_check
 -- What a Team's row takes with it, as it was prepared, for the table of
 -- what goes in its dialog (§7.3): its members, its claims, the Rotation
 -- bindings on the app registrations it claims, and its pending requests,
--- claim requests and Membership requests, each a count. Only for a row to
--- do: NULL for one skipped, which the person may not delete, and for every
+-- claim requests and Membership requests, each a count. Set on each row to
+-- do as it's prepared, and kept whatever becomes of the row; NULL for one
+-- skipped as it's prepared, which the person may not delete, and for every
 -- other action's rows.
 ALTER TABLE bulk_action_items
     ADD COLUMN takes jsonb CHECK (takes IS NULL OR jsonb_typeof(takes) = 'object');

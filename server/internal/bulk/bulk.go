@@ -487,8 +487,10 @@ type Item struct {
 	NextTryAt     *time.Time
 	FinishedAt    *time.Time
 	EntraTenantID *uuid.UUID
-	// Takes is, for a Team's row to do, what deleting it takes with it, as
-	// it was prepared; nil for any other.
+	// Takes is, for a Team's row that was to do as it was prepared, what
+	// deleting it takes with it, counted then, whatever the row's state
+	// now; nil for a row skipped as it was prepared, and for every other
+	// action's rows.
 	Takes *TeamTakes
 }
 

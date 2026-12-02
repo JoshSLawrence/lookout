@@ -2323,7 +2323,9 @@ type BulkAction struct {
 	// are released, the Rotation bindings on those, which are deleted, and
 	// their pending claim requests and Membership requests, which are
 	// cancelled. On a bulk action, summed over its rows still to do; on a
-	// row, that Team's. Absent for other actions.
+	// row, that Team's, on every row that was to do as it was prepared,
+	// whatever its state now. Absent on a row skipped as it was prepared,
+	// and for other actions.
 	TeamsTake *BulkActionTeamTakes `json:"teamsTake,omitempty"`
 
 	// WaitingRequests For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
@@ -2378,7 +2380,9 @@ type BulkActionItem struct {
 	// are released, the Rotation bindings on those, which are deleted, and
 	// their pending claim requests and Membership requests, which are
 	// cancelled. On a bulk action, summed over its rows still to do; on a
-	// row, that Team's. Absent for other actions.
+	// row, that Team's, on every row that was to do as it was prepared,
+	// whatever its state now. Absent on a row skipped as it was prepared,
+	// and for other actions.
 	Takes *BulkActionTeamTakes `json:"takes,omitempty"`
 }
 
@@ -2481,10 +2485,11 @@ type BulkActionSkip struct {
 	// request, `connection_app_registration`, `already_claimed` or
 	// `deleted_in_entra`, and of a Membership request,
 	// `already_on_team`; and for a Cancel, `not_requester`. For a
-	// Delete of Teams: as it was prepared or as it ran, `forbidden`,
-	// when the person isn't a Team owner of it or an Organization
-	// admin; or as it ran, `already_deleted`, when someone else deleted
-	// it first.
+	// Delete of Teams: as it was prepared, `forbidden`, when the person
+	// isn't a Team owner of it or an Organization admin; or as it ran,
+	// `already_deleted`, when someone else deleted it first. A person
+	// who stops being one as it runs fails the rows left, rather than
+	// skipping them.
 	Reason string `json:"reason"`
 }
 
@@ -2497,7 +2502,9 @@ type BulkActionStatus string
 // are released, the Rotation bindings on those, which are deleted, and
 // their pending claim requests and Membership requests, which are
 // cancelled. On a bulk action, summed over its rows still to do; on a
-// row, that Team's. Absent for other actions.
+// row, that Team's, on every row that was to do as it was prepared,
+// whatever its state now. Absent on a row skipped as it was prepared,
+// and for other actions.
 type BulkActionTeamTakes struct {
 	Bindings int `json:"bindings"`
 	Claims   int `json:"claims"`
