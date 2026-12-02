@@ -3,7 +3,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 import { TabbedPage } from "../../components/TabbedPage";
 import { tabStyles } from "../../components/ui";
 import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

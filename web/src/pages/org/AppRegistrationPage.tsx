@@ -21,7 +21,6 @@ import {
   patchListedAppRegistration,
   entraTenantsQuery,
   keyVaultConnectionsQuery,
-  orgQuery,
   refreshAppRegistration,
 } from "../../api/queries";
 import {
@@ -109,6 +108,7 @@ import { azurePortalAppRegistrationUrl } from "../../azurePortal";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { rotationRefetchMs } from "../../rotation";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -691,13 +691,12 @@ function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistr
  * rather than words that change, until it's known which. Not one: no query.
  */
 function useKeyVaultConnectionLink(orgSlug: string, app: AppRegistration): ReactNode {
-  const org = useQuery(orgQuery(orgSlug));
-  const admin = org.data?.role === "admin";
+  const admin = useOrg().role === "admin";
   const connections = useQuery({
     ...keyVaultConnectionsQuery(orgSlug),
     enabled: admin && app.isKeyVaultConnection,
   });
-  if (!app.isKeyVaultConnection || !org.data) return null;
+  if (!app.isKeyVaultConnection) return null;
   if (!admin) return "Organization admins manage it on the Key Vaults page’s Connections tab.";
   if (connections.isPending) return null;
   const connection = connections.data?.connections.find(

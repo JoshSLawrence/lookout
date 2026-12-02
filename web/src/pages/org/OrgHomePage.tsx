@@ -48,7 +48,7 @@ import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
 import { formatShare, severity, severityWord, type Severity } from "../../severity";
 import { useWidth } from "../../useWidth";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 type Summary = UseQueryResult<AppRegistrationSummary>;

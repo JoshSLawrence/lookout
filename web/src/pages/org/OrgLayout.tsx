@@ -4,7 +4,7 @@ import { Outlet } from "@tanstack/react-router";
 import { ApiError } from "../../api/client";
 import { orgQuery } from "../../api/queries";
 import { ErrorAlert, Loading, PageErrorContext, pageWidth } from "../../components/ui";
-import { OrgContext } from "./useOrg";
+import { OrgContext } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

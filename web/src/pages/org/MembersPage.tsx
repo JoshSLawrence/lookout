@@ -73,7 +73,7 @@ import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useWidth } from "../../useWidth";
 import { validateMembersSearch, type MembersTab } from "./membersSearch";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

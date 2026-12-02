@@ -100,6 +100,7 @@ import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { AppRegistrationList } from "./AppRegistrationsPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 type TabValue = TeamTab;
@@ -165,9 +166,8 @@ export function TeamPage() {
     }
   }, [team.isError]);
   const canManage = team.data?.canManage === true;
-  const org = useQuery(orgQuery(orgSlug));
-  const canSeeActivity =
-    (team.data !== undefined && team.data.myRole !== null) || org.data?.role === "admin";
+  const orgAdmin = useOrg().role === "admin";
+  const canSeeActivity = (team.data !== undefined && team.data.myRole !== null) || orgAdmin;
   // A Team's member list is for its own members and Organization admins,
   // who can manage every Team.
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
@@ -226,10 +226,7 @@ export function TeamPage() {
   // A linked tab this person can't see opens Members instead, in place of
   // the link's entry, once the Team and their role have loaded to say so.
   const refused =
-    (tab === "activity" || tab === "defaults") &&
-    team.data !== undefined &&
-    org.data !== undefined &&
-    !canSeeActivity;
+    (tab === "activity" || tab === "defaults") && team.data !== undefined && !canSeeActivity;
   const refuse = useEffectEvent(() => {
     openTab("members", { replace: true });
   });
@@ -313,7 +310,7 @@ export function TeamPage() {
   // Those shown, whom Add a member doesn't offer; the API refuses anyone
   // else already on the Team, saying so.
   const onTeam = new Set((members.items ?? []).map((m) => m.account.id));
-  const showSignIns = org.data?.role === "admin";
+  const showSignIns = orgAdmin;
   const myAccount = me.data?.account;
   // Anyone on the Team may leave it; an Organization admin who isn't, can't.
   const canLeave = t.myRole !== null && myAccount !== undefined;
@@ -395,7 +392,7 @@ export function TeamPage() {
           role={t.myRole ?? leaving}
           team={t}
           self
-          orgAdmin={org.data?.role === "admin"}
+          orgAdmin={orgAdmin}
           action="remove"
           lastOwner={t.myRole === "owner" && ownerCount === 1}
           orgSlug={orgSlug}
@@ -450,7 +447,7 @@ export function TeamPage() {
                     wholeCount={wholeCount}
                     myId={myAccount?.id}
                     showSignIns={showSignIns}
-                    orgAdmin={org.data?.role === "admin"}
+                    orgAdmin={orgAdmin}
                     ownerCount={ownerCount}
                     orgSlug={orgSlug}
                     changeMember={change}

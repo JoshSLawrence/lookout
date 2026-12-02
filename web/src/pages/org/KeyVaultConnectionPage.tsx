@@ -57,7 +57,7 @@ import { plural } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

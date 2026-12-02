@@ -72,7 +72,7 @@ import { clearsTeamDefaultVault, counted, plural } from "../../labels";
 import { usePagedList, type PagedList } from "../../usePagedList";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

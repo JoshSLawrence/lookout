@@ -41,7 +41,7 @@ import {
 import { MemberSearch } from "../../components/MemberSearch";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
 import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

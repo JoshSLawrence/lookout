@@ -22,7 +22,7 @@ import { ErrorAlert, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**

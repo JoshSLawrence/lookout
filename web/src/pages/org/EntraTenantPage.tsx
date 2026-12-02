@@ -57,7 +57,7 @@ import { writeModeHelp } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads its sync status while it's open. */

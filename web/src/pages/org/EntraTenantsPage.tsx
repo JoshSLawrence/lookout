@@ -52,7 +52,7 @@ import { formatLag } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
 import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "./useOrg";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads sync status while it's open. */

@@ -1,6 +1,6 @@
 import { createContext, use } from "react";
 
-import type { MyOrganization } from "../../api/client";
+import type { MyOrganization } from "./api/client";
 
 /** The Organization OrgLayout has loaded, for the pages under it. */
 export const OrgContext = createContext<MyOrganization | null>(null);
