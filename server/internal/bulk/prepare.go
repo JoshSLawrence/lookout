@@ -356,3 +356,77 @@ func insertRequestItems(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.
 	}
 	return tag.RowsAffected(), nil
 }
+
+// deleteTeamItems stores a Delete's rows: every Team the selection holds
+// (%s, tenancy.TeamsMatchingSQL), in the Teams list's order, each checked
+// from the database as one Delete Team by the person would check it: they
+// must be a Team owner of it, or an Organization admin (forbidden, §6.3).
+//
+// A row to do keeps what deleting it takes with it, as it is now, for the
+// table of what goes (§7.3): its members, its claims, the Rotation bindings
+// on the app registrations it claims, which releasing them deletes, and its
+// pending claim requests and Membership requests, which are cancelled. It
+// writes nothing to Entra, so its rows write 0. Each row is checked again,
+// as the person, as it's deleted.
+const deleteTeamItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, state, reason, message, takes)
+SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, c.name,
+    CASE WHEN c.reason IS NULL THEN 'waiting' ELSE 'skipped' END,
+    c.reason,
+    CASE c.reason WHEN 'forbidden' THEN @forbidden::text END,
+    CASE WHEN c.reason IS NULL THEN jsonb_build_object(
+        'members', (SELECT count(*) FROM team_members tm WHERE tm.team_id = c.id),
+        'claims', (SELECT count(*) FROM claims cl WHERE cl.team_id = c.id),
+        'bindings', (SELECT count(*) FROM claims cl JOIN rotation_bindings rb ON rb.app_registration_id = cl.app_registration_id
+            WHERE cl.team_id = c.id),
+        'requests', (SELECT count(*) FROM claim_requests r WHERE r.team_id = c.id AND r.status = 'pending')
+            + (SELECT count(*) FROM membership_requests r WHERE r.team_id = c.id AND r.status = 'pending')
+    ) END
+FROM (
+    SELECT m.position, m.id, m.name,
+        CASE
+            WHEN NOT @is_admin::boolean AND NOT EXISTS (
+                SELECT 1 FROM team_members o WHERE o.team_id = m.id AND o.account_id = @me::uuid AND o.role = 'owner'
+            ) THEN 'forbidden'
+        END AS reason
+    FROM (%s) m
+    WHERE NOT (m.id = ANY (@except_ids::uuid[]))
+) c`
+
+// What a Team's row says when it's skipped: as it's prepared, the person may
+// not delete it; as it's deleted, someone else did first.
+const (
+	teamForbidden      = "Only its Team owners and Organization admins can delete it."
+	teamAlreadyDeleted = "Already deleted."
+)
+
+// insertTeamItems stores the rows of a Delete of Teams, id, as Prepare
+// says, in one statement, and returns how many.
+func insertTeamItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, m tenancy.Membership, sel Selection) (int64, error) {
+	ts := tenancy.TeamSelection{IDs: sel.IDs}
+	if sel.Teams != nil {
+		ts.Filter = &sel.Teams.Filter
+	}
+	matching, args, err := tenancy.TeamsMatchingSQL(m, ts)
+	if err != nil {
+		return 0, err
+	}
+	args = maps.Clone(args)
+	except := sel.Except
+	if except == nil {
+		except = []uuid.UUID{}
+	}
+	own := map[string]any{
+		"bulk_action_id": id, "except_ids": except, "is_admin": m.IsAdmin(), "me": m.AccountID, "forbidden": teamForbidden,
+	}
+	for k, v := range own {
+		if _, clash := args[k]; clash {
+			return 0, fmt.Errorf("prepare the rows: the list's query already has an argument %q", k)
+		}
+		args[k] = v
+	}
+	tag, err := tx.Exec(ctx, fmt.Sprintf(deleteTeamItems, matching), args)
+	if err != nil {
+		return 0, fmt.Errorf("prepare the rows: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}

@@ -1959,6 +1959,19 @@ function describeBulkAction(action: string, d: Record<string, unknown>): string 
       }
     }
   }
+  if (text(d, "action") === "teams.delete") {
+    const teams = (k: number) => counted(k, "Team");
+    switch (action) {
+      case "bulk_action.started":
+        return `Started deleting ${teams(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      case "bulk_action.stopped":
+        return `Stopped deleting Teams: ${teams(n("done"))} deleted, ${n("notStarted").toLocaleString()} not started`;
+      default: {
+        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+        return `Deleted ${teams(n("done"))}${failed}`;
+      }
+    }
+  }
   const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
   const rows = (k: number) => counted(k, cleanup ? "app registration" : "row");
   switch (action) {

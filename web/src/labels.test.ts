@@ -1270,4 +1270,27 @@ describe("bulk action labels", () => {
       ),
     ).toBe("Cancelled 5 requests; 1 failed");
   });
+
+  it("says a bulk Delete's rows as Teams", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "teams.delete", rows: 3, skipped: 1 }),
+      ),
+    ).toBe("Started deleting 3 Teams, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "teams.delete", rows: 1, skipped: 0 }),
+      ),
+    ).toBe("Started deleting 1 Team");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: "teams.delete", done: 1, notStarted: 2, failed: 0 }),
+      ),
+    ).toBe("Stopped deleting Teams: 1 Team deleted, 2 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "teams.delete", done: 3, failed: 1 }),
+      ),
+    ).toBe("Deleted 3 Teams; 1 failed");
+  });
 });

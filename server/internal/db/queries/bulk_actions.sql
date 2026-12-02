@@ -114,7 +114,7 @@ DELETE FROM bulk_actions WHERE id = @id;
 -- after: those in state, unless it's NULL, and with reason, unless it's
 -- NULL.
 SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    outcomes, finished_at
+    outcomes, finished_at, takes
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND position > @after
   AND (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
@@ -312,3 +312,30 @@ SELECT count(*) FILTER (WHERE object_kind = 'claim')::integer AS claim,
     count(*) FILTER (WHERE object_kind = 'membership')::integer AS membership
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND state = 'waiting';
+
+-- name: MarkBulkItemActed :execrows
+-- Records that a bulk action's row has done its one thing, such as
+-- deleting its Team, once only, in the transaction that does it, so a row
+-- taken again after a crash knows. A row that has already isn't changed.
+UPDATE bulk_action_items
+SET asked_at = now()
+WHERE bulk_action_id = @bulk_action_id AND object_id = @object_id AND asked_at IS NULL;
+
+-- name: SumBulkTeamTakes :one
+-- What a bulk Delete's rows still to do take with them, as they were
+-- prepared: their members, their claims, the Rotation bindings on the app
+-- registrations they claim, and their pending requests.
+SELECT coalesce(sum((takes->>'members')::integer), 0)::integer AS members,
+    coalesce(sum((takes->>'claims')::integer), 0)::integer AS claims,
+    coalesce(sum((takes->>'bindings')::integer), 0)::integer AS bindings,
+    coalesce(sum((takes->>'requests')::integer), 0)::integer AS requests
+FROM bulk_action_items
+WHERE bulk_action_id = @bulk_action_id AND state = 'waiting';
+
+-- name: GetOnlyWaitingBulkItemName :one
+-- The name of a bulk action's one row still to do, as it was prepared:
+-- what a bulk Delete of one Team asks to be typed, as one Delete Team does.
+SELECT name FROM bulk_action_items
+WHERE bulk_action_id = @bulk_action_id AND state = 'waiting'
+ORDER BY position
+LIMIT 1;

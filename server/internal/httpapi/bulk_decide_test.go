@@ -612,7 +612,8 @@ func TestBulkCancel(t *testing.T) {
 
 // workerRunner is a runner of bulk actions' rows as the worker is: another
 // process, with a pool of its own, so a row's transaction can be open while
-// the API answers. It decides requests only: it has no rotator.
+// the API answers. It decides requests and deletes Teams only: it has no
+// rotator.
 func (h *harness) workerRunner() *bulk.Runner {
 	h.t.Helper()
 	pool := dbtest.OtherProcess(h.t, h.pool)

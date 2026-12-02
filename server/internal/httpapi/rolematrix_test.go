@@ -355,6 +355,11 @@ var roleMatrix = []matrixRow{
 	// Request does: its Team owners and Organization admins.
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Request, for the Team", build: startOwnBulkRequest,
 		expect: teamOwners},
+	// A bulk Delete deletes a Team the person may delete, as one Delete Team
+	// does: its Team owners and Organization admins. Anyone else's row is
+	// skipped, so it has nothing to do.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Delete of a Team", build: startOwnBulkDelete,
+		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
 		expect: inOrg(notFound, notFound, allowed, allowed)},
 

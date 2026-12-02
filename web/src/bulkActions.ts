@@ -3,6 +3,7 @@ import type {
   AppRegistrationFilters,
   BulkAction,
   BulkActionName,
+  Team,
 } from "./api/client";
 import { cleanableExpired } from "./expiredCleanup";
 import { canBeClaimed, counted, isConnection } from "./labels";
@@ -229,14 +230,50 @@ export const cancelRequests: RequestBulkAction = {
   applies: (r) => r.request.canCancel,
 };
 
+/** The bulk action of the Teams list (§2, slice 7): Delete, a red ghost. */
+export interface TeamBulkAction {
+  action: BulkActionName;
+  /** The bar's button, before its "…". */
+  label: string;
+  /** The button when it applies to only some of those selected: "Delete 2 of 3". */
+  some: (applies: number, selected: number) => string;
+  /** Whether it removes something, when it's a red ghost, last. */
+  danger: boolean;
+  /** Whether the server says the person may, as the Team's own Delete Team goes by: the browser's guess. */
+  applies: (team: Team) => boolean;
+}
+
+/** Delete Teams, in bulk: the Teams whose own page offers Delete Team…, those the person manages. */
+export const deleteTeams: TeamBulkAction = {
+  action: "teams.delete",
+  label: "Delete",
+  some: (applies, selected) => `Delete ${applies.toLocaleString()} of ${selected.toLocaleString()}`,
+  danger: true,
+  applies: (team) => team.canManage,
+};
+
+/** Whether the action is the Teams list's, on Teams. */
+export function onTeams(action: BulkActionName): boolean {
+  return action.startsWith("teams.");
+}
+
 /** Whether the action is one of the Requests view's, on requests. */
 export function onRequests(action: BulkActionName): boolean {
   return action.startsWith("requests.");
 }
 
-/** What a bulk action's rows are: "request", or "app registration". */
+/** What a bulk action's rows are: "request", "Team", or "app registration". */
 export function rowNoun(action: BulkActionName): string {
-  return onRequests(action) ? "request" : "app registration";
+  return onRequests(action) ? "request" : onTeams(action) ? "Team" : "app registration";
+}
+
+/**
+ * What "all that match" names on the Teams list, as its status line names
+ * it (§4.1): the search, in quotes, or nothing. The toggle is the list's
+ * own scope, which the count already says ("All Teams", "Your Teams").
+ */
+export function teamsMatchWhat(q: string | undefined): string {
+  return q === undefined ? "" : `that match “${q}”`;
 }
 
 /**
@@ -253,13 +290,49 @@ export function requestsMatchWhat(search: RequestsSearch): string {
 
 /**
  * Where a bulk action's result page is: under Requests for an action on
- * requests, whose crumb is the Requests view, and otherwise under the
- * Organization, whose crumb is App registrations (§9.3).
+ * requests, whose crumb is the Requests view; under Teams for an action on
+ * Teams, whose crumb is Teams; and otherwise under the Organization, whose
+ * crumb is App registrations (§9.3).
  */
 export function bulkActionPath(action: BulkActionName) {
   return onRequests(action)
     ? ("/o/$orgSlug/requests/bulk-actions/$bulkActionId" as const)
-    : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
+    : onTeams(action)
+      ? ("/o/$orgSlug/teams/bulk-actions/$bulkActionId" as const)
+      : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
+}
+
+/**
+ * A Delete's paragraph of consequence (§7.3): what the Teams take with
+ * them, summed, in the words one Delete Team says it in, each part only
+ * when there's any; then that nothing changes in Entra or Key Vault, and
+ * it can't be undone.
+ */
+export function deleteTeamsConsequence(b: BulkAction): string {
+  const t = b.teamsTake ?? { members: 0, claims: 0, bindings: 0, requests: 0 };
+  const one = b.counts.waiting === 1;
+  const their = one ? "its" : "their";
+  const they = one ? "it" : "they";
+  const parts = [
+    t.members > 0 && `ends ${their} ${counted(t.members, "membership")}`,
+    t.claims > 0 &&
+      `releases the ${counted(t.claims, "app registration")} ${they} claim${one ? "s" : ""}${
+        t.bindings > 0
+          ? `, deleting the ${counted(t.bindings, "Rotation binding")} on ${t.claims === 1 ? "it" : "them"}`
+          : ""
+      }`,
+    t.requests > 0 && `cancels ${their} ${counted(t.requests, "pending request")}`,
+  ].filter((p): p is string => typeof p === "string");
+  // "a and b", or "a, b, and c" once a part has a comma of its own or there
+  // are three, so "deleting …" reads as the release's.
+  const and = parts.length > 2 || parts.some((p) => p.includes(",")) ? ", and " : " and ";
+  const last = parts.pop();
+  const what =
+    last === undefined
+      ? ""
+      : `This ${parts.length === 0 ? last : `${parts.join(", ")}${and}${last}`}. `;
+  const nothing = t.claims > 0 ? "Nothing changes in Entra or Key Vault. " : "";
+  return `${what}${nothing}This can’t be undone.`;
 }
 
 /** What a bulk action does, as the title of its dialog, its result page and its line. */
@@ -270,7 +343,65 @@ export const bulkActionTitles: Record<BulkActionName, string> = {
   "requests.approve": "Approve requests",
   "requests.deny": "Deny requests",
   "requests.cancel": "Cancel requests",
+  "teams.delete": "Delete Teams",
 };
+
+/**
+ * What a Delete's line says of the rows skipped as it ran, each kind in a
+ * sentence: those someone else deleted by then, and any other.
+ */
+function deleteSkippedWords(b: BulkAction): string[] {
+  const n = (k: number) => k.toLocaleString();
+  const deleted = skippedFor(b, "already_deleted", true);
+  const other = skippedAsItRanOf(b) - deleted;
+  return [
+    deleted > 0 &&
+      (deleted === 1
+        ? "1 was already deleted by the time Lookout came to it."
+        : `${n(deleted)} were already deleted by the time Lookout came to them.`),
+    other > 0 &&
+      (other === 1
+        ? "1 more was skipped as Lookout came to it."
+        : `${n(other)} more were skipped as Lookout came to them.`),
+  ].filter((w): w is string => typeof w === "string");
+}
+
+/**
+ * How a Delete ended: "Deleted 12 Teams.", with what was skipped as it
+ * ran; with failures, a warning; nothing deleted, danger if any failed.
+ */
+function deleteEnding(b: BulkAction): BulkLine {
+  const failed = b.counts.failed;
+  const n = (k: number) => k.toLocaleString();
+  const skipped = deleteSkippedWords(b);
+  const seeFailed = `See the ${n(failed)} that failed`;
+  if (b.counts.done === 0) {
+    const rest =
+      failed === 0
+        ? skipped.join(" ")
+        : skipped.length === 0
+          ? failed === 1
+            ? "It failed."
+            : `All ${n(failed)} failed.`
+          : [`${n(failed)} failed.`, ...skipped].join(" ");
+    return {
+      tone: failed > 0 ? "danger" : "info",
+      running: false,
+      lead: "Nothing was deleted.",
+      rest,
+      see: failed > 0 ? seeFailed : "See each result",
+      failed: failed > 0,
+    };
+  }
+  return {
+    tone: failed > 0 ? "warning" : "success",
+    running: false,
+    lead: `Deleted ${counted(b.counts.done, "Team")}.`,
+    rest: [failed > 0 && `${n(failed)} failed.`, ...skipped].filter(Boolean).join(" "),
+    see: failed > 0 ? seeFailed : "See each result",
+    failed: failed > 0,
+  };
+}
 
 /** The verb of a bulk action on requests, in each of its forms. */
 const decisionWords: Partial<Record<BulkActionName, { verb: string; ing: string; ed: string }>> = {
@@ -418,6 +549,7 @@ function skippedAsItRanWords(b: BulkAction): string[] {
   if (b.action === "app_registrations.claim") return claimSkippedWords(b);
   if (b.action === "app_registrations.request") return requestSkippedWords(b);
   if (onRequests(b.action)) return decisionSkippedWords(b);
+  if (onTeams(b.action)) return deleteSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
   const askedAgain = skippedFor(b, "asked_again");
   return [
@@ -636,6 +768,7 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   if (b.action === "app_registrations.claim") return claimEnding(b);
   if (b.action === "app_registrations.request") return requestEnding(b);
   if (onRequests(b.action)) return decisionEnding(b);
+  if (onTeams(b.action)) return deleteEnding(b);
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
     // Every row failed, or the rest were skipped as it ran: it says which.
@@ -793,6 +926,8 @@ function ing(b: BulkAction): string {
     case "requests.deny":
     case "requests.cancel":
       return `${decisionWords[b.action]?.ing ?? ""} requests`;
+    case "teams.delete":
+      return "Deleting Teams";
   }
 }
 

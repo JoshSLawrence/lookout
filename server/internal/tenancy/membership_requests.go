@@ -547,7 +547,9 @@ func (s *Service) approveJoined(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 
 // cancelTeamRequests cancels, automatically, every pending Membership
 // request to join a Team that's being deleted, under DeleteTeam's lock.
-func (s *Service) cancelTeamRequests(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, teamID uuid.UUID) error {
+func (s *Service) cancelTeamRequests(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, teamID uuid.UUID,
+	bulkActionID *uuid.UUID,
+) error {
 	pending, err := q.ListPendingMembershipRequestsOfTeamForUpdate(ctx, dbq.ListPendingMembershipRequestsOfTeamForUpdateParams{
 		OrganizationID: m.OrgID, TeamID: &teamID,
 	})
@@ -555,7 +557,7 @@ func (s *Service) cancelTeamRequests(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		return fmt.Errorf("list the Team's pending Membership requests: %w", err)
 	}
 	for _, r := range pending {
-		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "The Team was deleted.", true, actor, nil); err != nil {
+		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "The Team was deleted.", true, actor, bulkActionID); err != nil {
 			return err
 		}
 	}

@@ -59,6 +59,13 @@ func (s *Server) PrepareBulkAction(ctx context.Context, req api.PrepareBulkActio
 		}
 		sel.Requests = &bulk.RequestQuery{Filter: requestTabFilter(rq.Tab, rq.Kind, rq.TeamId, rq.Q), Raw: raw}
 	}
+	if tq := in.TeamQuery; tq != nil {
+		raw, err := json.Marshal(tq)
+		if err != nil {
+			return nil, err
+		}
+		sel.Teams = &bulk.TeamQuery{Filter: teamListFilter(tq.Q, tq.Mine), Raw: raw}
+	}
 	b, err := s.Bulk.Prepare(ctx, m, bulk.Action(req.Body.Action), sel)
 	if err != nil {
 		return bulkFailure(err)
@@ -159,6 +166,9 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 		if it.ObjectKind != "" {
 			out.Items[i].ObjectKind = new(api.RequestKind(it.ObjectKind))
 		}
+		if t := it.Takes; t != nil {
+			out.Items[i].Takes = new(teamTakesJSON(*t))
+		}
 	}
 	if next > 0 {
 		out.NextCursor = new(strconv.Itoa(next))
@@ -242,7 +252,8 @@ func cursorPosition(cursor string) (int, bool) {
 func bulkFailure(err error) (apiError, error) {
 	var running *bulk.RunningLimitError
 	switch {
-	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter), errors.Is(err, tenancy.ErrInvalidRequestFilter):
+	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter), errors.Is(err, tenancy.ErrInvalidRequestFilter),
+		errors.Is(err, tenancy.ErrInvalidTeamFilter):
 		return badRequest(err.Error() + ". Check the selection against openapi.yaml."), nil
 	case errors.Is(err, bulk.ErrNoneFound):
 		return apiError{status: http.StatusNotFound, code: "not_found",
@@ -289,17 +300,26 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 	if k := b.WaitingRequests; k != nil {
 		out.WaitingRequests = &api.BulkActionRequestKinds{Claim: k.Claim, Membership: k.Membership}
 	}
+	if t := b.TeamsTake; t != nil {
+		out.TeamsTake = new(teamTakesJSON(*t))
+	}
 	if b.ConfirmPhrase != "" {
 		out.ConfirmPhrase = &b.ConfirmPhrase
 	}
 	switch b.Selection.Kind {
 	case "query":
-		if strings.HasPrefix(string(b.Action), "requests.") {
+		switch {
+		case strings.HasPrefix(string(b.Action), "requests."):
 			var q api.RequestListQuery
 			if json.Unmarshal(b.Selection.Query, &q) == nil {
 				out.Selection.RequestQuery = &q
 			}
-		} else {
+		case strings.HasPrefix(string(b.Action), "teams."):
+			var q api.TeamListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.TeamQuery = &q
+			}
+		default:
 			var q api.AppRegistrationListQuery
 			if json.Unmarshal(b.Selection.Query, &q) == nil {
 				out.Selection.Query = &q
@@ -310,6 +330,11 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 		out.Selection.Ids = &b.Selection.IDs
 	}
 	return out
+}
+
+// teamTakesJSON is what deleting Teams takes with them, as the API sends it.
+func teamTakesJSON(t bulk.TeamTakes) api.BulkActionTeamTakes {
+	return api.BulkActionTeamTakes{Members: t.Members, Claims: t.Claims, Bindings: t.Bindings, Requests: t.Requests}
 }
 
 func (e apiError) VisitPrepareBulkActionResponse(w http.ResponseWriter) error   { return e.visit(w) }

@@ -509,6 +509,22 @@ func (q *Queries) GetBulkItem(ctx context.Context, arg GetBulkItemParams) (GetBu
 	return i, err
 }
 
+const getOnlyWaitingBulkItemName = `-- name: GetOnlyWaitingBulkItemName :one
+SELECT name FROM bulk_action_items
+WHERE bulk_action_id = $1 AND state = 'waiting'
+ORDER BY position
+LIMIT 1
+`
+
+// The name of a bulk action's one row still to do, as it was prepared:
+// what a bulk Delete of one Team asks to be typed, as one Delete Team does.
+func (q *Queries) GetOnlyWaitingBulkItemName(ctx context.Context, bulkActionID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getOnlyWaitingBulkItemName, bulkActionID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const insertBulkAction = `-- name: InsertBulkAction :exec
 
 INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before)
@@ -540,7 +556,7 @@ func (q *Queries) InsertBulkAction(ctx context.Context, arg InsertBulkActionPara
 
 const listBulkActionItems = `-- name: ListBulkActionItems :many
 SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    outcomes, finished_at
+    outcomes, finished_at, takes
 FROM bulk_action_items
 WHERE bulk_action_id = $1 AND position > $2
   AND ($3::text IS NULL OR state = $3::text)
@@ -571,6 +587,7 @@ type ListBulkActionItemsRow struct {
 	NotBefore     *time.Time
 	Outcomes      []byte
 	FinishedAt    *time.Time
+	Takes         []byte
 }
 
 // A page of a bulk action's rows, in the list's order, after position
@@ -605,6 +622,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 			&i.NotBefore,
 			&i.Outcomes,
 			&i.FinishedAt,
+			&i.Takes,
 		); err != nil {
 			return nil, err
 		}
@@ -796,6 +814,28 @@ func (q *Queries) LockBulkWriteBudget(ctx context.Context, entraTenantID uuid.UU
 	var i LockBulkWriteBudgetRow
 	err := row.Scan(&i.FullAt, &i.Now)
 	return i, err
+}
+
+const markBulkItemActed = `-- name: MarkBulkItemActed :execrows
+UPDATE bulk_action_items
+SET asked_at = now()
+WHERE bulk_action_id = $1 AND object_id = $2 AND asked_at IS NULL
+`
+
+type MarkBulkItemActedParams struct {
+	BulkActionID uuid.UUID
+	ObjectID     uuid.UUID
+}
+
+// Records that a bulk action's row has done its one thing, such as
+// deleting its Team, once only, in the transaction that does it, so a row
+// taken again after a crash knows. A row that has already isn't changed.
+func (q *Queries) MarkBulkItemActed(ctx context.Context, arg MarkBulkItemActedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markBulkItemActed, arg.BulkActionID, arg.ObjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markBulkItemAsked = `-- name: MarkBulkItemAsked :execrows
@@ -1105,6 +1145,37 @@ type StopBulkActionParams struct {
 func (q *Queries) StopBulkAction(ctx context.Context, arg StopBulkActionParams) error {
 	_, err := q.db.Exec(ctx, stopBulkAction, arg.StoppedBy, arg.ID)
 	return err
+}
+
+const sumBulkTeamTakes = `-- name: SumBulkTeamTakes :one
+SELECT coalesce(sum((takes->>'members')::integer), 0)::integer AS members,
+    coalesce(sum((takes->>'claims')::integer), 0)::integer AS claims,
+    coalesce(sum((takes->>'bindings')::integer), 0)::integer AS bindings,
+    coalesce(sum((takes->>'requests')::integer), 0)::integer AS requests
+FROM bulk_action_items
+WHERE bulk_action_id = $1 AND state = 'waiting'
+`
+
+type SumBulkTeamTakesRow struct {
+	Members  int32
+	Claims   int32
+	Bindings int32
+	Requests int32
+}
+
+// What a bulk Delete's rows still to do take with them, as they were
+// prepared: their members, their claims, the Rotation bindings on the app
+// registrations they claim, and their pending requests.
+func (q *Queries) SumBulkTeamTakes(ctx context.Context, bulkActionID uuid.UUID) (SumBulkTeamTakesRow, error) {
+	row := q.db.QueryRow(ctx, sumBulkTeamTakes, bulkActionID)
+	var i SumBulkTeamTakesRow
+	err := row.Scan(
+		&i.Members,
+		&i.Claims,
+		&i.Bindings,
+		&i.Requests,
+	)
+	return i, err
 }
 
 const takeBulkItem = `-- name: TakeBulkItem :exec

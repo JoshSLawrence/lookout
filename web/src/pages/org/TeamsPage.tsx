@@ -1,11 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, SearchX, Users } from "lucide-react";
 import { useId, useRef, useState, type Ref } from "react";
 
-import type { Team } from "../../api/client";
+import type { BulkSelection, Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
+import { deleteTeams, selectionWords, teamsMatchWhat } from "../../bulkActions";
 import { PopoverButton } from "../../components/AppRegistrationParts";
+import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import {
   Button,
@@ -24,6 +26,8 @@ import {
   PageHeader,
   Pill,
   SearchBox,
+  SelectCell,
+  SelectionBar,
   SkeletonRows,
   TabCount,
   Table,
@@ -34,6 +38,8 @@ import {
   stickyActions,
   stickyActionsHead,
   type Column,
+  type SelectionAction,
+  type TableSelection,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
 import { counted, teamRoleLabel } from "../../labels";
@@ -42,6 +48,7 @@ import { usePagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox } from "../../useSearchBox";
+import { useSelection, type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
@@ -151,6 +158,83 @@ export function TeamsPage() {
   const quoted = search.q !== undefined && `“${search.q}”`;
   const closest = list.data?.pages[0]?.teams.length ?? 0;
 
+  // Selection (bulk-actions.md §4, §5, slice 7): any change to the list's
+  // query, its toggle, search or page size, starts afresh.
+  const selection = useSelection({
+    key: hashKey(teamListQuery(orgSlug, { q: search.q, mine }, paged.foot.rows).queryKey),
+    rows: paged.items?.map((t) => t.id),
+    total,
+  });
+  const [acting, setActing] = useState<BulkSelection>();
+  const words =
+    selection.empty || total === undefined
+      ? undefined
+      : selectionWords({
+          selection: selection.state,
+          selected: selection.selected,
+          total,
+          shown: paged.items?.length ?? 0,
+          allShownTicked: selection.head === "all",
+          what: teamsMatchWhat(search.q),
+          plural: "Teams",
+        });
+  // Delete is there only if it applies to a selected row, as the Team's own
+  // page offers Delete Team… only to those who manage it; with all that
+  // match, the browser can't know, and the dialog counts (§3).
+  const actions: SelectionAction[] = [deleteTeams].flatMap((a): SelectionAction[] => {
+    let label = a.label;
+    if (selection.state.kind === "ids") {
+      const ticked = (paged.items ?? []).filter((t) => selection.isSelected(t.id));
+      const applies = ticked.filter((t) => a.applies(t)).length;
+      if (applies === 0) return [];
+      if (applies < ticked.length) label = a.some(applies, ticked.length);
+    }
+    return [
+      {
+        label: `${label}…`,
+        danger: a.danger,
+        onClick: () => {
+          setActing(
+            selection.state.kind === "ids"
+              ? { ids: [...selection.state.ids] }
+              : {
+                  teamQuery: { ...(search.q === undefined ? {} : { q: search.q }), mine },
+                  except: [...selection.state.except],
+                },
+          );
+        },
+      },
+    ];
+  });
+  const status = (covered: boolean) =>
+    searching ? (
+      <ListStatus count={wholeCount} noun="Team" searching covered={covered} className="" />
+    ) : closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="Team"
+        qualifiers={[
+          which,
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      />
+    ) : (
+      <ListStatus
+        count={total}
+        of={search.q === undefined ? undefined : wholeCount}
+        noun="Team"
+        qualifiers={[which, quoted]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      />
+    );
+  const skeletonHead: Column[] = [{ label: "Select", hidden: true, className: "w-10" }, ...columns];
+
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
@@ -187,35 +271,38 @@ export function TeamsPage() {
         </div>
       </div>
       <div ref={root} className="mt-4">
+        <BulkLines orgSlug={orgSlug} of="teams" />
         <ErrorAlert error={list.error} />
-        {searching ? (
-          <ListStatus count={wholeCount} noun="Team" searching />
-        ) : closeMatches ? (
-          <ListStatus
-            count={0}
-            of={wholeCount}
-            noun="Team"
-            qualifiers={[
-              which,
-              quoted,
-              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-            ]}
-          />
-        ) : (
-          <ListStatus
-            count={total}
-            of={search.q === undefined ? undefined : wholeCount}
-            noun="Team"
-            qualifiers={[which, quoted]}
-            loaded={paged.status}
+        <SelectionBar
+          status={status}
+          words={words}
+          label="Actions for the selected Teams"
+          actions={actions}
+          onSelectAll={selection.selectAllMatching}
+          onClear={selection.clear}
+        />
+        {acting && (
+          <BulkConfirmDialog
+            orgSlug={orgSlug}
+            action={deleteTeams.action}
+            selection={acting}
+            onClose={() => {
+              setActing(undefined);
+            }}
+            onStarted={() => {
+              selection.clear();
+            }}
+            afterStart={() =>
+              root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")
+            }
           />
         )}
         {teams === undefined ? (
           !list.isError && (
             <>
               <p className="sr-only">Loading Teams…</p>
-              <Table head={columns} label="Teams">
-                <SkeletonRows columns={columns.length} />
+              <Table head={skeletonHead} label="Teams">
+                <SkeletonRows columns={skeletonHead.length} />
               </Table>
             </>
           )
@@ -255,6 +342,7 @@ export function TeamsPage() {
               columns={columns}
               compact={compact}
               mark={mark}
+              selection={selection}
             />
           </>
         )}
@@ -443,6 +531,7 @@ function TeamTable({
   columns,
   compact,
   mark,
+  selection,
 }: {
   orgSlug: string;
   teams: Team[];
@@ -450,11 +539,31 @@ function TeamTable({
   compact: boolean;
   /** What to mark in each name: the search, or nothing for close matches. */
   mark: string | undefined;
+  /** The list's selection: each row starts with its box (bulk-actions.md §5). */
+  selection: Selection;
 }) {
   return (
-    <Table head={columns} label="Teams">
+    <Table
+      head={columns}
+      label="Teams"
+      selection={
+        {
+          head: selection.head,
+          label: `Select all ${teams.length.toLocaleString()} shown`,
+          onToggle: selection.toggleShown,
+        } satisfies TableSelection
+      }
+    >
       {teams.map((team) => (
-        <tr key={team.id}>
+        <tr key={team.id} data-selected={selection.isSelected(team.id) || undefined}>
+          <SelectCell
+            checked={selection.isSelected(team.id)}
+            label={`Select ${team.name}`}
+            onChange={(on, shift) => {
+              selection.toggle(team.id, on, shift);
+            }}
+            top={compact}
+          />
           <Cell className={cx(compact && "w-full")}>
             {/* A name column that can run short of room (direction.md, Names). */}
             <Name className="min-w-48" anywhere>

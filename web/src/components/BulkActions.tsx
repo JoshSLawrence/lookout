@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -23,6 +23,7 @@ import {
   claimConsequence,
   decideConsequence,
   decisionPast,
+  deleteTeamsConsequence,
   decisionVerb,
   onRequests,
   progressAnnouncement,
@@ -34,11 +35,13 @@ import {
   type BulkLine as Line,
 } from "../bulkActions";
 import { counted } from "../labels";
+import { useWidth } from "../useWidth";
 import { JUSTIFICATION_MAX_LENGTH } from "./Claims";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   Button,
   Callout,
+  Cell,
   Dialog,
   DialogClose,
   ErrorAlert,
@@ -46,6 +49,7 @@ import {
   Input,
   PopoverContainer,
   Skeleton,
+  Table,
   Textarea,
   cx,
   moreStyles,
@@ -66,7 +70,9 @@ import { controlMotion } from "./ui/styles";
  * for the Team, none chosen unless it's given one, and one justification
  * for all of them; its phrase doesn't name the Team (§7.3). An Approve or a
  * Deny asks for one reason for all of them, optional, as one decision's is;
- * a Cancel asks for nothing but its phrase.
+ * a Cancel asks for nothing but its phrase. A Delete of Teams lists each
+ * Team with what it takes with it, and asks, for one Team, for its name,
+ * typed exactly, as one Delete Team does.
  */
 export function BulkConfirmDialog({
   orgSlug,
@@ -101,6 +107,7 @@ export function BulkConfirmDialog({
   // Approve, Deny and Cancel, of the Requests view's rows.
   const ofRequests = onRequests(action);
   const decides = action === "requests.approve" || action === "requests.deny";
+  const isDelete = action === "teams.delete";
   const [reason, setReason] = useState("");
   // The Team to claim or request for: none until the person chooses one, as
   // a Claim's phrase names it.
@@ -164,14 +171,23 @@ export function BulkConfirmDialog({
   }, [prepared, phrase, forTeam, isRequest, decides]);
 
   const toDo = b ? b.counts.waiting : 0;
+  // A Delete of one Team asks for its name, as one Delete Team does: its
+  // phrase is the name, typed exactly.
+  const oneTeam = isDelete && toDo === 1 && phrase !== undefined;
   const title =
     forTeam && b && toDo > 0
       ? `${isClaim ? "Claim" : "Request"} ${counted(toDo, "app registration")}`
       : ofRequests && b && toDo > 0
         ? `${decisionVerb(action)} ${counted(toDo, "request")}`
-        : bulkActionTitles[action];
+        : isDelete && b && toDo > 0
+          ? oneTeam
+            ? `Delete the ${phrase} Team`
+            : `Delete ${counted(toDo, "Team")}`
+          : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
-  const matches = !asksPhrase || (phrase !== undefined && samePhrase(typed, phrase));
+  const matches =
+    !asksPhrase ||
+    (phrase !== undefined && (oneTeam ? typed === phrase : samePhrase(typed, phrase)));
   const justified = !isRequest || justification.trim() !== "";
   const ready = matches && (!forTeam || team !== undefined) && justified;
   // What a Request still needs before its verb can be pressed, said under
@@ -200,9 +216,15 @@ export function BulkConfirmDialog({
         ? b
           ? `${decisionVerb(action)} ${counted(toDo, "request")}`
           : bulkActionTitles[action]
-        : b
-          ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
-          : "Delete client secrets";
+        : isDelete
+          ? b
+            ? toDo === 1
+              ? "Delete Team"
+              : `Delete ${counted(toDo, "Team")}`
+            : "Delete Teams"
+          : b
+            ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+            : "Delete client secrets";
   const needsId = useId();
   return (
     <Dialog
@@ -221,7 +243,7 @@ export function BulkConfirmDialog({
       }}
       title={
         nothing
-          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : "cleaned up"}`
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : isDelete ? "deleted" : "cleaned up"}`
           : title
       }
       form={nothing ? undefined : { label: title, onSubmit: go }}
@@ -272,7 +294,9 @@ export function BulkConfirmDialog({
                 ? "Counting what Lookout can request…"
                 : ofRequests
                   ? `Counting what Lookout can ${decisionVerb(action).toLowerCase()}…`
-                  : "Counting what Lookout can clean up…"}
+                  : isDelete
+                    ? "Counting what Lookout can delete…"
+                    : "Counting what Lookout can clean up…"}
           </p>
           <Skeleton className="h-2.5 w-[92%]" />
           <Skeleton className="h-2.5 w-[78%]" />
@@ -292,7 +316,9 @@ export function BulkConfirmDialog({
                     ? decideConsequence(b)
                     : ofRequests
                       ? cancelConsequence(b)
-                      : consequence(b)}
+                      : isDelete
+                        ? deleteTeamsConsequence(b)
+                        : consequence(b)}
               {aboutHowLong(b.estimatedSeconds) &&
                 ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
             </p>
@@ -345,6 +371,7 @@ export function BulkConfirmDialog({
               />
             </Field>
           )}
+          {isDelete && !nothing && <TeamsTake orgSlug={orgSlug} b={b} />}
           <Skipped orgSlug={orgSlug} b={b} />
           {isClaim && !nothing && team === undefined && (
             <p id={phraseLabelId} className="text-xs font-medium text-fg">
@@ -392,6 +419,105 @@ function consequence(b: BulkAction): string {
       ? "It can’t sign in any more, so nothing that works today stops working."
       : "None of them can sign in any more, so nothing that works today stops working."
   } This can’t be undone.`;
+}
+
+/** How many Teams the table of what goes reads at a time. */
+const TEAMS_PER_PAGE = 100;
+
+/**
+ * The table of what goes (§7.3, D10): each Team a Delete will delete, with
+ * its members, its claims and the Rotation bindings on the app
+ * registrations it claims, as they were counted. It scrolls inside the
+ * dialog past eight rows, reads 100 Teams at a time, and under 400px of
+ * its own width each Team is a block, its counts on a line under its name.
+ */
+function TeamsTake({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const narrow = width > 0 && width < 400;
+  const teams = useInfiniteQuery({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "teams-take", b.id],
+    initialPageParam: "",
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: ({ pageParam }) =>
+      bulkActionItems(orgSlug, b.id, {
+        outcome: "waiting",
+        cursor: pageParam === "" ? undefined : pageParam,
+        limit: TEAMS_PER_PAGE,
+      }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+  const rows = teams.data?.pages.flatMap((p) => p.items) ?? [];
+  const more = b.counts.waiting - rows.length;
+  const head = narrow
+    ? ["Team"]
+    : [
+        "Team",
+        { label: "Members", kind: "num" as const },
+        { label: "Claims", kind: "num" as const },
+        { label: "Rotation bindings", kind: "num" as const },
+      ];
+  return (
+    <div ref={root} className="flex flex-col gap-1.5">
+      <ErrorAlert error={teams.error} />
+      {/* Eight rows, then it scrolls under its sticky heading: a row is about 37px. */}
+      <Table
+        head={head}
+        label={`The ${counted(b.counts.waiting, "Team")} to delete`}
+        maxHeight="19.5rem"
+      >
+        {teams.isPending ? (
+          <tr>
+            <Cell colSpan={head.length}>
+              <Skeleton className="h-2.5 w-[60%]" />
+            </Cell>
+          </tr>
+        ) : (
+          rows.map((it) => {
+            const t = it.takes ?? { members: 0, claims: 0, bindings: 0, requests: 0 };
+            return narrow ? (
+              <tr key={it.position}>
+                <Cell>
+                  <span className="block font-medium [overflow-wrap:anywhere]">{it.name}</span>
+                  <span className="block text-xs text-fg-2">
+                    {[
+                      counted(t.members, "member"),
+                      counted(t.claims, "claim"),
+                      counted(t.bindings, "Rotation binding"),
+                    ].join(" · ")}
+                  </span>
+                </Cell>
+              </tr>
+            ) : (
+              <tr key={it.position}>
+                <Cell className="font-medium [overflow-wrap:anywhere]">{it.name}</Cell>
+                <Cell num>{t.members.toLocaleString()}</Cell>
+                <Cell num>{t.claims.toLocaleString()}</Cell>
+                <Cell num>{t.bindings.toLocaleString()}</Cell>
+              </tr>
+            );
+          })
+        )}
+      </Table>
+      {teams.hasNextPage && more > 0 && (
+        <p className="text-[13px] text-fg-2">
+          Showing {rows.length.toLocaleString()} of {b.counts.waiting.toLocaleString()}.{" "}
+          <button
+            type="button"
+            disabled={teams.isFetchingNextPage}
+            onClick={() => {
+              void teams.fetchNextPage();
+            }}
+            className={cx("cursor-pointer font-medium", moreStyles, controlMotion)}
+          >
+            {teams.isFetchingNextPage
+              ? "Loading…"
+              : `Show ${Math.min(more, TEAMS_PER_PAGE).toLocaleString()} more`}
+          </button>
+        </p>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -568,11 +694,13 @@ const changes = {
   app_registrations: ["app-registrations"],
   // An approval claims an app registration, or puts someone on a Team.
   requests: ["requests", "teams", "app-registrations"],
+  // Deleting a Team releases its app registrations and cancels its requests.
+  teams: ["teams", "app-registrations", "requests"],
 } as const;
 
 /**
  * The lines above a list of the person's own bulk actions on its rows, of
- * (app registrations, or requests): one counting each as it runs, which
+ * (app registrations, requests, or Teams): one counting each as it runs, which
  * becomes its result once it ends, until it's dismissed (§9.1, §9.2).
  * They're there on coming back, and after a reload.
  */

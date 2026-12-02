@@ -192,6 +192,20 @@ const lines: { label: string; b: BulkAction }[] = [
       { total: 40, skipped: 2, done: 38 },
     ),
   },
+  {
+    label: "A Delete of Teams, done, one deleted by someone else first",
+    b: sample(
+      {
+        action: "teams.delete",
+        status: "finished",
+        selection: { kind: "query", teamQuery: { q: "legacy" }, except: 0 },
+        skipped: [
+          { reason: "already_deleted", asItRan: true, message: "Already deleted.", count: 1 },
+        ],
+      },
+      { total: 4, skipped: 1, done: 3 },
+    ),
+  },
 ];
 
 export function Selections() {

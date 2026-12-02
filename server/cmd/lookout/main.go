@@ -403,7 +403,8 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// ownership against the mirror, so they never read Entra (ADR-0004), and
 	// bulk Requests request as one Request does; bulk Approves, Denies and
 	// Cancels decide or cancel claim requests and Membership requests as one
-	// does. Their rows' emails go once each ends.
+	// does; bulk Deletes delete Teams as one Delete Team does, releasing what
+	// each claims. Their rows' emails go once each ends.
 	claimer := claims.New(pool, entra.New(pool, cfg.MasterKey, set.Azure.Graph, log), recorder, cfg.PublicBaseURL, log)
 	teams := tenancy.New(pool, nil, log, tenancy.WithTeamReleaser(claimer),
 		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}))

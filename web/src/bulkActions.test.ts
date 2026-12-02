@@ -24,6 +24,11 @@ import {
   decideConsequence,
   denyRequests,
   requestsMatchWhat,
+  deleteTeams,
+  deleteTeamsConsequence,
+  bulkActionPath,
+  rowNoun,
+  teamsMatchWhat,
 } from "./bulkActions";
 import type { RequestItem } from "./requests";
 
@@ -881,5 +886,141 @@ describe("a bulk Approve's, Deny's and Cancel's words", () => {
     expect(none.tone).toBe("info");
     expect(none.lead).toBe("Nothing was denied.");
     expect(none.rest).toBe("2 were already decided or cancelled by the time Lookout came to them.");
+  });
+});
+
+describe("a bulk Delete of Teams' words", () => {
+  const del = (
+    over: Partial<BulkAction> = {},
+    counts: Partial<BulkAction["counts"]> = {},
+  ): BulkAction =>
+    action(
+      {
+        action: "teams.delete",
+        skipped: [],
+        clientSecretsToDelete: 0,
+        estimatedSeconds: 0,
+        confirmPhrase: "delete 3 Teams",
+        teamsTake: { members: 16, claims: 61, bindings: 14, requests: 3 },
+        ...over,
+      },
+      {
+        total: 3,
+        skipped: 0,
+        waiting: 3,
+        running: 0,
+        done: 0,
+        failed: 0,
+        notStarted: 0,
+        ...counts,
+      },
+    );
+
+  it("says what the Teams take with them, summed, each part only when there's any", () => {
+    expect(deleteTeamsConsequence(del())).toBe(
+      "This ends their 16 memberships, releases the 61 app registrations they claim, deleting the 14 Rotation bindings on them, and cancels their 3 pending requests. Nothing changes in Entra or Key Vault. This can’t be undone.",
+    );
+    expect(
+      deleteTeamsConsequence(
+        del({ teamsTake: { members: 2, claims: 1, bindings: 1, requests: 0 } }),
+      ),
+    ).toBe(
+      "This ends their 2 memberships, and releases the 1 app registration they claim, deleting the 1 Rotation binding on it. Nothing changes in Entra or Key Vault. This can’t be undone.",
+    );
+    expect(
+      deleteTeamsConsequence(
+        del({ teamsTake: { members: 1, claims: 0, bindings: 0, requests: 1 } }, { waiting: 1 }),
+      ),
+    ).toBe("This ends its 1 membership and cancels its 1 pending request. This can’t be undone.");
+    expect(
+      deleteTeamsConsequence(
+        del({ teamsTake: { members: 0, claims: 0, bindings: 0, requests: 0 } }),
+      ),
+    ).toBe("This can’t be undone.");
+  });
+
+  it("guesses Delete applies to a Team the person manages", () => {
+    const t = {
+      id: "t",
+      name: "Payments",
+      createdAt: "",
+      memberCount: 1,
+      owners: [],
+      myRole: null,
+      myMembershipRequest: null,
+    };
+    expect(deleteTeams.applies({ ...t, canManage: true })).toBe(true);
+    expect(deleteTeams.applies({ ...t, canManage: false })).toBe(false);
+    expect(deleteTeams.some(2, 3)).toBe("Delete 2 of 3");
+  });
+
+  it("names its rows Teams, and its result page under Teams", () => {
+    expect(rowNoun("teams.delete")).toBe("Team");
+    expect(rowNoun("app_registrations.claim")).toBe("app registration");
+    expect(bulkActionPath("teams.delete")).toBe("/o/$orgSlug/teams/bulk-actions/$bulkActionId");
+    expect(bulkActionPath("app_registrations.claim")).toBe(
+      "/o/$orgSlug/bulk-actions/$bulkActionId",
+    );
+    expect(teamsMatchWhat("pay")).toBe("that match “pay”");
+    expect(teamsMatchWhat(undefined)).toBe("");
+  });
+
+  it("counts Teams as it runs, and says how it ended", () => {
+    const words = (b: BulkAction) => {
+      const l = bulkLine(b);
+      return [l.tone, l.lead, l.rest, l.see];
+    };
+    expect(
+      words(del({ status: "running", startedAt: undefined }, { waiting: 2, done: 1 })),
+    ).toEqual(["info", "Deleting Teams.", "1 of 3 Teams done.", "See each result"]);
+    expect(words(del({ status: "finished" }, { waiting: 0, done: 3 }))).toEqual([
+      "success",
+      "Deleted 3 Teams.",
+      "",
+      "See each result",
+    ]);
+    const raced = {
+      skipped: [
+        { reason: "already_deleted", asItRan: true, message: "Already deleted.", count: 1 },
+      ],
+    };
+    expect(
+      words(del({ status: "finished", ...raced }, { waiting: 0, skipped: 1, done: 1, failed: 1 })),
+    ).toEqual([
+      "warning",
+      "Deleted 1 Team.",
+      "1 failed. 1 was already deleted by the time Lookout came to it.",
+      "See the 1 that failed",
+    ]);
+    expect(words(del({ status: "finished" }, { waiting: 0, failed: 3 }))).toEqual([
+      "danger",
+      "Nothing was deleted.",
+      "All 3 failed.",
+      "See the 3 that failed",
+    ]);
+    expect(
+      words(
+        del(
+          {
+            status: "finished",
+            skipped: [
+              { reason: "already_deleted", asItRan: true, message: "Already deleted.", count: 3 },
+            ],
+          },
+          { waiting: 0, skipped: 3 },
+        ),
+      ),
+    ).toEqual([
+      "info",
+      "Nothing was deleted.",
+      "3 were already deleted by the time Lookout came to them.",
+      "See each result",
+    ]);
+    expect(words(del({ status: "stopped" }, { waiting: 0, done: 1, notStarted: 2 }))).toEqual([
+      "info",
+      "Stopped.",
+      "1 of 3 was done, and stays done. 2 weren’t started.",
+      "See each result",
+    ]);
   });
 });

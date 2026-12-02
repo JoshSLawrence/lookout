@@ -184,6 +184,7 @@ type BulkActionItem struct {
 	Outcomes      []byte
 	FinishedAt    *time.Time
 	ObjectKind    *string
+	Takes         []byte
 }
 
 type BulkWriteBudget struct {

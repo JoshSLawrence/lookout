@@ -808,7 +808,7 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 		if err != nil {
 			return fmt.Errorf("read the claim: %w", err)
 		}
-		out, err = s.release(ctx, q, m.OrgID, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "")
+		out, err = s.release(ctx, q, m.OrgID, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "", nil)
 		return err
 	})
 	if err != nil {
@@ -821,9 +821,9 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 
 // release deletes the claim on app and its Rotation bindings, ends its
 // exemptions, and audits it, under the caller's locks. why, if set, says
-// what released it.
+// what released it; bulkActionID, if set, the bulk action whose row did.
 func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView,
-	teamID uuid.UUID, teamName string, actor audit.Actor, why string,
+	teamID uuid.UUID, teamName string, actor audit.Actor, why string, bulkActionID *uuid.UUID,
 ) (Released, error) {
 	// Unclaimed, none of its client secrets is Lookout's to clean up (D18).
 	if err := expiredcleanup.Yield(ctx, q, app.ID, nil); err != nil {
@@ -848,6 +848,9 @@ func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 	if why != "" {
 		d["reason"] = why
 	}
+	if bulkActionID != nil {
+		d["bulkActionId"] = bulkActionID.String()
+	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &orgID, Actor: actor, Action: audit.AppRegistrationReleased,
 		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
@@ -860,8 +863,9 @@ func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 
 // ReleaseTeam implements tenancy.TeamReleaser: inside DeleteTeam's
 // transaction, under its lock, it releases every app registration the Team
-// claims and cancels its pending claim requests, auditing each.
-func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID) error {
+// claims and cancels its pending claim requests, auditing each, with
+// bulkActionId for a bulk Delete's row.
+func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID, bulkActionID *uuid.UUID) error {
 	claims, err := q.ListTeamClaimsForUpdate(ctx, dbq.ListTeamClaimsForUpdateParams{OrganizationID: orgID, TeamID: teamID})
 	if err != nil {
 		return fmt.Errorf("list the Team's claims: %w", err)
@@ -875,7 +879,7 @@ func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.A
 		if err != nil {
 			return fmt.Errorf("read app registration: %w", err)
 		}
-		if _, err := s.release(ctx, q, orgID, app, teamID, team.Name, actor, "The Team was deleted."); err != nil {
+		if _, err := s.release(ctx, q, orgID, app, teamID, team.Name, actor, "The Team was deleted.", bulkActionID); err != nil {
 			return err
 		}
 	}
@@ -894,6 +898,9 @@ func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.A
 		d := map[string]any{
 			"appRegistrationId": r.AppRegistrationID.String(), "appRegistration": r.AppRegistrationName,
 			"teamId": teamID.String(), "team": decided.TeamName, "automatic": true, "reason": reason,
+		}
+		if bulkActionID != nil {
+			d["bulkActionId"] = bulkActionID.String()
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &orgID, Actor: actor, Action: audit.ClaimRequestCancelled,

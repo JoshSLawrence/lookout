@@ -86,7 +86,7 @@ type harness struct {
 	// claims is the API's claims service.
 	claims *claims.Service
 	// teams is the Teams and Requests the API changes, which the worker's
-	// bulk actions decide Membership requests with.
+	// bulk actions decide Membership requests, and delete Teams, with.
 	teams *tenancy.Service
 	// masterKey is the master key, as configured, and keys the keyring
 	// parsed from it.
