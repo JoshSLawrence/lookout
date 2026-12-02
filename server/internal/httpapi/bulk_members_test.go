@@ -881,3 +881,44 @@ func prepareBulkInvitations(tg target) opRequest {
 		Action: api.BulkActionName(bulk.ResendInvitations), Selection: api.BulkSelection{InvitationQuery: searchOf[api.InvitationListQuery]("")},
 	})
 }
+
+// TestBulkMembersNeverRemoveThePersonAsTheyRun: preparing skips the person
+// themself, and so does each row as it runs, under the lock, should one
+// reach them: here, the person's own row, made to wait. Neither Remove
+// takes them off the Team or out of the Organization.
+func TestBulkMembersNeverRemoveThePersonAsTheyRun(t *testing.T) {
+	parallel(t)
+	o := newBulkMembersOrg(t)
+	h := o.h
+	for _, c := range []struct {
+		name    string
+		by      *browser
+		action  bulk.Action
+		sel     api.BulkSelection
+		message string
+		still   func() int
+	}{
+		{"a Team's Remove", o.blake, bulk.RemoveTeamMembers,
+			api.BulkSelection{TeamId: &o.payments.Id, Ids: &[]uuid.UUID{o.blake.accountID, o.dana.accountID}},
+			"That's you. Leave from the Team's page.",
+			func() int { return h.onTeamCount(o.payments.Id, o.blake.accountID) }},
+		{"the Organization's Remove", o.avery, bulk.RemoveMembers,
+			api.BulkSelection{Ids: &[]uuid.UUID{o.avery.accountID, o.iris.accountID}},
+			"That's you. To leave the Organization, remove yourself from your own row.",
+			func() int { return h.inOrgCount(o.orgID, o.avery.accountID) }},
+	} {
+		a := h.mustPrepareMembers(c.by, c.action, c.sel)
+		if got := skipsOf(a); got["self: "+c.message] != 1 {
+			t.Fatalf("%s: prepared %v, want the person skipped", c.name, got)
+		}
+		// Their row waits, as if it had been prepared so.
+		h.exec(`UPDATE bulk_action_items SET state = 'waiting', reason = NULL, message = NULL
+			WHERE bulk_action_id = $1 AND object_id = $2`, a.Id, c.by.accountID)
+		wantStatus(t, h.startBulk(c.by, a.Id, fmt.Sprintf("remove %d members", 2)), http.StatusAccepted)
+		h.runBulk(h.bulkRunner(), a.Id)
+		wantRow(t, c.name, h.rowOf(c.by, a.Id, c.by.accountID), bulk.StateSkipped, "self", c.message)
+		if n := c.still(); n != 1 {
+			t.Errorf("%s removed the person running it", c.name)
+		}
+	}
+}
