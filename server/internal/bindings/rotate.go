@@ -1156,6 +1156,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
 			"newKeyId": secret.KeyID.String(), "expiresAt": secret.End, "forced": forced, "waited": how.waited,
 		}
+		vaultDetails(d, cur.RegisteredVaultID, cur.RegisteredVaultName)
 		if interruptedAt != nil {
 			delete(d, "waited")
 			d["interrupted"] = true
@@ -1266,6 +1267,7 @@ func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBind
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
 			"error": message, "failures": updated.ConsecutiveFailures, "failing": failing,
 		}
+		vaultDetails(d, cur.RegisteredVaultID, cur.RegisteredVaultName)
 		audit.GraphDetails(d, said)
 		action := audit.RotationFailed
 		if ref != nil {

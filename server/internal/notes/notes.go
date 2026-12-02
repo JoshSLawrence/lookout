@@ -254,6 +254,13 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 			if target.BindingVaultUri != nil && target.BindingKeyVaultSecretName != nil {
 				entry.Details["vaultUri"], entry.Details["keyVaultSecretName"] = *target.BindingVaultUri, *target.BindingKeyVaultSecretName
 			}
+			// Its Registered vault names it first, for its Team and
+			// Organization admins (audit.TeamDetails); null on an
+			// unregistered vault.
+			entry.Details["registeredVaultId"], entry.Details["registeredVault"] = nil, nil
+			if v := target.BindingRegisteredVaultID; v != nil && target.BindingRegisteredVaultName != nil {
+				entry.Details["registeredVaultId"], entry.Details["registeredVault"] = v.String(), *target.BindingRegisteredVaultName
+			}
 		}
 		return audit.Record(ctx, q, entry)
 	})

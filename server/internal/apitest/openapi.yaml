@@ -11622,6 +11622,8 @@ components:
         - appRegistrationId
         - appRegistration
         - keyVaultSecretName
+        - vaultUri
+        - registeredVault
         - field
         - days
       properties:
@@ -11649,6 +11651,21 @@ components:
           type: string
           nullable: true
           description: The Rotation binding's Key Vault secret name.
+        vaultUri:
+          type: string
+          description: |
+            The Rotation binding's vault. A Key Vault secret's name is unique
+            only within its vault, so the vault names the binding with it.
+        registeredVault:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/BindingRegisteredVault"
+          nullable: true
+          description: |
+            The Registered vault it writes to, which names it before its Key
+            Vault secret's name, or null for an unregistered vault. Only Team
+            owners of its Team and Organization admins list overrides, and
+            they may see it.
         field:
           type: string
           enum:

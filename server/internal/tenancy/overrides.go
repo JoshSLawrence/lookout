@@ -34,6 +34,13 @@ type RotationOverride struct {
 	AppRegistrationID  uuid.UUID
 	AppRegistration    string
 	KeyVaultSecretName string
+	// VaultURI is the binding's vault, and RegisteredVaultID and
+	// RegisteredVault its Registered vault, if it's on one, which name the
+	// binding with its Key Vault secret's name: four bindings in four
+	// vaults can share that.
+	VaultURI          string
+	RegisteredVaultID *uuid.UUID
+	RegisteredVault   *string
 	// Field is the value's field in BindingOverrides, such as
 	// FieldThreshold.
 	Field string
@@ -64,6 +71,7 @@ func listOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]Rota
 		out[i] = RotationOverride{
 			Kind: r.Kind, ID: r.ID, AppRegistrationID: r.AppRegistrationID, AppRegistration: r.AppRegistrationName,
 			KeyVaultSecretName: r.KeyVaultSecretName, Field: r.Field, Days: int(r.Days),
+			VaultURI: r.VaultUri, RegisteredVaultID: r.RegisteredVaultID, RegisteredVault: r.RegisteredVaultName,
 			team: r.TeamID, entraTenant: r.EntraTenantID,
 		}
 	}
@@ -231,15 +239,21 @@ func auditClearedTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UU
 
 // clearedOverride is how the audit log records an override that locking
 // a default cleared: enough to see what it was, and to set it again.
-// Migration 00029 writes the same shape.
+// Migration 00029 writes the same shape, without the vault, which entries
+// record since bindings are named vault first (#398): its vault URI, and
+// its Registered vault, if it's on one, which audit.TeamDetails leaves out
+// for those outside its Team.
 type clearedOverride struct {
-	Kind               string    `json:"kind"`
-	ID                 uuid.UUID `json:"id"`
-	AppRegistrationID  uuid.UUID `json:"appRegistrationId"`
-	AppRegistration    string    `json:"appRegistration"`
-	KeyVaultSecretName string    `json:"keyVaultSecretName,omitempty"`
-	Field              string    `json:"field"`
-	Old                int       `json:"old"`
+	Kind               string     `json:"kind"`
+	ID                 uuid.UUID  `json:"id"`
+	AppRegistrationID  uuid.UUID  `json:"appRegistrationId"`
+	AppRegistration    string     `json:"appRegistration"`
+	KeyVaultSecretName string     `json:"keyVaultSecretName,omitempty"`
+	VaultURI           string     `json:"vaultUri,omitempty"`
+	RegisteredVaultID  *uuid.UUID `json:"registeredVaultId,omitempty"`
+	RegisteredVault    *string    `json:"registeredVault,omitempty"`
+	Field              string     `json:"field"`
+	Old                int        `json:"old"`
 }
 
 func clearedJSON(os []RotationOverride) []clearedOverride {
@@ -247,7 +261,9 @@ func clearedJSON(os []RotationOverride) []clearedOverride {
 	for i, o := range os {
 		out[i] = clearedOverride{
 			Kind: o.Kind, ID: o.ID, AppRegistrationID: o.AppRegistrationID, AppRegistration: o.AppRegistration,
-			KeyVaultSecretName: o.KeyVaultSecretName, Field: o.Field, Old: o.Days,
+			KeyVaultSecretName: o.KeyVaultSecretName, VaultURI: o.VaultURI,
+			RegisteredVaultID: o.RegisteredVaultID, RegisteredVault: o.RegisteredVault,
+			Field: o.Field, Old: o.Days,
 		}
 	}
 	return out

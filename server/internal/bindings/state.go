@@ -332,6 +332,7 @@ func rowDetails(row dbq.LockBindingForRotationRow) map[string]any {
 		"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
 		"vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
 	}
+	vaultDetails(d, row.RegisteredVaultID, row.RegisteredVaultName)
 	if row.TeamName != nil {
 		d["team"] = *row.TeamName
 	}

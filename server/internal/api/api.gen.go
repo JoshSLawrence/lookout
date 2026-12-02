@@ -4954,6 +4954,16 @@ type RotationOverride struct {
 	// which kept them too, were retired; the audit log's older entries
 	// still name some, as `app_registration_default`.
 	Kind RotationOverrideKind `json:"kind"`
+
+	// RegisteredVault The Registered vault it writes to, which names it before its Key
+	// Vault secret's name, or null for an unregistered vault. Only Team
+	// owners of its Team and Organization admins list overrides, and
+	// they may see it.
+	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
+
+	// VaultUri The Rotation binding's vault. A Key Vault secret's name is unique
+	// only within its vault, so the vault names the binding with it.
+	VaultUri string `json:"vaultUri"`
 }
 
 // RotationOverrideField The value's field in `BindingOverrides`.

@@ -131,8 +131,13 @@ const TargetRotationBinding = "rotation_binding"
 // A rotation's error names the vault, and so is left out whatever the vault
 // is. rotationQueued would show a move onto, or off, a Registered vault at
 // the vault URI the binding had, where nothing else differs.
+//
+// Every entry that names a binding records its Registered vault, as its
+// sentence names the binding vault first (#398): those outside its Team get
+// its vault URI's host instead. A Lock's entry on an app registration
+// records each override it cleared, with its binding's.
 var TeamDetails = map[Action][]string{
-	BindingCreated: {"registeredVaultId", "registeredVault"},
+	BindingCreated: vaultKeys,
 	// Whether it wrote its Key Vault secret since it was created or moved,
 	// as a move clears it: so would a move onto a Registered vault at the
 	// vault URI it had, as rotationQueued does.
@@ -140,8 +145,23 @@ var TeamDetails = map[Action][]string{
 	BindingUpdated: {
 		"from.registeredVaultId", "from.registeredVault", "to.registeredVaultId", "to.registeredVault", "rotationQueued",
 	},
-	RotationFailed: {"error"},
+	RotationFailed:                  {"registeredVaultId", "registeredVault", "error"},
+	RotationRefused:                 vaultKeys,
+	BindingRotated:                  vaultKeys,
+	RotationForced:                  vaultKeys,
+	WriteNowRequested:               vaultKeys,
+	BindingExtraAddressAdded:        vaultKeys,
+	BindingBroken:                   vaultKeys,
+	BindingRecovered:                vaultKeys,
+	BindingRepaired:                 vaultKeys,
+	BindingPaused:                   vaultKeys,
+	BindingResumed:                  vaultKeys,
+	NoteEdited:                      vaultKeys,
+	AppRegistrationOverridesCleared: {"cleared.registeredVaultId", "cleared.registeredVault"},
 }
+
+// vaultKeys are the details that name the Registered vault a binding is on.
+var vaultKeys = []string{"registeredVaultId", "registeredVault"}
 
 // AdminDetails are the details of entries that only Organization admins see,
 // by action: the connection that reaches a Rotation binding's vault, of either

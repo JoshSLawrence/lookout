@@ -969,7 +969,11 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}); err != nil {
 			return err
 		}
-		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, created), c.recipients); err != nil {
+		extra, err := extraBinding(ctx, q, m.OrgID, app, created)
+		if err != nil {
+			return err
+		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extra, c.recipients); err != nil {
 			return err
 		}
 		if n.AdoptCurrentValue {
@@ -1101,7 +1105,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		}); err != nil {
 			return err
 		}
-		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, updated), added); err != nil {
+		extra, err := extraBinding(ctx, q, m.OrgID, app, updated)
+		if err != nil {
+			return err
+		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extra, added); err != nil {
 			return err
 		}
 		if !move {
@@ -1165,9 +1173,13 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if err != nil {
 			return fmt.Errorf("ask for a rotation: %w", err)
 		}
+		d := bindingDetails(app, b)
+		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+			return err
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.RotationForced,
-			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: bindingDetails(app, b),
+			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
 			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
@@ -1253,6 +1265,9 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 	}
 	d := bindingDetails(app, b)
 	d["waiting"] = waiting
+	if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+		return err
+	}
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.WriteNowRequested,
 		TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
@@ -1262,11 +1277,16 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 
 // extraBinding is a Rotation binding as its extra addresses' first notices
 // and audit entries name it.
-func extraBinding(app dbq.AppRegistrationView, b dbq.RotationBinding) extraaddress.Binding {
+func extraBinding(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView, b dbq.RotationBinding) (extraaddress.Binding, error) {
+	vault, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
+	if err != nil {
+		return extraaddress.Binding{}, err
+	}
 	return extraaddress.Binding{
 		ID: b.ID, AppRegistrationID: app.ID, EntraTenantID: app.EntraTenantID,
 		AppRegistrationName: app.DisplayName, KeyVaultSecretName: b.KeyVaultSecretName,
-	}
+		VaultURI: b.VaultUri, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault,
+	}, nil
 }
 
 // Get returns one of an app registration's Rotation bindings, as
@@ -1582,6 +1602,44 @@ func bindingDetails(app dbq.AppRegistrationView, b dbq.RotationBinding) map[stri
 	return d
 }
 
+// vaultDetails adds to d, the details of an audit entry that names a
+// Rotation binding, the Registered vault it's on, with id and name:
+// registeredVaultId and registeredVault, or nil for both on an unregistered
+// vault. A Key Vault secret's name is unique only within its vault, so its
+// sentence names the binding vault first (#398), by this name or else by
+// its vaultUri's host. Only the binding's Team and Organization admins see
+// them (audit.TeamDetails); entries written before #398 have neither.
+func vaultDetails(d map[string]any, id *uuid.UUID, name *string) {
+	d["registeredVaultId"], d["registeredVault"] = nil, nil
+	if id != nil && name != nil {
+		d["registeredVaultId"], d["registeredVault"] = id.String(), *name
+	}
+}
+
+// registeredVaultName is the name of the Registered vault id, a binding's,
+// or nil if it's on none.
+func registeredVaultName(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, id *uuid.UUID) (*string, error) {
+	if id == nil {
+		return nil, nil
+	}
+	v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: orgID, ID: *id})
+	if err != nil {
+		return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
+	}
+	return &v.Name, nil
+}
+
+// boundVaultDetails is vaultDetails for binding b as it's stored, whose
+// Registered vault it reads.
+func boundVaultDetails(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, b dbq.RotationBinding, d map[string]any) error {
+	name, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
+	if err != nil {
+		return err
+	}
+	vaultDetails(d, b.RegisteredVaultID, name)
+	return nil
+}
+
 // connectionDetails adds the connection that reaches a binding's vault to d,
 // the details of an audit entry. Only Organization admins see it, as
 // audit.AdminDetails says by these names. Every binding has one, so that it's
@@ -1607,18 +1665,12 @@ func connectionDetails(ctx context.Context, q *dbq.Queries, b dbq.RotationBindin
 func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, b dbq.RotationBinding) (map[string]any, error) {
 	d := map[string]any{
 		"vaultUri":           b.VaultUri,
-		"registeredVaultId":  nil,
-		"registeredVault":    nil,
 		"keyVaultSecretName": b.KeyVaultSecretName,
 		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
 		"extraRecipients":    b.ExtraRecipients,
 	}
-	if b.RegisteredVaultID != nil {
-		v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: m.OrgID, ID: *b.RegisteredVaultID})
-		if err != nil {
-			return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
-		}
-		d["registeredVaultId"], d["registeredVault"] = v.ID.String(), v.Name
+	if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+		return nil, err
 	}
 	return d, connectionDetails(ctx, q, b, d)
 }
