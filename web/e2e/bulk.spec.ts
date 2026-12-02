@@ -522,3 +522,58 @@ test("approve requests in bulk from To decide, and cancel your own from Yours", 
   });
   await expect(page.getByText("You haven’t asked for anything")).toBeVisible();
 });
+
+// Delete Teams, in bulk (slice 7): from the Teams list, the dialog lists
+// each Team with what it takes with it, asks for "delete 4 Teams", and the
+// line above the list counts them as they go.
+for (const width of [390, 320]) {
+  test(`at ${String(width)}px, delete Teams together, seeing what each takes with it`, async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const { o, api } = await setUp(page);
+    const headers = await csrf(page);
+    for (const name of ["Payments EU", "Legacy Billing", "Sandbox"]) {
+      const team = await page.request.post(`${api}/teams`, { headers, data: { name } });
+      expect(team.status()).toBe(201);
+    }
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${o}/teams`);
+    const teamBar = page.getByRole("toolbar", { name: "Actions for the selected Teams" });
+    const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
+    await page.getByRole("checkbox", { name: "Select all 4 shown" }).check();
+    await expect(teamBar).toContainText("4 selected");
+    // One action: no More, and Delete a red ghost.
+    await expect(teamBar.getByRole("button")).toHaveText(["Clear", "Delete…"]);
+    expect(await pageWidth()).toBe(width);
+    await teamBar.getByRole("button", { name: "Delete…" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Delete 4 Teams" });
+    await expect(dialog).toContainText("releases the 5 app registrations they claim");
+    const goes = dialog.getByRole("table", { name: "The 4 Teams to delete" });
+    // At this width each Team is a block, its counts under its name.
+    await expect(goes.getByRole("row").filter({ hasText: "Payments" }).first()).toContainText(
+      "Payments1 member · 5 claims · 0 Rotation bindings",
+    );
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    expect(await pageWidth()).toBe(width);
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    const verb = dialog.getByRole("button", { name: "Delete 4 Teams" });
+    await expect(verb).toHaveAttribute("aria-disabled", "true");
+    await dialog
+      .getByRole("textbox", { name: /Type delete 4 Teams to confirm/ })
+      .fill("delete 4 teams");
+    await verb.click();
+    await expect(dialog).toBeHidden();
+
+    await expect(page.getByText("Deleted 4 Teams.").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("No Teams yet")).toBeVisible();
+    expect(await pageWidth()).toBe(width);
+    await page.getByRole("link", { name: "See each result" }).click();
+    await expect(page).toHaveURL(new RegExp(`${o}/teams/bulk-actions/`));
+    await expect(page.getByRole("heading", { name: "Delete Teams" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("status").first()).toHaveText("4 Teams · 4 done");
+    expect(await pageWidth()).toBe(width);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+  });
+}
