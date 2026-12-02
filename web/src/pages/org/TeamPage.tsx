@@ -271,8 +271,12 @@ export function TeamPage() {
     } catch (error) {
       // A conflict, such as a Team owner count this page had stale, is
       // reloaded before the dialog says so, so it then asks for, or stops
-      // asking for, a replacement as the Team now needs.
-      if (error instanceof ApiError && error.status === 409) await refresh();
+      // asking for, a replacement as the Team now needs. So is a refusal:
+      // you may no longer manage the Team, and once the dialog closes, the
+      // page offers only what you may do.
+      if (error instanceof ApiError && (error.status === 409 || error.status === 403)) {
+        await refresh();
+      }
       throw error;
     }
     await Promise.all([

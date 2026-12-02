@@ -1919,6 +1919,34 @@ describe("A Team role change", () => {
     expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
   });
 
+  it("reloads the Team when the change is refused, so a role you may no longer change isn't offered (#424)", async () => {
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "member")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    // Meanwhile, in another tab, you lost the right to manage the Team.
+    server.use(
+      handlers.team({ ...payments, owners: [avery], myRole: "member", canManage: false }),
+      http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId/role", () =>
+        HttpResponse.json(
+          { code: "forbidden", message: "Only Team owners and Organization admins can do that." },
+          { status: 403 },
+        ),
+      ),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Only Team owners and Organization admins can do that.",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Make Team / })).toBeNull();
+    });
+  });
+
   it("asks before making yourself a Team member, says you may not undo it, then goes to the page's title", async () => {
     // Avery isn't an Organization admin here, so as a Team member she can't
     // manage the Team.
