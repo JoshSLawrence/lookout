@@ -652,7 +652,62 @@ function Tables() {
         <StackedTable label="Example audit log, 360px wide" />
       </div>
       <StackedTable label="Example audit log" className="mt-4" />
+      <p className="mt-4 mb-2 text-sm text-fg-2">
+        Numeric headings wrap to two lines rather than widening the table, and the name’s column
+        takes the spare width. Words only a screen reader hears stay inside the container, so a
+        table that scrolls can’t widen the page. In a 360px box, then at full width.
+      </p>
+      <div className="max-w-[360px]">
+        <WrappingTable label="Example Teams, 360px wide" />
+      </div>
+      <WrappingTable label="Example Teams" className="mt-4" />
     </Section>
+  );
+}
+
+const teamRows = [
+  { name: "Payments Platform", apps: 420, expiring: 2, unmanaged: 933, active: 1085, toDecide: 26 },
+  { name: "Data Platform", apps: 180, expiring: 0, unmanaged: 390, active: 453, toDecide: 0 },
+];
+
+/** A Table with numeric columns whose headings wrap, and a share with words only a screen reader hears. */
+function WrappingTable({ label, className }: { label: string; className?: string }) {
+  return (
+    <Table
+      label={label}
+      className={className}
+      head={[
+        { label: "Team", className: "w-full" },
+        { label: "App registrations", kind: "num" },
+        { label: "Expiring in 30 days, unmanaged", kind: "num" },
+        { label: "Unmanaged client secrets", kind: "num" },
+        { label: "To decide", kind: "num" },
+      ]}
+    >
+      {teamRows.map((t) => (
+        <tr key={t.name}>
+          <Cell>
+            <Name className="min-w-48" anywhere>
+              <a href="#tables" className={cx("font-medium", dataLinkStyles)}>
+                {t.name}
+              </a>
+            </Name>
+          </Cell>
+          <Cell num>{t.apps}</Cell>
+          <Cell num>{t.expiring}</Cell>
+          <Cell num>
+            {t.unmanaged}
+            <span className="font-normal text-fg-2">
+              <span aria-hidden> · </span>
+              <span className="sr-only">, </span>
+              {Math.round((t.unmanaged / t.active) * 100)}%
+              <span className="sr-only"> of {t.active} active</span>
+            </span>
+          </Cell>
+          <Cell num>{t.toDecide}</Cell>
+        </tr>
+      ))}
+    </Table>
   );
 }
 

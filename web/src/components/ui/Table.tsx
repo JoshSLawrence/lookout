@@ -33,6 +33,29 @@ const kindStyles = {
 } as const;
 
 /**
+ * A numeric column's heading as two halves that don't break, split at the
+ * space that makes the longer half shortest, so it takes at most two lines:
+ * the column can't be narrower than that half. Whether it's one line or
+ * two is the browser's table layout. Beside a column that takes the spare
+ * width (`w-full`), every other column is as narrow as it can be, so the
+ * heading is always two lines, at any width: as on the Overview's Your
+ * Teams and the Entra tenants table. Otherwise it's one line where the
+ * table has room, and two where it doesn't, as beside a long name. A short
+ * one, of 10 characters or fewer, such as "To decide", stays one line, as
+ * two would save a few pixels only. Undefined for one that stays one line,
+ * or isn't text.
+ */
+function twoLines(label: ReactNode): [string, string] | undefined {
+  if (typeof label !== "string" || label.length <= 10) return undefined;
+  let best: number | undefined;
+  for (let i = label.indexOf(" "); i !== -1; i = label.indexOf(" ", i + 1)) {
+    const longer = Math.max(i, label.length - i - 1);
+    if (best === undefined || longer < Math.max(best, label.length - best - 1)) best = i;
+  }
+  return best === undefined ? undefined : [label.slice(0, best), label.slice(best + 1)];
+}
+
+/**
  * Whether the Table is stacked, so that its rows and cells state their
  * roles: once they're blocks, a browser may no longer treat them as a
  * table's.
@@ -196,7 +219,8 @@ function surroundingName(el: HTMLElement | null): string {
 
 /**
  * A table in a bordered container. Wide tables scroll inside it, never the
- * page; with maxHeight, it scrolls down inside it too, under a sticky
+ * page, and a numeric column's heading wraps to two lines rather than
+ * widening it; with maxHeight, it scrolls down inside it too, under a sticky
  * header. A stacked one doesn't scroll sideways: under 640px of its own
  * width, each row's cells stack, and its headings are visually hidden.
  */
@@ -253,9 +277,12 @@ export function Table({
       role={scrolls ? "region" : undefined}
       aria-label={scrolls ? (label ?? fallback) : undefined}
       className={cx(
-        "overflow-x-auto rounded-lg border border-border bg-surface shadow-sm",
+        // Relative, so what's placed absolutely inside, such as words only a
+        // screen reader hears (sr-only), is clipped by it and can't widen
+        // the page.
+        "relative overflow-x-auto rounded-lg border border-border bg-surface shadow-sm",
         // A stacked table measures the container, not the window.
-        stack && "@container relative",
+        stack && "@container",
         className,
       )}
       style={maxHeight === undefined ? undefined : { maxHeight }}
@@ -297,6 +324,9 @@ export function Table({
             )}
             {head.map((column, i) => {
               const c = typeof column === "string" ? { label: column } : column;
+              // A numeric column's heading wraps to two lines rather than
+              // widening the table (direction.md §3, Tables).
+              const halves = c.kind === "num" && !c.hidden ? twoLines(c.label) : undefined;
               return (
                 <th
                   // Headings can repeat, such as two empty ones.
@@ -304,12 +334,19 @@ export function Table({
                   role={stack ? "columnheader" : undefined}
                   scope="col"
                   className={cx(
-                    "sticky top-0 z-[1] border-b border-border bg-surface-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap text-fg-3",
+                    "sticky top-0 z-[1] border-b border-border bg-surface-2 px-3 py-2.5 text-xs font-medium text-fg-3",
+                    // Its halves don't break, so it's two lines at most.
+                    !halves && "whitespace-nowrap",
                     c.kind && kindStyles[c.kind],
                     c.className,
                   )}
                 >
-                  {c.hidden || c.kind === "actions" ? (
+                  {halves ? (
+                    <>
+                      <span className="whitespace-nowrap">{halves[0]}</span>{" "}
+                      <span className="whitespace-nowrap">{halves[1]}</span>
+                    </>
+                  ) : c.hidden || c.kind === "actions" ? (
                     <span className="sr-only">{c.label}</span>
                   ) : (
                     c.label

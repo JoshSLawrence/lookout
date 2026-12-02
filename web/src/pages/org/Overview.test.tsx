@@ -1,11 +1,20 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { delay } from "msw";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClaimRequest, MembershipRequest, MyOrganization, Team } from "../../api/client";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
+
+// Your Teams' width, as useWidth measures it: jsdom lays nothing out, so 0,
+// unmeasured, unless a test sets it.
+const width = vi.hoisted(() => ({ px: 0 }));
+vi.mock("../../useWidth", () => ({ useWidth: () => width.px }));
+afterEach(() => {
+  width.px = 0;
+});
 
 const avery = { id: testMeWithOrgs.account.id, displayName: "Avery Operator" };
 const alex = { id: "a1a1a1a1-0000-4000-8000-000000000001", displayName: "Alex Chen" };
@@ -269,7 +278,6 @@ describe("the Overview", () => {
         .map((c) => c.textContent),
     ).toEqual([
       "Team",
-      "Your role",
       "App registrations",
       "Expired, unmanaged",
       "Expiring in 30 days, unmanaged",
@@ -279,6 +287,10 @@ describe("the Overview", () => {
     await waitFor(() => {
       expect(row(table, "Billing")).toHaveTextContent(/^BillingTeam member4000$/);
     });
+    // Its role is words under its name, in the Team's own cell, not a Pill.
+    const [teamCell] = within(row(table, "Billing")).getAllByRole("cell");
+    expect(teamCell).toHaveTextContent(/^BillingTeam member$/);
+    expect(within(row(table, "Billing")).getByText("Team member")).not.toHaveClass("rounded-pill");
     expect(within(table).getByRole("link", { name: "Billing" })).toHaveAttribute(
       "href",
       `/o/fabrikam/teams/${billing.id}`,
@@ -709,6 +721,113 @@ describe("the Overview", () => {
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
   });
 
+  it("shows each Team as a block, its counts under their labels, where the table is under 760px wide", async () => {
+    width.px = 358;
+    serve({
+      org: fabrikam,
+      teams: [billing, payments],
+      memberships: [
+        membershipRequest,
+        { ...membershipRequest, id: "6f6f6f6f-0000-4000-8000-000000000002" },
+      ],
+    });
+    renderApp("/o/fabrikam");
+
+    const table = await yourTeamsTable();
+    // One column, so it never scrolls sideways.
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((c) => c.textContent),
+    ).toEqual(["Team"]);
+    const paymentsRow = row(table, "Payments");
+    expect(within(paymentsRow).getAllByRole("cell")).toHaveLength(1);
+    // The name, then your role and its app registrations, then each count
+    // under its label, To decide last.
+    await waitFor(() => {
+      expect(visibleText(paymentsRow)).toBe(
+        "PaymentsTeam owner · 12 app registrations" +
+          "Expired, unmanaged14 · 19%" +
+          "Expiring in 30 days, unmanaged2 · 3%" +
+          "Unmanaged client secrets9 · 15%" +
+          "To decide2",
+      );
+    });
+    expect(
+      within(paymentsRow)
+        .getAllByRole("term")
+        .map((t) => t.textContent),
+    ).toEqual([
+      "Expired, unmanaged",
+      "Expiring in 30 days, unmanaged",
+      "Unmanaged client secrets",
+      "To decide",
+    ]);
+    expect(
+      within(paymentsRow).getByRole("link", { name: "2 to decide for Payments" }),
+    ).toHaveAttribute("href", `/o/fabrikam/requests?kind=membership&teamId=${payments.id}`);
+    // A member decides nothing for Billing, so its block has no To decide.
+    const billingRow = row(table, "Billing");
+    await waitFor(() => {
+      expect(visibleText(billingRow)).toMatch(/^BillingTeam member · 4 app registrations/);
+    });
+    expect(within(billingRow).queryByText("To decide")).not.toBeInTheDocument();
+  });
+
+  // The full table needs about 703px with To decide, so it's blocks under
+  // 760px of its width, not 640px as elsewhere.
+  it("is blocks up to 760px of the table's width, and the full table from there", async () => {
+    serve({ org: fabrikam, teams: [billing, payments] });
+    for (const [px, columns] of [
+      [759, 1],
+      [760, 6],
+    ] as const) {
+      width.px = px;
+      const { unmount } = renderApp("/o/fabrikam");
+      const table = await yourTeamsTable();
+      expect(within(table).getAllByRole("columnheader"), `at ${String(px)}px`).toHaveLength(
+        columns,
+      );
+      unmount();
+    }
+  });
+
+  it("says a block's app registrations in words while they load, and when they couldn't be counted", async () => {
+    width.px = 358;
+    serve({
+      org: fabrikam,
+      teams: [billing, payments],
+      fail: (q) => q.get("teamId") === billing.id,
+    });
+    // Payments' count never arrives.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registration-summary", async ({ request }) => {
+        if (new URL(request.url).searchParams.get("teamId") !== payments.id) return undefined;
+        await delay("infinite");
+      }),
+    );
+    renderApp("/o/fabrikam");
+    const table = await yourTeamsTable();
+    /** The line under the Team's name, as a screen reader hears it and as it shows. */
+    const line = (team: string) => {
+      const name = within(row(table, team)).getByRole("link", { name: team });
+      const el = name.closest("[data-name]")?.nextElementSibling as HTMLElement;
+      const spoken = el.cloneNode(true) as HTMLElement;
+      for (const hidden of spoken.querySelectorAll("[aria-hidden]")) hidden.remove();
+      return { spoken: spoken.textContent.replace(/\s+/g, " ").trim(), shown: visibleText(el) };
+    };
+    await waitFor(() => {
+      expect(line("Billing")).toEqual({
+        spoken: "Team member · Couldn’t count its app registrations",
+        shown: "Team member · – app registrations",
+      });
+    });
+    expect(line("Payments")).toEqual({
+      spoken: "Team owner · Counting app registrations",
+      shown: "Team owner · app registrations",
+    });
+  });
+
   it("tells a member on no Team how to find one, and still links Requests", async () => {
     const summariesAsked: URLSearchParams[] = [];
     serve({ org: fabrikam, teams: [payroll], summariesAsked });
@@ -744,9 +863,9 @@ describe("the Overview", () => {
     const billingRow = row(table, "Billing");
     const cells = within(row(table, "Payments")).getAllByRole("cell");
     await waitFor(() => {
-      expect(cells[2]).toHaveTextContent("Couldn’t count them");
+      expect(cells[1]).toHaveTextContent("Couldn’t count them");
     });
-    for (const cell of cells.slice(2, 6)) {
+    for (const cell of cells.slice(1, 5)) {
       expect(cell).toHaveTextContent("–Couldn’t count them");
     }
     expect(billingRow).toHaveTextContent(/^BillingTeam member4000/);

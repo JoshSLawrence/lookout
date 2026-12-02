@@ -361,6 +361,52 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+// A numeric column's heading wraps to two lines rather than widening the
+// table, and a Table's container clips what's placed absolutely inside it,
+// such as words only a screen reader hears, so it can't widen the page
+// (direction.md §3, Tables; ui-review-at-scale.md §5.5).
+test("a numeric column's heading wraps to two lines, and words only a screen reader hears don't widen the page", async ({
+  page,
+}) => {
+  /** Each heading of the table labelled label: its text and how many lines its text takes. */
+  const lines = (label: string) =>
+    page.getByRole("table", { name: label, exact: true }).evaluate((table) =>
+      [...table.querySelectorAll("th")].map((th) => {
+        // The row is as tall as its tallest heading, so count the text's lines.
+        const text = document.createRange();
+        text.selectNodeContents(th);
+        const tops = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
+        return `${th.textContent}: ${String(tops.size)}`;
+      }),
+    );
+  /** How far the table labelled label scrolls sideways inside its container. */
+  const scrolls = (label: string) =>
+    page.getByRole("table", { name: label, exact: true }).evaluate((table) => {
+      const box = table.parentElement;
+      return box ? box.scrollWidth - box.clientWidth : 0;
+    });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openGallery(page);
+  const wrapped = [
+    "Team: 1",
+    "App registrations: 2",
+    "Expiring in 30 days, unmanaged: 2",
+    "Unmanaged client secrets: 2",
+    "To decide: 1",
+  ];
+  expect(await lines("Example Teams")).toEqual(wrapped);
+  expect(await scrolls("Example Teams")).toBe(0);
+
+  // On a phone the 360px one scrolls inside its box, and the page doesn't,
+  // though a share's sr-only words are at the far end of its rows.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openGallery(page);
+  expect(await lines("Example Teams, 360px wide")).toEqual(wrapped);
+  expect(await scrolls("Example Teams, 360px wide")).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 test("a stat card's Pills stay inside it on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openGallery(page);
