@@ -35,10 +35,15 @@ const kindStyles = {
 /**
  * A numeric column's heading as two halves that don't break, split at the
  * space that makes the longer half shortest, so it takes at most two lines:
- * the column can't be narrower than that half, and is one line where the
- * table has room. A short one, of 10 characters or fewer, such as "To
- * decide", stays one line, as two would save a few pixels only. Undefined
- * for one that stays one line, or isn't text.
+ * the column can't be narrower than that half. Whether it's one line or
+ * two is the browser's table layout. Beside a column that takes the spare
+ * width (`w-full`), every other column is as narrow as it can be, so the
+ * heading is always two lines, at any width: as on the Overview's Your
+ * Teams and the Entra tenants table. Otherwise it's one line where the
+ * table has room, and two where it doesn't, as beside a long name. A short
+ * one, of 10 characters or fewer, such as "To decide", stays one line, as
+ * two would save a few pixels only. Undefined for one that stays one line,
+ * or isn't text.
  */
 function twoLines(label: ReactNode): [string, string] | undefined {
   if (typeof label !== "string" || label.length <= 10) return undefined;
