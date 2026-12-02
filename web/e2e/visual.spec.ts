@@ -927,9 +927,14 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           async () => {
             await ready(page)();
             await expect(page.getByText("1 writes to a vault that’s failing")).toBeVisible();
+            // Unregistered vaults are allowed here, so the vault's line
+            // names its host, in mono, and there's no Pill (the owner's
+            // option C, #398).
+            const row = page.getByRole("row", { name: kvName });
             await expect(
-              page.getByRole("row", { name: kvName }).getByText("Unregistered vault"),
-            ).toBeVisible();
+              row.getByText("contoso-payments.vault.azure.net", { exact: true }),
+            ).toHaveClass(/\bfont-mono\b/);
+            await expect(row.getByText("Unregistered vault")).toHaveCount(0);
             // It scrolled to the one the link names, under the sticky top bar.
             await expect(page).not.toHaveURL(/binding=/);
             await page.evaluate(() => {

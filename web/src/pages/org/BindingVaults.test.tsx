@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type {
   AppRegistration,
@@ -470,9 +470,27 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("reloads the vaults shared with the Team once one isn't available", async () => {
-    open(detail({ bindings: [unregistered] }), [production]);
-    const row = await bindingRow();
-    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
+    const { queryClient } = open(detail({ bindings: [unregistered] }), [production]);
+    // The Team's vaults as the page has them, and each time it asks for them.
+    const shared = () =>
+      queryClient
+        .getQueriesData<TeamKeyVaultList>({
+          queryKey: ["orgs", "contoso", "key-vaults", "shared-with"],
+        })
+        .flatMap(([, data]) => (data ? data.vaults.map((v) => v.name) : []));
+    const asked: string[] = [];
+    const ask = ({ request }: { request: Request }) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === "GET" && /\/teams\/[^/]+\/key-vaults$/.test(path)) asked.push(path);
+    };
+    server.events.on("request:start", ask);
+    onTestFinished(() => {
+      server.events.removeListener("request:start", ask);
+    });
+    await bindingRow();
+    await waitFor(() => {
+      expect(shared()).toEqual(["Payments production"]);
+    });
     const form = await openCreate();
     await userEvent.click(option(form, /Payments production/));
     server.use(
@@ -483,11 +501,13 @@ describe("choosing a new Rotation binding's vault", () => {
       ),
       handlers.teamKeyVaults([]),
     );
+    const before = asked.length;
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await within(form).findByRole("alert");
-    // None is shared now, so the page has no use for the word.
+    // It asks again, and now has none shared.
     await waitFor(() => {
-      expect(within(row).queryByText("Unregistered vault")).toBeNull();
+      expect(asked.length).toBeGreaterThan(before);
+      expect(shared()).toEqual([]);
     });
     // The dialog's own list stays.
     expect(option(form, /Payments production/)).toBeChecked();
@@ -1020,15 +1040,26 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     expect(row).not.toHaveTextContent("vault.azure.net");
   });
 
-  it("marks an unregistered vault once the Team has a Registered one, and names its host", async () => {
-    open(detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }), [
-      production,
-    ]);
+  it("names an unregistered vault by its host in mono, with no Pill, where they're allowed, to a Team member with a Registered one", async () => {
+    const { queryClient } = open(
+      detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }),
+      [production],
+    );
     const row = await bindingRow();
-    // Its host above its name says which vault, as two can share a name;
-    // the Pill, with its state, says it's an unregistered one.
-    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
-    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toBeInTheDocument();
+    // Once the Team's vaults have loaded, as a Team member who can't manage
+    // the binding sees them (the owner's option C, #398).
+    await waitFor(() => {
+      expect(
+        queryClient
+          .getQueriesData({ queryKey: ["orgs", "contoso", "key-vaults", "shared-with"] })
+          .some(([, data]) => data !== undefined),
+      ).toBe(true);
+    });
+    // Its host above its name says which vault, and, in mono, that it's an
+    // unregistered one; the Pill is only where Registered vaults are all
+    // that's allowed.
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+    expect(row).not.toHaveTextContent("Unregistered vault");
   });
 
   it.each([
