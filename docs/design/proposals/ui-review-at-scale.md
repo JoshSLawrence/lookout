@@ -462,7 +462,7 @@ The Organization has one Entra tenant with no policy, so no policy warning; the 
 
 **The container** (F1). `Table`'s scroll box is `relative` always, not only a stacked table's. So text placed absolutely inside a cell, such as a share's `sr-only` words ("of 60 active"), is clipped by the box and can't widen the page. `@container` stays a stacked table's alone.
 
-**Wrapping headings** (F2, §6.2). `Table` splits a numeric column's text heading in two at the space that makes the longer half shortest, and neither half breaks: "Expiring in 30" over "days, unmanaged". So the column is never narrower than that half, the heading is two lines at most, and where the table has room it's one line. A heading of 10 characters or fewer stays one line ("To decide", "Bindings"), as two lines would save a few pixels only; so does one word, or a heading that isn't text. Its accessible name is the whole heading. direction.md's Tables paragraph gets §6.2, word for word, as slice 4's does.
+**Wrapping headings** (F2, §6.2). `Table` splits a numeric column's text heading in two at the space that makes the longer half shortest, and neither half breaks: "Expiring in 30" over "days, unmanaged". So the column is never narrower than that half, the heading is two lines at most, and where the table has room it's one line. A heading of 10 characters or fewer stays one line ("To decide", "Bindings"), as two lines would save a few pixels only; so does one word, or a heading that isn't text. Its accessible name is the whole heading. §6.2's wording is already in direction.md's Tables paragraph, from slice 4.
 
 **Your Teams** (`OrgHomePage.tsx`, §5.5 A, D8).
 
