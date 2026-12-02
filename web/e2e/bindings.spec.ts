@@ -418,7 +418,9 @@ test("create a binding with a new client secret, see it written to the vault, an
   await test.step("a first client secret Graph refuses: Graph's words, and nothing in the vault", async () => {
     const form = await createFresh(refused);
     await form.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: `Created ${refused}.` })).toBeVisible();
+    await expect(
+      page.getByRole("status").filter({ hasText: `Created ${vaultFirst(org, refused)}.` }),
+    ).toBeVisible();
     const row = page
       .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
       .getByRole("row", { name: refused });
@@ -453,7 +455,7 @@ test("create a binding with a new client secret, see it written to the vault, an
         `Created Contoso HR Portal’s first client secret for ${named} and wrote it to Key Vault`,
       ),
       new RegExp(
-        `Bound Contoso HR Portal to the Key Vault secret ${refused}, starting with a new client secret`,
+        `Bound Contoso HR Portal to the Key Vault secret ${vaultFirst(org, refused)}, starting with a new client secret`,
       ),
       /Graph said: 400 Fake_AddPasswordRefused/,
     ]) {
@@ -480,7 +482,9 @@ test("create a binding with a new client secret, see it written to the vault, an
     await form.getByLabel(/This vault already holds its value/).check();
     await form.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
-      page.getByRole("status").filter({ hasText: "Created hr-portal-adopted" }),
+      page
+        .getByRole("status")
+        .filter({ hasText: `Created ${vaultFirst(org, "hr-portal-adopted")}` }),
     ).toBeVisible();
     await expect(pageHeader).not.toContainText("unmanaged");
 
@@ -500,7 +504,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     await form.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
       page.getByRole("status").filter({
-        hasText: "Created hr-portal-fresh. Lookout is creating its first client secret",
+        hasText: `Created ${vaultFirst(org, "hr-portal-fresh")}. Lookout is creating its first client secret`,
       }),
     ).toBeVisible();
     const row = page
