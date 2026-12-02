@@ -106,7 +106,8 @@ type Runner struct {
 	q       *dbq.Queries
 	rotator *bindings.Rotator
 	claims  *claims.Service
-	// teams decides and cancels Membership requests.
+	// teams decides and cancels Membership requests, removes members, and
+	// revokes and resends Invitations.
 	teams *tenancy.Service
 	// emails sends what a bulk action's rows held, once it ends.
 	emails *notify.Recorder
@@ -136,13 +137,20 @@ type Runner struct {
 	// Organization's lock (tenancy.WithBeforeBulkDelete), with its position.
 	// Tests stop the bulk action there.
 	BeforeDelete func(position int)
+	// BeforeAct, if set, runs as a row of a Remove, a Revoke or a Resend is
+	// about to act, inside its own transaction, after the job's own look at
+	// the bulk action's status and before the check under the
+	// Organization's lock (tenancy.WithBeforeBulkAct), with its position.
+	// Tests stop the bulk action there.
+	BeforeAct func(position int)
 }
 
 // NewRunner returns a Runner that cleans up Expired client secrets with
 // rotator, claims and requests app registrations, and decides and cancels
 // claim requests, with claimer, decides and cancels Membership requests,
-// and deletes Teams, with teams, and sends the emails a bulk action's rows
-// held, once it ends, with emails.
+// deletes Teams, removes members and revokes and resends Invitations, with
+// teams, and sends the emails a bulk action's rows held, once it ends, with
+// emails.
 func NewRunner(pool *pgxpool.Pool, rotator *bindings.Rotator, claimer *claims.Service, teams *tenancy.Service, emails *notify.Recorder,
 	log *slog.Logger,
 ) *Runner {
@@ -390,6 +398,8 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 		out = r.decide(rowCtx, log, action, it)
 	case DeleteTeams:
 		out = r.deleteTeam(rowCtx, log, action, it)
+	case RemoveTeamMembers, RemoveMembers, RevokeInvitations, ResendInvitations:
+		out = r.members(rowCtx, log, action, it)
 	default:
 		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
 	}

@@ -26,6 +26,7 @@ import {
   pollEvery,
   rowNoun,
 } from "../../bulkActions";
+import { onInvitations, onMembers } from "../../bulkMembers";
 import { BulkConfirmDialog } from "../../components/BulkActions";
 import {
   Button,
@@ -107,7 +108,7 @@ export function BulkActionPage() {
   const { bulkActionId } = useParams({ strict: false });
   if (bulkActionId === undefined) {
     throw new Error(
-      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId, /o/$orgSlug/requests/bulk-actions/$bulkActionId and /o/$orgSlug/teams/bulk-actions/$bulkActionId",
+      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId, and those under Requests, Teams, Members and a Team",
     );
   }
   const one = useQuery({
@@ -156,7 +157,12 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
       return ids;
     },
     onSuccess: (ids) => {
-      setRetry({ ids });
+      // A Team's Remove's rows are the Team's members: the Team goes with them.
+      setRetry(
+        b.action === "team_members.remove" && b.teamId !== undefined
+          ? { teamId: b.teamId, ids }
+          : { ids },
+      );
     },
   });
   const tryAgain = useRef<HTMLButtonElement>(null);
@@ -220,10 +226,23 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
             setRetry(undefined);
           }}
           onStarted={(started) => {
-            void navigate({
-              to: bulkActionPath(started.action),
-              params: { orgSlug, bulkActionId: started.id },
-            });
+            // Where its list is, as this one's (BulkResultLink).
+            if (started.action === "team_members.remove" && started.teamId !== undefined) {
+              void navigate({
+                to: "/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId",
+                params: { orgSlug, teamId: started.teamId, bulkActionId: started.id },
+              });
+            } else if (onMembers(started.action)) {
+              void navigate({
+                to: "/o/$orgSlug/members/bulk-actions/$bulkActionId",
+                params: { orgSlug, bulkActionId: started.id },
+              });
+            } else {
+              void navigate({
+                to: bulkActionPath(started.action),
+                params: { orgSlug, bulkActionId: started.id },
+              });
+            }
           }}
         />
       )}
@@ -262,7 +281,8 @@ function countOf(b: BulkAction, outcome: OutcomeFilter | undefined): number {
  * Who started it, when, and from which list: "Started by Avery Operator,
  * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged", or
  * "· from Requests · To decide · Claim requests · “payroll”", or "· from
- * Teams · Your Teams · “legacy”".
+ * Teams · Your Teams · “legacy”", or "· from the Payments Team’s members ·
+ * “pat”".
  */
 function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   const query: AppRegistrationFilters = b.selection.query ?? {};
@@ -271,12 +291,14 @@ function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
     <>
       {b.startedAt ? "Started" : "Prepared"} by {b.preparedByName ?? "someone no longer here"},{" "}
       <Time at={at} />
-      {b.teamName !== undefined && ` · for the ${b.teamName} Team`}
+      {!onMembers(b.action) && b.teamName !== undefined && ` · for the ${b.teamName} Team`}
       {" · from "}
       {onRequests(b.action) ? (
         <FromRequests orgSlug={orgSlug} b={b} />
       ) : onTeams(b.action) ? (
         <FromTeams orgSlug={orgSlug} b={b} />
+      ) : onMembers(b.action) ? (
+        <FromMembers orgSlug={orgSlug} b={b} />
       ) : (
         <>
           <Link
@@ -358,6 +380,51 @@ function FromTeams({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   );
 }
 
+/**
+ * The list of people or of Invitations a Remove, a Revoke or a Resend came
+ * from, linked with its search: "the Payments Team’s members", "Members"
+ * or "Invitations", then " · “pat”".
+ */
+function FromMembers({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const q = b.selection.memberQuery?.q ?? b.selection.invitationQuery?.q;
+  const searched = q === undefined ? {} : { q };
+  const said = q === undefined ? "" : ` · “${q}”`;
+  if (b.action === "team_members.remove") {
+    const team = b.teamName ?? "a deleted";
+    return (
+      <>
+        {b.teamId === undefined ? (
+          `the ${team} Team’s members`
+        ) : (
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: b.teamId }}
+            search={searched}
+            className={dataLinkStyles}
+          >
+            the {team} Team’s members
+          </Link>
+        )}
+        {said}
+      </>
+    );
+  }
+  const invitations = onInvitations(b.action);
+  return (
+    <>
+      <Link
+        to="/o/$orgSlug/members"
+        params={{ orgSlug }}
+        search={invitations ? { tab: "invitations", ...searched } : searched}
+        className={dataLinkStyles}
+      >
+        {invitations ? "Invitations" : "Members"}
+      </Link>
+      {said}
+    </>
+  );
+}
+
 /** The rows, a page at a time, in the list's order, with the lists' foot. */
 function Rows({
   orgSlug,
@@ -423,6 +490,7 @@ function Rows({
               item={i}
               narrow={narrow}
               team={onTeams(b.action)}
+              linked={!onMembers(b.action)}
             />
           ))}
         </Table>
@@ -432,18 +500,25 @@ function Rows({
   );
 }
 
-/** One row: its name, a link to its page, its outcome, and what was done or why not. */
+/**
+ * One row: its name, a link to its page, its outcome, and what was done or
+ * why not. A member or an Invitation is named, unlinked: one removed has no
+ * page any more, and an Invitation has none of its own.
+ */
 function ItemRow({
   orgSlug,
   item,
   narrow,
   team,
+  linked,
 }: {
   orgSlug: string;
   item: BulkActionItem;
   narrow: boolean;
   /** Whether its row is a Team's, which links to the Team's page only while it may still be there. */
   team: boolean;
+  /** Whether its name may link to its page: not a member's or an Invitation's. */
+  linked: boolean;
 }) {
   const pill = outcomePills[item.state];
   const outcome = (
@@ -458,10 +533,11 @@ function ItemRow({
   );
   // A request has no page of its own: its row names its app registration
   // and Team, or who asked to join which, as it was. Nor has a Team the
-  // action deleted, or that was deleted first: its name is as it was.
+  // action deleted, or that was deleted first: its name is as it was; nor a
+  // member removed, or an Invitation (linked).
   const gone = team && (item.state === "done" || item.reason === "already_deleted");
   const name =
-    item.objectKind !== undefined || gone ? (
+    !linked || item.objectKind !== undefined || gone ? (
       <span className="font-medium [overflow-wrap:anywhere]">{item.name}</span>
     ) : team ? (
       <Link

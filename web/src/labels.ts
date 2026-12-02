@@ -1908,6 +1908,17 @@ const requestDecisions: Record<string, { ing: string; ed: string; Ed: string } |
   "requests.cancel": { ing: "cancelling", ed: "cancelled", Ed: "Cancelled" },
 };
 
+/** How a bulk action on members' or Invitations' entries say what it does (bulk-actions.md slice 8). */
+const memberBulkActions: Record<
+  string,
+  { ing: string; ed: string; Ed: string; noun: string } | undefined
+> = {
+  "team_members.remove": { ing: "removing", ed: "removed", Ed: "Removed", noun: "member" },
+  "members.remove": { ing: "removing", ed: "removed", Ed: "Removed", noun: "member" },
+  "invitations.revoke": { ing: "revoking", ed: "revoked", Ed: "Revoked", noun: "Invitation" },
+  "invitations.resend": { ing: "resending", ed: "resent", Ed: "Resent", noun: "Invitation" },
+};
+
 /**
  * A bulk action's own entry: what it does, as the result line will say it
  * (bulk-actions.md §9), and how many rows. Each object it changed has an
@@ -1930,6 +1941,26 @@ function describeBulkAction(action: string, d: Record<string, unknown>): string 
       default: {
         const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
         return `${decision.Ed} ${requests(n("done"))}${failed}`;
+      }
+    }
+  }
+  const member = memberBulkActions[text(d, "action")];
+  if (member) {
+    const from =
+      text(d, "action") === "team_members.remove"
+        ? ` from the ${text(d, "team") || "deleted"} Team`
+        : text(d, "action") === "members.remove"
+          ? " from the Organization"
+          : "";
+    const rows = (k: number) => counted(k, member.noun);
+    switch (action) {
+      case "bulk_action.started":
+        return `Started ${member.ing} ${rows(n("rows"))}${from}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      case "bulk_action.stopped":
+        return `Stopped ${member.ing} ${member.noun}s${from}: ${rows(n("done"))} ${member.ed}, ${n("notStarted").toLocaleString()} not started`;
+      default: {
+        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+        return `${member.Ed} ${rows(n("done"))}${from}${failed}`;
       }
     }
   }

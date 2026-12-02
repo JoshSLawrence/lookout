@@ -150,10 +150,11 @@ type options struct {
 
 // WithClaims lets bulk actions claim and request app registrations, and
 // decide and cancel claim requests, with c, decide and cancel Membership
-// requests, and delete Teams, with teams, and send the emails their rows
-// held, once each ends, with emails (bulk-actions.md §8.7). Without it, a
-// bulk Claim's, Request's, Approve's, Deny's, Cancel's or Delete's rows
-// fail, saying the worker can't.
+// requests, delete Teams, remove members and revoke and resend Invitations
+// with teams, and send the emails their rows held, once each ends, with
+// emails (bulk-actions.md §8.7). Without it, a bulk Claim's, Request's,
+// Approve's, Deny's, Cancel's, Delete's, Remove's, Revoke's or Resend's
+// rows fail, saying the worker can't.
 func WithClaims(c *claims.Service, teams *tenancy.Service, emails *notify.Recorder) Option {
 	return func(o *options) { o.claims, o.teams, o.emails = c, teams, emails }
 }

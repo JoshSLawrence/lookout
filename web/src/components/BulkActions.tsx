@@ -2,7 +2,16 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Link } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { Popover } from "radix-ui";
-import { use, useEffect, useId, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import {
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import type { BulkAction, BulkActionName, BulkActionSkip, BulkSelection } from "../api/client";
 import {
@@ -16,9 +25,9 @@ import {
 import {
   aboutHowLong,
   announcementMoment,
+  bulkActionPath,
   bulkActionTitles,
   bulkLine,
-  bulkActionPath,
   cancelConsequence,
   claimConsequence,
   decideConsequence,
@@ -34,6 +43,13 @@ import {
   samePhrase,
   type BulkLine as Line,
 } from "../bulkActions";
+import {
+  memberConsequence,
+  memberPast,
+  memberVerb,
+  memberVerbCount,
+  onMembers,
+} from "../bulkMembers";
 import { counted } from "../labels";
 import { useWidth } from "../useWidth";
 import { JUSTIFICATION_MAX_LENGTH } from "./Claims";
@@ -70,9 +86,9 @@ import { controlMotion } from "./ui/styles";
  * for the Team, none chosen unless it's given one, and one justification
  * for all of them; its phrase doesn't name the Team (§7.3). An Approve or a
  * Deny asks for one reason for all of them, optional, as one decision's is;
- * a Cancel asks for nothing but its phrase. A Delete of Teams lists each
- * Team with what it takes with it, and asks, for one Team, for its name,
- * typed exactly, as one Delete Team does.
+ * a Cancel, a Remove, a Revoke or a Resend asks for nothing but its phrase.
+ * A Delete of Teams lists each Team with what it takes with it, and asks,
+ * for one Team, for its name, typed exactly, as one Delete Team does.
  */
 export function BulkConfirmDialog({
   orgSlug,
@@ -109,6 +125,8 @@ export function BulkConfirmDialog({
   const decides = action === "requests.approve" || action === "requests.deny";
   const isDelete = action === "teams.delete";
   const [reason, setReason] = useState("");
+  // Remove, Revoke and Resend, of a list of people or of Invitations.
+  const members = onMembers(action);
   // The Team to claim or request for: none until the person chooses one, as
   // a Claim's phrase names it.
   const [team, setTeam] = useState<TeamRef | undefined>(isRequest ? initialTeam : undefined);
@@ -183,7 +201,9 @@ export function BulkConfirmDialog({
           ? oneTeam
             ? `Delete the ${phrase} Team`
             : `Delete ${counted(toDo, "Team")}`
-          : bulkActionTitles[action];
+          : members && b && toDo > 0
+            ? memberVerbCount(action, toDo)
+            : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
   const matches =
     !asksPhrase ||
@@ -222,9 +242,13 @@ export function BulkConfirmDialog({
               ? "Delete Team"
               : `Delete ${counted(toDo, "Team")}`
             : "Delete Teams"
-          : b
-            ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
-            : "Delete client secrets";
+          : members
+            ? b
+              ? memberVerbCount(action, toDo)
+              : bulkActionTitles[action]
+            : b
+              ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+              : "Delete client secrets";
   const needsId = useId();
   return (
     <Dialog
@@ -243,7 +267,7 @@ export function BulkConfirmDialog({
       }}
       title={
         nothing
-          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : isDelete ? "deleted" : "cleaned up"}`
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : isDelete ? "deleted" : members ? memberPast(action) : "cleaned up"}`
           : title
       }
       form={nothing ? undefined : { label: title, onSubmit: go }}
@@ -266,7 +290,14 @@ export function BulkConfirmDialog({
             </DialogClose>
             <Button
               type="submit"
-              variant={forTeam || action === "requests.approve" ? "primary" : "danger-solid"}
+              // An Approve, and a Resend, which sends again what was sent,
+              // are primary; the rest deny, cancel, remove or revoke, and
+              // are red.
+              variant={
+                forTeam || action === "requests.approve" || action === "invitations.resend"
+                  ? "primary"
+                  : "danger-solid"
+              }
               disabled={b === undefined}
               aria-disabled={b !== undefined && !ready ? true : undefined}
               aria-describedby={
@@ -296,7 +327,9 @@ export function BulkConfirmDialog({
                   ? `Counting what Lookout can ${decisionVerb(action).toLowerCase()}…`
                   : isDelete
                     ? "Counting what Lookout can delete…"
-                    : "Counting what Lookout can clean up…"}
+                    : members
+                      ? `Counting what Lookout can ${memberVerb(action).toLowerCase()}…`
+                      : "Counting what Lookout can clean up…"}
           </p>
           <Skeleton className="h-2.5 w-[92%]" />
           <Skeleton className="h-2.5 w-[78%]" />
@@ -318,7 +351,9 @@ export function BulkConfirmDialog({
                       ? cancelConsequence(b)
                       : isDelete
                         ? deleteTeamsConsequence(b)
-                        : consequence(b)}
+                        : members
+                          ? memberConsequence(b)
+                          : consequence(b)}
               {aboutHowLong(b.estimatedSeconds) &&
                 ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
             </p>
@@ -689,39 +724,58 @@ function stillShown(b: BulkAction, dismissed: ReadonlySet<string>, now: number):
   return ended !== undefined && now - new Date(ended).getTime() < endedLineMs;
 }
 
-/** What a bulk action's rows change, by its list: the lists its line reloads as they do. */
-const changes = {
-  app_registrations: ["app-registrations"],
+/**
+ * The lists bulk actions are of: which actions' lines each shows, and the
+ * lists their rows change, which a line reloads as they do. Removing
+ * someone takes them off Teams and cancels their requests to join.
+ */
+const lists = {
+  app_registrations: { actions: ["app_registrations."], reloads: ["app-registrations"] },
   // An approval claims an app registration, or puts someone on a Team.
-  requests: ["requests", "teams", "app-registrations"],
+  requests: { actions: ["requests."], reloads: ["requests", "teams", "app-registrations"] },
   // Deleting a Team releases its app registrations and cancels its requests.
-  teams: ["teams", "app-registrations", "requests"],
+  teams: { actions: ["teams."], reloads: ["teams", "app-registrations", "requests"] },
+  members: {
+    actions: ["members.", "invitations."],
+    reloads: ["members", "invitations", "teams", "requests"],
+  },
+  team_members: { actions: ["team_members."], reloads: ["teams", "members", "requests"] },
 } as const;
 
 /**
  * The lines above a list of the person's own bulk actions on its rows, of
- * (app registrations, requests, or Teams): one counting each as it runs, which
- * becomes its result once it ends, until it's dismissed (§9.1, §9.2).
- * They're there on coming back, and after a reload.
+ * (app registrations; requests; Teams; the Organization's members and
+ * Invitations; or a Team's members, teamId's): one counting each as it
+ * runs, which becomes its result once it ends, until it's dismissed (§9.1,
+ * §9.2). They're there on coming back, and after a reload.
  */
 export function BulkLines({
   orgSlug,
   of = "app_registrations",
+  teamId,
+  className,
 }: {
   orgSlug: string;
-  of?: keyof typeof changes;
+  of?: keyof typeof lists;
+  /** For a Team's members, the Team: only its own lines. */
+  teamId?: string;
+  /** Room above the lines, where the page needs it once there are any. */
+  className?: string;
 }) {
   const mine = useQuery(myBulkActionsQuery(orgSlug));
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const [now] = useState(() => Date.now());
   const shown = (mine.data ?? []).filter(
-    (b) => b.action.startsWith(`${of}.`) && stillShown(b, dismissed, now),
+    (b) =>
+      lists[of].actions.some((prefix) => b.action.startsWith(prefix)) &&
+      (teamId === undefined || b.teamId === teamId) &&
+      stillShown(b, dismissed, now),
   );
   if (shown.length === 0) return null;
   return (
-    <div className="mb-3 flex flex-col gap-2">
+    <div className={cx("mb-3 flex flex-col gap-2", className)}>
       {shown.map((b) => (
-        <BulkLiveLine key={b.id} orgSlug={orgSlug} initial={b} reloads={changes[of]} />
+        <BulkLiveLine key={b.id} orgSlug={orgSlug} initial={b} reloads={lists[of].reloads} />
       ))}
     </div>
   );
@@ -878,7 +932,7 @@ export function BulkLineView({
   requestRef,
 }: {
   orgSlug: string;
-  b: Pick<BulkAction, "id" | "action">;
+  b: Pick<BulkAction, "id" | "action" | "teamId">;
   line: Line;
   announcement: string;
   onStop: () => void;
@@ -894,14 +948,14 @@ export function BulkLineView({
   requestRef?: Ref<HTMLButtonElement>;
 }) {
   const see = (
-    <Link
-      to={bulkActionPath(b.action)}
-      params={{ orgSlug, bulkActionId: b.id }}
-      search={line.failed ? { outcome: "failed" } : {}}
+    <BulkResultLink
+      orgSlug={orgSlug}
+      b={b}
+      outcome={line.failed ? "failed" : undefined}
       className={lineLink}
     >
       {line.see}
-    </Link>
+    </BulkResultLink>
   );
   return (
     <div>
@@ -982,5 +1036,62 @@ export function BulkLineView({
       </p>
       <ErrorAlert error={error} />
     </div>
+  );
+}
+
+/**
+ * A link to a bulk action's result page, where its list is: under the Team
+ * for a Team's members, so its crumb is the Team; under Members for the
+ * Organization's members and its Invitations; under Requests for requests;
+ * under Teams for Teams; and under App registrations otherwise (§9.3).
+ */
+export function BulkResultLink({
+  orgSlug,
+  b,
+  outcome,
+  className,
+  children,
+}: {
+  orgSlug: string;
+  b: Pick<BulkAction, "id" | "action" | "teamId">;
+  /** The rows it opens on, or all of them. */
+  outcome?: "failed";
+  className?: string;
+  children: ReactNode;
+}) {
+  const search = outcome === undefined ? {} : { outcome };
+  if (b.action === "team_members.remove" && b.teamId !== undefined) {
+    return (
+      <Link
+        to="/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId"
+        params={{ orgSlug, teamId: b.teamId, bulkActionId: b.id }}
+        search={search}
+        className={className}
+      >
+        {children}
+      </Link>
+    );
+  }
+  if (onMembers(b.action)) {
+    return (
+      <Link
+        to="/o/$orgSlug/members/bulk-actions/$bulkActionId"
+        params={{ orgSlug, bulkActionId: b.id }}
+        search={search}
+        className={className}
+      >
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <Link
+      to={bulkActionPath(b.action)}
+      params={{ orgSlug, bulkActionId: b.id }}
+      search={search}
+      className={className}
+    >
+      {children}
+    </Link>
   );
 }

@@ -421,50 +421,88 @@ func (s *Service) SetTeamMemberRole(ctx context.Context, m Membership, teamID, a
 // their place.
 func (s *Service) RemoveTeamMember(ctx context.Context, m Membership, teamID, accountID uuid.UUID, replacement *uuid.UUID) error {
 	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		a, err := lockTeam(ctx, q, m, teamID)
-		if err != nil {
-			return err
-		}
-		leaving := accountID == m.AccountID
-		if !leaving && !a.canManage() {
-			return ErrForbidden
-		}
-		target, err := teamMember(ctx, q, m.OrgID, teamID, accountID)
-		if err != nil {
-			return err
-		}
-		role := TeamRole(target.Role)
-		actor := a.managerActor()
-		if leaving {
-			actor = audit.Account(m.AccountID, audit.RoleTeamMember)
-			if role == TeamRoleOwner {
-				actor = audit.Account(m.AccountID, audit.RoleTeamOwner)
-			}
-		}
-		if replacement != nil {
-			if role != TeamRoleOwner {
-				return ErrReplacementNotNeeded
-			}
-			if err := replaceOwner(ctx, q, m.OrgID, a, target, *replacement); err != nil {
-				return err
-			}
-			// The replacement may have joined the Team to take over.
-			if err := s.approveJoined(ctx, tx, q, m, a.managerActor()); err != nil {
-				return err
-			}
-		}
-		if role == TeamRoleOwner {
-			if err := lastTeamOwnerCheck(ctx, q, m.OrgID, teamID, accountID); err != nil {
-				return err
-			}
-		}
-		if _, err := q.RemoveTeamMember(ctx, dbq.RemoveTeamMemberParams{OrganizationID: m.OrgID, TeamID: teamID, AccountID: accountID}); err != nil {
-			return fmt.Errorf("remove Team member: %w", err)
-		}
-		return recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberRemoved, teamID, map[string]any{
-			"team": a.team.Name, "accountId": accountID, "displayName": target.DisplayName, "role": string(role), "left": leaving,
-		})
+		return s.removeTeamMemberIn(ctx, tx, q, m, teamID, accountID, replacement, nil)
 	})
+}
+
+// removeTeamMemberIn removes someone from a Team in q's transaction, as one
+// Remove does: for a bulk action's row, bulkActionID, whose status it checks
+// after the Organization's lock and before anything changes
+// (ErrBulkActionStopped), and on whose row it records that it removed them,
+// in the same transaction. A bulk action never removes the person running
+// it (ErrBulkSelf): they leave from the Team's page. Its audit entry then
+// names the bulk action.
+func (s *Service) removeTeamMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, teamID, accountID uuid.UUID,
+	replacement, bulkActionID *uuid.UUID,
+) error {
+	if bulkActionID != nil {
+		// A bulk action's row checks it still runs before anything else, as
+		// a bulk Delete's does: a Stop that came first leaves the row not
+		// started, even if the Team has gone meanwhile.
+		BeforeBulkAct(ctx)
+		if _, err := lockAsMember(ctx, q, m); err != nil {
+			return err
+		}
+		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	a, err := lockTeam(ctx, q, m, teamID)
+	if err != nil {
+		return err
+	}
+	leaving := accountID == m.AccountID
+	if leaving && bulkActionID != nil {
+		return ErrBulkSelf
+	}
+	if !leaving && !a.canManage() {
+		return ErrForbidden
+	}
+	target, err := teamMember(ctx, q, m.OrgID, teamID, accountID)
+	if err != nil {
+		return err
+	}
+	role := TeamRole(target.Role)
+	actor := a.managerActor()
+	if leaving {
+		actor = audit.Account(m.AccountID, audit.RoleTeamMember)
+		if role == TeamRoleOwner {
+			actor = audit.Account(m.AccountID, audit.RoleTeamOwner)
+		}
+	}
+	if replacement != nil {
+		if role != TeamRoleOwner {
+			return ErrReplacementNotNeeded
+		}
+		if err := replaceOwner(ctx, q, m.OrgID, a, target, *replacement); err != nil {
+			return err
+		}
+		// The replacement may have joined the Team to take over.
+		if err := s.approveJoined(ctx, tx, q, m, a.managerActor()); err != nil {
+			return err
+		}
+	}
+	if role == TeamRoleOwner {
+		if err := lastTeamOwnerCheck(ctx, q, m.OrgID, teamID, accountID); err != nil {
+			return err
+		}
+	}
+	if _, err := q.RemoveTeamMember(ctx, dbq.RemoveTeamMemberParams{OrganizationID: m.OrgID, TeamID: teamID, AccountID: accountID}); err != nil {
+		return fmt.Errorf("remove Team member: %w", err)
+	}
+	details := map[string]any{
+		"team": a.team.Name, "accountId": accountID, "displayName": target.DisplayName, "role": string(role), "left": leaving,
+	}
+	if bulkActionID != nil {
+		details["bulkActionId"] = bulkActionID.String()
+	}
+	if err := recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberRemoved, teamID, details); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return markBulkItemActed(ctx, q, *bulkActionID, accountID)
+	}
+	return nil
 }
 
 // DeleteTeam deletes a Team and every membership of it. Team owners and
@@ -633,7 +671,11 @@ type auditTeam struct {
 // off every Team, under RemoveMember's lock. First it makes each
 // replacement a Team owner of its Team, by Team ID; every Team where the
 // member is the last Team owner needs one. It returns the Teams they left.
-func leaveTeams(ctx context.Context, q *dbq.Queries, m Membership, member dbq.GetMemberRow, replacements map[uuid.UUID]uuid.UUID) ([]auditTeam, error) {
+// Each Team's entry names bulkActionID, the bulk action whose row removes
+// them, if one does.
+func leaveTeams(ctx context.Context, q *dbq.Queries, m Membership, member dbq.GetMemberRow, replacements map[uuid.UUID]uuid.UUID,
+	bulkActionID *uuid.UUID,
+) ([]auditTeam, error) {
 	teams, err := accountTeams(ctx, q, m.OrgID, member.ID)
 	if err != nil {
 		return nil, err
@@ -674,11 +716,14 @@ func leaveTeams(ctx context.Context, q *dbq.Queries, m Membership, member dbq.Ge
 				return nil, err
 			}
 		}
-		err := recordTeam(ctx, q, m.OrgID, m.actor(), audit.TeamMemberRemoved, t.ID, map[string]any{
+		details := map[string]any{
 			"team": t.Name, "accountId": member.ID, "displayName": member.DisplayName, "role": string(t.Role),
 			"left": false, "removedFromOrganization": true,
-		})
-		if err != nil {
+		}
+		if bulkActionID != nil {
+			details["bulkActionId"] = bulkActionID.String()
+		}
+		if err := recordTeam(ctx, q, m.OrgID, m.actor(), audit.TeamMemberRemoved, t.ID, details); err != nil {
 			return nil, err
 		}
 	}

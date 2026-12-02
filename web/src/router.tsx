@@ -278,6 +278,28 @@ const teamRoute = createRoute({
   component: TeamPage,
 });
 
+// A Remove's, a Revoke's or a Resend's result page (bulk-actions.md slice
+// 8), the same page: under Members, whose crumb it is, for the directory's
+// and the Invitations'; under the Team, for a Team's members', as a Team
+// owner who isn't an Organization admin can't open Members.
+const membersBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/members/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: membersRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
+const teamMembersBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/$teamId/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: teamRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 // Invitations were a page of their own; they're now a tab of Members.
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
@@ -595,9 +617,11 @@ export const routeTree = rootRoute.addChildren([
       bulkActionRoute,
       membersRoute,
       memberRoute,
+      membersBulkActionRoute,
       teamsRoute,
       teamBulkActionRoute,
       teamRoute,
+      teamMembersBulkActionRoute,
       invitationsRoute,
       entraTenantsRoute,
       entraTenantRoute,

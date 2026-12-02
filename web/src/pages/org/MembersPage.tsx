@@ -43,6 +43,8 @@ import {
   PageHeader,
   Pill,
   SearchBox,
+  SelectCell,
+  SelectionBar,
   SkeletonRows,
   Table,
   Tabs,
@@ -56,6 +58,14 @@ import {
   type PillTone,
   useToast,
 } from "../../components/ui";
+import {
+  openInvitation,
+  removeMembers,
+  resendInvitations,
+  revokeInvitations,
+} from "../../bulkMembers";
+import { BulkLines } from "../../components/BulkActions";
+import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
 import { counted, invitationStatusLabel, roleLabel } from "../../labels";
 import { cutToMaxLength, matches } from "../../search";
 import { usePagedList, type PagedList } from "../../usePagedList";
@@ -208,6 +218,7 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
           />
         }
       />
+      <BulkLines orgSlug={orgSlug} of="members" className="mt-4" />
       <Tabs
         label="Members"
         className="mt-4"
@@ -365,6 +376,50 @@ function MembersPanel({
   const quoted = q !== undefined && `“${q}”`;
   const closest = list.data?.pages[0]?.members.length ?? 0;
 
+  // Selection (bulk-actions.md slice 8): Remove from the Organization, of
+  // the rows ticked or every member that matches the search.
+  const myId = me.data?.account.id;
+  const bulk = useMemberBulkSelection<Member>({
+    orgSlug,
+    queryKey: memberListQuery(orgSlug, q === undefined ? {} : { q }, paged.foot.rows).queryKey,
+    rows: members,
+    id: (m) => m.account.id,
+    total,
+    q,
+    plural: "members",
+    actions: [
+      { ...removeMembers, applies: (m) => removeMembers.applies({ self: m.account.id === myId }) },
+    ],
+    query: (except) => ({ memberQuery: q === undefined ? {} : { q }, except }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const status = (covered: boolean) =>
+    searching ? (
+      <ListStatus count={wholeCount} noun="member" searching covered={covered} className="" />
+    ) : closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="member"
+        qualifiers={[
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      />
+    ) : (
+      <ListStatus
+        count={total}
+        of={q === undefined ? undefined : wholeCount}
+        noun="member"
+        qualifiers={[quoted]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      />
+    );
+
   // A change to your own role or membership changes what you can see.
   const refresh = () =>
     Promise.all([
@@ -393,33 +448,24 @@ function MembersPanel({
       />
       <div ref={root} className="mt-4">
         <ErrorAlert error={list.error} />
-        {searching ? (
-          <ListStatus count={wholeCount} noun="member" searching />
-        ) : closeMatches ? (
-          <ListStatus
-            count={0}
-            of={wholeCount}
-            noun="member"
-            qualifiers={[
-              quoted,
-              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-            ]}
-          />
-        ) : (
-          <ListStatus
-            count={total}
-            of={q === undefined ? undefined : wholeCount}
-            noun="member"
-            qualifiers={[quoted]}
-            loaded={paged.status}
-          />
-        )}
+        <SelectionBar
+          status={status}
+          words={bulk.words}
+          label="Actions for the selected members"
+          actions={bulk.barActions}
+          onSelectAll={bulk.selection.selectAllMatching}
+          onClear={bulk.selection.clear}
+        />
+        {bulk.dialog}
         {members === undefined ? (
           !list.isError && (
             <>
               <p className="sr-only">Loading members…</p>
-              <Table head={columns} label="Members">
-                <SkeletonRows columns={columns.length} />
+              <Table
+                head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+                label="Members"
+              >
+                <SkeletonRows columns={columns.length + 1} />
               </Table>
             </>
           )
@@ -453,11 +499,23 @@ function MembersPanel({
                 <p>Nothing matches “{q}” exactly. These are close.</p>
               </Callout>
             )}
-            <Table head={columns} label="Members">
+            <Table
+              head={columns}
+              label="Members"
+              selection={{
+                head: bulk.selection.head,
+                label: `Select all ${members.length.toLocaleString()} shown`,
+                onToggle: bulk.selection.toggleShown,
+              }}
+            >
               {members.map((m) => (
                 <MemberRow
                   key={m.account.id}
                   member={m}
+                  selected={bulk.selection.isSelected(m.account.id)}
+                  onSelect={(on, shift) => {
+                    bulk.selection.toggle(m.account.id, on, shift);
+                  }}
                   self={m.account.id === me.data?.account.id}
                   busy={busy}
                   compact={compact}
@@ -485,6 +543,8 @@ function MembersPanel({
 
 function MemberRow({
   member,
+  selected,
+  onSelect,
   self,
   busy,
   compact,
@@ -493,6 +553,10 @@ function MemberRow({
   onRemove,
 }: {
   member: Member;
+  /** Whether it's ticked. */
+  selected: boolean;
+  /** Ticks or unticks it; shift, with Shift held, the rows between (bulk-actions.md §5). */
+  onSelect: (on: boolean, shift: boolean) => void;
   /** Whether it's the signed-in Account's own row. */
   self: boolean;
   busy: boolean;
@@ -507,13 +571,21 @@ function MemberRow({
   const { account, role } = member;
   const detail = account.email ?? account.username;
   return (
-    <tr>
+    <tr data-selected={selected || undefined}>
+      <SelectCell
+        checked={selected}
+        label={`Select ${account.displayName}`}
+        onChange={onSelect}
+        top={compact}
+      />
       <Cell className={cx(compact && "w-full")}>
         <div className="flex items-center gap-2.5">
           <Avatar name={account.displayName} size="sm" />
           <div className="min-w-0">
-            {/* A name column that can run short of room (direction.md, Names). */}
-            <Name className="min-w-40" anywhere>
+            {/* A name column that can run short of room (direction.md, Names).
+                Under 640px it has the row to itself, but for the box and the
+                ⋯, and no minimum, so a 320px phone doesn't scroll sideways. */}
+            <Name className={compact ? undefined : "min-w-40"} anywhere>
               <Link
                 to="/o/$orgSlug/members/$accountId"
                 params={{ orgSlug, accountId: account.id }}
@@ -908,6 +980,47 @@ function InvitationsPanel({
   const quoted = q !== undefined && `“${q}”`;
   const closest = list.data?.pages[0]?.invitations.length ?? 0;
 
+  // Selection (bulk-actions.md slice 8): Resend and Revoke, of the rows
+  // ticked or every Invitation that matches the search.
+  const bulk = useMemberBulkSelection<Invitation>({
+    orgSlug,
+    queryKey: invitationListQuery(orgSlug, q === undefined ? {} : { q }, paged.foot.rows).queryKey,
+    rows: invitations,
+    id: (i) => i.id,
+    total,
+    q,
+    plural: "Invitations",
+    actions: [resendInvitations, revokeInvitations],
+    query: (except) => ({ invitationQuery: q === undefined ? {} : { q }, except }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const status = (covered: boolean) =>
+    searching ? (
+      <ListStatus count={wholeCount} noun="Invitation" searching covered={covered} className="" />
+    ) : closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="Invitation"
+        qualifiers={[
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      />
+    ) : (
+      <ListStatus
+        count={total}
+        of={q === undefined ? undefined : wholeCount}
+        noun="Invitation"
+        qualifiers={[quoted]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      />
+    );
+
   return (
     <>
       <ErrorAlert error={resend.error ?? revoke.error} />
@@ -920,33 +1033,24 @@ function InvitationsPanel({
       />
       <div ref={root} className="mt-4">
         <ErrorAlert error={list.error} />
-        {searching ? (
-          <ListStatus count={wholeCount} noun="Invitation" searching />
-        ) : closeMatches ? (
-          <ListStatus
-            count={0}
-            of={wholeCount}
-            noun="Invitation"
-            qualifiers={[
-              quoted,
-              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-            ]}
-          />
-        ) : (
-          <ListStatus
-            count={total}
-            of={q === undefined ? undefined : wholeCount}
-            noun="Invitation"
-            qualifiers={[quoted]}
-            loaded={paged.status}
-          />
-        )}
+        <SelectionBar
+          status={status}
+          words={bulk.words}
+          label="Actions for the selected Invitations"
+          actions={bulk.barActions}
+          onSelectAll={bulk.selection.selectAllMatching}
+          onClear={bulk.selection.clear}
+        />
+        {bulk.dialog}
         {invitations === undefined ? (
           !list.isError && (
             <>
               <p className="sr-only">Loading Invitations…</p>
-              <Table head={columns} label="Invitations">
-                <SkeletonRows columns={columns.length} />
+              <Table
+                head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+                label="Invitations"
+              >
+                <SkeletonRows columns={columns.length + 1} />
               </Table>
             </>
           )
@@ -984,11 +1088,23 @@ function InvitationsPanel({
                 <p>Nothing matches “{q}” exactly. These are close.</p>
               </Callout>
             )}
-            <Table head={columns} label="Invitations">
+            <Table
+              head={columns}
+              label="Invitations"
+              selection={{
+                head: bulk.selection.head,
+                label: `Select all ${invitations.length.toLocaleString()} shown`,
+                onToggle: bulk.selection.toggleShown,
+              }}
+            >
               {invitations.map((inv) => (
                 <InvitationRow
                   key={inv.id}
                   invitation={inv}
+                  selected={bulk.selection.isSelected(inv.id)}
+                  onSelect={(on, shift) => {
+                    bulk.selection.toggle(inv.id, on, shift);
+                  }}
                   compact={compact}
                   mark={mark}
                   busy={resend.isPending || revoke.isPending}
@@ -1011,6 +1127,8 @@ function InvitationsPanel({
 
 function InvitationRow({
   invitation: inv,
+  selected,
+  onSelect,
   compact,
   mark,
   busy,
@@ -1018,6 +1136,10 @@ function InvitationRow({
   onRevoke,
 }: {
   invitation: Invitation;
+  /** Whether it's ticked. */
+  selected: boolean;
+  /** Ticks or unticks it; shift, with Shift held, the rows between (bulk-actions.md §5). */
+  onSelect: (on: boolean, shift: boolean) => void;
   /** Whether the status, who sent it and when it expires go under the address. */
   compact: boolean;
   /** What to mark in the address: the search, or nothing for close matches. */
@@ -1026,14 +1148,20 @@ function InvitationRow({
   onResend: () => void;
   onRevoke: () => void;
 }) {
-  const open = inv.status === "pending" || inv.status === "expired";
+  const open = openInvitation(inv);
   const status = (
     <Pill tone={statusTones[inv.status]} dot>
       {invitationStatusLabel[inv.status]}
     </Pill>
   );
   return (
-    <tr>
+    <tr data-selected={selected || undefined}>
+      <SelectCell
+        checked={selected}
+        label={`Select the Invitation to ${inv.email}`}
+        onChange={onSelect}
+        top={compact}
+      />
       <Cell className={cx("[overflow-wrap:anywhere]", compact ? "w-full" : "min-w-48")}>
         <span className="font-medium">
           <Highlight text={inv.email} query={mark ?? ""} />
@@ -1065,7 +1193,9 @@ function InvitationRow({
       )}
       <Cell actions>
         {open && (
-          <ActionGroup>
+          // Under 640px Resend goes over Revoke, so the address keeps the
+          // room the box column takes on a 320px phone.
+          <ActionGroup stacked={compact}>
             <Button
               size="sm"
               disabled={busy}

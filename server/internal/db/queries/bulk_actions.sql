@@ -75,8 +75,10 @@ WHERE organization_id = @organization_id AND account_id = @account_id AND status
 -- name: StartBulkAction :exec
 -- Starts a prepared bulk action, for team_id's Team, named team_name, if
 -- its action is for one (a Claim's or a Request's), with a Request's
--- justification, or an Approve's or a Deny's reason, if it was given one.
-UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name),
+-- justification, or an Approve's or a Deny's reason, if it was given one. A
+-- team_members.remove keeps the Team it was prepared for (SetBulkActionTeam).
+UPDATE bulk_actions SET status = 'running', started_at = now(),
+    team_id = coalesce(sqlc.narg(team_id), team_id), team_name = coalesce(sqlc.narg(team_name), team_name),
     justification = sqlc.narg(justification), reason = sqlc.narg(reason)
 WHERE id = @id AND status = 'prepared';
 
@@ -339,3 +341,9 @@ SELECT name FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND state = 'waiting'
 ORDER BY position
 LIMIT 1;
+
+-- name: SetBulkActionTeam :exec
+-- Records the Team a team_members.remove is of, as it's prepared: the Team
+-- whose member list it was chosen from.
+UPDATE bulk_actions SET team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name)
+WHERE id = @id AND status = 'prepared';
