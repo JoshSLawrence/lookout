@@ -1471,7 +1471,8 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
     ],
     ["Key Vaults", "The Key Vaults that Rotation bindings write to."],
   ] as const) {
-    const text = page.getByRole("main").getByText(description, { exact: true });
+    // The paragraph that holds it, so a longer one is found too.
+    const text = page.getByRole("main").locator("p").filter({ hasText: description }).first();
     await open(pathOf(where), text);
     expect(
       await text.evaluate((p) =>
@@ -1479,5 +1480,6 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
       ),
       where,
     ).toBe(1);
+    await expect(text).toHaveText(description);
   }
 });
