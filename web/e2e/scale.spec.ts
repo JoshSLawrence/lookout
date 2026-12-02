@@ -14,7 +14,8 @@ import { fakeContoso, signIn, unique } from "./helpers";
 //
 // - at 1280px and at 390px, the page doesn't scroll sideways;
 // - at 1280px, no table scrolls sideways, and no table row is taller than
-//   120px, or on the App registration lists 130px (tallestRowOn).
+//   120px, or on the App registration lists 130px and the audit tables
+//   150px (tallestRowOn).
 //
 // The pages that don't pass yet are in knownFailures, which only shrinks:
 // the test fails on a problem that isn't in it, and on one in it that has
@@ -37,24 +38,21 @@ import { fakeContoso, signIn, unique } from "./helpers";
 
 /** The pages that don't pass yet, each with the finding and the slice or issue that fixes it. */
 const knownFailures = new Map<string, string>([
-  // Who is two lines at most since slice 8 (F24). What's sentence still
-  // names each object whole, such as the 180-character app registration
-  // and the 123-character Key Vault secret, and a Team's Activity is a
-  // stacked table at 1280px, beside the Team page's rail: #496
-  // (ui-review-at-scale.md, As built: slice 8).
-  [
-    "App registration, Activity at 1280px: Activity has a row taller than 120px",
-    "What's sentence, #496",
-  ],
   // A Team's members are #391's (ui-review-at-scale.md §10).
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
   // Found by this test, #414: a member's name in Team members' choices.
   ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
   ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
-  ["Team, Activity at 1280px: Activity has a row taller than 120px", "What's sentence, #496"],
+  // An audit table's rows may reach 150px (tallestRowOn), but a Team's
+  // Activity is a stacked table at 1280px, 580px wide beside the Team
+  // page's rail: When, then Who's two-line name and its role under it, then
+  // What's sentence, whose whole names take five lines, 231px: #496.
+  [
+    "Team, Activity at 1280px: Activity has a row taller than 150px",
+    "Stacked beside the rail, #496",
+  ],
   // Found by this test, #414: a delivery's subject names the Team in full.
   ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
-  ["Audit log at 1280px: Audit log has a row taller than 120px", "What's sentence, #496"],
 ]);
 
 const widths = [1280, 390] as const;
@@ -68,12 +66,18 @@ const tallestRow = 120;
  * registration lists' rows may reach 130px, as the name, its Pills and the
  * line under them take up to five lines: the owner's decision D1, 2 Dec
  * 2026 (ui-review-at-scale.md, As built: slice 3; direction.md, Detail page
- * layout).
+ * layout). The audit tables' rows may reach 150px, as What's sentence names
+ * each object whole: the owner's decision on #496, 2 Dec 2026
+ * (ui-review-at-scale.md, Decided after slice 8; direction.md, Lists and
+ * search).
  */
 const tallestRowOn = new Map<string, number>([
   ["App registrations", 130],
   ["Team, App registrations", 130],
   ["Entra tenant, App registrations", 130],
+  ["Audit log", 150],
+  ["App registration, Activity", 150],
+  ["Team, Activity", 150],
 ]);
 
 /** Words to make a name long with: a name a person might choose. */
