@@ -246,6 +246,12 @@ var auditRules = map[string]auditRule{
 	// own change is audited by the worker, as the person.
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions": writesNothing(
 		"prepares a bulk action, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (a Team's members)": writesNothing(
+		"prepares a bulk Remove of a Team's members, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (the member directory)": writesNothing(
+		"prepares a bulk Remove from the Organization, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (the Invitations)": writesNothing(
+		"prepares a bulk Resend of Invitations, storing its rows: nothing happens, and nothing is audited, until it starts"),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own)":                       writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Claim, for the Team)":   writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Request, for the Team)": writes(actsAsMember, audit.BulkActionStarted),
