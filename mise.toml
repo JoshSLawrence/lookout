@@ -157,7 +157,7 @@ depends = ["test:go", "test:web", "test:shell", "test:compose"]
 # Spec names pass through to test:e2e, which reads them as its own.
 [tasks."test:e2e:update-snapshots"]
 description = "Re-render the Playwright screenshot baselines, in the pinned Playwright container"
-usage = 'arg "[specs]" var=#true help="Re-render only the baselines of the spec files whose paths match, such as key-vaults"'
+usage = 'arg "[specs]" var=#true help="Re-render only the baselines of the spec files whose paths match, such as visual or components"'
 run = 'eval "mise run test:e2e --update-snapshots ${usage_specs-}"'
 
 [tasks."test:web"]
