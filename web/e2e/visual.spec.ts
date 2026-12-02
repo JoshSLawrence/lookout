@@ -1166,7 +1166,6 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
       // The Overview's own list of Avery's Teams, and no other request for
       // Teams, such as a count (countOnly), which has no rows.
-      let listed = false;
       await page.route(
         (url) =>
           url.pathname === `/api/v1/orgs/${slug}/teams` &&
@@ -1181,10 +1180,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             total: number;
           };
           const payments = body.teams.find((t) => t.id === teamId);
-          // Unchanged without Payments, so the page says why below rather
-          // than the request failing.
+          // Unchanged without Payments, so the Data Platform check below
+          // fails rather than the request.
           if (!payments) return route.fulfill({ response });
-          listed = true;
           body.teams = [
             {
               ...payments,
@@ -1213,9 +1211,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           await page.emulateMedia({ colorScheme });
           await page.setViewportSize(viewport);
           await page.goto(base);
-          await expect
-            .poll(() => listed, { message: "Your Teams lists Payments, the Team Avery owns" })
-            .toBe(true);
+          // Only the route above lists Data Platform, on every load.
           await expect(
             yourTeams.getByRole("link", { name: "Data Platform", exact: true }),
           ).toBeVisible();
