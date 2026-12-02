@@ -12,7 +12,6 @@ import {
 } from "../../api/client";
 import {
   keyVaultConnectionsQuery,
-  orgQuery,
   registeredVaultBindingsQuery,
   registeredVaultQuery,
   removeRegisteredVault,
@@ -71,6 +70,7 @@ import { clearsTeamDefaultVault, counted, plural } from "../../labels";
 import { usePagedList, type PagedList } from "../../usePagedList";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
+import { useOrg } from "./useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -84,11 +84,10 @@ export function RegisteredVaultPage() {
   if (vaultId === undefined) {
     throw new Error("RegisteredVaultPage is only for /o/$orgSlug/key-vaults/$vaultId");
   }
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   const detail = useQuery({ ...registeredVaultQuery(orgSlug, vaultId), enabled: isAdmin });
 
-  if (org.data && !isAdmin) return <KeyVaultsAdminsOnly />;
+  if (!isAdmin) return <KeyVaultsAdminsOnly />;
   if (detail.isPending) {
     return (
       <main className={`${pageWidth} py-8`}>

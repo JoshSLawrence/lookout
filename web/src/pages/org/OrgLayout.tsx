@@ -4,6 +4,7 @@ import { Outlet } from "@tanstack/react-router";
 import { ApiError } from "../../api/client";
 import { orgQuery } from "../../api/queries";
 import { ErrorAlert, Loading, PageErrorContext, pageWidth } from "../../components/ui";
+import { OrgContext } from "./useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -35,10 +36,13 @@ export function OrgLayout() {
       </main>
     );
   }
-  // Each page's header says it, under itself, inside the page.
+  // Each page's header says it, under itself, inside the page. Its pages
+  // read the Organization with useOrg.
   return (
-    <PageErrorContext value={org.isError ? org.error : null}>
-      <Outlet />
-    </PageErrorContext>
+    <OrgContext value={org.data}>
+      <PageErrorContext value={org.isError ? org.error : null}>
+        <Outlet />
+      </PageErrorContext>
+    </OrgContext>
   );
 }

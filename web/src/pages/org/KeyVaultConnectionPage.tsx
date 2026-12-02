@@ -7,7 +7,6 @@ import { ApiError, type KeyVaultConnection } from "../../api/client";
 import {
   keyVaultConnectionQuery,
   keyVaultConnectionsQuery,
-  orgQuery,
   registeredVaultsQuery,
   setKeyVaultConnectionSelfRotation,
 } from "../../api/queries";
@@ -58,6 +57,7 @@ import { plural } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
+import { useOrg } from "./useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -75,18 +75,8 @@ export function KeyVaultConnectionPage() {
       "KeyVaultConnectionPage is only for /o/$orgSlug/key-vaults/connections/$connectionId",
     );
   }
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Key Vault connection" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") return <KeyVaultsAdminsOnly />;
+  const org = useOrg();
+  if (org.role !== "admin") return <KeyVaultsAdminsOnly />;
   return <ConnectionLoader key={connectionId} orgSlug={orgSlug} connectionId={connectionId} />;
 }
 

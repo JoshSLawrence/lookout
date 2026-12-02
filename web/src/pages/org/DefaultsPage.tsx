@@ -11,7 +11,6 @@ import {
 import {
   entraTenantsQuery,
   orgDefaultsQuery,
-  orgQuery,
   orgTimeZoneQuery,
   orphanHandlingQuery,
   rotationOverridesQuery,
@@ -26,7 +25,6 @@ import {
   ChangedMark,
   DaysSetting,
   ErrorAlert,
-  Loading,
   NotSavedText,
   PageHeader,
   Select,
@@ -48,6 +46,7 @@ import {
   type TenantPolicy,
 } from "../../rotationPolicy";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "./useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -56,22 +55,12 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Organization defaults" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") {
+  const org = useOrg();
+  if (org.role !== "admin") {
     return (
       <AdminsOnly title="Organization defaults">
         <p>
-          Only Organization admins can see and change {org.data.name}’s defaults here. Ask an
+          Only Organization admins can see and change {org.name}’s defaults here. Ask an
           Organization admin to change one. An app registration’s page shows what each of its
           Rotation bindings uses.
         </p>
@@ -341,10 +330,10 @@ function DefaultsForm({
   const queryClient = useQueryClient();
   // What locking a default would clear, which only Organization admins may
   // read. If they don't load, the page can't say, but saving still works.
-  const org = useQuery(orgQuery(orgSlug));
+  const org = useOrg();
   const overrides = useQuery({
     ...rotationOverridesQuery(orgSlug),
-    enabled: org.data?.role === "admin",
+    enabled: org.role === "admin",
   });
 
   // The defaults, the time zone and the Orphan handling save separately, so
