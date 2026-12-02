@@ -328,15 +328,11 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 
 // rowDetails is a binding in a system audit entry's details.
 func rowDetails(row dbq.LockBindingForRotationRow) map[string]any {
-	d := map[string]any{
-		"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
-		"vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
-	}
-	vaultDetails(d, row.RegisteredVaultID, row.RegisteredVaultName)
-	if row.TeamName != nil {
-		d["team"] = *row.TeamName
-	}
-	return d
+	return audit.BindingDetails(audit.BindingRef{
+		AppRegistrationID: row.AppRegistrationID, AppRegistration: row.AppRegistrationName,
+		VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName,
+		Team: row.TeamName, RegisteredVaultID: row.RegisteredVaultID, RegisteredVault: row.RegisteredVaultName,
+	})
 }
 
 // rowRelated is what an audit entry about a binding relates to: its app

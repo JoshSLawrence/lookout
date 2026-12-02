@@ -1151,12 +1151,8 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		// A binding created with a new client secret has none until now
 		// (Binding.AwaitingFirst).
 		first := cur.CurrentKeyID == nil && cur.BrokenAt == nil
-		d := map[string]any{
-			"appRegistrationId": cur.AppRegistrationID.String(), "appRegistration": cur.AppRegistrationName,
-			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
-			"newKeyId": secret.KeyID.String(), "expiresAt": secret.End, "forced": forced, "waited": how.waited,
-		}
-		vaultDetails(d, cur.RegisteredVaultID, cur.RegisteredVaultName)
+		d := rowDetails(cur)
+		d["newKeyId"], d["expiresAt"], d["forced"], d["waited"] = secret.KeyID.String(), secret.End, forced, how.waited
 		if interruptedAt != nil {
 			delete(d, "waited")
 			d["interrupted"] = true
@@ -1176,9 +1172,6 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}
 		if first {
 			d["first"] = true
-		}
-		if cur.TeamName != nil {
-			d["team"] = *cur.TeamName
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.BindingRotated,
@@ -1262,12 +1255,8 @@ func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBind
 		if err != nil {
 			return fmt.Errorf("record the failed rotation: %w", err)
 		}
-		d := map[string]any{
-			"appRegistrationId": cur.AppRegistrationID.String(), "appRegistration": cur.AppRegistrationName,
-			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
-			"error": message, "failures": updated.ConsecutiveFailures, "failing": failing,
-		}
-		vaultDetails(d, cur.RegisteredVaultID, cur.RegisteredVaultName)
+		d := rowDetails(cur)
+		d["error"], d["failures"], d["failing"] = message, updated.ConsecutiveFailures, failing
 		audit.GraphDetails(d, said)
 		action := audit.RotationFailed
 		if ref != nil {

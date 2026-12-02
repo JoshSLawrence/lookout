@@ -90,7 +90,10 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 		if _, err := q.RequestCleanup(ctx, dbq.RequestCleanupParams{BindingID: b.ID, KeyID: keyID}); err != nil {
 			return fmt.Errorf("ask for the cleanup: %w", err)
 		}
-		d := bindingDetails(app, b)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
+			return err
+		}
 		d["keyId"] = keyID.String()
 		d["expiresAt"] = tracked.EndAt
 		superseded, err := q.ListSupersededClientSecrets(ctx, b.ID)
@@ -210,8 +213,8 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return err
 		}
-		d := bindingDetails(app, b)
-		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
 			return err
 		}
 		d["method"] = "adopt"

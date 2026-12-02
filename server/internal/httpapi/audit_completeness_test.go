@@ -918,6 +918,52 @@ func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
 	}
 }
 
+// checkBindingEntriesNameTeamAndVault checks that every audit entry that
+// names a Rotation binding, by targeting it or by its bindingId, records
+// what audit.BindingDetails gives it: its Registered vault, or nil for an
+// unregistered vault (registeredVaultId, registeredVault), and its Team's
+// name (team) wherever the entry relates to a Team. Like
+// checkRegisteredVaultsAreTeamDetails, it runs as each harness's test ends,
+// over every entry that test wrote, and checkEveryVaultTeamDetailSeen fails
+// a full run in which a binding action was never written.
+func checkBindingEntriesNameTeamAndVault(t *testing.T, h *harness) {
+	t.Helper()
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(), `SELECT action, team_id IS NOT NULL, details FROM audit_entries
+		WHERE target_type = 'rotation_binding' OR details ? 'bindingId'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		HasTeam bool
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	for _, r := range all {
+		var d map[string]any
+		if err := json.Unmarshal(r.Details, &d); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"registeredVaultId", "registeredVault"}
+		if r.HasTeam {
+			want = append(want, "team")
+		}
+		for _, k := range want {
+			if _, ok := d[k]; !ok {
+				missing[r.Action+" "+k] = true
+			}
+		}
+	}
+	for _, m := range slices.Sorted(maps.Keys(missing)) {
+		t.Errorf("%s is missing from an entry that names a Rotation binding: build its details with audit.BindingDetails", m)
+	}
+}
+
 // vaultChecksRun counts the harnesses whose entries
 // checkRegisteredVaultsAreTeamDetails has checked, in this package's run.
 var vaultChecksRun atomic.Int64
