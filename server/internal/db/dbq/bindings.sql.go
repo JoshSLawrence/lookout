@@ -1767,7 +1767,8 @@ SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_
     o.name AS organization_name, o.slug AS organization_slug,
     c.key_id AS current_key_id, c.end_at AS current_end_at,
     coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id) AS vault_connection_key_vault_id,
-    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id
+    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id,
+    v.name AS registered_vault_name
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
@@ -1842,6 +1843,7 @@ type LockBindingForRotationRow struct {
 	CurrentEndAt                 *time.Time
 	VaultConnectionKeyVaultID    *uuid.UUID
 	VaultConnectionEntraTenantID uuid.UUID
+	RegisteredVaultName          *string
 }
 
 // Locks a binding for a rotation, with what the rotation needs to know of
@@ -1854,6 +1856,8 @@ type LockBindingForRotationRow struct {
 // connection of
 // vault_connection_entra_tenant_id. A Key Vault connection may be in the same
 // Entra tenant as an Entra connection, so a tenant alone says neither.
+// registered_vault_name is its Registered vault's, which names it in the
+// audit log, with its Key Vault secret's name.
 func (q *Queries) LockBindingForRotation(ctx context.Context, id uuid.UUID) (LockBindingForRotationRow, error) {
 	row := q.db.QueryRow(ctx, lockBindingForRotation, id)
 	var i LockBindingForRotationRow
@@ -1921,6 +1925,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, id uuid.UUID) (Loc
 		&i.CurrentEndAt,
 		&i.VaultConnectionKeyVaultID,
 		&i.VaultConnectionEntraTenantID,
+		&i.RegisteredVaultName,
 	)
 	return i, err
 }

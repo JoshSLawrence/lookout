@@ -6132,6 +6132,18 @@ export interface components {
             /** @description The Rotation binding's Key Vault secret name. */
             keyVaultSecretName: string | null;
             /**
+             * @description The Rotation binding's vault. A Key Vault secret's name is unique
+             *     only within its vault, so the vault names the binding with it.
+             */
+            vaultUri: string;
+            /**
+             * @description The Registered vault it writes to, which names it before its Key
+             *     Vault secret's name, or null for an unregistered vault. Only Team
+             *     owners of its Team and Organization admins list overrides, and
+             *     they may see it.
+             */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
+            /**
              * @description The value's field in `BindingOverrides`.
              * @enum {string}
              */

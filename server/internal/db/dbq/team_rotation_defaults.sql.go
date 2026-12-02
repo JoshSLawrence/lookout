@@ -321,9 +321,11 @@ func (q *Queries) ListRegisteredVaultTeamDefaults(ctx context.Context, arg ListR
 
 const listTeamBindingOverrides = `-- name: ListTeamBindingOverrides :many
 SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
-    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days,
+    b.vault_uri, b.registered_vault_id, v.name AS registered_vault_name
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),
@@ -348,11 +350,14 @@ type ListTeamBindingOverridesRow struct {
 	KeyVaultSecretName  string
 	Field               string
 	Days                int32
+	VaultUri            string
+	RegisteredVaultID   *uuid.UUID
+	RegisteredVaultName *string
 }
 
 // Every value the Rotation bindings of a Team's claimed app registrations
 // set for themselves, one row per value: what a Team Lock would clear. In
-// the order of ListRotationOverrides.
+// the order of ListRotationOverrides, with each binding's vault as it gives it.
 func (q *Queries) ListTeamBindingOverrides(ctx context.Context, arg ListTeamBindingOverridesParams) ([]ListTeamBindingOverridesRow, error) {
 	rows, err := q.db.Query(ctx, listTeamBindingOverrides, arg.OrganizationID, arg.TeamID)
 	if err != nil {
@@ -370,6 +375,9 @@ func (q *Queries) ListTeamBindingOverrides(ctx context.Context, arg ListTeamBind
 			&i.KeyVaultSecretName,
 			&i.Field,
 			&i.Days,
+			&i.VaultUri,
+			&i.RegisteredVaultID,
+			&i.RegisteredVaultName,
 		); err != nil {
 			return nil, err
 		}

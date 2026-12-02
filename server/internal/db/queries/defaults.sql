@@ -66,11 +66,15 @@ WHERE organization_id = @organization_id
 
 -- name: ListRotationOverrides :many
 -- Every override the Organization's Rotation bindings keep, one row per
--- value: what locking a default would clear.
+-- value: what locking a default would clear. Each binding's vault names it,
+-- with its Key Vault secret's name: its Registered vault, if it's on one,
+-- and its vault URI.
 SELECT 'rotation_binding'::text AS kind, b.id, b.app_registration_id, a.display_name AS app_registration_name,
-    a.team_id, a.entra_tenant_id, b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+    a.team_id, a.entra_tenant_id, b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days,
+    b.vault_uri, b.registered_vault_id, v.name AS registered_vault_name
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),

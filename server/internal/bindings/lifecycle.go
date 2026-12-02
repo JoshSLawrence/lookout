@@ -211,6 +211,9 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 			return err
 		}
 		d := bindingDetails(app, b)
+		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+			return err
+		}
 		d["method"] = "adopt"
 		if ended != nil {
 			d["exemptionEnded"] = ended

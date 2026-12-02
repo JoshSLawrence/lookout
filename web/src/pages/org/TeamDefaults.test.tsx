@@ -287,6 +287,8 @@ describe("A Team's Defaults tab", () => {
           appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000001",
           appRegistration: "billing-api",
           keyVaultSecretName: "billing-api-client-secret",
+          vaultUri: "https://kv-payments.vault.azure.net/",
+          registeredVault: null,
           field: "rotationThresholdDays",
           days: 20,
         },
@@ -296,6 +298,8 @@ describe("A Team's Defaults tab", () => {
           appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000002",
           appRegistration: "ledger-export",
           keyVaultSecretName: "ledger-export-secret",
+          vaultUri: "https://kv-payments.vault.azure.net/",
+          registeredVault: null,
           field: "deletionWarningOffsetDays",
           days: 10,
         },
@@ -322,7 +326,7 @@ describe("A Team's Defaults tab", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+      "rotation threshold 20 days on the Rotation binding kv-payments.vault.azure.net / billing-api-client-secret of billing-api",
     ]);
     expect(form).toHaveTextContent("Locking clears 1 override:");
     expect(form).toHaveTextContent(

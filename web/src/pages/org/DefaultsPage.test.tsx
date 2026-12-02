@@ -675,6 +675,8 @@ describe("Organization defaults", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
             appRegistration: "Contoso HR Sync",
             keyVaultSecretName: "hr-sync-secret",
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "rotationThresholdDays",
             days: 14,
           },
@@ -726,7 +728,7 @@ describe("Organization defaults", () => {
     ).toEqual([
       "rotation threshold 20 days, the Team default of Identity",
       "rotation threshold 45 days, the Team default of Payments, Locked",
-      "rotation threshold 14 days on the Rotation binding hr-sync-secret of Contoso HR Sync",
+      "rotation threshold 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
     ]);
     expect(
       screen.getByText(/Every Team and every Rotation binding then uses the Locked value/),
@@ -746,6 +748,8 @@ describe("Organization defaults", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
             appRegistration: "Contoso Payroll API",
             keyVaultSecretName: "payroll-client-secret",
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "rotationThresholdDays",
             days: 21,
           },
@@ -755,6 +759,8 @@ describe("Organization defaults", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
             appRegistration: "Contoso HR Sync",
             keyVaultSecretName: "hr-sync-secret",
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "rotationThresholdDays",
             days: 14,
           },
@@ -764,6 +770,8 @@ describe("Organization defaults", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
             appRegistration: "Contoso Payroll API",
             keyVaultSecretName: "payroll-client-secret",
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "headsUpOffsetDays",
             days: 45,
           },
@@ -784,8 +792,8 @@ describe("Organization defaults", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API",
-      "rotation threshold 14 days on the Rotation binding hr-sync-secret of Contoso HR Sync",
+      "rotation threshold 21 days on the Rotation binding contoso-prod / payroll-client-secret of Contoso Payroll API",
+      "rotation threshold 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
     ]);
 
     await userEvent.click(lock);
@@ -985,6 +993,8 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
             appRegistration: "Contoso HR Sync",
             keyVaultSecretName: "hr-sync-secret",
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "lifetimeDays",
             days: 365,
           },
@@ -994,6 +1004,8 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
             appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
             appRegistration: "Contoso Payroll API",
             keyVaultSecretName: null,
+            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
             field: "lifetimeDays",
             days: 180,
           },
@@ -1041,8 +1053,11 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       bodyRows(table)
         .map((r) => r.textContent)
         .filter((t) => t.includes("Contoso Payroll API")),
-    ).toEqual(["Rotation binding of Contoso Payroll API180 days"]);
-    expect(within(table).getByRole("link", { name: "hr-sync-secret" })).toHaveAttribute(
+    ).toEqual(["contoso-prodRotation binding of Contoso Payroll API180 days"]);
+    // Named by what's seen, then the vault above it.
+    expect(
+      within(table).getByRole("link", { name: "hr-sync-secret, contoso-prod" }),
+    ).toHaveAttribute(
       "href",
       "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1b1b1b1-0000-4000-8000-000000000001",
     );
@@ -1055,6 +1070,17 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     await waitFor(() => {
       expect(within(dialog).getByRole("status")).toHaveTextContent(
         "1 of 9 Team defaults and overrides · “hr sync”",
+      );
+    });
+    // And by the vault above a binding's name: both overrides are on it.
+    const search = within(dialog).getByRole("searchbox", {
+      name: "Search Teams, Key Vault secrets and app registrations",
+    });
+    await userEvent.clear(search);
+    await userEvent.type(search, "contoso-prod");
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
+        "2 of 9 Team defaults and overrides · “contoso-prod”",
       );
     });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));

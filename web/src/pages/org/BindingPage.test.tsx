@@ -18,6 +18,10 @@ import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
 const name = "payroll-reporting-client-secret";
+// Its name where its vault isn't in view, as in an accessible name: its
+// vault's host first, as it's on an unregistered vault.
+const host = "kv-contoso-pay-prod.vault.azure.net";
+const label = `${host} / ${name}`;
 /**
  * Matches the page's heading by its title, the Key Vault secret's name: the
  * line above it, its vault's, comes first in the heading's name.
@@ -266,14 +270,14 @@ function said(term: string) {
   return within(screen.getByRole("main")).queryByText(term, { selector: "dt" })?.nextElementSibling;
 }
 
-const force = () => screen.queryByRole("button", { name: `Force rotation of ${name}` });
-const rotating = () => screen.queryByRole("button", { name: `Rotating ${name}` });
-const writeNow = () => screen.queryByRole("button", { name: `Write now to ${name}` });
-const repair = () => screen.queryByRole("button", { name: `Repair ${name}` });
-const edit = () => screen.queryByRole("button", { name: `Edit ${name}` });
+const force = () => screen.queryByRole("button", { name: `Force rotation of ${label}` });
+const rotating = () => screen.queryByRole("button", { name: `Rotating ${label}` });
+const writeNow = () => screen.queryByRole("button", { name: `Write now to ${label}` });
+const repair = () => screen.queryByRole("button", { name: `Repair ${label}` });
+const edit = (named = label) => screen.queryByRole("button", { name: `Edit ${named}` });
 const cleanup = () => screen.queryByRole("button", { name: /^Clean up/ });
 const rows = () =>
-  within(screen.getByRole("table", { name: `Client secrets of ${name}` }))
+  within(screen.getByRole("table", { name: `Client secrets of ${label}` }))
     .getAllByRole("row")
     .slice(1);
 /** The table's row of the client secret at index i, current first. */
@@ -343,7 +347,7 @@ describe("a healthy binding's page", () => {
 
     // The header names the vault and the Key Vault secret, so the rail
     // starts with the vault's URI.
-    const rail = within(screen.getByRole("complementary", { name: `About ${name}` }));
+    const rail = within(screen.getByRole("complementary", { name: `About ${label}` }));
     expect(rail.getAllByRole("term").map((t) => t.textContent)[0]).toBe("Vault URI");
     expect(said("Vault URI")).toHaveTextContent(
       /^https:\/\/kv-contoso-pay-prod\.vault\.azure\.net\/$/,
@@ -389,7 +393,7 @@ describe("a healthy binding's page", () => {
     const table = await screen.findByRole("table", {
       name: "Rotation bindings of Contoso Payroll API",
     });
-    await userEvent.click(within(table).getByRole("link", { name }));
+    await userEvent.click(within(table).getByRole("link", { name: `${name}, ${host}` }));
     expect(
       await screen.findByRole("heading", { level: 1, name: titled(name) }),
     ).toBeInTheDocument();
@@ -408,7 +412,7 @@ describe("a healthy binding's page", () => {
       }),
     );
     await userEvent.click(
-      screen.getByRole("button", { name: `Add a Note on the Rotation binding ${name}` }),
+      screen.getByRole("button", { name: `Add a Note on the Rotation binding ${label}` }),
     );
     await userEvent.type(screen.getByLabelText("Markdown"), "Ask Payroll");
     now({ ...healthy, note: { ...emptyNote, body: "Ask Payroll", version: 1 } });
@@ -428,7 +432,7 @@ describe("a healthy binding's page", () => {
     );
     await userEvent.click(force() as HTMLElement);
     await userEvent.click(
-      within(screen.getByRole("dialog", { name: `Force a rotation of ${name}?` })).getByRole(
+      within(screen.getByRole("dialog", { name: `Force a rotation ${label}` })).getByRole(
         "button",
         { name: "Force rotation" },
       ),
@@ -467,7 +471,7 @@ describe("a healthy binding's page", () => {
   it("opens its settings to edit", async () => {
     await show(healthy);
     await userEvent.click(edit() as HTMLElement);
-    const form = await screen.findByRole("form", { name: `Edit ${name}` });
+    const form = await screen.findByRole("form", { name: `Edit ${label}` });
     expect(within(form).getByLabelText("Key Vault secret name")).toHaveValue(name);
   });
 });
@@ -630,14 +634,14 @@ describe("a rotating binding's page", () => {
     await poll();
     await waitFor(() => {
       expect(announced()).toBe(
-        `${name}: Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}.`,
+        `${label}: Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}.`,
       );
     });
     expect(appLoads).toBe(1);
     now(done);
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Rotated.`);
+      expect(announced()).toBe(`${label}: Rotated.`);
     });
     expect(said("Status")).toBeUndefined();
     // It loads once more, with what else shows the rotation, and no more.
@@ -865,9 +869,9 @@ describe("a binding's page, when it needs attention", () => {
       }),
     );
     await userEvent.click(repair() as HTMLElement);
-    const form = screen.getByRole("form", { name: `Repair ${name}` });
+    const form = screen.getByRole("form", { name: `Repair ${label}` });
     await userEvent.click(within(form).getByRole("button", { name: "Adopt as current" }));
-    expect(await within(main).findByRole("status")).toHaveTextContent(`Repaired ${name}.`);
+    expect(await within(main).findByRole("status")).toHaveTextContent(`Repaired ${label}.`);
     expect(sent).toEqual([{ clientSecretId: app.clientSecrets[0]?.id }]);
     expect(repair()).toBeNull();
   });
@@ -965,7 +969,8 @@ describe("the vault on a binding's page", () => {
     );
     expect(main).not.toHaveTextContent(/failing|healthy/i);
     expect(vaultLoads).toBe(0);
-    expect(edit()).toBeInTheDocument();
+    // On a Registered vault, it names it by that vault.
+    expect(edit(`${vault.name} / ${name}`)).toBeInTheDocument();
   });
 
   it("names an unregistered vault by its host, and says it's one, where the Team has Registered ones", async () => {
@@ -1025,7 +1030,9 @@ describe("deleting a binding", () => {
       extraRecipients: ["oncall@contoso.example", "payroll@contoso.example"],
       note: { ...emptyNote, body: "Read by the payroll job", version: 1 },
     });
-    expect(within(d).getByRole("heading")).toHaveTextContent(`Delete the Rotation binding ${name}`);
+    expect(within(d).getByRole("heading")).toHaveTextContent(
+      `Delete the Rotation binding ${label}`,
+    );
     expect(d).toHaveTextContent(
       "Lookout stops rotating Contoso Payroll API’s client secret into this Key Vault secret. Nothing changes in Entra or Key Vault.",
     );
@@ -1071,12 +1078,12 @@ describe("deleting a binding", () => {
     expect(deleted).toBe(1);
     // Its Rotation bindings tab, the first, which has no ?tab=.
     expect(window.location.search).toBe("");
-    expect(await screen.findByText(`Deleted the Rotation binding ${name}.`)).toBeInTheDocument();
+    expect(await screen.findByText(`Deleted the Rotation binding ${label}.`)).toBeInTheDocument();
     expect(screen.getByText("Its 2 client secrets stay in Entra, unmanaged.")).toBeInTheDocument();
     expect(
       await screen.findByRole("heading", { level: 1, name: "Contoso Payroll API" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name })).toBeNull();
+    expect(screen.queryByRole("link", { name: `${name}, ${host}` })).toBeNull();
   });
 
   it("says a binding with no client secret yet leaves nothing", async () => {

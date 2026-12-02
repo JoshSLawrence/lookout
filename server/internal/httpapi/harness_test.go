@@ -59,7 +59,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { dbtest.Main(m, checkEveryVaultTeamDetailSeen) }
 
 // harness is the API over TLS, in front of a fresh database, with the fake
 // identity provider and the fake Mailer. Every request and response is
@@ -359,6 +359,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// Whatever the test wrote to the audit log places each ID in its
 	// details. It runs before the server and the database go.
 	t.Cleanup(func() { checkAuditDetailIDsArePlaced(t, out) })
+	t.Cleanup(func() { checkRegisteredVaultsAreTeamDetails(t, out) })
 	return out
 }
 

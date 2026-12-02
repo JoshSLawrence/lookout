@@ -7,6 +7,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -510,8 +511,27 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 }
 
 // withoutKeys is the JSON object details without keys. A key such as
-// "from.vaultUri" is one of an object's inside it.
+// "from.vaultUri" is one of an object's inside it, or of each object in a
+// list inside it, such as "cleared.registeredVault".
 func withoutKeys(details []byte, keys []string) ([]byte, error) {
+	trimmed := bytes.TrimSpace(details)
+	if len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '[' {
+		// Not an object: there's nothing inside to leave out.
+		return details, nil
+	}
+	var list []json.RawMessage
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(details, &list); err != nil {
+			return nil, err
+		}
+		for i, x := range list {
+			var err error
+			if list[i], err = withoutKeys(x, keys); err != nil {
+				return nil, err
+			}
+		}
+		return json.Marshal(list)
+	}
 	var d map[string]json.RawMessage
 	if err := json.Unmarshal(details, &d); err != nil {
 		return nil, err

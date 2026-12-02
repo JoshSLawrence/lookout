@@ -179,7 +179,8 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
       .getByRole("link", { name: "contoso-hr-portal-client-secret" })
       .click();
     const extra = page.getByRole("list", {
-      name: "Extra addresses of contoso-hr-portal-client-secret",
+      // Its vault first: its host, as it's unregistered (#398).
+      name: `Extra addresses of e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret`,
     });
     await expect(
       extra.getByRole("listitem", { name: `${vendor}@fabrikam.example` }),
@@ -223,7 +224,8 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
       .getByRole("link", { name: "contoso-hr-portal-client-secret" })
       .click();
     const extra = page.getByRole("list", {
-      name: "Extra addresses of contoso-hr-portal-client-secret",
+      // Its vault first: its host, as it's unregistered (#398).
+      name: `Extra addresses of e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret`,
     });
     await expect(extra.getByRole("listitem", { name: `${vendor}@fabrikam.example` })).toContainText(
       "Blocked: domain not allowed",

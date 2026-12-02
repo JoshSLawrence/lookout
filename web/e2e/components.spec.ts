@@ -985,3 +985,48 @@ test("a vault picker's list starts with the vault chosen in view, and the page d
   expect(await shown("Vault 9")).toBe(true);
   expect(await shown("Vault 1")).toBe(false);
 });
+
+// A binding's name on one cut line keeps 12 characters of its vault, or its
+// whole text where that's narrower, so the slash follows the vault's text by
+// a space, cut or not: 13 narrow letters are narrower than 13ch, and a box
+// of 13ch would leave a gap before the slash (ui-review-at-scale.md §5.8).
+test("a binding's name on one line has the slash a space after its vault, cut or not", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const links = page.getByTestId("binding-names-one-line").getByRole("link");
+  await expect(links).toHaveCount(5);
+  const measured = await links.evaluateAll((all) =>
+    all.map((a) => {
+      const [vault, separator] = [...(a.firstElementChild?.children ?? [])];
+      if (!vault || !separator?.firstChild) throw new Error("no vault or slash");
+      const text = document.createRange();
+      text.selectNodeContents(vault);
+      const slash = document.createRange();
+      const at = separator.textContent.indexOf("/");
+      slash.setStart(separator.firstChild, at);
+      slash.setEnd(separator.firstChild, at + 1);
+      const box = vault.getBoundingClientRect();
+      // Cut, the vault's text runs past its box, which ends in an ellipsis.
+      const end = Math.min(box.right, text.getBoundingClientRect().right);
+      return {
+        vault: vault.textContent,
+        cut: vault.scrollWidth > vault.clientWidth,
+        gap: slash.getBoundingClientRect().left - end,
+      };
+    }),
+  );
+  expect(measured.map((m) => [m.vault, m.cut])).toEqual([
+    ["contoso-prod", false],
+    ["Northwind subsidiary Key Vault for the EMEA data platform migration", true],
+    ["kv-payroll-scratch.vault.azure.net", true],
+    ["kv-ui-lit-dev", false],
+    // 12 wide letters are never cut, though the box is short of room.
+    ["WMWMWMWMWMWM", false],
+  ]);
+  for (const m of measured) {
+    // One space of 12px text, and no more.
+    expect(m.gap, m.vault).toBeGreaterThan(1);
+    expect(m.gap, m.vault).toBeLessThan(6);
+  }
+});

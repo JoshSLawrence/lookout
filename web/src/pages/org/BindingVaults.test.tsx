@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type {
   AppRegistration,
@@ -175,14 +175,22 @@ async function openCreate() {
 }
 
 async function openEdit() {
-  await userEvent.click(await screen.findByRole("button", { name: "More actions for storefront" }));
+  // Named by its vault, then the Key Vault secret's name, which is storefront.
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^More actions for .+ \/ storefront$/ }),
+  );
   await userEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
-  return screen.findByRole("form", { name: "Edit storefront" });
+  return screen.findByRole("form", { name: /^Edit .+ \/ storefront$/ });
 }
 
 /** The binding's row on the app registration's page. */
 async function bindingRow() {
-  const row = (await screen.findByRole("link", { name: "storefront" })).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const row = (
+    await screen.findByRole("link", {
+      name: (accessible) => accessible.startsWith("storefront, "),
+    })
+  ).closest("tr");
   if (!row) throw new Error("no row for storefront");
   return row;
 }
@@ -196,6 +204,23 @@ const uriField = (form: HTMLElement) => within(form).getByLabelText("Vault URI")
 describe("choosing a new Rotation binding's vault", () => {
   it("lists the vaults shared with the Team, and sends only the one chosen", async () => {
     const { sent } = open(detail(), [production, platform]);
+    // The API answers with it as saved, on the vault chosen.
+    server.use(
+      handlers.createRotationBinding(
+        {
+          ...registered,
+          registeredVault: { id: platform.id, name: platform.name },
+          vaultUri: platform.vaultUri,
+          keyVaultSecretName: "storefront-client-secret",
+        },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push(body));
+        },
+      ),
+    );
     const form = await openCreate();
     const options = within(group(form)).getAllByRole("radio");
     expect(options).toHaveLength(3);
@@ -217,7 +242,9 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(option(form, /Shared platform/));
     expect(group(form)).not.toHaveAccessibleDescription(/Choose a Key Vault/);
     await userEvent.click(create);
-    expect(await screen.findByText(/^Created storefront-client-secret/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Created Shared platform \/ storefront-client-secret\./),
+    ).toBeInTheDocument();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ registeredVaultId: platform.id });
     expect(sent[0]).not.toHaveProperty("vaultUri");
@@ -236,6 +263,36 @@ describe("choosing a new Rotation binding's vault", () => {
     });
     expect(sent[0]).toMatchObject({ vaultUri: "https://kv-contoso-x.vault.azure.net/" });
     expect(sent[0]).not.toHaveProperty("registeredVaultId");
+  });
+
+  // The API puts a URI that's a Registered vault's shared with the Team onto
+  // that vault, so what's said of it is the answer's, not the form's choice
+  // (#398, slice 9).
+  it("names a new binding by the vault the API put it on, not the URI typed", async () => {
+    const { sent } = open(detail(), [production]);
+    server.use(
+      handlers.createRotationBinding(
+        { ...registered, keyVaultSecretName: "storefront-client-secret" },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push(body));
+        },
+      ),
+    );
+    const form = await openCreate();
+    await userEvent.click(option(form, another));
+    await userEvent.type(uriField(form), production.vaultUri);
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ vaultUri: production.vaultUri });
+    expect(
+      await screen.findByText(/^Created Payments production \/ storefront-client-secret\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Created kv-contoso-pay-prod/)).toBeNull();
   });
 
   it("never sends a URI left behind by choosing a vault after all", async () => {
@@ -413,9 +470,27 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("reloads the vaults shared with the Team once one isn't available", async () => {
-    open(detail({ bindings: [unregistered] }), [production]);
-    const row = await bindingRow();
-    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
+    const { queryClient } = open(detail({ bindings: [unregistered] }), [production]);
+    // The Team's vaults as the page has them, and each time it asks for them.
+    const shared = () =>
+      queryClient
+        .getQueriesData<TeamKeyVaultList>({
+          queryKey: ["orgs", "contoso", "key-vaults", "shared-with"],
+        })
+        .flatMap(([, data]) => (data ? data.vaults.map((v) => v.name) : []));
+    const asked: string[] = [];
+    const ask = ({ request }: { request: Request }) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === "GET" && /\/teams\/[^/]+\/key-vaults$/.test(path)) asked.push(path);
+    };
+    server.events.on("request:start", ask);
+    onTestFinished(() => {
+      server.events.removeListener("request:start", ask);
+    });
+    await bindingRow();
+    await waitFor(() => {
+      expect(shared()).toEqual(["Payments production"]);
+    });
     const form = await openCreate();
     await userEvent.click(option(form, /Payments production/));
     server.use(
@@ -426,11 +501,13 @@ describe("choosing a new Rotation binding's vault", () => {
       ),
       handlers.teamKeyVaults([]),
     );
+    const before = asked.length;
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await within(form).findByRole("alert");
-    // None is shared now, so the page has no use for the word.
+    // It asks again, and now has none shared.
     await waitFor(() => {
-      expect(within(row).queryByText("Unregistered vault")).toBeNull();
+      expect(asked.length).toBeGreaterThan(before);
+      expect(shared()).toEqual([]);
     });
     // The dialog's own list stays.
     expect(option(form, /Payments production/)).toBeChecked();
@@ -559,7 +636,7 @@ describe("editing a Rotation binding's vault", () => {
       expect(radio).toHaveFocus();
     });
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Saved storefront.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved Payments production / storefront.")).toBeInTheDocument();
     expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
     expect(sent[0]).not.toHaveProperty("vaultUri");
   });
@@ -627,6 +704,28 @@ describe("editing a Rotation binding's vault", () => {
     expect(sent[1]).not.toHaveProperty("vaultUri");
   });
 
+  // As a new binding's is (above): a URI that's a Registered vault's shared
+  // with the Team goes onto that vault, so what's said is the answer's.
+  it("names an edited binding by the vault the API put it on, not the URI typed", async () => {
+    // The API answers with it on Payments production, at the URI sent.
+    const { sent } = open(detail({ bindings: [unregistered] }), [production]);
+    const form = await openEdit();
+    expect(option(form, another)).toBeChecked();
+    await userEvent.clear(uriField(form));
+    await userEvent.type(uriField(form), production.vaultUri);
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ vaultUri: production.vaultUri });
+    expect(sent[0]).not.toHaveProperty("registeredVaultId");
+    // After the row's name as it was, which a move leaves before it.
+    expect(
+      await screen.findByText(/Saved Payments production \/ storefront\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Saved kv-contoso/)).toBeNull();
+  });
+
   it("keeps what it opened with while the page and the list behind it reload", async () => {
     const d = detail({ bindings: [registered] });
     const sent: unknown[] = [];
@@ -662,7 +761,10 @@ describe("editing a Rotation binding's vault", () => {
     );
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
-    expect(await screen.findByText("Shared platform", { ignore: "label *" })).toBeInTheDocument();
+    // The row behind it, not the dialog, which names it as it is too.
+    expect(
+      await screen.findByText("Shared platform", { ignore: "label *, [role=dialog] *" }),
+    ).toBeInTheDocument();
     expect(option(form, /Payments production/)).toBeChecked();
     expect(option(form, /Shared platform/)).toBeInTheDocument();
     server.use(handlers.teamKeyVaultsFails("Lookout hit an error. Try again."));
@@ -892,7 +994,11 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     const [d] = args;
     server.use(...d.bindings.map((b) => handlers.rotationBinding(b)));
     open(...args);
-    await userEvent.click(await screen.findByRole("link", { name: "storefront" }));
+    await userEvent.click(
+      await screen.findByRole("link", {
+        name: (accessible) => accessible.startsWith("storefront, "),
+      }),
+    );
     const heading = await screen.findByRole("heading", {
       level: 1,
       name: (name) => name.endsWith(" storefront"),
@@ -923,7 +1029,7 @@ describe("the vault on a Rotation binding's row, and its page", () => {
   it.each([
     ["Organization admins", contoso],
     ["everyone else", member],
-  ])("names it on its row, in a line under the binding, for %s", async (_, org) => {
+  ])("names it on its row, in a line above the binding's name, for %s", async (_, org) => {
     server.use(handlers.registeredVaults([]));
     open(detail({ bindings: [registered] }), [production], org);
     const row = await bindingRow();
@@ -934,13 +1040,26 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     expect(row).not.toHaveTextContent("vault.azure.net");
   });
 
-  it("marks an unregistered vault once the Team has a Registered one", async () => {
-    open(detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }), [
-      production,
-    ]);
+  it("names an unregistered vault by its host in mono, with no Pill, where they're allowed, to a Team member with a Registered one", async () => {
+    const { queryClient } = open(
+      detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }),
+      [production],
+    );
     const row = await bindingRow();
-    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
-    expect(row).not.toHaveTextContent("vault.azure.net");
+    // Once the Team's vaults have loaded, as a Team member who can't manage
+    // the binding sees them (the owner's option C, #398).
+    await waitFor(() => {
+      expect(
+        queryClient
+          .getQueriesData({ queryKey: ["orgs", "contoso", "key-vaults", "shared-with"] })
+          .some(([, data]) => data !== undefined),
+      ).toBe(true);
+    });
+    // Its host above its name says which vault, and, in mono, that it's an
+    // unregistered one; the Pill is only where Registered vaults are all
+    // that's allowed.
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+    expect(row).not.toHaveTextContent("Unregistered vault");
   });
 
   it.each([
@@ -969,6 +1088,34 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     expect(vault).toHaveTextContent(/^Key Vault kv-contoso-legacy\.vault\.azure\.net$/);
     expect(uri()).toHaveTextContent(unregistered.vaultUri);
     expect(screen.queryByText("Unregistered vault")).toBeNull();
+  });
+});
+
+// The owner's option C (#398): a row marks a binding on an unregistered
+// vault "Unregistered vault" only where the Organization allows only
+// Registered vaults, as it can't move within that vault; elsewhere its host,
+// in mono above its name, marks it.
+describe("the Unregistered vault Pill on a binding's row", () => {
+  it("is there where only Registered vaults are allowed", async () => {
+    open(detail({ bindings: [unregistered] }), [production], member, false);
+    const row = await bindingRow();
+    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+  });
+
+  it("isn't where unregistered vaults are allowed, even with a Registered vault shared", async () => {
+    const { queryClient } = open(detail({ bindings: [unregistered] }), [production], member, true);
+    const row = await bindingRow();
+    // Once the vaults the Team may use have loaded, and said so.
+    await waitFor(() => {
+      expect(
+        queryClient
+          .getQueriesData({ queryKey: ["orgs", "contoso", "key-vaults", "shared-with"] })
+          .some(([, data]) => data !== undefined),
+      ).toBe(true);
+    });
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+    expect(row).not.toHaveTextContent("Unregistered vault");
   });
 });
 

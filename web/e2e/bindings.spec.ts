@@ -68,6 +68,14 @@ async function claimHrPortal(page: Page, prefix: string) {
 
 const kvName = "contoso-hr-portal-client-secret";
 
+/**
+ * A binding's name where its vault isn't in view, vault first (#398): the
+ * host of the Organization's e2e vault, then the Key Vault secret's name.
+ */
+function vaultFirst(org: { suffix: string }, name = kvName) {
+  return `e2e-${org.suffix.slice(-8)}.vault.azure.net / ${name}`;
+}
+
 /** The Client secrets tab's rows with this text, once the tab is open. */
 function clientSecretRows(page: Page, text: string | RegExp) {
   return page
@@ -108,16 +116,21 @@ async function bindHrPortal(page: Page, prefix: string) {
   await expect(form.getByLabel("Key Vault secret name")).toHaveValue(kvName);
   await form.getByLabel("Vault URI").fill(`https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`);
   await form.getByRole("button", { name: "Create and rotate" }).click();
-  await expect(page.getByRole("status").filter({ hasText: `Created ${kvName}.` })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Created ${vaultFirst(org)}.` }),
+  ).toBeVisible();
 
   // The worker rotates it: a new current client secret, and hr-portal
   // superseded.
   await openTab(page, /^Client secrets/);
   await expect(async () => {
     await page.reload();
-    await expect(clientSecretRows(page, "hr-portal")).toContainText(`Superseded of ${kvName}`, {
-      timeout: 2_000,
-    });
+    await expect(clientSecretRows(page, "hr-portal")).toContainText(
+      `Superseded of ${vaultFirst(org)}`,
+      {
+        timeout: 2_000,
+      },
+    );
   }).toPass({ timeout: 45_000 });
   // With it bound, and the one that replaced it, it's Managed.
   await expect(pageHeader).toContainText("Managed");
@@ -127,7 +140,7 @@ async function bindHrPortal(page: Page, prefix: string) {
     .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
     .getByRole("row", { name: kvName });
   await expect(row).toBeVisible();
-  return { org, row };
+  return { org, row, named: vaultFirst(org) };
 }
 
 test("bind a client secret to Key Vault, see it rotated, and force a rotation that's written now", async ({
@@ -136,14 +149,14 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   // A forced rotation that lands while the previous one is finishing waits
   // for the rotation scheduler, which runs every minute.
   test.setTimeout(150_000);
-  const { row } = await bindHrPortal(page, "E2E Bindings");
+  const { row, named } = await bindHrPortal(page, "E2E Bindings");
   await expect(row).toContainText(/Active.*Next .*Expires in \d+ days/);
   await expect(row).not.toContainText("Rotation queued");
   // Both are managed now.
   await openTab(page, /^Client secrets, 2$/);
   await expect(
     clientSecretRows(page, /^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/),
-  ).toContainText(`Current of ${kvName}`);
+  ).toContainText(`Current of ${named}`);
   await expect(page.getByText("Unmanaged", { exact: true })).toHaveCount(0);
   await openTab(page, /^Rotation bindings, 1$/);
 
@@ -152,13 +165,13 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   // before it writes another. The row shows it, with no reload.
   await choose(row, "Force rotation…");
   await page
-    .getByRole("dialog", { name: `Force a rotation of ${kvName}?` })
+    .getByRole("dialog", { name: `Force a rotation ${named}` })
     .getByRole("button", { name: "Force rotation" })
     .click();
   await expect(
-    page.getByRole("status").filter({ hasText: `${kvName}: Rotation queued.` }),
+    page.getByRole("status").filter({ hasText: `${named}: Rotation queued.` }),
   ).toBeVisible();
-  const writeNow = row.getByRole("button", { name: `Write now to ${kvName}` });
+  const writeNow = row.getByRole("button", { name: `Write now to ${named}` });
   await expect(writeNow).toBeVisible({ timeout: 90_000 });
   await expect(row.getByText("Rotating", { exact: true })).toBeVisible();
   await expect(row).toContainText(/Writes to Key Vault at about/);
@@ -173,10 +186,10 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   await confirm.getByRole("button", { name: "Write now" }).click();
   await expect(confirm).toHaveCount(0);
   // Focus is on what stays beside Write now.
-  await expect(row.getByRole("button", { name: `More actions for ${kvName}` })).toBeFocused();
+  await expect(row.getByRole("button", { name: `More actions for ${named}` })).toBeFocused();
   await expect(row.getByText("Rotating", { exact: true })).toHaveCount(0, { timeout: 20_000 });
   await expect(row).toContainText(/Next /);
-  await row.getByRole("button", { name: `More actions for ${kvName}` }).click();
+  await row.getByRole("button", { name: `More actions for ${named}` }).click();
   await expect(page.getByRole("menuitem", { name: "Force rotation…" })).toBeEnabled();
   await page.keyboard.press("Escape");
   // One more is superseded, on the next tab, with no reload either.
@@ -186,9 +199,10 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   // Each step is audited.
   await orgTab(page, "Audit log").click();
   for (const entry of [
-    /Bound Contoso HR Portal to the Key Vault secret contoso-hr-portal-client-secret/,
-    /Forced a rotation of Contoso HR Portal/,
-    /Asked Lookout to write contoso-hr-portal-client-secret to Key Vault without waiting/,
+    // Named vault first, by its unregistered vault's host (#398).
+    `Bound Contoso HR Portal to the Key Vault secret ${named}`,
+    `Forced a rotation of Contoso HR Portal into ${named}`,
+    `Asked Lookout to write ${named} to Key Vault without waiting`,
   ]) {
     await expect(page.getByRole("row").filter({ hasText: entry })).toBeVisible();
   }
@@ -209,20 +223,20 @@ async function openBindingPage(page: Page, row: Locator) {
 test("opens a binding's page from its row and writes now there", async ({ page }) => {
   // As above, a forced rotation may wait for the scheduler.
   test.setTimeout(150_000);
-  const { row } = await bindHrPortal(page, "E2E Binding page");
+  const { row, named } = await bindHrPortal(page, "E2E Binding page");
   await openBindingPage(page, row);
   const main = page.getByRole("main");
-  const secrets = page.getByRole("table", { name: `Client secrets of ${kvName}` });
+  const secrets = page.getByRole("table", { name: `Client secrets of ${named}` });
   await expect(main.getByText("Active", { exact: true })).toBeVisible();
   await expect(secrets.locator("tbody > tr")).toHaveCount(2);
 
-  await page.getByRole("button", { name: `Force rotation of ${kvName}` }).click();
+  await page.getByRole("button", { name: `Force rotation of ${named}` }).click();
   await page
-    .getByRole("dialog", { name: `Force a rotation of ${kvName}?` })
+    .getByRole("dialog", { name: `Force a rotation ${named}` })
     .getByRole("button", { name: "Force rotation" })
     .click();
   await expect(main.getByRole("status")).toContainText("Rotation queued.");
-  const writeNow = page.getByRole("button", { name: `Write now to ${kvName}` });
+  const writeNow = page.getByRole("button", { name: `Write now to ${named}` });
   await expect(writeNow).toBeVisible({ timeout: 90_000 });
   await expect(main.getByText("Rotating", { exact: true })).toBeVisible();
   await expect(main).toContainText(/Created the new client secret at .*Writes it to Key Vault at/);
@@ -236,7 +250,7 @@ test("opens a binding's page from its row and writes now there", async ({ page }
   // The page follows it to its end, with no reload.
   await expect(secrets.locator("tbody > tr")).toHaveCount(3, { timeout: 20_000 });
   await expect(main.getByText("Rotating", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: `Force rotation of ${kvName}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Force rotation of ${named}` })).toBeVisible();
 
   // The breadcrumb leads back.
   await page
@@ -256,14 +270,14 @@ test("delete a binding from its page: refused while it rotates, then its app reg
 }) => {
   // A forced rotation may wait for the scheduler, as above.
   test.setTimeout(180_000);
-  const { row } = await bindHrPortal(page, "E2E Delete binding");
+  const { row, named } = await bindHrPortal(page, "E2E Delete binding");
   const bindingPath = await openBindingPage(page, row);
   const main = page.getByRole("main");
 
   // The last action in the header, a red ghost.
   const remove = main.getByRole("button", { name: "Delete Rotation binding…" });
   await remove.click();
-  const dialog = page.getByRole("dialog", { name: `Delete the Rotation binding ${kvName}` });
+  const dialog = page.getByRole("dialog", { name: `Delete the Rotation binding ${named}` });
   await expect(dialog).toContainText("Nothing changes in Entra or Key Vault.");
   await expect(dialog).toContainText("1 superseded client secret");
   await expect(dialog).toContainText("To have Lookout delete it first, cancel and use Clean up.");
@@ -273,12 +287,12 @@ test("delete a binding from its page: refused while it rotates, then its app reg
     // In another tab, a rotation is forced, and starts.
     const other = await page.context().newPage();
     await other.goto(bindingPath);
-    await other.getByRole("button", { name: `Force rotation of ${kvName}` }).click();
+    await other.getByRole("button", { name: `Force rotation of ${named}` }).click();
     await other
-      .getByRole("dialog", { name: `Force a rotation of ${kvName}?` })
+      .getByRole("dialog", { name: `Force a rotation ${named}` })
       .getByRole("button", { name: "Force rotation" })
       .click();
-    const writeNow = other.getByRole("button", { name: `Write now to ${kvName}` });
+    const writeNow = other.getByRole("button", { name: `Write now to ${named}` });
     await expect(writeNow).toBeVisible({ timeout: 90_000 });
 
     await dialog.getByRole("button", { name: "Delete Rotation binding" }).click();
@@ -315,7 +329,7 @@ test("delete a binding from its page: refused while it rotates, then its app reg
     await expect(
       page
         .getByRole("region", { name: "Notifications" })
-        .filter({ hasText: `Deleted the Rotation binding ${kvName}.` }),
+        .filter({ hasText: `Deleted the Rotation binding ${named}.` }),
     ).toContainText("Its 3 client secrets stay in Entra, unmanaged.");
     await expect(page.getByRole("tab", { name: /^Rotation bindings/ })).toHaveAttribute(
       "aria-selected",
@@ -338,7 +352,7 @@ test("delete a binding from its page: refused while it rotates, then its app reg
     await orgTab(page, "Audit log").click();
     await expect(
       page.getByRole("row").filter({
-        hasText: `Deleted the Rotation binding ${kvName} of Contoso HR Portal, leaving 3 client secrets in Entra`,
+        hasText: `Deleted the Rotation binding ${named} of Contoso HR Portal, leaving 3 client secrets in Entra`,
       }),
     ).toBeVisible();
   });
@@ -350,6 +364,7 @@ test("create a binding with a new client secret, see it written to the vault, an
   test.setTimeout(150_000);
   const org = await claimHrPortal(page, "E2E Start fresh");
   const vaultUri = `https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`;
+  const named = vaultFirst(org);
   const pageHeader = page.getByRole("main").locator("header").first();
   await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
   const appUrl = page.url();
@@ -375,7 +390,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     await form.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
       page.getByRole("status").filter({
-        hasText: `Created ${kvName}. Lookout is creating its first client secret; its page says when the value is in the vault.`,
+        hasText: `Created ${named}. Lookout is creating its first client secret; its page says when the value is in the vault.`,
       }),
     ).toBeVisible();
 
@@ -393,7 +408,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     await openTab(page, /^Client secrets, 2$/);
     await expect(
       clientSecretRows(page, /^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/),
-    ).toContainText(`Current of ${kvName}`);
+    ).toContainText(`Current of ${named}`);
     await expect(clientSecretRows(page, "hr-portal")).toContainText("Unmanaged");
     await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
     await openTab(page, /^Rotation bindings/);
@@ -403,7 +418,9 @@ test("create a binding with a new client secret, see it written to the vault, an
   await test.step("a first client secret Graph refuses: Graph's words, and nothing in the vault", async () => {
     const form = await createFresh(refused);
     await form.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: `Created ${refused}.` })).toBeVisible();
+    await expect(
+      page.getByRole("status").filter({ hasText: `Created ${vaultFirst(org, refused)}.` }),
+    ).toBeVisible();
     const row = page
       .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
       .getByRole("row", { name: refused });
@@ -432,13 +449,13 @@ test("create a binding with a new client secret, see it written to the vault, an
     await orgTab(page, "Audit log").click();
     for (const entry of [
       new RegExp(
-        `Bound Contoso HR Portal to the Key Vault secret ${kvName}, starting with a new client secret`,
+        `Bound Contoso HR Portal to the Key Vault secret ${named}, starting with a new client secret`,
       ),
       new RegExp(
-        `Created Contoso HR Portal’s first client secret for ${kvName} and wrote it to Key Vault`,
+        `Created Contoso HR Portal’s first client secret for ${named} and wrote it to Key Vault`,
       ),
       new RegExp(
-        `Bound Contoso HR Portal to the Key Vault secret ${refused}, starting with a new client secret`,
+        `Bound Contoso HR Portal to the Key Vault secret ${vaultFirst(org, refused)}, starting with a new client secret`,
       ),
       /Graph said: 400 Fake_AddPasswordRefused/,
     ]) {
@@ -452,7 +469,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     await expect(
       first.getByRole("link", { name: "Contoso HR Portal, app registration" }),
     ).toBeVisible();
-    await expect(first.getByRole("link", { name: `${kvName}, Rotation binding` })).toBeVisible();
+    await expect(first.getByRole("link", { name: `${named}, Rotation binding` })).toBeVisible();
   });
 
   await test.step("with no unmanaged client secret left, a new one is chosen, and created", async () => {
@@ -465,7 +482,9 @@ test("create a binding with a new client secret, see it written to the vault, an
     await form.getByLabel(/This vault already holds its value/).check();
     await form.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
-      page.getByRole("status").filter({ hasText: "Created hr-portal-adopted" }),
+      page
+        .getByRole("status")
+        .filter({ hasText: `Created ${vaultFirst(org, "hr-portal-adopted")}` }),
     ).toBeVisible();
     await expect(pageHeader).not.toContainText("unmanaged");
 
@@ -485,7 +504,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     await form.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
       page.getByRole("status").filter({
-        hasText: "Created hr-portal-fresh. Lookout is creating its first client secret",
+        hasText: `Created ${vaultFirst(org, "hr-portal-fresh")}. Lookout is creating its first client secret`,
       }),
     ).toBeVisible();
     const row = page
@@ -502,7 +521,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
   page,
 }) => {
   test.setTimeout(150_000);
-  const { row } = await bindHrPortal(page, "E2E Binding states");
+  const { row, named } = await bindHrPortal(page, "E2E Binding states");
   const path = await openBindingPage(page, row);
   const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
   const bound = (await (await page.request.get(api)).json()) as {
@@ -652,7 +671,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
       }
       if (state === "broken") {
         const current = page
-          .getByRole("table", { name: `Client secrets of ${kvName}` })
+          .getByRole("table", { name: `Client secrets of ${named}` })
           .getByRole("row")
           .nth(1);
         await expect(current).toContainText("Gone from Entra");
@@ -690,7 +709,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
     patch = {};
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(path);
-    const rail = page.getByRole("complementary", { name: `About ${kvName}` });
+    const rail = page.getByRole("complementary", { name: `About ${named}` });
     const rotation = page.getByRole("heading", { name: "Rotation", exact: true });
     const boxes = async () => {
       const [a, b] = [await rail.boundingBox(), await rotation.boundingBox()];
@@ -702,7 +721,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
     await page.setViewportSize({ width: 390, height: 844 });
     const narrow = await boxes();
     expect(narrow.rail.y).toBeGreaterThan(narrow.rotation.y);
-    await expectRailBesideThenAfter(page, `About ${kvName}`);
+    await expectRailBesideThenAfter(page, `About ${named}`);
   });
 });
 
@@ -710,11 +729,11 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   page,
 }) => {
   test.setTimeout(120_000);
-  const { row } = await bindHrPortal(page, "E2E Cleanup");
+  const { row, named } = await bindHrPortal(page, "E2E Cleanup");
   await openBindingPage(page, row);
   const main = page.getByRole("main");
   const secrets = page
-    .getByRole("table", { name: `Client secrets of ${kvName}` })
+    .getByRole("table", { name: `Client secrets of ${named}` })
     .locator("tbody > tr");
 
   // Only the superseded client secret offers it, never the current one.
@@ -765,7 +784,7 @@ test("force the cleanup of a superseded client secret, typing the app registrati
 
 test("clean up a superseded client secret from the Client secrets table", async ({ page }) => {
   test.setTimeout(120_000);
-  await bindHrPortal(page, "E2E Table cleanup");
+  const { named } = await bindHrPortal(page, "E2E Table cleanup");
   await openTab(page, /^Client secrets/);
   const table = page.getByRole("table", { name: "Client secrets of Contoso HR Portal" });
   const supersededRow = clientSecretRows(page, "hr-portal");
@@ -776,7 +795,7 @@ test("clean up a superseded client secret from the Client secrets table", async 
 
   // The current one says which binding it belongs to, and the superseded
   // one when it's cleaned up. Only the superseded one offers Clean up.
-  await expect(currentRow).toContainText("Current of contoso-hr-portal-client-secret");
+  await expect(currentRow).toContainText(`Current of ${named}`);
   await expect(supersededRow.getByText("Superseded", { exact: true })).toBeVisible();
   await expect(supersededRow).toContainText(/Cleanup in \d+ days/);
   await expect(table.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
@@ -785,7 +804,7 @@ test("clean up a superseded client secret from the Client secrets table", async 
   // name, exactly.
   await supersededRow
     .getByRole("button", {
-      name: "Clean up hr-portal of contoso-hr-portal-client-secret",
+      name: `Clean up hr-portal of ${named}`,
       exact: true,
     })
     .click();
@@ -1322,7 +1341,8 @@ test("a person lands on the Rotation bindings: they're in the first screen, a ro
     expect(rows.filter((r) => r.bottom <= 800).length).toBeGreaterThanOrEqual(3);
     // The seventh's last rotation failed, which takes a second line to say.
     for (const [n, r] of rows.entries()) expect(r.height).toBeLessThanOrEqual(n === 6 ? 80 : 68);
-    const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret$/ });
+    // Named by what's seen, then its vault.
+    const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret, / });
     expect(await link.evaluate((a) => a.scrollWidth > a.clientWidth)).toBe(true);
     await expect(link).toHaveAttribute("title", /-0-client-secret$/);
     // Cut short, it's still on one line; and nothing scrolls sideways, even in the table.
@@ -1442,7 +1462,11 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
   page,
 }) => {
   test.setTimeout(150_000);
-  await bindHrPortal(page, "E2E Marked");
+  const { org } = await bindHrPortal(page, "E2E Marked");
+  // Each is named vault first, by its unregistered vault's host (#398).
+  const named = (name: string) => vaultFirst(org, name);
+  // A row's link: what's seen, then its vault.
+  const linkName = (name: string) => `${name}, e2e-${org.suffix.slice(-8)}.vault.azure.net`;
   let shown: { id: string; keyVaultSecretName: string }[] = [];
   const { path, bound } = await patchDetail(page, (d) => {
     d.bindings = shown;
@@ -1551,19 +1575,21 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     // After the panel itself.
     expect(reached.slice(1)).toEqual([
       "Show only those",
-      "contoso-payroll-api-production-client-secret",
-      "More actions for contoso-payroll-api-production-client-secret",
-      "payroll-reporting-client-secret",
-      "Write now to payroll-reporting-client-secret",
-      "More actions for payroll-reporting-client-secret",
-      "payroll-ledger-sync-client-secret",
+      linkName("contoso-payroll-api-production-client-secret"),
+      `More actions for ${named("contoso-payroll-api-production-client-secret")}`,
+      linkName("payroll-reporting-client-secret"),
+      `Write now to ${named("payroll-reporting-client-secret")}`,
+      `More actions for ${named("payroll-reporting-client-secret")}`,
+      linkName("payroll-ledger-sync-client-secret"),
     ]);
     const more = page.getByRole("button", {
-      name: "More actions for payroll-webhook-client-secret",
+      name: `More actions for ${named("payroll-webhook-client-secret")}`,
     });
     await more.focus();
     await page.keyboard.press("Enter");
-    const menu = page.getByRole("menu", { name: "More actions for payroll-webhook-client-secret" });
+    const menu = page.getByRole("menu", {
+      name: `More actions for ${named("payroll-webhook-client-secret")}`,
+    });
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Open",
       "Repair…",
@@ -1580,7 +1606,9 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     await page.waitForResponse((r) => r.url().endsWith(path.replace(/^\/o\//, "/orgs/")));
     await expect(menu.getByRole("menuitem", { name: "Repair…" })).toBeFocused();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Repair payroll-webhook-client-secret" });
+    const dialog = page.getByRole("dialog", {
+      name: `Repair the Rotation binding ${named("payroll-webhook-client-secret")}`,
+    });
     await expect(dialog).toBeVisible();
     await page.waitForResponse((r) => r.url().endsWith(path.replace(/^\/o\//, "/orgs/")));
     await expect(dialog).toBeVisible();
@@ -1605,8 +1633,8 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
       for (const [item, name] of [
-        ["Edit…", /^Edit contoso-payroll-api/],
-        ["Force rotation…", /^Force a rotation of contoso-payroll-api/],
+        ["Edit…", /^Edit the Rotation binding e2e-.+ \/ contoso-payroll-api/],
+        ["Force rotation…", /^Force a rotation e2e-.+ \/ contoso-payroll-api/],
       ] as const) {
         await choose(row, item);
         await expect(page.getByRole("dialog", { name })).toBeVisible();
@@ -1622,7 +1650,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
   page,
 }) => {
   test.setTimeout(120_000);
-  const { org, row } = await bindHrPortal(page, "E2E Team defaults");
+  const { org, row, named } = await bindHrPortal(page, "E2E Team defaults");
   const team = `Payroll ${org.suffix.slice(-6)}`;
   const bindingPath = await openBindingPage(page, row);
   const details = page
@@ -1661,8 +1689,8 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
   await test.step("the binding follows it, and its dialog says where it comes from", async () => {
     await page.goto(bindingPath);
     await expect(details).toContainText("Rotation threshold21 days· Team default");
-    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
-    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await page.getByRole("button", { name: `Edit ${named}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${named}` });
     await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
     await expect(form).toContainText(`${team} Team default.`);
     await page.keyboard.press("Escape");
@@ -1684,7 +1712,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
   page,
 }) => {
   test.setTimeout(120_000);
-  const { org, row } = await bindHrPortal(page, "E2E Team Lock");
+  const { org, row, named } = await bindHrPortal(page, "E2E Team Lock");
   const team = `Payroll ${org.suffix.slice(-6)}`;
   const bindingPath = await openBindingPage(page, row);
   const details = page
@@ -1692,11 +1720,11 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
 
   await test.step("the binding sets its own rotation threshold", async () => {
-    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
-    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await page.getByRole("button", { name: `Edit ${named}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${named}` });
     await form.getByLabel("Rotation threshold (days)").fill("25");
     await form.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
     await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
   });
 
@@ -1711,7 +1739,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await form.getByLabel("Rotation threshold (days)").fill("21");
     const clears = form.getByRole("list", { name: "Overrides the Lock clears" });
     await expect(clears).toHaveText(
-      `rotation threshold 25 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+      `rotation threshold 25 days on the Rotation binding ${named} of Contoso HR Portal`,
     );
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
@@ -1730,8 +1758,8 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
   await test.step("the binding uses it, and its dialog can't set another", async () => {
     await page.goto(bindingPath);
     await expect(details).toContainText("Rotation threshold21 daysLocked by");
-    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
-    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await page.getByRole("button", { name: `Edit ${named}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${named}` });
     await expect(form.getByLabel("Rotation threshold (days)")).toBeDisabled();
     await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
     await expect(form.getByRole("link", { name: `${team} Team’s defaults` })).toBeVisible();
@@ -1838,21 +1866,21 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   page,
 }) => {
   test.setTimeout(120_000);
-  const { row } = await bindHrPortal(page, "E2E Locked default");
+  const { row, named } = await bindHrPortal(page, "E2E Locked default");
   const bindingPath = await openBindingPage(page, row);
   const details = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
   const edit = async () => {
-    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
-    return page.getByRole("form", { name: `Edit ${kvName}` });
+    await page.getByRole("button", { name: `Edit ${named}` }).click();
+    return page.getByRole("form", { name: `Edit ${named}` });
   };
 
   // Avery gives the binding its own rotation threshold, 21 days...
   let form = await edit();
   await form.getByLabel("Rotation threshold (days)").fill("21");
   await form.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
   await expect(details).toContainText("Rotation threshold21 days· this binding’s own");
 
   // ...then Locks the Organization's at 30. The page says what that clears
@@ -1864,7 +1892,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await expect(
     defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
   ).toHaveText([
-    `rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+    `rotation threshold 21 days on the Rotation binding ${named} of Contoso HR Portal`,
   ]);
   await defaults.getByRole("button", { name: "Save" }).click();
   await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
@@ -1879,7 +1907,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await expect(
     page.getByRole("row", {
       name: new RegExp(
-        `Locking cleared 1 override: rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+        `Locking cleared 1 override: rotation threshold 21 days on the Rotation binding ${named} of Contoso HR Portal`,
       ),
     }),
   ).toBeVisible();
@@ -1893,7 +1921,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await expect(form).toContainText("Locked by the Organization defaults.");
   await form.getByLabel("Heads-up offset (days)").fill("45");
   await form.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
   await expect(details).toContainText("Heads-up offset45 days· this binding’s own");
   await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
 });

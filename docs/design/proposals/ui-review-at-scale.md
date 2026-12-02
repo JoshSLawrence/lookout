@@ -1,6 +1,6 @@
 # UI review at scale
 
-**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 decided by the owner as recommended (§9). Slices 1 to 8 are built (§7, As built).** For #395, #396, #397 and #398.
+**Status: D1 to D11 decided by the owner on 29 Nov 2026, as recommended, except D7, which the owner changed (§5.8). D12 to D15 decided by the owner as recommended (§9). Slices 1 to 9 are built (§7, As built).** For #395, #396, #397 and #398.
 
 **Mockup:** [`ui-review-at-scale/mock.html`](ui-review-at-scale/mock.html). Open it in a browser. It follows the system theme and has a Light and Dark control. It shows each fix before and after, at 1280px and at 390px where the phone layout changes.
 
@@ -625,6 +625,70 @@ No page here scrolls sideways at 1280px, 390px or 320px, and no table at 1280px.
 
 A seventh test in `scale.spec.ts`, at 1280px, 390px and 320px, checks: on Requests, the long name two lines, cut, with its tooltip, the Pill and the Team, one line, cut, under it, what a screen reader hears of the Team, no sideways scroll, and at 1280px Requested by 170px and two lines, Request the widest column and the row within 120px; in the audit log, Who two lines, cut, with its tooltip, 170px and What wider than When and Who together at 1280px, and stacked, a link of two 24px lines and the role under the cut name; on Notifications, a Team's name two lines, cut, its Pill under it, the name with no spaces two lines at most, and no sideways scroll; axe in both themes on each page at each width; and at 1280px the two descriptions one line each. On Decided, at each width, who decided is two lines, cut, with its tooltip, and nothing scrolls sideways; the fixture has a claim request Avery denied. An eighth test serves Avery's name as one word of 100 characters, and checks that To decide, Yours and Decided don't scroll sideways, the table or the page, at 1280px, 390px and 320px. Unit tests hold the markup: `Requests.test.tsx`, `AuditTable.test.tsx` and `Notifications.test.tsx`.
 
+### As built: slice 9
+
+**`BindingName` and `bindingLabel`** (`web/src/components/BindingName.tsx`, `web/src/bindingNames.ts`). `bindingLabel(b)` is "contoso-prod / test-secret": the Registered vault's name, or an unregistered vault's host, a slash with a space each side, then the Key Vault secret's name, or the name alone where no vault is known, as in an audit entry from before this slice. `BindingName` draws the same, and is the only thing that does:
+
+- **inline**, in a line of text, a dialog's `subject` or a link: the vault (a host in mono), the slash in `--fg-3`, the secret's name in mono. The spaces are text of their own, outside the slash's element, as an accessible name drops those at an element's ends.
+- **inline, one line** (`oneLine`), for "Current of": cut, the vault first. A vault of 12 characters or fewer is never cut, however wide its letters. A longer one goes down to 12 characters and its ellipsis, or to its whole text where that's narrower, as 13 narrow letters can be: its minimum width is `min(13ch, its text's width)`, measured once it's laid out, so its box never runs past its text and no gap opens before the slash. It shrinks a thousand times faster than the secret's name, which then gives way. The whole pair is in its `title` only while either part is cut. Its parts are flex items, so the link around it has `bindingLabel` as its `aria-label`.
+- **stacked**, in a table cell: the vault on a 12px `--fg-2` line, one line, a one-line `Name` with `contain-inline-size`, so it's cut to the width the secret's name gives the column rather than widening it, above its children, the secret's name, which is the link and keeps its own rule.
+
+It's in the component gallery under Names, with a 67-character vault, an unregistered one, `kv-ui-lit-dev`, 13 narrow letters, and `WMWMWMWMWMWM`, 12 wide ones: in a sentence, on one cut line in a 240px box, and in a table.
+
+**Where a binding is now named vault first:**
+
+- **The Rotation bindings table** (`RotationBindings.tsx`): the vault above the secret's name, in one cell (D13). Every button in the row names the pair: "More actions for contoso-prod / test-secret", "Write now to …", and the dialogs' Repair, Edit and Force rotation. So no two rows' buttons share a name. The secret's name, the link, is named by what's seen and then its vault, "test-secret, contoso-dev", so a list of links doesn't show two alike; so is the Lock dialog's. What an action did, above the table, starts with the pair ("contoso-prod / test-secret: Rotation queued."), and so does the rotation news for a screen reader.
+- **Both Client secrets tables**: "Current of contoso-prod / test-secret" and "Superseded of …", one line, cut, the vault first; Clean up is "Clean up payroll-prod of contoso-prod / test-secret".
+- **Dialogs**: the kind in the title and the pair as the `subject` (§Dialogs): "Force a rotation", "Repair the Rotation binding", "Edit the Rotation binding" and "Delete the Rotation binding". Force rotation's paragraph says "writes its value to contoso-prod / test-secret", Repair's "writes it to …" and its help "Only if … already holds its value".
+- **Toasts and lines**: "Repaired …", "Created …", "Saved …", "Deleted the Rotation binding …".
+- **The binding's page**, for screen readers only: the rail ("About …"), the Note ("Note on the Rotation binding …", so "Add a Note on the Rotation binding …"), "Client secrets of …", "Extra addresses of …", and the header's buttons. The header itself names the vault, so what's seen is as slice 7 built it.
+- **The Lock** (slice 5): its Callout's lines ("rotation threshold 21 days on the Rotation binding contoso-prod / payroll of Payroll API") and its dialog's cells, the vault above the secret's name, with "Rotation binding of Payroll API" under it as before, and its link named "payroll, contoso-prod". Its search looks in the vault's name too, as the cell shows it; its label, slice 5's, is as it was.
+- **Release**'s list of the bindings it deletes, `BindingName` inline, which said "payroll in https://kv-prod.vault.azure.net/".
+- **Audit sentences** (below).
+
+Unchanged, as §5.8 says: the breadcrumb, the binding page's header, the Registered vault's page, and emails (D15).
+
+**What the audit needs (§11).** Before this slice an entry that named a binding held its vault URI, every one but an extra address's and a Lock's, and its Registered vault only where the binding was created, moved or deleted. I chose to **record it in each entry's details, going forward**, rather than resolve it with each page of entries:
+
+1. It's the vault as it was then, as an entry holds the app registration's and the Key Vault secret's names as they were. Resolving it later would name a binding that has since moved by the vault it moved to, and couldn't name a deleted one's at all.
+2. A vault URI can be both a Registered vault's and an unregistered binding's, as registering a vault never attaches a binding to it (ADR-0013). Resolving by URI would name such a binding by a Registered vault it isn't on.
+3. Which Registered vault a binding is on is told only to its Team and to Organization admins (`audit.TeamDetails`). In the details, the rule that already leaves it out for others applies to the new entries with no more work; a resolved vault would need the same rule in the page's objects.
+
+So every entry that names a binding records `registeredVaultId` and `registeredVault`, both null on an unregistered vault: a rotation, a failed or refused one, Broken, recovered, paused, resumed, repaired, a forced rotation, Write now, an extra address (which now records its `vaultUri` too) and a Note. `audit.TeamDetails` leaves both out for those outside the binding's Team, as it does where a binding is created or moved, so they read the vault URI's host instead. A cleanup's entries name a client secret, not the binding, so they didn't change. A Lock's entry on an app registration records each override's `vaultUri` and Registered vault, both null on an unregistered vault as other entries record them, and `withoutKeys` now reaches into each object of a list, `cleared.registeredVault`, to leave it out for a later Team. No migration: an entry written before this slice reads with its vault URI's host, "kv-prod.vault.azure.net / test-secret", which tells four bindings apart as well; an extra address's, or a Lock's, from before has no vault URI and names the binding alone. The overrides lists, `GET /defaults/overrides` and a Team's, give each override's `vaultUri` and `registeredVault` (`BindingRegisteredVault`), as only Organization admins and the Team's owners list them.
+
+**Audit sentences** (`labels.ts`) name the binding by the pair, the link's text: "Rotated Payroll API’s client secret into contoso-prod / test-secret". `BindingName` draws it, so the secret's name is mono, as in the mock. Creating, moving and deleting keep their own words where they name the Registered vault:
+
+- **Created**: "Bound Payroll API to the Key Vault secret test-secret in contoso-prod", the name alone, as before; on an unregistered vault, or for a reader outside its Team, "… the Key Vault secret kv-prod.vault.azure.net / test-secret".
+- **Changed**: named as it was before a move, "Changed the Rotation binding contoso-dev / test-secret of Payroll API, moving it to contoso-prod", and as it is otherwise.
+- **Deleted**: the name alone where ", which wrote to contoso-prod" or " in contoso-prod" follows; else the pair with its host. It's plain text either way, as the binding is gone.
+
+**Where the design was silent, or I departed from it:**
+
+1. **"Unregistered vault" in the Rotation bindings table.** Before, a binding on an unregistered vault had "Unregistered vault" where the vault's name goes, wherever the Team uses Registered vaults, and its host only where it doesn't. §5.8 puts the host on that line, so two unregistered bindings with one name can be told apart. **The owner chose option C (2 Dec 2026):** the outline Pill "Unregistered vault", among the row's state Pills, only where the Organization allows only Registered vaults, as a binding there can't move within its vault. Elsewhere the host, in mono on the vault's line, says it's unregistered, as only those are named by a host. The binding's own page is as it was. A Pill wherever the Team has a Registered vault, as first built, cost a line on rows with two state Pills, 25px at 1280px; with C those rows are as short as on `main` (below).
+2. **Dialog titles.** §5.8 fixes "Force a rotation". Repair and Edit, which were "Repair test-secret" and "Edit test-secret", are "Repair the Rotation binding" and "Edit the Rotation binding", as Delete already was.
+3. **A new or saved binding's toast** names it as the API saved it, from its answer, not by the vault chosen in the form: a URI typed that's a Registered vault's shared with the Team goes onto that vault.
+4. **The binding's page's own accessible names** say the pair, though its header shows the vault: they're heard out of the page's order, and the brief lists them.
+5. **The vault keeps 12 characters**, not "at least 12": 12 and the ellipsis, 13ch, which in a proportional font is about 13 characters' width, or its whole text where that's narrower.
+6. **Not changed:** the binding page's Broken `Callout` ("the value in test-secret no longer works"), as its vault is in view; the Edit dialog's own error text ("keep test-secret"), as its `subject` names the pair.
+
+**The scale test.** No entry in `knownFailures` was this slice's. Its fourth test's step for the Client secrets tab now checks "of" the pair: one line, its parts the vault, the slash and the secret's name, the vault more than 40px, and the whole pair in its `title`. The rail's name is the pair.
+
+**Tests.** Unit: `bindingLabel`; `BindingName` in each form, and cut; the Rotation bindings table with four bindings named `test-secret`, three on Registered vaults and one not, whose buttons' names all differ; every audit action that names a binding, with a Registered vault, with only a vault URI and with neither; created, changed, deleted and a Lock's entry. Go: every such entry records the Registered vault, or null for both, and a later Team reads none of it (`TestBindingEntriesRecordTheirVault`); the overrides lists and a Lock's entry say each binding's vault, and leave the Registered vault out for a later Team (`TestLockedOverridesNameTheirVault`); `withoutKeys` in a list; and, as every test of package httpapi ends, that wherever an entry an app registration's Activity shows records a binding's Registered vault, `audit.TeamDetails` leaves it out (`checkRegisteredVaultsAreTeamDetails`), so an action that records it later can't be missed. The gallery's one-line names have the slash a space after the vault's text, cut or not (`components.spec.ts`). e2e, in `key-vaults.spec.ts`'s four `test-secret` bindings, at 1280px, 390px and 320px with axe in both themes: HR Portal's two rows have their vault above the name, their links are "test-secret, contoso-dev" and "test-secret, contoso-test", and no two buttons share a name; "Current of contoso-dev / test-secret"; Repair says "Repaired contoso-dev / test-secret.", with its answer and the Broken state routed, as a binding can't break there; and the Team's Activity names all four, each a different link.
+
+**Measured** in the pinned container, before (`origin/main` at 74c15251) and after:
+
+| Page | Width | Before | After |
+|---|---|---|---|
+| Rotation bindings, seven bindings (`visual.spec.ts`, unregistered vaults allowed) | 1280px | every row 62px; 434px | every row 62px; 434px |
+| Rotation bindings, seven bindings | 390px | 139px to 160px; 1,015px | 135px to 156px, 4px less without the line's margin; 987px |
+| Rotation bindings, 100-character vault (`scale.spec.ts`) | 1280px | 62px | 62px |
+| Rotation bindings, 100-character vault | 390px | 234px, the vault in three lines | 198px, the vault in one cut line |
+| Client secrets, seven bindings | 1280px / 390px | 71, 89, 100px / 181, 199, 255px | the same |
+| Client secrets, 100-character vault | 1280px / 390px | 61px / 171px | the same |
+| A Team's Activity, the tallest row | 1280px / 390px | 231px / 399px | the same |
+| The audit log, the tallest row | 1280px / 390px | 166px / 351px | the same |
+
+No page scrolls sideways at either width, before or after.
 
 ## 8. Tests
 

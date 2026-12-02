@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
+import { BindingName } from "../components/BindingName";
 import { PaletteToggle, ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
@@ -435,7 +436,121 @@ function Names() {
           </Table>
         </div>
       </div>
+      <BindingNames />
     </Section>
+  );
+}
+
+/** Rotation bindings that share a Key Vault secret's name, in different vaults. */
+const onProd = {
+  registeredVault: { name: "contoso-prod" },
+  vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+const unregisteredScratch = {
+  registeredVault: null,
+  vaultUri: "https://kv-payroll-scratch.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+const sameName = [
+  onProd,
+  {
+    registeredVault: {
+      name: "Northwind subsidiary Key Vault for the EMEA data platform migration",
+    },
+    vaultUri: "https://kv-northwind-emea.vault.azure.net/",
+    keyVaultSecretName: "test-secret",
+  },
+  unregisteredScratch,
+];
+/**
+ * A vault of 13 narrow letters, narrower than 13ch: on one line its box is
+ * as wide as its text, so no gap opens before the slash.
+ */
+const narrowVault = {
+  registeredVault: { name: "kv-ui-lit-dev" },
+  vaultUri: "https://kv-ui-lit-dev.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+/** 12 wide letters, which keep their whole width: the secret's name gives way. */
+const wideVault = {
+  registeredVault: { name: "WMWMWMWMWMWM" },
+  vaultUri: "https://kv-wide.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+
+/**
+ * A Rotation binding's name where its vault isn't in view (BindingName):
+ * vault first, in a line of text, on one cut line, and in a table cell.
+ */
+function BindingNames() {
+  return (
+    <div data-testid="binding-names" className="mt-6">
+      <h3 className="text-sm font-semibold">A Rotation binding’s name, vault first</h3>
+      <p className="mt-1 text-xs text-fg-3">
+        In a line of text, a toast or a dialog’s subject: the vault, an unregistered one’s host in
+        mono, then the Key Vault secret’s name.
+      </p>
+      <p className="mt-1.5">
+        Repaired{" "}
+        <a href="#names" className={dataLinkStyles}>
+          <BindingName binding={onProd} form="inline" />
+        </a>{" "}
+        and{" "}
+        <a href="#names" className={dataLinkStyles}>
+          <BindingName binding={unregisteredScratch} form="inline" />
+        </a>
+        .
+      </p>
+      <span className="mt-4 block text-xs text-fg-3">
+        One line, cut, in a box 240px wide: the vault first, down to 12 characters, or its whole
+        text where that’s narrower
+      </span>
+      <div
+        data-testid="binding-names-one-line"
+        className="mt-1.5 flex w-60 max-w-full flex-col gap-1 rounded-lg border border-border p-3 text-xs text-fg-2"
+      >
+        {[...sameName, narrowVault, wideVault].map((b) => (
+          <span key={b.vaultUri} className="flex min-w-0 items-baseline gap-1">
+            <span className="shrink-0">of </span>
+            <a href="#names" className={cx(dataLinkStyles, "flex min-w-0")}>
+              <BindingName binding={b} form="inline" oneLine />
+            </a>
+          </span>
+        ))}
+      </div>
+      <div className="mt-4 w-96 max-w-full">
+        <span className="text-xs text-fg-3">
+          In a table cell: the vault on a 12px line above the secret’s name, which is the link
+        </span>
+        <div className="mt-1.5">
+          <Table label="Rotation bindings that share a name" head={["Key Vault secret", "State"]}>
+            {sameName.map((b) => (
+              <tr key={b.vaultUri}>
+                <Cell className="w-full max-w-0">
+                  <BindingName binding={b} form="stacked">
+                    <a
+                      href="#names"
+                      className={cx(
+                        dataLinkStyles,
+                        "block w-fit max-w-full truncate font-mono text-[13px]",
+                      )}
+                    >
+                      {b.keyVaultSecretName}
+                    </a>
+                  </BindingName>
+                </Cell>
+                <Cell>
+                  <Pill tone="success" dot>
+                    Active
+                  </Pill>
+                </Cell>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      </div>
+    </div>
   );
 }
 

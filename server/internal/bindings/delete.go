@@ -141,13 +141,8 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("look for the Rotation binding's Note: %w", err)
 		}
 		d := bindingDetails(app, b)
-		d["registeredVaultId"], d["registeredVault"] = nil, nil
-		if b.RegisteredVaultID != nil {
-			v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: m.OrgID, ID: *b.RegisteredVaultID})
-			if err != nil {
-				return fmt.Errorf("read the binding's Registered vault: %w", err)
-			}
-			d["registeredVaultId"], d["registeredVault"] = v.ID.String(), v.Name
+		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+			return err
 		}
 		if err := connectionDetails(ctx, q, b, d); err != nil {
 			return err
