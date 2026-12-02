@@ -240,6 +240,9 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 		return badRequest(fmt.Sprintf("The reason can't be saved: %v. Use up to %d characters, or leave it out.", err, tenancy.MaxRequestTextLength)), nil
 	case errors.Is(err, claims.ErrInvalidJustification):
 		return badRequest(fmt.Sprintf("The justification can't be saved: %v. Say in up to %d characters why the Team should have these app registrations.", err, claims.MaxTextLength)), nil
+	case errors.Is(err, bulk.ErrPreparedTeamGone):
+		return apiError{status: http.StatusNotFound, code: "team_not_found",
+			message: "This Team was deleted after its members were chosen, and they went with it: there's no one left to remove. Close this."}, nil
 	case errors.Is(err, tenancy.ErrTeamNotFound):
 		return apiError{status: http.StatusNotFound, code: "team_not_found",
 			message: "This Organization has no such Team. It may have been deleted: choose another."}, nil

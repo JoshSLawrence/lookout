@@ -954,3 +954,25 @@ func TestBulkTeamRemoveStopsBeforeItsTeamIsRead(t *testing.T) {
 		t.Errorf("after a Stop, with the Team gone: %+v, want both not started, none failed", got.Counts)
 	}
 }
+
+// TestBulkTeamRemoveDoesNotStartOnceItsTeamIsGone: a Team's Remove whose
+// Team was deleted after it was prepared isn't started: 404
+// team_not_found, nothing audited, and it stays prepared.
+func TestBulkTeamRemoveDoesNotStartOnceItsTeamIsGone(t *testing.T) {
+	parallel(t)
+	o := newBulkMembersOrg(t)
+	h := o.h
+	a := h.mustPrepareMembers(o.avery, bulk.RemoveTeamMembers, teamMembersOf(o.payments.Id, ""))
+	h.exec(`DELETE FROM teams WHERE id = $1`, o.payments.Id)
+	before := h.lastAuditID()
+	wantError(t, h.startBulk(o.avery, a.Id, *a.ConfirmPhrase), http.StatusNotFound, "team_not_found")
+	if got := h.bulkAction(o.avery, a.Id); got.Status != api.BulkActionStatus(bulk.StatusPrepared) {
+		t.Errorf("status %s, want still prepared", got.Status)
+	}
+	if n := len(h.auditEntriesOf(before, audit.BulkActionStarted)); n != 0 {
+		t.Errorf("%d bulk_action.started entries, want none", n)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND args->>'bulkActionId' = $2`, bulk.RunArgs{}.Kind(), a.Id.String()); n != 0 {
+		t.Errorf("%d jobs queued, want none", n)
+	}
+}

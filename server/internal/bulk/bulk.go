@@ -231,6 +231,9 @@ var (
 	// with a justification. A Request without one is
 	// claims.ErrInvalidJustification.
 	ErrJustificationNotWanted = errors.New("only a Request takes a justification")
+	// ErrPreparedTeamGone: starting a team_members.remove whose Team was
+	// deleted after it was prepared. It is tenancy.ErrTeamNotFound.
+	ErrPreparedTeamGone = fmt.Errorf("the Team whose members it removes was deleted: %w", tenancy.ErrTeamNotFound)
 	// ErrReasonNotWanted: starting an action other than an Approve or a
 	// Deny with a reason. One that's too long, or isn't text, is
 	// tenancy.ErrInvalidRequestReason.
@@ -787,6 +790,18 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			return ErrExpired
 		}
 		action := Action(row.Action)
+		if action == RemoveTeamMembers {
+			// Its Team is the one it was prepared for. Deleted since, its
+			// team_id is gone (ON DELETE SET NULL), and with it its members:
+			// there's no one left to remove, and nothing to start.
+			prepared, err := q.GetBulkAction(ctx, dbq.GetBulkActionParams{OrganizationID: m.OrgID, ID: id})
+			if err != nil {
+				return fmt.Errorf("read the bulk action: %w", err)
+			}
+			if prepared.TeamID == nil {
+				return ErrPreparedTeamGone
+			}
+		}
 		var teamID *uuid.UUID
 		var teamName, justification, reason *string
 		switch {
