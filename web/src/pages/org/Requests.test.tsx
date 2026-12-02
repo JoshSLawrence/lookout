@@ -384,6 +384,13 @@ describe("the Requests view", () => {
     expect(rows[2]).toHaveTextContent(
       /Data Export.*Claim request.*Approved.*by Avery Operator.*Payments owns it\./,
     );
+    // Who asked for a claim is under its Request, as on a pending row, so a
+    // search that matched their name shows it (#470).
+    expect(within(rows[2] as HTMLElement).getAllByRole("cell")[0]).toHaveTextContent(
+      `by ${claimRequest.requestedBy?.displayName ?? ""}`,
+    );
+    // A Membership request's Request names who asked already.
+    expect(within(rows[1] as HTMLElement).getAllByRole("cell")[0]).not.toHaveTextContent(/\bby /);
   });
 
   it("opens one Team's Membership requests from a link, and clears the Team filter", async () => {
