@@ -620,6 +620,13 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
           },
           bindingCount: 48,
           failingBindingCount: 8,
+          // A line under the count, and a date rather than "just now": the
+          // widest the Bindings and Health cells get.
+          unregisteredBindingCount: 3,
+          lastTest: {
+            ...(v.lastTest as object),
+            testedAt: "2026-11-17T09:41:00Z",
+          },
         });
       } else {
         Object.assign(v, { bindingCount: 3, failingBindingCount: 0 });

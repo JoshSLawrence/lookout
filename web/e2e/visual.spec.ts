@@ -631,6 +631,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   /**
    * Opens path at each width in each theme, waits until ready says it has
    * loaded, and compares a full-page screenshot with name's baselines.
+   * check, if given, runs just before each screenshot, on the page as it's
+   * taken, dates and all.
    */
   async function compare(
     page: Page,
@@ -638,6 +640,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     path: string,
     ready: () => Promise<void>,
     viewports = widths,
+    check?: () => Promise<void>,
   ) {
     for (const colorScheme of themes) {
       for (const viewport of viewports) {
@@ -667,6 +670,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             }
           }
         }, fixedOrigin);
+        await check?.();
         await expect
           .soft(page)
           .toHaveScreenshot(`${name}-${String(viewport.width)}-${colorScheme}.png`, {
@@ -1389,13 +1393,32 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             },
           }),
       );
-      await compare(page, "key-vaults", sample.keyVaults, async () => {
-        await expect(page.getByText("2 unregistered vaults · 19 Rotation bindings")).toBeVisible();
-        await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
-        await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toHaveText(
-          "3 Registered vaults · 46 Rotation bindings · 1 failing",
-        );
-      });
+      await compare(
+        page,
+        "key-vaults",
+        sample.keyVaults,
+        async () => {
+          await expect(
+            page.getByText("2 unregistered vaults · 19 Rotation bindings"),
+          ).toBeVisible();
+          await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
+          await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toHaveText(
+            "3 Registered vaults · 46 Rotation bindings · 1 failing",
+          );
+        },
+        widths,
+        // In this browser, whose fonts and dates are CI's: the Vaults table
+        // fits at 1280px, and is blocks on a phone (direction.md §3, Tables).
+        async () => {
+          const box = page
+            .getByRole("table", { name: "Registered vaults", exact: true })
+            .locator("xpath=..");
+          expect(
+            await box.evaluate((b) => b.scrollWidth - b.clientWidth),
+            "how far the Vaults table scrolls sideways",
+          ).toBe(0);
+        },
+      );
     });
 
     test("Key Vault connections", async ({ page }) => {

@@ -307,11 +307,15 @@ function BindingsLink({
   );
 }
 
-/** How many Rotation bindings still reach a vault as an unregistered vault, if any do. */
+/**
+ * How many Rotation bindings still reach a vault as an unregistered vault, if
+ * any do. It wraps, so it doesn't make its numeric column, whose count and
+ * Pill don't, wider than they are.
+ */
 function UnregisteredBindings({ vault: v }: { vault: RegisteredVault }) {
   if (v.unregisteredBindingCount === 0) return null;
   return (
-    <span className="block text-xs text-fg-3">
+    <span className="block text-xs whitespace-normal text-fg-3">
       {v.unregisteredBindingCount} more as an unregistered vault
     </span>
   );
