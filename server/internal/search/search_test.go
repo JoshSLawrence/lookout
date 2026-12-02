@@ -199,19 +199,27 @@ func TestCloseMatchesNeedFourCharacters(t *testing.T) {
 	}
 }
 
-// A trigram index narrows a search once one of its words has 3
-// characters, as typed.
+// A trigram index narrows a search once one of its words has a run of 3
+// letters or digits, as typed: pg_trgm takes no trigram from others.
 func TestNarrows(t *testing.T) {
 	for typed, want := range map[string]bool{
-		"":          false,
-		"an":        false,
-		"e a":       false,
-		"an an":     false,
-		"æb":        false,
-		"ana":       true,
-		"e ana":     true,
-		"  and  ":   true,
-		"a b c ddd": true,
+		"":                    false,
+		"an":                  false,
+		"e a":                 false,
+		"an an":               false,
+		"æb":                  false,
+		"ana":                 true,
+		"e ana":               true,
+		"  and  ":             true,
+		"a b c ddd":           true,
+		"007":                 true,
+		"...":                 false,
+		"a.b.c":               false,
+		"ab-cd":               false,
+		"ab-cde":              true,
+		"e\u0301\u0301\u0301": false,
+		"\u0301\u0301\u0301":  false,
+		"zoë":                 true,
 	} {
 		q, err := search.Parse(typed)
 		if err != nil {
