@@ -1149,7 +1149,8 @@ test("a Rotation binding's page names its vault whole above its title, and the v
           lineCut: line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight + 1,
           lineClips: style.overflow !== "visible" || style.textOverflow !== "clip",
           titleSize: getComputedStyle(h).fontSize,
-          titleCut: h.scrollWidth > h.clientWidth,
+          // The heading is inline, so its box is the one around it.
+          titleCut: ((box) => box.scrollWidth > box.clientWidth)(h.parentElement as HTMLElement),
           titleText: h.lastChild?.textContent,
           pageScrolls: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
@@ -1176,7 +1177,8 @@ test("a Rotation binding's page names its vault whole above its title, and the v
         range.selectNodeContents(text);
         const lines = [...range.getClientRects()];
         const last = lines[lines.length - 1] as DOMRect;
-        const pills = h.nextElementSibling as HTMLElement;
+        // After the heading, a space, then the Pills.
+        const pills = h.nextElementSibling?.nextElementSibling as HTMLElement;
         const box = (h.parentElement as HTMLElement).getBoundingClientRect();
         const first = (pills.firstElementChild as HTMLElement).getBoundingClientRect();
         return {
@@ -1192,7 +1194,8 @@ test("a Rotation binding's page names its vault whole above its title, and the v
         expect(pill.gap).toBeLessThanOrEqual(14);
       } else {
         expect(pill, "the Pill starts the next line").toMatchObject({ sameLine: false });
-        expect(pill.fromLeft).toBeLessThanOrEqual(4);
+        // At the title's left edge: the gap before it collapses there.
+        expect(Math.abs(pill.fromLeft), "the wrapped Pill's indent").toBeLessThanOrEqual(0.5);
       }
       const terms = await page
         .getByRole("complementary", { name: `About ${secretName}` })
@@ -1252,8 +1255,13 @@ test("a Rotation binding's page names its vault whole above its title, and the v
       // lines may hold them. Cut, it's whole in its title, and on its page.
       if (!phone) expect(measured.cut).toBe(true);
       expect(measured.title).toBe(measured.cut ? secretName : null);
-      // A phone's block is taller, and fine: the limit is the wide table's.
-      if (!phone) expect(measured.rowHeight).toBeLessThanOrEqual(tallestRow);
+      // Where the table is wide, the limit is every table's. On a phone a
+      // block is no taller than its lines: three of the Key Vault secret,
+      // its Pills and state, two of its app registration and one of the
+      // rest. A line of the rest that wrapped would add 16px or more.
+      expect(measured.rowHeight, "the tallest binding's row").toBeLessThanOrEqual(
+        phone ? 175 : tallestRow,
+      );
       expect(await axeInEachTheme(page, {})).toEqual([]);
     });
 

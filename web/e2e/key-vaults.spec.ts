@@ -218,15 +218,21 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
       "Unregistered vault",
     );
     // Where the table is wide, its State column has room for its line,
-    // ahead of the others: 248px. At 1280px, and at 1190px, where the
-    // table is just 860px wide and the column has least room.
+    // ahead of the others: 248px. At 1280px, and at 1176px, where the
+    // table is 860px to 865px wide, the narrowest it has four columns, and
+    // the column has least room.
     const table = page.getByRole("table", { name: "Rotation bindings on Payments production" });
     const state = page
       .getByRole("row", { name: /Contoso Payroll API/ })
       .getByRole("cell")
       .last();
-    for (const width of [1280, 1190]) {
+    for (const width of [1280, 1176]) {
       await page.setViewportSize({ width, height: 800 });
+      if (width === 1176) {
+        const tableWidth = (await table.boundingBox())?.width ?? 0;
+        expect(tableWidth, "the table at 1176px").toBeGreaterThanOrEqual(860);
+        expect(tableWidth, "the table at 1176px").toBeLessThan(866);
+      }
       await expect(table.getByRole("columnheader")).toHaveText([
         "App registration",
         "Key Vault secret",

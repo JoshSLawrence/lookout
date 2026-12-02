@@ -70,7 +70,12 @@ describe("PageHeader", () => {
     expect(heading).toHaveClass("inline");
     const pills = screen.getByText("Active").parentElement;
     expect(pills).toHaveClass("inline-flex");
-    expect(pills?.previousElementSibling).toBe(heading);
+    // After a space 4px wider, which collapses where the pills start a line.
+    const space = pills?.previousElementSibling;
+    expect(space).toHaveTextContent(/^ $/, { normalizeWhitespace: false });
+    expect(space).toHaveClass("[word-spacing:4px]");
+    expect(space?.previousElementSibling).toBe(heading);
+    expect(pills).not.toHaveClass("ml-1");
   });
 
   it("has nothing above a title without it", () => {

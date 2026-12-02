@@ -880,6 +880,50 @@ test("a breadcrumb keeps a crumb you can click to 26 characters, and cuts the op
   }
 });
 
+// A title with a line above it, as a Rotation binding's, has its Pills
+// after its last line, as a word would: about 10px after it where the line
+// has room for them, else at the start of the next line, where the gap
+// before them collapses (direction.md §3, Page header).
+test("a title's Pills follow its last line, and start the next one at its edge", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const heading = page.getByRole("heading", {
+    level: 1,
+    name: /^Key Vault Northwind .* test-secret$/,
+  });
+  await expect(heading).toBeVisible();
+  /** Where the Pills fall with the heading's box w pixels wider than the title. */
+  const place = (w: number) =>
+    heading.evaluate((h, extra) => {
+      const box = h.parentElement as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(h.lastChild as Text);
+      const lines = [...range.getClientRects()];
+      const last = lines[lines.length - 1] as DOMRect;
+      box.style.width = `${String(last.right - box.getBoundingClientRect().left + extra)}px`;
+      const pills = h.nextElementSibling?.nextElementSibling as HTMLElement;
+      const first = (pills.firstElementChild as HTMLElement).getBoundingClientRect();
+      const now = [...range.getClientRects()].at(-1) as DOMRect;
+      return {
+        sameLine: first.top < now.bottom && first.bottom > now.top,
+        gap: first.left - now.right,
+        fromLeft: first.left - box.getBoundingClientRect().left,
+        pillsWidth: pills.getBoundingClientRect().width,
+      };
+    }, w);
+
+  // No room after the title: the Pills start the next line, at its edge.
+  const wrapped = await place(4);
+  expect(wrapped.sameLine, "the Pills wrap").toBe(false);
+  expect(Math.abs(wrapped.fromLeft), "the wrapped Pills' indent").toBeLessThanOrEqual(0.5);
+  // Room for them: about 10px after the title's last line.
+  const beside = await place(16 + wrapped.pillsWidth);
+  expect(beside.sameLine, "the Pills follow the title").toBe(true);
+  expect(beside.gap).toBeGreaterThanOrEqual(6);
+  expect(beside.gap).toBeLessThanOrEqual(14);
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

@@ -76,8 +76,10 @@ export function PageHeader({
           </h1>
           {pills !== undefined && (
             <>
-              {/* The space and 4px are the 10px gap after the title. */}{" "}
-              <span className="ml-1 inline-flex flex-wrap items-center gap-2.5 align-middle">
+              {/* A space 4px wider than a space is the 10px gap after the
+                  title; it collapses where the pills start a line. */}
+              <span className="[word-spacing:4px]"> </span>
+              <span className="inline-flex flex-wrap items-center gap-2.5 align-middle">
                 {pills}
               </span>
             </>

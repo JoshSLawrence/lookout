@@ -429,7 +429,9 @@ function BindingTeams({ orgSlug, detail }: { orgSlug: string; detail: Registered
         {i > 0 && " · "}
         <TeamLink orgSlug={orgSlug} teamId={t.teamId}>
           {t.teamName}
-        </TeamLink>{" "}
+        </TeamLink>
+        {/* A no-break space, so a Team's count never wraps away from it. */}
+        {"\u00a0"}
         {t.bindings.toLocaleString()}
       </Fragment>
     ));
@@ -558,8 +560,8 @@ function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: Registe
 /**
  * A binding where the table is narrow, as on a phone, as a block, so the
  * table doesn't scroll sideways: the Key Vault secret's name, three lines
- * at most, then its Pills and state, then its app registration, Entra
- * tenant and Team.
+ * at most, then its Pills and state, then its app registration, and one
+ * 12px line, cut, of its Entra tenant and Team.
  */
 function BindingBlock({
   orgSlug,
@@ -580,7 +582,9 @@ function BindingBlock({
         <Name className="mt-1.5 text-xs">
           <AppLink orgSlug={orgSlug} binding={b} />
         </Name>
-        <span className="block text-xs text-fg-3 [overflow-wrap:anywhere]">
+        {/* One 12px line of the rest, cut, as the Team links to its page
+            and the Entra tenant is on its app registration's. */}
+        <Name lines={1} className="text-xs text-fg-3">
           {b.entraTenantName}
           {b.teamId !== null && b.teamName !== null && (
             <>
@@ -590,7 +594,7 @@ function BindingBlock({
               </TeamLink>
             </>
           )}
-        </span>
+        </Name>
       </Cell>
     </tr>
   );

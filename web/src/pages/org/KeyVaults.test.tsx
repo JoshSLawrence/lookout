@@ -709,6 +709,8 @@ describe("A Registered vault", () => {
     // The count above, with the Teams' on it, each a link; the foot,
     // what's shown.
     expect(countLine()).toHaveTextContent(/^41 Rotation bindings · Payments 38 · Platform 3$/);
+    // A Team's count never wraps away from its name.
+    expect(countLine().textContent).toContain("Platform\u00a03");
     expect(within(countLine()).getByRole("link", { name: "Platform" })).toHaveAttribute(
       "href",
       `/o/contoso/teams/${platform.id}`,
@@ -818,10 +820,11 @@ describe("A Registered vault", () => {
         "href",
         `/o/contoso/app-registrations/${id(202)}`,
       );
-      expect(within(row).getByRole("link", { name: "Payments" })).toHaveAttribute(
-        "href",
-        `/o/contoso/teams/${payments.id}`,
-      );
+      const team = within(row).getByRole("link", { name: "Payments" });
+      expect(team).toHaveAttribute("href", `/o/contoso/teams/${payments.id}`);
+      // The Entra tenant and Team are one 12px line, cut.
+      expect(team.closest("[data-name]")).toHaveAttribute("data-lines", "1");
+      expect(team.closest("[data-name]")).toHaveTextContent(`${workforce.displayName} · Payments`);
     } finally {
       vi.unstubAllGlobals();
     }
