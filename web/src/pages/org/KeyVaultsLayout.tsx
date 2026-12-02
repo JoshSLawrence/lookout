@@ -31,7 +31,7 @@ export function KeyVaultsLayout() {
   return (
     <TabbedPage
       title="Key Vaults"
-      description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
+      description="The Key Vaults that Rotation bindings write to."
       tabs={
         <>
           <Link

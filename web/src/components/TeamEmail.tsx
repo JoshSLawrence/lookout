@@ -55,6 +55,7 @@ import {
   ErrorAlert,
   Field,
   Input,
+  Name,
   Pill,
   Skeleton,
   Switch,
@@ -208,7 +209,8 @@ export function YourTeamsEmail({
           {owned.length > 0 && (
             <p className="flex items-start gap-2.5 border-t border-border px-[18px] py-3 text-[12.5px] text-fg-2">
               <Lock aria-hidden size={14} className="mt-0.5 shrink-0 text-fg-3" />
-              <span>
+              {/* A Team's name with no spaces breaks rather than widening the page. */}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
                 <strong className="font-semibold text-fg">Always sent:</strong> Membership requests
                 and Claim request decisions for {listOf(owned.map((t) => t.team.name))}, because
                 you’re a Team owner there. A Team digest you send yourself with Send now always
@@ -444,21 +446,24 @@ function TeamEmailRow({
         />
       )}
       <div className={rowGrid}>
+        {/* The Team's name, two lines at most, as its page has it whole
+            (direction.md, Names); under it, its role's Pill, which never
+            shares the name's line, then what its digest does. */}
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <Name>
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId }}
               search={{ tab: "notifications" }}
-              className={cx(dataLinkStyles, "text-[13.5px] font-semibold [overflow-wrap:anywhere]")}
+              className={cx(dataLinkStyles, "text-[13.5px] font-semibold")}
             >
               {name}
             </Link>
-            <Pill tone={team.role === "owner" ? "accent" : "neutral"}>
+          </Name>
+          <p className="text-[12.5px] text-fg-2">
+            <Pill tone={team.role === "owner" ? "accent" : "neutral"} className="mr-2 align-[1px]">
               {teamRoleLabel[team.role]}
             </Pill>
-          </div>
-          <p className="text-[12.5px] text-fg-2">
             Team digest: {describeDigestSchedule({ ...team.digest, timeZone })}{" "}
             {off === 0 ? "You get everything." : `${String(off)} turned off.`}
           </p>

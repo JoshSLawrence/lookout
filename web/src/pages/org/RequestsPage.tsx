@@ -40,6 +40,7 @@ import {
   Highlight,
   ListFoot,
   ListStatus,
+  Name,
   PageHeader,
   SearchBox,
   Section,
@@ -116,10 +117,17 @@ type Variant = RequestsTab | "teams";
 /** Narrower than this, a table keeps only the Request column and what it can't do without. */
 const NARROW_WIDTH = 640;
 
+/**
+ * The Request column takes the spare width, as it holds the name
+ * (direction.md, Names): every other column is as wide as its content, and
+ * Requested by 170px, its name two lines at most.
+ */
+const requestColumn: Column = { label: "Request", className: "w-full" };
+
 const wideColumns: Record<Variant, Column[]> = {
-  decide: [expanderColumn, "Request", "Requested by", "Submitted", actionsColumn],
-  yours: [expanderColumn, "Request", "Status", "Submitted", actionsColumn],
-  teams: [expanderColumn, "Request", "Requested by", "Submitted"],
+  decide: [expanderColumn, requestColumn, "Requested by", "Submitted", actionsColumn],
+  yours: [expanderColumn, requestColumn, "Status", "Submitted", actionsColumn],
+  teams: [expanderColumn, requestColumn, "Requested by", "Submitted"],
   decided: ["Request", "Outcome", "Decided", "Reason"],
 };
 
@@ -924,8 +932,10 @@ function RequestsTable({
 
 /**
  * What a Request asks, which leads every row: the app registration or
- * person, its kind, then the Team. On a phone, what the row has no column
- * for goes under it.
+ * person, a Name of two lines at most, and under it, on one line, its kind's
+ * Pill and the Team, one line, cut, as the Team's page has it whole
+ * (direction.md, Names). On a phone, what the row has no column for goes
+ * under them.
  */
 function RequestCell({
   orgSlug,
@@ -943,7 +953,7 @@ function RequestCell({
   const teamName = <Highlight text={team.name} query={mark ?? ""} />;
   const teamText =
     team.id === null ? (
-      teamName
+      <span>{teamName}</span>
     ) : (
       <Link
         to="/o/$orgSlug/teams/$teamId"
@@ -954,8 +964,10 @@ function RequestCell({
       </Link>
     );
   return (
+    // At least 176px, so the table can't squeeze it to a few characters,
+    // and breaking anywhere, so a name with no spaces can't widen it.
     <Cell className="min-w-44">
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Name anywhere>
         {item.kind === "claim" ? (
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -969,12 +981,20 @@ function RequestCell({
             <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
           </span>
         )}
+      </Name>
+      {/* The Team follows the Pill on its line when it fits whole, and
+          otherwise takes the next, cut. The line is as wide as the cell
+          and adds nothing to the column's width: a Team's whole name, on
+          one line, would otherwise widen it. */}
+      <span className="mt-0.5 flex w-0 min-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
         <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
-      </span>
-      <span className="mt-0.5 block text-xs text-fg-2">
-        <span aria-hidden>→ </span>
-        <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
-        {teamText}
+        <span className="flex min-w-0 items-baseline gap-1 text-xs text-fg-2">
+          <span aria-hidden>→</span>
+          <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
+          <Name lines={1} anywhere>
+            {teamText}
+          </Name>
+        </span>
       </span>
       {children}
     </Cell>
@@ -1062,8 +1082,11 @@ function PendingRow({
             {variant === "yours" ? (
               <Cell>{pending}</Cell>
             ) : (
-              <Cell className="whitespace-nowrap">
-                <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+              <Cell>
+                {/* 170px, two lines at most, as the Request column takes the rest. */}
+                <Name anywhere className="min-w-37.5">
+                  <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+                </Name>
               </Cell>
             )}
             <Cell className="whitespace-nowrap text-fg-2 tabular-nums">

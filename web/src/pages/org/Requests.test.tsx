@@ -422,6 +422,44 @@ describe("the Requests view", () => {
     );
   });
 
+  // The Request column takes the spare width, its name two lines at most
+  // with the Pill and the Team under it; Requested by is 170px, two lines
+  // (ui-review-at-scale.md §5.6; direction.md, Names). jsdom has no layout,
+  // so e2e (scale.spec.ts) checks the widths and lines; this checks the
+  // markup that makes them.
+  it("gives the Request column the spare width, with the name over its Pill and Team", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests");
+    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    expect(within(table).getByRole("columnheader", { name: "Request" })).toHaveClass("w-full");
+    const [, claim, membership] = within(table).getAllByRole("row");
+    for (const [row, name, pillText] of [
+      [claim, "Data Export", "Claim request"],
+      [membership, "Alex Chen", "Membership request"],
+    ] as const) {
+      if (!row) throw new Error(`no row for ${name}`);
+      const cell = within(row).getAllByRole("cell")[2];
+      if (!cell) throw new Error(`no Request cell for ${name}`);
+      const [title, team] = [...cell.querySelectorAll("[data-name]")];
+      expect(title).toHaveAttribute("data-lines", "2");
+      expect(title).toHaveTextContent(new RegExp(`^${name}$`));
+      // The Pill isn't on the name's line, and the Team is one line, cut.
+      const pill = within(cell).getByText(pillText, { exact: true });
+      expect(pill.closest("[data-name]")).toBeNull();
+      expect(title?.compareDocumentPosition(pill)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(team).toHaveAttribute("data-lines", "1");
+      expect(team).toHaveTextContent(/^Payments$/);
+      // Requested by: two lines, at least 150px, breaking anywhere.
+      const by = within(row).getAllByRole("cell")[3]?.querySelector("[data-name]");
+      expect(by).toHaveAttribute("data-lines", "2");
+      expect(by).toHaveClass("min-w-37.5", "[overflow-wrap:anywhere]");
+    }
+    // The words for the arrow, which only a screen reader hears, are still there.
+    expect(claim).toHaveTextContent(/Claim request→for Payments/);
+    expect(membership).toHaveTextContent(/Membership request→to join Payments/);
+  });
+
   it("offers to clear filters when nothing matches them", async () => {
     useOrg();
     serveRequests({ membershipPending: [membershipRequest] });
