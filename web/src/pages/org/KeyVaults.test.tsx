@@ -344,28 +344,42 @@ describe("Key Vaults", () => {
       "href",
       `/o/contoso/entra-tenants/${id(10)}`,
     );
-    expect(within(first).getByRole("link", { name: "Platform" })).toHaveAttribute(
+    expect(within(first).getByRole("link", { name: "Payments" })).toHaveAttribute(
       "href",
-      `/o/contoso/teams/${platform.id}`,
+      `/o/contoso/teams/${payments.id}`,
     );
+    expect(within(first).getByRole("button", { name: "and 1 more Team: Platform" })).toBeVisible();
     expect(
       within(first).getByRole("link", { name: "41 Rotation bindings on Payments production" }),
     ).toHaveAttribute("href", `/o/contoso/key-vaults/${id(1)}#bindings`);
 
     expect(within(second).getByText("All Teams")).toBeInTheDocument();
-    expect(within(second).getByText("1 failing")).toBeInTheDocument();
+    // The Pill about the count goes before it, so every count ends at the
+    // cell's edge (direction.md §3, Tables).
+    const bindings = within(second).getAllByRole("cell").at(-1);
+    expect(bindings).toHaveTextContent(/^1 failing1$/);
+    expect(bindings?.lastElementChild).toHaveAccessibleName(
+      "1 Rotation binding on Shared platform",
+    );
 
-    // Two Teams, then the rest on request. No bindings is no link.
-    expect(within(third).queryByRole("link", { name: "Storefront" })).not.toBeInTheDocument();
+    // One Team, then a count of the rest, which shows them. No bindings is no link.
+    expect(within(third).getByRole("link", { name: "Identity" })).toBeInTheDocument();
+    expect(within(third).queryByRole("link", { name: "Payments" })).not.toBeInTheDocument();
     expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
     expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
-    await userEvent.click(
-      within(third).getByRole("button", { name: "+2 more: Platform, Storefront" }),
-    );
+    const count = within(third).getByRole("button", {
+      name: "and 3 more Teams: Payments, Platform, Storefront",
+    });
+    expect(count).toHaveTextContent(/^and 3 more Teams$/);
+    await userEvent.click(count);
     const more = await screen.findByRole("dialog", {
       name: "More Teams Storefront sign-in is shared with",
     });
-    expect(within(more).getByRole("link", { name: "Storefront" })).toBeInTheDocument();
+    expect(
+      within(more)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Payments", "Platform", "Storefront"]);
   });
 
   it("has both lists' status lines while they load, empty, so their counts are announced", async () => {

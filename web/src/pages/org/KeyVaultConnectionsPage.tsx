@@ -38,6 +38,7 @@ import {
   Field,
   Input,
   ListStatus,
+  Name,
   Pill,
   SkeletonRows,
   Table,
@@ -425,6 +426,7 @@ function VaultCount({
 }
 
 const head: Column[] = ["Entra tenant", "Write mode", "Used by"];
+const compactHead: Column[] = ["Entra tenant"];
 
 /** The Entra connections, which can reach vaults too, and are managed elsewhere. */
 function EntraConnections({
@@ -435,8 +437,14 @@ function EntraConnections({
   /** Undefined while they load. */
   connections: EntraVaultConnection[] | undefined;
 }) {
+  // Under 640px, as on a phone, each is a block: its name, its Pill, then
+  // a 12px line of what uses it.
+  const root = useRef<HTMLElement>(null);
+  const width = useWidth(root);
+  const compact = width !== 0 && width < COMPACT_WIDTH;
+  const columns = compact ? compactHead : head;
   return (
-    <section aria-labelledby="entra-connections" className="mt-7">
+    <section ref={root} aria-labelledby="entra-connections" className="mt-7">
       <h2 id="entra-connections" className="text-heading">
         Entra connections
       </h2>
@@ -451,40 +459,56 @@ function EntraConnections({
       {connections?.length === 0 ? (
         <p className="text-[13px] text-fg-2">No Entra tenant is registered.</p>
       ) : (
-        <Table head={head} label="Entra connections">
+        <Table head={columns} label="Entra connections">
           {connections === undefined ? (
-            <SkeletonRows columns={head.length} />
+            <SkeletonRows columns={columns.length} />
           ) : (
-            connections.map((c) => (
-              <tr key={c.entraTenantId}>
-                <Cell className="min-w-44">
-                  <Link
-                    to="/o/$orgSlug/entra-tenants/$tenantId"
-                    params={{ orgSlug, tenantId: c.entraTenantId }}
-                    className={cx("font-medium", dataLinkStyles)}
-                  >
-                    {c.displayName}
-                  </Link>
-                  <span className="block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
-                    {c.clientId}
-                  </span>
-                </Cell>
-                <Cell>
-                  {c.writeMode ? (
-                    <Pill tone={writeModeTone[c.writeMode]}>{writeModeLabel[c.writeMode]}</Pill>
-                  ) : (
-                    <Pill tone="outline">Not checked yet</Pill>
+            connections.map((c) => {
+              const writeMode = c.writeMode ? (
+                <Pill tone={writeModeTone[c.writeMode]}>{writeModeLabel[c.writeMode]}</Pill>
+              ) : (
+                <Pill tone="outline">Not checked yet</Pill>
+              );
+              const usedBy = (
+                <UsedBy
+                  orgSlug={orgSlug}
+                  uses={c.uses}
+                  what={`${c.displayName}’s Entra connection`}
+                />
+              );
+              return (
+                <tr key={c.entraTenantId}>
+                  <Cell className={compact ? "w-full max-w-0" : "min-w-44"}>
+                    <Name>
+                      <Link
+                        to="/o/$orgSlug/entra-tenants/$tenantId"
+                        params={{ orgSlug, tenantId: c.entraTenantId }}
+                        className={cx("font-medium", dataLinkStyles)}
+                      >
+                        {c.displayName}
+                      </Link>
+                    </Name>
+                    <span className="block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
+                      {c.clientId}
+                    </span>
+                    {compact && (
+                      <>
+                        <div className="mt-2">{writeMode}</div>
+                        <div className="mt-1.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
+                          {usedBy}
+                        </div>
+                      </>
+                    )}
+                  </Cell>
+                  {!compact && (
+                    <>
+                      <Cell>{writeMode}</Cell>
+                      <Cell className="min-w-44">{usedBy}</Cell>
+                    </>
                   )}
-                </Cell>
-                <Cell className="min-w-44">
-                  <UsedBy
-                    orgSlug={orgSlug}
-                    uses={c.uses}
-                    what={`${c.displayName}’s Entra connection`}
-                  />
-                </Cell>
-              </tr>
-            ))
+                </tr>
+              );
+            })
           )}
         </Table>
       )}

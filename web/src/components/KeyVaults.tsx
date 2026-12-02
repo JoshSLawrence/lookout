@@ -13,6 +13,7 @@ import {
   type VaultChoice,
   type VaultTeam,
 } from "../keyVaults";
+import { plural } from "../labels";
 import { PopoverButton } from "./AppRegistrationParts";
 import { TeamSearch } from "./TeamSearch";
 import {
@@ -21,6 +22,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Name,
   Pill,
   Radio,
   Select,
@@ -266,27 +268,79 @@ export function TeamLink({ orgSlug, team }: { orgSlug: string; team: VaultTeam }
   );
 }
 
-/** The Teams a Registered vault is shared with, each a link to its page. */
+/**
+ * The Teams a Registered vault is shared with, each a link to its page. In a
+ * table cell, one Team on one line, cut if it's long, then "and 10 more
+ * Teams", which shows the rest in a popover (direction.md §3, Counts that
+ * stand for a list). That cell needs a min-w-* of its own: the Team's name
+ * has no width of its own in the table (contain-inline-size), so without one
+ * the column squeezes it to "…". all names every Team, as the vault's own
+ * page does, and needs no min-w-*. compact is for a 12px line of a row
+ * that's a block, on a phone: "All Teams" or "No Team" in words, or "1 Team"
+ * or "11 Teams", which shows them, so the line never wraps for a long name.
+ */
 export function SharedWith({
   orgSlug,
   vault,
   all = false,
+  compact = false,
 }: {
   orgSlug: string;
   vault: Pick<RegisteredVault, "name" | "sharing">;
-  /** Name every Team, rather than two and "+N" for the rest. */
+  /** Name every Team, rather than one and "and 10 more Teams". */
   all?: boolean;
+  compact?: boolean;
 }) {
   const { allTeams, teams } = vault.sharing;
-  if (allTeams) return <Pill tone="info">All Teams</Pill>;
-  if (teams.length === 0) return <span className="text-fg-3">No Team</span>;
+  if (allTeams) return compact ? "All Teams" : <Pill tone="info">All Teams</Pill>;
+  if (teams.length === 0) return <span className={cx(!compact && "text-fg-3")}>No Team</span>;
+  const link = (t: VaultTeam) => <TeamLink orgSlug={orgSlug} team={t} />;
+  if (all) {
+    return (
+      <LinkedNames
+        items={teams}
+        all
+        moreLabel={`More Teams ${vault.name} is shared with`}
+        link={link}
+      />
+    );
+  }
+  const [first, ...rest] = teams;
+  if (compact) {
+    return (
+      <PopoverButton
+        label={`${plural(teams.length, "Team")}: ${teams.map((t) => t.name).join(", ")}`}
+        popoverLabel={`Teams ${vault.name} is shared with`}
+        className={cx("text-fg-2 hover:text-fg", moreStyles)}
+        content={teams.map((t) => (
+          <span key={t.id}>{link(t)}</span>
+        ))}
+      >
+        {plural(teams.length, "Team")}
+      </PopoverButton>
+    );
+  }
+  if (!first) return null;
   return (
-    <LinkedNames
-      items={teams}
-      all={all}
-      moreLabel={`More Teams ${vault.name} is shared with`}
-      link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
-    />
+    <>
+      {/* Its column is as wide as its own min-w-*, not the Team's name,
+          which is cut to fit it: the vault's name has the room. */}
+      <Name lines={1} className="contain-inline-size">
+        {link(first)}
+      </Name>
+      {rest.length > 0 && (
+        <PopoverButton
+          label={`and ${plural(rest.length, "more Team")}: ${rest.map((t) => t.name).join(", ")}`}
+          popoverLabel={`More Teams ${vault.name} is shared with`}
+          className={cx("block text-left text-fg-2 hover:text-fg", moreStyles)}
+          content={rest.map((t) => (
+            <span key={t.id}>{link(t)}</span>
+          ))}
+        >
+          and {plural(rest.length, "more Team")}
+        </PopoverButton>
+      )}
+    </>
   );
 }
 

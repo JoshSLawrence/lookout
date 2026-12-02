@@ -494,7 +494,7 @@ function VaultsTab({
                 </Cell>
                 {!compact && (
                   <>
-                    <Cell className="min-w-40">
+                    <Cell className="min-w-48">
                       <SharedWith orgSlug={orgSlug} vault={v} />
                     </Cell>
                     <Cell className="whitespace-nowrap">
