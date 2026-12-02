@@ -63,15 +63,17 @@ expect "a history that can't be read runs ($MAIN_WHY)" true "$MAIN_RUN"
 
 # The task always writes run= to the step's outputs. It reads the checkout
 # it's run from, this one: by hand it runs; on a schedule, with a window of
-# no hours, no commit is in it, so it skips, unless it's a re-run.
+# no hours, no commit is in it, so it skips, unless it's a re-run. Each case
+# sets every variable the task reads, so a CI job's own, such as a re-run's
+# GITHUB_RUN_ATTEMPT, can't change its answer.
 log_step "ci:main-changed"
 outputs="$work/github-output"
 : >"$outputs"
-MISE_PROJECT_ROOT="$root" GITHUB_OUTPUT="$outputs" GITHUB_EVENT_NAME=workflow_dispatch \
+MISE_PROJECT_ROOT="$root" GITHUB_OUTPUT="$outputs" GITHUB_EVENT_NAME=workflow_dispatch MAIN_CHANGED_HOURS=0 GITHUB_RUN_ATTEMPT=1 \
   bash "$root/mise-tasks/ci/main-changed" >/dev/null 2>&1
 expect "a run started by hand writes run=true" "run=true" "$(cat "$outputs")"
 : >"$outputs"
-MISE_PROJECT_ROOT="$root" GITHUB_OUTPUT="$outputs" GITHUB_EVENT_NAME=schedule MAIN_CHANGED_HOURS=0 \
+MISE_PROJECT_ROOT="$root" GITHUB_OUTPUT="$outputs" GITHUB_EVENT_NAME=schedule MAIN_CHANGED_HOURS=0 GITHUB_RUN_ATTEMPT=1 \
   bash "$root/mise-tasks/ci/main-changed" >/dev/null 2>&1
 expect "a quiet night writes run=false" "run=false" "$(cat "$outputs")"
 : >"$outputs"
