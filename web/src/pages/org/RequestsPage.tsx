@@ -1171,7 +1171,8 @@ function DecidedRow({
       {narrow ? (
         <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
           <span className="mt-1.5 block">{outcome}</span>
-          <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">{decided}</span>
+          {/* Who decided is a Name that breaks anywhere. */}
+          <span className="mt-1 block text-xs text-fg-2">{decided}</span>
         </RequestCell>
       ) : (
         <>
