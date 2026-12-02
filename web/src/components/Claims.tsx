@@ -9,8 +9,10 @@ import {
   patchListedAppRegistration,
   releaseAppRegistration,
 } from "../api/queries";
+import type { NamedBinding } from "../bindingNames";
 import { canBeClaimed } from "../labels";
 import { useManageableTeams } from "../useManageableTeams";
+import { BindingName } from "./BindingName";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   ActionGroup,
@@ -38,7 +40,8 @@ export const JUSTIFICATION_MAX_LENGTH = 2000;
  */
 export interface BindingToDelete {
   id: string;
-  name: string;
+  /** How it's named, vault first (BindingName). */
+  binding: NamedBinding;
 }
 
 /**
@@ -518,7 +521,9 @@ export function ReleaseDialog({
             </p>
             <ul className="mt-1 list-disc pl-5">
               {bindings.map((b) => (
-                <li key={b.id}>{b.name}</li>
+                <li key={b.id} className="[overflow-wrap:anywhere]">
+                  <BindingName binding={b.binding} form="inline" />
+                </li>
               ))}
             </ul>
           </div>

@@ -795,6 +795,19 @@ describe("a binding's row", () => {
     expect(new Set(buttons).size).toBe(buttons.length);
   });
 
+  it("lists the bindings Release deletes, each vault first", async () => {
+    await show([healthy, onFailingVault]);
+    await userEvent.click(header().getByRole("button", { name: "Release Contoso Payroll API" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Release/ });
+    const items = within(dialog).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      "contoso-payments.vault.azure.net / payroll-api",
+      "Storefront sign-in / payroll-sso",
+    ]);
+    // Drawn by BindingName: the Key Vault secret's name in mono.
+    expect(within(items[0] as HTMLElement).getByText("payroll-api")).toHaveClass("font-mono");
+  });
+
   it("names its vault on a line above its name, one line, cut, as it may be long", async () => {
     await show([onFailingVault, healthy]);
     for (const [name, vault] of [

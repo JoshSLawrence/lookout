@@ -301,7 +301,7 @@ function AppRegistrationView({
             app={app}
             bindings={d.bindings.map((b) => ({
               id: b.id,
-              name: bindingLabel(b),
+              binding: b,
             }))}
           />
           <DropdownMenu
