@@ -1023,8 +1023,8 @@ func TestLockingClearsOverrides(t *testing.T) {
 	}
 	// The audit entry lists each one cleared, with its old value...
 	want := fmt.Sprintf(`[
-		{"kind": "rotation_binding", "id": %[1]q, "appRegistrationId": %[2]q, "appRegistration": "Contoso Build Pipeline", "keyVaultSecretName": "contoso-build-pipeline-client-secret", "field": "rotationThresholdDays", "old": 21},
-		{"kind": "rotation_binding", "id": %[3]q, "appRegistrationId": %[4]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21}
+		{"kind": "rotation_binding", "id": %[1]q, "appRegistrationId": %[2]q, "appRegistration": "Contoso Build Pipeline", "keyVaultSecretName": "contoso-build-pipeline-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "field": "rotationThresholdDays", "old": 21},
+		{"kind": "rotation_binding", "id": %[3]q, "appRegistrationId": %[4]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "field": "rotationThresholdDays", "old": 21}
 	]`, ci.Id, o.build.Id, b.Id, o.hr.Id)
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
 		AND details->'clearedOverrides' = $1::jsonb`, want); n != 1 {
@@ -1094,7 +1094,7 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 	// one for each app registration, in its Team's Activity.
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.overrides_cleared'
 		AND acting_role = 'system' AND actor_account_id IS NULL AND jsonb_array_length(details->'clearedOverrides') = 4
-		AND details->'clearedOverrides' @> '[{"kind": "rotation_binding", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21}]'`); n != 1 {
+		AND details->'clearedOverrides' @> '[{"kind": "rotation_binding", "keyVaultSecretName": "contoso-hr-portal-client-secret", "vaultUri": "https://contoso-payments.vault.azure.net/", "field": "rotationThresholdDays", "old": 21}]'`); n != 1 {
 		t.Errorf("%d Organization entries for the cleared overrides", n)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.overrides_cleared'
