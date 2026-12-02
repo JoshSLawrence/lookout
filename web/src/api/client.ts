@@ -75,6 +75,8 @@ export type BulkActionItemState = Schemas["BulkActionItemState"];
 export type BulkActionSkip = Schemas["BulkActionSkip"];
 export type BulkSelection = Schemas["BulkSelection"];
 export type AppRegistrationListQuery = Schemas["AppRegistrationListQuery"];
+/** The Requests view's tab, filters and search, as a bulk action's selection of all that match. */
+export type RequestListQuery = Schemas["RequestListQuery"];
 export type Exemption = Schemas["Exemption"];
 export type ClientSecretExemption = Schemas["ClientSecretExemption"];
 export type Certificate = Schemas["Certificate"];

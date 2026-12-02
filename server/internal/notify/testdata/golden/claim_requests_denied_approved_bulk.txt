@@ -1,0 +1,23 @@
+Lookout · Contoso
+
+The Payments Team’s claim requests for 2 app registrations were denied
+======================================================================
+
+Denied · Payments Team · 2 app registrations
+
+Alex Morgan approved the Ledger Team’s requests for these 2 app
+registrations, so the Payments Team’s requests for them were denied
+automatically.
+
+  App registration  Fabrikam Connector
+  App registration  ledger-sync
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

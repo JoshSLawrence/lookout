@@ -270,6 +270,9 @@ const (
 	AppRegistrationsClaim          BulkActionName = "app_registrations.claim"
 	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
 	AppRegistrationsRequest        BulkActionName = "app_registrations.request"
+	RequestsApprove                BulkActionName = "requests.approve"
+	RequestsCancel                 BulkActionName = "requests.cancel"
+	RequestsDeny                   BulkActionName = "requests.deny"
 )
 
 // Valid indicates whether the value is a known member of the BulkActionName enum.
@@ -280,6 +283,12 @@ func (e BulkActionName) Valid() bool {
 	case AppRegistrationsCleanUpExpired:
 		return true
 	case AppRegistrationsRequest:
+		return true
+	case RequestsApprove:
+		return true
+	case RequestsCancel:
+		return true
+	case RequestsDeny:
 		return true
 	default:
 		return false
@@ -2238,7 +2247,10 @@ type BulkAction struct {
 	// `app_registrations.clean_up_expired` deletes each app registration's
 	// Expired client secrets; `app_registrations.claim` claims each app
 	// registration for a Team; `app_registrations.request` submits a claim
-	// request for each, for a Team, with one justification.
+	// request for each, for a Team, with one justification;
+	// `requests.approve` and `requests.deny` decide each request, a claim
+	// request or a Membership request, with one optional reason; and
+	// `requests.cancel` withdraws each of the person's own requests.
 	Action BulkActionName `json:"action"`
 
 	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
@@ -2299,6 +2311,9 @@ type BulkAction struct {
 
 	// TeamName The name of the Team a Claim claims for, or a Request requests for, once it has started, which stays once the Team is deleted.
 	TeamName *string `json:"teamName,omitempty"`
+
+	// WaitingRequests For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
+	WaitingRequests *BulkActionRequestKinds `json:"waitingRequests,omitempty"`
 }
 
 // BulkActionCounts How many rows are in each state, and in all.
@@ -2324,12 +2339,13 @@ type BulkActionItem struct {
 	// Message What was done, or why not, in one line.
 	Message *string `json:"message,omitempty"`
 
-	// Name The object's name as it was prepared.
+	// Name The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team.
 	Name string `json:"name"`
 
 	// NextTryAt When it's tried again, while it waits to be.
-	NextTryAt *time.Time         `json:"nextTryAt,omitempty"`
-	ObjectId  openapi_types.UUID `json:"objectId"`
+	NextTryAt  *time.Time         `json:"nextTryAt,omitempty"`
+	ObjectId   openapi_types.UUID `json:"objectId"`
+	ObjectKind *RequestKind       `json:"objectKind,omitempty"`
 
 	// Position Its place in the list.
 	Position int `json:"position"`
@@ -2367,8 +2383,17 @@ type BulkActionList struct {
 // `app_registrations.clean_up_expired` deletes each app registration's
 // Expired client secrets; `app_registrations.claim` claims each app
 // registration for a Team; `app_registrations.request` submits a claim
-// request for each, for a Team, with one justification.
+// request for each, for a Team, with one justification;
+// `requests.approve` and `requests.deny` decide each request, a claim
+// request or a Membership request, with one optional reason; and
+// `requests.cancel` withdraws each of the person's own requests.
 type BulkActionName string
+
+// BulkActionRequestKinds For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
+type BulkActionRequestKinds struct {
+	Claim      int `json:"claim"`
+	Membership int `json:"membership"`
+}
 
 // BulkActionSelectionSummary What it was prepared from, for its result page's line.
 type BulkActionSelectionSummary struct {
@@ -2384,6 +2409,13 @@ type BulkActionSelectionSummary struct {
 	// `cursor` and `limit`. Each means what its parameter does there, and
 	// the server parses both with the same code.
 	Query *AppRegistrationListQuery `json:"query,omitempty"`
+
+	// RequestQuery The Requests view's tab, filters and search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
+	// `cursor`, `limit` and `countOnly`. Each means what its parameter does
+	// there, and the server parses both with the same code, so its rows
+	// are exactly those the tab totals.
+	RequestQuery *RequestListQuery `json:"requestQuery,omitempty"`
 }
 
 // BulkActionSelectionSummaryKind defines model for BulkActionSelectionSummary.Kind.
@@ -2410,7 +2442,15 @@ type BulkActionSkip struct {
 	// `not_entra_owner`. For a Request: `connection_app_registration`,
 	// `already_claimed` or `deleted_in_entra`, as it was prepared or as
 	// it ran, or as it ran, `request_pending`, when the Team already
-	// had a pending claim request for it.
+	// had a pending claim request for it. For an Approve, a Deny or a
+	// Cancel, as it was prepared or as it ran: `not_pending`, decided
+	// or cancelled already, saying how and by whom; for an Approve or
+	// a Deny, `own_request`, the person's own Membership request,
+	// `not_decider`, one they may not decide, or `request_gone`, its
+	// Team, or whoever asked to join, gone; for an Approve, of a claim
+	// request, `connection_app_registration`, `already_claimed` or
+	// `deleted_in_entra`, and of a Membership request,
+	// `already_on_team`; and for a Cancel, `not_requester`.
 	Reason string `json:"reason"`
 }
 
@@ -2418,10 +2458,12 @@ type BulkActionSkip struct {
 // left to do, when it's `finished`; or `stopped`.
 type BulkActionStatus string
 
-// BulkSelection Which rows: `ids`, those ticked by hand, or `query`, every row of the
-// list that matches it, less `except`. Exactly one of `ids` and `query`.
+// BulkSelection Which rows: `ids`, those ticked by hand, or every row of the list
+// that matches a query, less `except`: `query` for an app registration
+// list, `requestQuery` for the Requests view. Exactly one of `ids`,
+// `query` and `requestQuery`, and the query of the action's own list.
 type BulkSelection struct {
-	// Except Rows the query matches that were unticked, by ID. Only with `query`.
+	// Except Rows the query matches that were unticked, by ID. Only with `query` or `requestQuery`.
 	Except *[]openapi_types.UUID `json:"except,omitempty"`
 	Ids    *[]openapi_types.UUID `json:"ids,omitempty"`
 
@@ -2430,6 +2472,13 @@ type BulkSelection struct {
 	// `cursor` and `limit`. Each means what its parameter does there, and
 	// the server parses both with the same code.
 	Query *AppRegistrationListQuery `json:"query,omitempty"`
+
+	// RequestQuery The Requests view's tab, filters and search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
+	// `cursor`, `limit` and `countOnly`. Each means what its parameter does
+	// there, and the server parses both with the same code, so its rows
+	// are exactly those the tab totals.
+	RequestQuery *RequestListQuery `json:"requestQuery,omitempty"`
 }
 
 // Certificate defines model for Certificate.
@@ -4220,11 +4269,16 @@ type PrepareBulkActionRequest struct {
 	// `app_registrations.clean_up_expired` deletes each app registration's
 	// Expired client secrets; `app_registrations.claim` claims each app
 	// registration for a Team; `app_registrations.request` submits a claim
-	// request for each, for a Team, with one justification.
+	// request for each, for a Team, with one justification;
+	// `requests.approve` and `requests.deny` decide each request, a claim
+	// request or a Membership request, with one optional reason; and
+	// `requests.cancel` withdraws each of the person's own requests.
 	Action BulkActionName `json:"action"`
 
-	// Selection Which rows: `ids`, those ticked by hand, or `query`, every row of the
-	// list that matches it, less `except`. Exactly one of `ids` and `query`.
+	// Selection Which rows: `ids`, those ticked by hand, or every row of the list
+	// that matches a query, less `except`: `query` for an app registration
+	// list, `requestQuery` for the Requests view. Exactly one of `ids`,
+	// `query` and `requestQuery`, and the query of the action's own list.
 	Selection BulkSelection `json:"selection"`
 }
 
@@ -4540,6 +4594,18 @@ type RequestListItem struct {
 
 	// MembershipRequest An Organization member's request to join a Team as a Team member.
 	MembershipRequest *MembershipRequest `json:"membershipRequest,omitempty"`
+}
+
+// RequestListQuery The Requests view's tab, filters and search: the query parameters of
+// `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
+// `cursor`, `limit` and `countOnly`. Each means what its parameter does
+// there, and the server parses both with the same code, so its rows
+// are exactly those the tab totals.
+type RequestListQuery struct {
+	Kind   *RequestKind        `json:"kind,omitempty"`
+	Q      *string             `json:"q,omitempty"`
+	Tab    *RequestTab         `json:"tab,omitempty"`
+	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 }
 
 // RequestTab defines model for RequestTab.
@@ -5129,6 +5195,9 @@ type StartBulkActionRequest struct {
 
 	// Justification Why the Team should have them, for an `app_registrations.request`, which needs it. Only for that action.
 	Justification *string `json:"justification,omitempty"`
+
+	// Reason Why, for a `requests.approve` or a `requests.deny`, one for every request it decides, emailed with each decision. Optional, as one decision's is. Only for those actions.
+	Reason *string `json:"reason,omitempty"`
 
 	// TeamId The Team an `app_registrations.claim` claims for, or an `app_registrations.request` requests for. Only for those actions, which need it.
 	TeamId *openapi_types.UUID `json:"teamId,omitempty"`

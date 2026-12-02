@@ -423,3 +423,102 @@ for (const width of [390, 320]) {
     expect(await pageWidth()).toBe(width);
   });
 }
+
+/** The Requests view's selection toolbar. */
+const requestsBar = (page: Page) =>
+  page.getByRole("toolbar", { name: "Actions for the selected requests" });
+
+test("approve requests in bulk from To decide, and cancel your own from Yours", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { o, api, list, teamId } = await setUp(page, { claimPayrolls: false });
+  const headers = await csrf(page);
+  // Avery, an Organization admin, asks for 4 app registrations for
+  // Payments: each is on To decide, as Avery decides every request, and on
+  // Yours, as Avery asked.
+  const unclaimed = (await list("&claimed=false&name=Contoso")).appRegistrations.filter(
+    (a) => !a.displayName.startsWith("Lookout"),
+  );
+  expect(unclaimed.length).toBeGreaterThanOrEqual(7);
+  const ask = async (appId: string) => {
+    const res = await page.request.post(`${api}/app-registrations/${appId}/claim-requests`, {
+      headers,
+      data: { teamId, justification: "Payments runs them." },
+    });
+    expect(res.status()).toBe(201);
+  };
+  for (const a of unclaimed.slice(0, 4)) await ask(a.id);
+
+  await page.goto(`${o}/requests`);
+  const toDecide = page.getByRole("table", { name: "Requests to decide" });
+  await expect(toDecide.locator("tbody > tr")).toHaveCount(4);
+  await toDecide.locator("tbody > tr").first().getByRole("checkbox").check();
+  await expect(requestsBar(page)).toContainText("1 selected");
+  // Every one is shown, so there's no rest to offer.
+  await page.getByRole("checkbox", { name: "Select all 4 shown" }).check();
+  await expect(requestsBar(page)).toContainText("4 selected");
+  await expect(requestsBar(page).getByRole("button", { name: /^Select all/ })).toHaveCount(0);
+  expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+  await requestsBar(page).getByRole("button", { name: "Approve…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve 4 requests" });
+  await expect(dialog).toContainText(
+    "Each Team claims the app registration it asked for, and other Teams’ pending requests for those are denied. Each Team’s owners are emailed about their Team’s requests once it’s done.",
+  );
+  const reason = dialog.getByRole("textbox", { name: /Reason \(optional\)/ });
+  await expect(reason).toBeFocused();
+  await reason.fill("Reviewed in the November ownership review.");
+  const verb = dialog.getByRole("button", { name: "Approve 4 requests" });
+  await expect(verb).toHaveAttribute("aria-disabled", "true");
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+  const phrase = dialog.getByRole("textbox", { name: /Type approve 4 requests to confirm/ });
+  await phrase.fill("APPROVE 4 requests");
+  await phrase.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(requestsBar(page)).toBeHidden();
+  await expect(page.locator("b", { hasText: "Approved 4 requests." })).toBeVisible({
+    timeout: 60_000,
+  });
+  // They've left To decide, and their app registrations are Payments'.
+  await expect(page.getByText("Nothing to decide")).toBeVisible();
+  await expect.poll(async () => (await list(`&teamId=${teamId}`)).total).toBe(4);
+
+  // The result page is under Requests.
+  await page.getByRole("link", { name: "See each result" }).click();
+  await expect(page).toHaveURL(/\/requests\/bulk-actions\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Approve requests" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Requests" }),
+  ).toBeVisible();
+  await expect(listStatus(page)).toHaveText("4 requests · 4 done");
+  const results = page
+    .getByRole("table", { name: "Each row of the bulk action" })
+    .locator("tbody > tr");
+  await expect(results).toHaveCount(4);
+  await expect(results.first()).toContainText(/, for the Payments Team.*Done.*Approved\./);
+  expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+  // Three more, cancelled from Yours, on a phone.
+  for (const a of unclaimed.slice(4, 7)) await ask(a.id);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${o}/requests?tab=yours`);
+  const yours = page.getByRole("table", { name: "Your requests" });
+  await expect(yours.locator("tbody > tr")).toHaveCount(3);
+  await page.getByRole("checkbox", { name: "Select all 3 shown" }).check();
+  await expect(requestsBar(page).getByRole("button", { name: /Approve|Deny/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await requestsBar(page).getByRole("button", { name: "Cancel…" }).click();
+  const cancel = page.getByRole("dialog", { name: "Cancel 3 requests" });
+  await expect(cancel.getByRole("button", { name: "Keep requests" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+  const cancelPhrase = cancel.getByRole("textbox", { name: /Type cancel 3 requests to confirm/ });
+  await expect(cancelPhrase).toBeFocused();
+  await cancelPhrase.fill("cancel 3 requests");
+  await cancel.getByRole("button", { name: "Cancel 3 requests" }).click();
+  await expect(page.locator("b", { hasText: "Cancelled 3 requests." })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText("You haven’t asked for anything")).toBeVisible();
+});

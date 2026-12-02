@@ -12,12 +12,15 @@
 // fails doesn't stop the others, and nothing is undone. Writes to Entra are
 // paced by a budget for each Entra tenant (budget.go).
 //
-// It has three actions so far: app_registrations.clean_up_expired, which
+// It has six actions so far: app_registrations.clean_up_expired, which
 // calls package bindings' Clean up expired (#400); app_registrations.claim,
 // which calls package claims' Claim, checking a Team owner's Entra ownership
 // against Lookout's mirror (ADR-0004's amendment) and so making no call to
-// Entra; and app_registrations.request, which calls package claims' Request,
-// counting once against the Requests an Account may submit in an hour.
+// Entra; app_registrations.request, which calls package claims' Request,
+// counting once against the Requests an Account may submit in an hour; and
+// requests.approve, requests.deny and requests.cancel, which decide or
+// cancel claim requests and Membership requests from the Requests view, as
+// packages claims and tenancy decide or cancel one.
 //
 // A row's emails are held, and sent as one for each kind and recipients
 // once the bulk action ends or stops (notify.Recorder.SendHeld, §8.7).
@@ -68,10 +71,41 @@ const (
 	// and emails the Organization admins once (bulk-actions.md §8.7, D11,
 	// D30).
 	Request Action = "app_registrations.request"
+	// Approve approves each request, a claim request or a Membership
+	// request, as one Approve does, with one optional reason for all of
+	// them (bulk-actions.md slice 6).
+	Approve Action = "requests.approve"
+	// Deny denies each request, as one Deny does, with one optional reason.
+	Deny Action = "requests.deny"
+	// Cancel withdraws each of the person's own pending requests, as one
+	// Cancel does.
+	Cancel Action = "requests.cancel"
 )
 
 // Valid reports whether a is an Action.
-func (a Action) Valid() bool { return a == CleanUpExpired || a == Claim || a == Request }
+func (a Action) Valid() bool {
+	switch a {
+	case CleanUpExpired, Claim, Request, Approve, Deny, Cancel:
+		return true
+	}
+	return false
+}
+
+// onRequests reports whether a is of the Requests view's rows, requests,
+// rather than app registrations.
+func (a Action) onRequests() bool { return a == Approve || a == Deny || a == Cancel }
+
+// decides reports whether a decides requests, with a reason.
+func (a Action) decides() bool { return a == Approve || a == Deny }
+
+// requestTab is the Requests view's tab a's rows are on: To decide for an
+// Approve or a Deny, Yours for a Cancel.
+func (a Action) requestTab() tenancy.RequestTab {
+	if a == Cancel {
+		return tenancy.TabYours
+	}
+	return tenancy.TabDecide
+}
 
 // forTeam reports whether a is for one Team, chosen as it starts.
 func (a Action) forTeam() bool { return a == Claim || a == Request }
@@ -163,6 +197,10 @@ var (
 	// with a justification. A Request without one is
 	// claims.ErrInvalidJustification.
 	ErrJustificationNotWanted = errors.New("only a Request takes a justification")
+	// ErrReasonNotWanted: starting an action other than an Approve or a
+	// Deny with a reason. One that's too long, or isn't text, is
+	// tenancy.ErrInvalidRequestReason.
+	ErrReasonNotWanted = errors.New("only an Approve or a Deny takes a reason")
 )
 
 // TeamForbiddenError means starting a Claim or a Request for a Team the
@@ -207,22 +245,48 @@ type Query struct {
 	Raw json.RawMessage
 }
 
-// Selection is which rows: IDs ticked by hand, or every row Query matches
-// but Except.
-type Selection struct {
-	IDs    []uuid.UUID
-	Query  *Query
-	Except []uuid.UUID
+// RequestQuery is the Requests view's tab, filters and search, as its list
+// endpoint parses them.
+type RequestQuery struct {
+	Filter tenancy.RequestFilter
+	// Raw is the query as it was sent, kept with the bulk action as Query's
+	// is. Never a secret: a tab, a kind, a Team's ID and a search.
+	Raw json.RawMessage
 }
 
-func (sel Selection) validate() error {
+// Selection is which rows: IDs ticked by hand, or every row Query, for an
+// app registration list, or Requests, for the Requests view, matches but
+// Except.
+type Selection struct {
+	IDs      []uuid.UUID
+	Query    *Query
+	Requests *RequestQuery
+	Except   []uuid.UUID
+}
+
+func (sel Selection) validate(action Action) error {
+	given := 0
+	for _, g := range []bool{len(sel.IDs) > 0, sel.Query != nil, sel.Requests != nil} {
+		if g {
+			given++
+		}
+	}
 	switch {
-	case (sel.Query == nil) == (len(sel.IDs) == 0):
+	case given != 1 && action.onRequests():
+		return fmt.Errorf("%w: give either ids, with at least one, or requestQuery", ErrInvalidSelection)
+	case given != 1:
 		return fmt.Errorf("%w: give either ids, with at least one, or query", ErrInvalidSelection)
-	case sel.Query == nil && len(sel.Except) > 0:
-		return fmt.Errorf("%w: except goes with query, not ids", ErrInvalidSelection)
+	case sel.Query == nil && sel.Requests == nil && len(sel.Except) > 0:
+		return fmt.Errorf("%w: except goes with a query, not ids", ErrInvalidSelection)
 	case len(sel.IDs) > MaxIDs || len(sel.Except) > MaxIDs:
 		return fmt.Errorf("%w: at most %d IDs", ErrInvalidSelection, MaxIDs)
+	case sel.Query != nil && action.onRequests():
+		return fmt.Errorf("%w: %s selects requests, by ids or requestQuery, not an app registration list's query", ErrInvalidSelection, action)
+	case sel.Requests != nil && !action.onRequests():
+		return fmt.Errorf("%w: %s selects app registrations, by ids or query, not requestQuery", ErrInvalidSelection, action)
+	case sel.Requests != nil && sel.Requests.Filter.Tab != action.requestTab():
+		return fmt.Errorf("%w: %s selects from the %s tab, so requestQuery's tab must be %s", ErrInvalidSelection, action,
+			action.requestTab(), action.requestTab())
 	}
 	return nil
 }
@@ -236,6 +300,13 @@ type selectionRecord struct {
 }
 
 func (sel Selection) record() selectionRecord {
+	if sel.Requests != nil {
+		raw := sel.Requests.Raw
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
+	}
 	if sel.Query != nil {
 		raw := sel.Query.Raw
 		if len(raw) == 0 {
@@ -250,7 +321,9 @@ func (sel Selection) record() selectionRecord {
 type SelectionSummary struct {
 	// Kind is "ids" or "query".
 	Kind string
-	// Query is the list's query as it was sent, for "query".
+	// Query is the list's query as it was sent, for "query": an app
+	// registration list's, or for an action on requests, the Requests
+	// view's.
 	Query json.RawMessage
 	// IDs is how many IDs were sent, for "ids"; Except how many rows were
 	// left out of a query's.
@@ -310,6 +383,14 @@ type BulkAction struct {
 	// prepared: the oldest of their Entra tenants'. nil for an Organization
 	// admin's, which checks nobody's.
 	OwnersReadAt *time.Time
+	// WaitingRequests is, for an action on requests, how many of its rows
+	// still to do are of each kind, which its dialog says what becomes of.
+	WaitingRequests *RequestKinds
+}
+
+// RequestKinds counts requests by kind.
+type RequestKinds struct {
+	Claim, Membership int
 }
 
 // StartOptions is what the dialog asked for, which start takes.
@@ -322,6 +403,9 @@ type StartOptions struct {
 	// Justification is a Request's, one for every row's claim request; ""
 	// for any other action.
 	Justification string
+	// Reason is an Approve's or a Deny's, one for every row's decision, and
+	// optional; "" for any other action.
+	Reason string
 }
 
 // ExpiresAt is until when a prepared bulk action can be started.
@@ -329,8 +413,11 @@ func (b BulkAction) ExpiresAt() time.Time { return b.PreparedAt.Add(PreparedFor)
 
 // Item is one row of a bulk action.
 type Item struct {
-	Position        int
-	ObjectID        uuid.UUID
+	Position int
+	ObjectID uuid.UUID
+	// ObjectKind is a request's kind, "claim" or "membership"; "" for an
+	// app registration.
+	ObjectKind      string
 	Name            string
 	State           State
 	Reason, Message *string
@@ -373,7 +460,7 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 	if !action.Valid() {
 		return BulkAction{}, fmt.Errorf("%w: unknown action %q", ErrInvalidSelection, action)
 	}
-	if err := sel.validate(); err != nil {
+	if err := sel.validate(action); err != nil {
 		return BulkAction{}, err
 	}
 	record, err := json.Marshal(sel.record())
@@ -391,11 +478,16 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 		}); err != nil {
 			return fmt.Errorf("record the bulk action: %w", err)
 		}
-		n, err := insertItems(ctx, tx, id, action, m, sel, now, expiredBefore)
+		var n int64
+		if action.onRequests() {
+			n, err = insertRequestItems(ctx, tx, q, id, action, m, sel)
+		} else {
+			n, err = insertItems(ctx, tx, id, action, m, sel, now, expiredBefore)
+		}
 		if err != nil {
 			return err
 		}
-		if n == 0 && sel.Query == nil {
+		if n == 0 && len(sel.IDs) > 0 {
 			return ErrNoneFound
 		}
 		if action == Claim && !m.IsAdmin() {
@@ -468,6 +560,7 @@ var Reasons = []string{
 	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
 	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up", bindings.BulkReasonAskedAgain,
 	"already_claimed", "not_entra_owner", "owners_out_of_date", "request_pending",
+	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester",
 }
 
 // Items returns a page of a bulk action's rows, in the list's order, after
@@ -507,7 +600,8 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			}
 		}
 		out[i] = Item{
-			Position: int(r.Position), ObjectID: r.ObjectID, Name: r.Name, State: State(r.State), Reason: r.Reason, Message: r.Message,
+			Position: int(r.Position), ObjectID: r.ObjectID, ObjectKind: deref(r.ObjectKind), Name: r.Name, State: State(r.State),
+			Reason: r.Reason, Message: r.Message,
 			DeletedKeyIDs: deleted, Outcomes: outcomes, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
 		}
 		if r.State == string(StateRunning) {
@@ -558,7 +652,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		}
 		action := Action(row.Action)
 		var teamID *uuid.UUID
-		var teamName, justification *string
+		var teamName, justification, reason *string
 		switch {
 		case action.forTeam() && o.TeamID == nil:
 			return ErrTeamRequired
@@ -566,6 +660,8 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			return ErrTeamNotWanted
 		case action != Request && o.Justification != "":
 			return ErrJustificationNotWanted
+		case !action.decides() && o.Reason != "":
+			return ErrReasonNotWanted
 		case o.TeamID != nil:
 			// Under the Organization's lock LockAsMember took: each row checks
 			// again, as it's claimed or requested.
@@ -588,6 +684,16 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 				return err
 			}
 			justification = &j
+		}
+		if action.decides() {
+			// Optional, as one decision's is.
+			why, err := tenancy.CleanRequestReason(o.Reason)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				reason = &why
+			}
 		}
 		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status, PreparedAt: row.PreparedAt})
 		if err != nil {
@@ -619,7 +725,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			}
 		}
 		if err := q.StartBulkAction(ctx, dbq.StartBulkActionParams{
-			ID: id, TeamID: teamID, TeamName: teamName, Justification: justification,
+			ID: id, TeamID: teamID, TeamName: teamName, Justification: justification, Reason: reason,
 		}); err != nil {
 			return fmt.Errorf("start the bulk action: %w", err)
 		}
@@ -799,6 +905,13 @@ func (s *Service) complete(ctx context.Context, q *dbq.Queries, row dbq.GetBulkA
 	if b.Status == StatusPrepared && b.Counts.Waiting >= 2 {
 		b.ConfirmPhrase = confirmPhrase(b.Action, b.Counts.Waiting, b.ClientSecretsToDelete)
 	}
+	if b.Action.onRequests() {
+		kinds, err := q.CountBulkActionWaitingKinds(ctx, row.ID)
+		if err != nil {
+			return BulkAction{}, fmt.Errorf("count the bulk action's requests by kind: %w", err)
+		}
+		b.WaitingRequests = &RequestKinds{Claim: int(kinds.Claim), Membership: int(kinds.Membership)}
+	}
 	if b.Counts.Waiting > 0 && (b.Status == StatusPrepared || b.Status == StatusRunning) {
 		writes, err := q.CountBulkActionTenantWrites(ctx, row.ID)
 		if err != nil {
@@ -823,6 +936,12 @@ func confirmPhrase(action Action, rows, clientSecrets int) string {
 		return "claim " + groupDigits(rows) + " app registrations"
 	case Request:
 		return "request " + groupDigits(rows) + " app registrations"
+	case Approve:
+		return "approve " + groupDigits(rows) + " requests"
+	case Deny:
+		return "deny " + groupDigits(rows) + " requests"
+	case Cancel:
+		return "cancel " + groupDigits(rows) + " requests"
 	}
 	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
 }
@@ -856,4 +975,11 @@ func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(tx pg
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

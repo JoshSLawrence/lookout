@@ -142,6 +142,9 @@ type MembershipRequestDecidedEmail struct {
 	Automatic bool
 	DecidedBy string
 	Reason    string
+	// BulkActionID is the bulk action whose row decided it, if one did: its
+	// email is held, and sent with the bulk action's others once it ends.
+	BulkActionID *uuid.UUID
 }
 
 // MembershipRequestMailer emails people about Membership requests. Each
@@ -279,56 +282,7 @@ func (s *Service) decideMembershipRequest(ctx context.Context, m Membership, id 
 		return MembershipRequest{}, err
 	}
 	err = s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		role, err := lockAsMember(ctx, q, m)
-		if err != nil {
-			return err
-		}
-		r, err := q.GetMembershipRequestForUpdate(ctx, dbq.GetMembershipRequestForUpdateParams{OrganizationID: m.OrgID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrMembershipRequestNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read the Membership request: %w", err)
-		}
-		a, err := requestAccess(ctx, q, m, role, r)
-		if err != nil {
-			return err
-		}
-		// The requester sees their request but never decides it, even as an
-		// Organization admin since asking. Anyone else who may not decide
-		// it can't see it.
-		if r.RequestedBy != nil && *r.RequestedBy == m.AccountID {
-			return ErrOwnMembershipRequest
-		}
-		if !a.canManage() {
-			return ErrMembershipRequestNotFound
-		}
-		if r.Status != RequestPending || r.TeamID == nil || r.RequestedBy == nil {
-			return ErrMembershipRequestDecided
-		}
-		actor := a.managerActor()
-		if status == RequestApproved {
-			requester, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: *r.RequestedBy})
-			if err != nil {
-				return fmt.Errorf("read the requester: %w", err)
-			}
-			n, err := q.AddTeamMember(ctx, dbq.AddTeamMemberParams{
-				TeamID: *r.TeamID, OrganizationID: m.OrgID, AccountID: requester.ID, Role: string(TeamRoleMember),
-			})
-			if err != nil {
-				return fmt.Errorf("add the requester to the Team: %w", err)
-			}
-			if n == 0 {
-				return ErrAlreadyTeamMember
-			}
-			if err := recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberAdded, *r.TeamID, map[string]any{
-				"team": a.team.Name, "accountId": requester.ID, "displayName": requester.DisplayName, "role": string(TeamRoleMember),
-				"via": "membership_request", "membershipRequestId": r.ID.String(),
-			}); err != nil {
-				return err
-			}
-		}
-		return s.decideRequest(ctx, tx, q, m, r, status, reason, false, actor)
+		return s.decideMembershipRequestIn(ctx, tx, q, m, id, reason, status, nil)
 	})
 	if err != nil {
 		return MembershipRequest{}, err
@@ -336,42 +290,145 @@ func (s *Service) decideMembershipRequest(ctx context.Context, m Membership, id 
 	return s.getMembershipRequest(ctx, m, id, false)
 }
 
+// decideMembershipRequestIn approves or denies a pending Membership request
+// in q's transaction, as one decision does, with reason, cleaned: for a bulk
+// action's row, bulkActionID, whose status it checks after the
+// Organization's lock and before anything changes (ErrBulkActionStopped),
+// and on whose row it records that it decided, in the same transaction. Its
+// audit entries then name the bulk action, and its email is held, to go
+// with the bulk action's others once it ends.
+func (s *Service) decideMembershipRequestIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, id uuid.UUID,
+	reason, status string, bulkActionID *uuid.UUID,
+) error {
+	if bulkActionID != nil {
+		BeforeBulkDecide(ctx)
+	}
+	role, err := lockAsMember(ctx, q, m)
+	if err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	r, err := q.GetMembershipRequestForUpdate(ctx, dbq.GetMembershipRequestForUpdateParams{OrganizationID: m.OrgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMembershipRequestNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read the Membership request: %w", err)
+	}
+	a, err := requestAccess(ctx, q, m, role, r)
+	if err != nil {
+		return err
+	}
+	// The requester sees their request but never decides it, even as an
+	// Organization admin since asking. Anyone else who may not decide
+	// it can't see it.
+	if r.RequestedBy != nil && *r.RequestedBy == m.AccountID {
+		return ErrOwnMembershipRequest
+	}
+	if !a.canManage() {
+		return ErrMembershipRequestNotFound
+	}
+	if r.Status != RequestPending || r.TeamID == nil || r.RequestedBy == nil {
+		return decidedMembershipRequest(ctx, q, r)
+	}
+	actor := a.managerActor()
+	if status == RequestApproved {
+		requester, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: *r.RequestedBy})
+		if err != nil {
+			return fmt.Errorf("read the requester: %w", err)
+		}
+		n, err := q.AddTeamMember(ctx, dbq.AddTeamMemberParams{
+			TeamID: *r.TeamID, OrganizationID: m.OrgID, AccountID: requester.ID, Role: string(TeamRoleMember),
+		})
+		if err != nil {
+			return fmt.Errorf("add the requester to the Team: %w", err)
+		}
+		if n == 0 {
+			return ErrAlreadyTeamMember
+		}
+		details := map[string]any{
+			"team": a.team.Name, "accountId": requester.ID, "displayName": requester.DisplayName, "role": string(TeamRoleMember),
+			"via": "membership_request", "membershipRequestId": r.ID.String(),
+		}
+		if bulkActionID != nil {
+			details["bulkActionId"] = bulkActionID.String()
+		}
+		if err := recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberAdded, *r.TeamID, details); err != nil {
+			return err
+		}
+	}
+	if err := s.decideRequest(ctx, tx, q, m, r, status, reason, false, actor, bulkActionID); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return MarkBulkRequestDecided(ctx, q, *bulkActionID, r.ID)
+	}
+	return nil
+}
+
 // CancelMembershipRequest withdraws a pending Membership request. Only the
 // Account that asked can, while it's an Organization member.
 func (s *Service) CancelMembershipRequest(ctx context.Context, m Membership, id uuid.UUID) (MembershipRequest, error) {
 	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		role, err := lockAsMember(ctx, q, m)
-		if err != nil {
-			return err
-		}
-		r, err := q.GetMembershipRequestForUpdate(ctx, dbq.GetMembershipRequestForUpdateParams{OrganizationID: m.OrgID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrMembershipRequestNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read the Membership request: %w", err)
-		}
-		if r.RequestedBy == nil || *r.RequestedBy != m.AccountID {
-			// Its Team owners and Organization admins see it, but only the
-			// requester cancels it. Anyone else can't see it.
-			a, err := requestAccess(ctx, q, m, role, r)
-			if err != nil {
-				return err
-			}
-			if a.canManage() {
-				return ErrNotRequester
-			}
-			return ErrMembershipRequestNotFound
-		}
-		if r.Status != RequestPending {
-			return ErrMembershipRequestDecided
-		}
-		return s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "", false, m.MemberActor(role))
+		return s.cancelMembershipRequestIn(ctx, tx, q, m, id, nil)
 	})
 	if err != nil {
 		return MembershipRequest{}, err
 	}
 	return s.getMembershipRequest(ctx, m, id, false)
+}
+
+// cancelMembershipRequestIn withdraws a pending Membership request in q's
+// transaction, as one Cancel does: for a bulk action's row, bulkActionID,
+// as decideMembershipRequestIn has it.
+func (s *Service) cancelMembershipRequestIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, id uuid.UUID,
+	bulkActionID *uuid.UUID,
+) error {
+	if bulkActionID != nil {
+		BeforeBulkDecide(ctx)
+	}
+	role, err := lockAsMember(ctx, q, m)
+	if err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	r, err := q.GetMembershipRequestForUpdate(ctx, dbq.GetMembershipRequestForUpdateParams{OrganizationID: m.OrgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMembershipRequestNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read the Membership request: %w", err)
+	}
+	if r.RequestedBy == nil || *r.RequestedBy != m.AccountID {
+		// Its Team owners and Organization admins see it, but only the
+		// requester cancels it. Anyone else can't see it.
+		a, err := requestAccess(ctx, q, m, role, r)
+		if err != nil {
+			return err
+		}
+		if a.canManage() {
+			return ErrNotRequester
+		}
+		return ErrMembershipRequestNotFound
+	}
+	if r.Status != RequestPending {
+		return decidedMembershipRequest(ctx, q, r)
+	}
+	if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "", false, m.MemberActor(role), bulkActionID); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return MarkBulkRequestDecided(ctx, q, *bulkActionID, r.ID)
+	}
+	return nil
 }
 
 // requestAccess is what the acting Account, whose Organization role
@@ -395,9 +452,11 @@ func requestAccess(ctx context.Context, q *dbq.Queries, m Membership, role Role,
 }
 
 // decideRequest decides a pending Membership request, under the caller's
-// lock, audits it and, unless it's cancelled, emails the requester.
+// lock, audits it and, unless it's cancelled, emails the requester: for a
+// bulk action's row, bulkActionID, whose ID the audit entry gets and which
+// holds the email until it ends.
 func (s *Service) decideRequest(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, r dbq.MembershipRequest,
-	status, reason string, automatic bool, actor audit.Actor,
+	status, reason string, automatic bool, actor audit.Actor, bulkActionID *uuid.UUID,
 ) error {
 	decided, err := q.DecideMembershipRequest(ctx, dbq.DecideMembershipRequestParams{
 		OrganizationID: m.OrgID, ID: r.ID, Status: status, DecidedBy: actor.AccountID, Reason: optionalText(reason), Automatic: automatic,
@@ -421,6 +480,9 @@ func (s *Service) decideRequest(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 	details["automatic"] = automatic
 	if reason != "" {
 		details["reason"] = reason
+	}
+	if bulkActionID != nil {
+		details["bulkActionId"] = bulkActionID.String()
 	}
 	if err := recordRequest(ctx, q, m.OrgID, actor, action, decided, details); err != nil {
 		return err
@@ -452,6 +514,7 @@ func (s *Service) decideRequest(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 		OrganizationID: m.OrgID, OrganizationSlug: m.Slug, OrganizationName: m.Name,
 		TeamID: *r.TeamID, TeamName: decided.TeamName, To: to,
 		Approved: status == RequestApproved, Automatic: automatic, DecidedBy: decidedBy, Reason: reason,
+		BulkActionID: bulkActionID,
 	})
 }
 
@@ -475,7 +538,7 @@ func (s *Service) approveJoined(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 		}
 	}
 	for _, r := range joined {
-		if err := s.decideRequest(ctx, tx, q, m, r, RequestApproved, "Added to the Team by "+by+".", true, actor); err != nil {
+		if err := s.decideRequest(ctx, tx, q, m, r, RequestApproved, "Added to the Team by "+by+".", true, actor, nil); err != nil {
 			return err
 		}
 	}
@@ -492,7 +555,7 @@ func (s *Service) cancelTeamRequests(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		return fmt.Errorf("list the Team's pending Membership requests: %w", err)
 	}
 	for _, r := range pending {
-		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "The Team was deleted.", true, actor); err != nil {
+		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "The Team was deleted.", true, actor, nil); err != nil {
 			return err
 		}
 	}
@@ -510,7 +573,7 @@ func (s *Service) cancelMemberRequests(ctx context.Context, tx pgx.Tx, q *dbq.Qu
 		return fmt.Errorf("list the member's pending Membership requests: %w", err)
 	}
 	for _, r := range pending {
-		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "No longer a member of the Organization.", true, actor); err != nil {
+		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "No longer a member of the Organization.", true, actor, nil); err != nil {
 			return err
 		}
 	}

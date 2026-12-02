@@ -20,11 +20,8 @@ func (s *Server) ListRequests(ctx context.Context, req api.ListRequestsRequestOb
 		return nil, err
 	}
 	p := req.Params
-	f := requestFilter(p.Kind, p.TeamId, p.Q)
-	f.Tab, f.Limit = tenancy.TabDecide, tenancy.DefaultRequestLimit
-	if p.Tab != nil {
-		f.Tab = tenancy.RequestTab(*p.Tab)
-	}
+	f := requestTabFilter(p.Tab, p.Kind, p.TeamId, p.Q)
+	f.Limit = tenancy.DefaultRequestLimit
 	if p.Limit != nil {
 		f.Limit = *p.Limit
 	}
@@ -68,6 +65,18 @@ func (s *Server) CountRequests(ctx context.Context, req api.CountRequestsRequest
 	return api.CountRequests200JSONResponse(api.RequestCounts{
 		ToDecide: counts.ToDecide, Yours: counts.Yours, Teams: counts.Teams, Decided: counts.Decided,
 	}), nil
+}
+
+// requestTabFilter is a tab of the list, To decide when tab is nil, with its
+// kind, Team and search: what the list and a bulk action's selection of it
+// (requestQuery) share, so a selection's rows are the tab's.
+func requestTabFilter(tab *api.RequestTab, kind *api.RequestKindFilter, team *api.RequestTeamFilter, q *api.RequestSearch) tenancy.RequestFilter {
+	f := requestFilter(kind, team, q)
+	f.Tab = tenancy.TabDecide
+	if tab != nil {
+		f.Tab = tenancy.RequestTab(*tab)
+	}
+	return f
 }
 
 // requestFilter is the kind, Team and search the list and the counts share.

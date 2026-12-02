@@ -1252,4 +1252,22 @@ describe("bulk action labels", () => {
       ),
     ).toBe("Requested 6 app registrations for the Payments Team");
   });
+
+  it("says a bulk Approve, Deny or Cancel's rows as requests", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "requests.approve", rows: 40, skipped: 2 }),
+      ),
+    ).toBe("Started approving 40 requests, skipping 2");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: "requests.deny", done: 1, notStarted: 4, failed: 0 }),
+      ),
+    ).toBe("Stopped denying requests: 1 request denied, 4 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "requests.cancel", done: 5, failed: 1 }),
+      ),
+    ).toBe("Cancelled 5 requests; 1 failed");
+  });
 });

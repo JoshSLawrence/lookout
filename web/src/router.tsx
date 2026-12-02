@@ -486,6 +486,17 @@ const requestsRoute = createRoute({
   component: RequestsPage,
 });
 
+// An Approve's, a Deny's or a Cancel's result page (bulk-actions.md slice
+// 6), the same page, whose crumb is the Requests view it came from.
+const requestBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/requests/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: requestsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 // The audit log. Its filters live in the URL, so a filtered log can be
 // shared.
 const orgAuditRoute = createRoute({
@@ -588,6 +599,7 @@ export const routeTree = rootRoute.addChildren([
       notificationsRoute,
       subscriptionsRoute,
       requestsRoute,
+      requestBulkActionRoute,
       orgAuditRoute,
       orgNotFoundRoute,
     ]),

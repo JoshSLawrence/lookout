@@ -75,9 +75,9 @@ WHERE organization_id = @organization_id AND account_id = @account_id AND status
 -- name: StartBulkAction :exec
 -- Starts a prepared bulk action, for team_id's Team, named team_name, if
 -- its action is for one (a Claim's or a Request's), with a Request's
--- justification.
+-- justification, or an Approve's or a Deny's reason, if it was given one.
 UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = sqlc.narg(team_id), team_name = sqlc.narg(team_name),
-    justification = sqlc.narg(justification)
+    justification = sqlc.narg(justification), reason = sqlc.narg(reason)
 WHERE id = @id AND status = 'prepared';
 
 -- name: SetBulkActionOwnersReadAt :exec
@@ -113,7 +113,7 @@ DELETE FROM bulk_actions WHERE id = @id;
 -- A page of a bulk action's rows, in the list's order, after position
 -- after: those in state, unless it's NULL, and with reason, unless it's
 -- NULL.
-SELECT position, object_id, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
+SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
     outcomes, finished_at
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id AND position > @after
@@ -131,9 +131,9 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
--- runs as, its action and status, the Team a Claim or a Request is for, and
--- a Request's justification.
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification
+-- runs as, its action and status, the Team a Claim or a Request is for, a
+-- Request's justification, and an Approve's or a Deny's reason.
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason
 FROM bulk_actions
 WHERE id = @id;
 
@@ -142,7 +142,7 @@ WHERE id = @id;
 -- the action runs, or one already running whose lease has run out or that
 -- waits for its next try, once it's due, even after a Stop, as a row that
 -- started finishes. Not one of spent_tenants', whose budgets are spent.
-SELECT position, object_id, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
+SELECT position, object_id, object_kind, name, entra_tenant_id, state, writes, key_ids, attempts, retries, asked_at,
     (SELECT count(*) FROM jsonb_object_keys(outcomes))::integer AS settled
 FROM bulk_action_items
 WHERE bulk_action_id = @bulk_action_id
@@ -296,3 +296,19 @@ RETURNING c.app_registration_id, c.key_id;
 SELECT id FROM bulk_actions
 WHERE status = 'running' OR (status = 'stopped' AND ended_at IS NULL)
 ORDER BY id;
+
+-- name: MarkBulkRequestDecided :execrows
+-- Records that a bulk Approve's, Deny's or Cancel's row has decided or
+-- cancelled its request, once only, in the transaction that does, so a row
+-- taken again after a crash knows. A row that has already isn't changed.
+UPDATE bulk_action_items
+SET asked_at = now()
+WHERE bulk_action_id = @bulk_action_id AND object_id = @request_id AND asked_at IS NULL;
+
+-- name: CountBulkActionWaitingKinds :one
+-- How many of an action on requests' rows still to do are claim requests,
+-- and how many Membership requests: what its dialog says becomes of them.
+SELECT count(*) FILTER (WHERE object_kind = 'claim')::integer AS claim,
+    count(*) FILTER (WHERE object_kind = 'membership')::integer AS membership
+FROM bulk_action_items
+WHERE bulk_action_id = @bulk_action_id AND state = 'waiting';

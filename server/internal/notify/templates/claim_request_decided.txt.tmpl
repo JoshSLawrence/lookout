@@ -6,6 +6,8 @@
 {{.DecidedBy}} approved the {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}}. The Team now claims them.
 {{- else if .ClaimedBy -}}
 The {{.ClaimedBy}} Team claimed these {{many .Count "app registration"}} directly, so the {{.TeamName}} Team’s requests for them were denied automatically.
+{{- else if .ApprovedFor -}}
+{{.DecidedBy}} approved the {{.ApprovedFor}} Team’s requests for these {{many .Count "app registration"}}, so the {{.TeamName}} Team’s requests for them were denied automatically.
 {{- else if .Automatic -}}
 The {{.TeamName}} Team’s requests to claim these {{many .Count "app registration"}} were denied automatically.
 {{- else -}}
@@ -16,7 +18,7 @@ The {{.TeamName}} Team’s requests to claim these {{many .Count "app registrati
 {{- if .More}}
 …and {{digits .More}} more
 {{- end}}
-{{- if and .Reason (not .ClaimedBy)}}
+{{- if and .Reason (not .ClaimedBy) (not .ApprovedFor)}}
 
 Reason:
 {{.Reason}}

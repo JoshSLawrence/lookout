@@ -127,7 +127,7 @@ func TestRetryWait(t *testing.T) {
 func TestReasonsAreEveryReasonWritten(t *testing.T) {
 	t.Parallel()
 	var written []string
-	for _, m := range regexp.MustCompile(`THEN '([a-z_]+)'`).FindAllStringSubmatch(cleanUpExpiredItems+claimItems, -1) {
+	for _, m := range regexp.MustCompile(`THEN '([a-z_]+)'`).FindAllStringSubmatch(cleanUpExpiredItems+claimItems+requestItems+decideItems, -1) {
 		if m[1] != "waiting" {
 			written = append(written, m[1])
 		}

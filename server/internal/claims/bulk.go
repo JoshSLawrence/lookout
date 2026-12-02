@@ -15,9 +15,10 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// ErrBulkActionStopped means a bulk Claim's row was about to claim its app
-// registration when the bulk action had stopped: it claimed nothing.
-var ErrBulkActionStopped = errors.New("the bulk action has stopped")
+// ErrBulkActionStopped means a bulk action's row was about to claim,
+// request, decide or cancel when the bulk action had stopped: it did
+// nothing. It's tenancy.ErrBulkActionStopped.
+var ErrBulkActionStopped = tenancy.ErrBulkActionStopped
 
 // ClaimedByError means a Team already claims the app registration, named
 // Team. It is ErrAlreadyClaimed.
@@ -198,6 +199,39 @@ func (s *Service) RequestForBulk(ctx context.Context, m tenancy.Membership, appR
 	s.log.InfoContext(ctx, "submitted a claim request for a bulk action", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
 		"team_id", teamID, "claim_request_id", id, "bulk_action_id", bulkActionID)
 	return nil
+}
+
+// DecideForBulk approves (StatusApproved) or denies (StatusDenied) a claim
+// request for a bulk action's row (package bulk; bulk-actions.md slice 6),
+// as m, now, by the rules Approve and Deny have, in its own transaction
+// under the Organization's lock: it fails with what they fail with,
+// tenancy.ErrForbidden, ErrRequestNotFound, a *tenancy.RequestDecidedError
+// for one no longer pending, which is ErrRequestDecided, and approving,
+// ErrConnectionApp, *ClaimedByError and entra.ErrDeletedInEntra. In the
+// same transaction, under a lock Stop waits for, it checks the bulk action
+// still runs (ErrBulkActionStopped if not), and records on its row that it
+// decided. reason is the bulk action's, optional, already cleaned. The
+// audit entries are one decision's, with bulkActionId; the emails to each
+// Team concerned are held, and sent as one for each Team once the bulk
+// action ends (notify.Event.BulkActionID).
+func (s *Service) DecideForBulk(ctx context.Context, m tenancy.Membership, requestID uuid.UUID, status, reason string, bulkActionID uuid.UUID) error {
+	if status != StatusApproved && status != StatusDenied {
+		return fmt.Errorf("decide a claim request %q: only approved or denied", status)
+	}
+	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		return s.decideAsAdminIn(ctx, tx, q, m, requestID, reason, status, &bulkActionID)
+	})
+}
+
+// CancelForBulk withdraws one of m's pending claim requests for a bulk
+// action's row, as one Cancel does, failing as one does, with
+// tenancy.ErrForbidden, ErrRequestNotFound, and a
+// *tenancy.RequestDecidedError for one no longer pending; and with
+// ErrBulkActionStopped, as DecideForBulk has it.
+func (s *Service) CancelForBulk(ctx context.Context, m tenancy.Membership, requestID, bulkActionID uuid.UUID) error {
+	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		return s.cancelIn(ctx, tx, q, m, requestID, &bulkActionID)
+	})
 }
 
 func deref(s *string) string {

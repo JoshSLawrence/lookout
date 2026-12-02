@@ -83,3 +83,54 @@ func TestMergeNamesTheFirstTwenty(t *testing.T) {
 		t.Errorf("merged %d, naming %d, %d more; want 26, naming 20, 6 more", d.Count, len(d.AppRegistrations), d.More())
 	}
 }
+
+// TestGroupHeldOfABulkApprove covers a bulk Approve's emails (bulk-actions.md
+// slice 6): a Team's approvals, with the one reason, go as one; another
+// Team's requests that an approval denied go as one for each Team approved,
+// as each names it; and approvals and denials to one Team, which say
+// different things, each go as their own.
+func TestGroupHeldOfABulkApprove(t *testing.T) {
+	ops, payments := uuid.New(), uuid.New()
+	event := func(to *uuid.UUID, d ClaimRequestDecidedData) dbq.NotificationEvent {
+		d.OrganizationName, d.DecidedBy, d.RequestsURL = "Contoso", "Avery", "https://lookout.example/r"
+		d.AppRegistrationURL = "https://lookout.example/a/" + d.AppRegistrationName
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dbq.NotificationEvent{ID: uuid.New(), Kind: string(KindClaimRequestDecided), ToTeamOwnersOf: to, Data: b}
+	}
+	approved := func(team, app string) ClaimRequestDecidedData {
+		return ClaimRequestDecidedData{TeamName: team, AppRegistrationName: app, Approved: true, Reason: "Reviewed."}
+	}
+	deniedFor := func(team, app, winner string) ClaimRequestDecidedData {
+		return ClaimRequestDecidedData{TeamName: team, AppRegistrationName: app, Automatic: true, ApprovedFor: winner,
+			Reason: "An Organization admin approved the " + winner + " Team's claim request for this app registration."}
+	}
+	held := []dbq.NotificationEvent{
+		event(&payments, approved("Payments", "payroll")),
+		event(&ops, deniedFor("Operations", "payroll", "Payments")),
+		event(&payments, approved("Payments", "hr")),
+		event(&ops, deniedFor("Operations", "hr", "Payments")),
+		event(&ops, approved("Operations", "export")),
+		event(&ops, deniedFor("Operations", "crm", "Platform")),
+	}
+	groups, err := groupHeld(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sizes []int
+	for _, g := range groups {
+		sizes = append(sizes, len(g.events))
+	}
+	if !slices.Equal(sizes, []int{2, 2, 1, 1}) {
+		t.Fatalf("groups of %v, want Payments' approvals as one, Operations' denials for Payments as one, then each other", sizes)
+	}
+	data, err := groups[1].merge.merge([][]byte{held[1].Data, held[3].Data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := data.(*ClaimRequestDecidedData); d.ApprovedFor != "Payments" || d.Count != 2 || d.TeamName != "Operations" {
+		t.Errorf("merged %+v", d)
+	}
+}

@@ -18,11 +18,18 @@ import {
   announcementMoment,
   bulkActionTitles,
   bulkLine,
+  bulkActionPath,
+  cancelConsequence,
   claimConsequence,
+  decideConsequence,
+  decisionPast,
+  decisionVerb,
+  onRequests,
   progressAnnouncement,
   requestConsequence,
   pollEvery,
   progressOf,
+  rowNoun,
   samePhrase,
   type BulkLine as Line,
 } from "../bulkActions";
@@ -57,7 +64,9 @@ import { controlMotion } from "./ui/styles";
  * the Team too, first of the fields, with none chosen, and its phrase
  * names the Team: "claim 25 app registrations for Payments". A Request asks
  * for the Team, none chosen unless it's given one, and one justification
- * for all of them; its phrase doesn't name the Team (§7.3).
+ * for all of them; its phrase doesn't name the Team (§7.3). An Approve or a
+ * Deny asks for one reason for all of them, optional, as one decision's is;
+ * a Cancel asks for nothing but its phrase.
  */
 export function BulkConfirmDialog({
   orgSlug,
@@ -89,6 +98,10 @@ export function BulkConfirmDialog({
   const isClaim = action === "app_registrations.claim";
   const isRequest = action === "app_registrations.request";
   const forTeam = isClaim || isRequest;
+  // Approve, Deny and Cancel, of the Requests view's rows.
+  const ofRequests = onRequests(action);
+  const decides = action === "requests.approve" || action === "requests.deny";
+  const [reason, setReason] = useState("");
   // The Team to claim or request for: none until the person chooses one, as
   // a Claim's phrase names it.
   const [team, setTeam] = useState<TeamRef | undefined>(isRequest ? initialTeam : undefined);
@@ -104,6 +117,7 @@ export function BulkConfirmDialog({
         b?.confirmPhrase === undefined ? undefined : typed,
         forTeam ? team?.id : undefined,
         isRequest ? justification : undefined,
+        decides && reason.trim() !== "" ? reason : undefined,
       ),
     onSuccess: (res) => {
       started.current = true;
@@ -138,20 +152,24 @@ export function BulkConfirmDialog({
   // when it was given its Team.
   const teamRef = useRef<HTMLDivElement>(null);
   const justificationRef = useRef<HTMLTextAreaElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const prepared = b !== undefined;
   const startedWithTeam = useRef(team !== undefined);
   useEffect(() => {
     if (!prepared) return;
     if (isRequest && startedWithTeam.current) justificationRef.current?.focus();
     else if (forTeam) teamRef.current?.querySelector("input")?.focus();
+    else if (decides) reasonRef.current?.focus();
     else if (phrase !== undefined) phraseRef.current?.focus();
-  }, [prepared, phrase, forTeam, isRequest]);
+  }, [prepared, phrase, forTeam, isRequest, decides]);
 
   const toDo = b ? b.counts.waiting : 0;
   const title =
     forTeam && b && toDo > 0
       ? `${isClaim ? "Claim" : "Request"} ${counted(toDo, "app registration")}`
-      : bulkActionTitles[action];
+      : ofRequests && b && toDo > 0
+        ? `${decisionVerb(action)} ${counted(toDo, "request")}`
+        : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
   const matches = !asksPhrase || (phrase !== undefined && samePhrase(typed, phrase));
   const justified = !isRequest || justification.trim() !== "";
@@ -178,9 +196,13 @@ export function BulkConfirmDialog({
       ? b
         ? `Request ${counted(toDo, "app registration")}`
         : "Request app registrations"
-      : b
-        ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
-        : "Delete client secrets";
+      : ofRequests
+        ? b
+          ? `${decisionVerb(action)} ${counted(toDo, "request")}`
+          : bulkActionTitles[action]
+        : b
+          ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+          : "Delete client secrets";
   const needsId = useId();
   return (
     <Dialog
@@ -199,7 +221,7 @@ export function BulkConfirmDialog({
       }}
       title={
         nothing
-          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : "cleaned up"}`
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : "cleaned up"}`
           : title
       }
       form={nothing ? undefined : { label: title, onSubmit: go }}
@@ -211,11 +233,18 @@ export function BulkConfirmDialog({
         ) : (
           <>
             <DialogClose>
-              <Button>Cancel</Button>
+              {/* A Cancel's verb is Cancel: its dismissal keeps them, as one Cancel's does. */}
+              <Button>
+                {action === "requests.cancel"
+                  ? toDo === 1
+                    ? "Keep request"
+                    : "Keep requests"
+                  : "Cancel"}
+              </Button>
             </DialogClose>
             <Button
               type="submit"
-              variant={forTeam ? "primary" : "danger-solid"}
+              variant={forTeam || action === "requests.approve" ? "primary" : "danger-solid"}
               disabled={b === undefined}
               aria-disabled={b !== undefined && !ready ? true : undefined}
               aria-describedby={
@@ -241,7 +270,9 @@ export function BulkConfirmDialog({
               ? "Counting what Lookout can claim…"
               : isRequest
                 ? "Counting what Lookout can request…"
-                : "Counting what Lookout can clean up…"}
+                : ofRequests
+                  ? `Counting what Lookout can ${decisionVerb(action).toLowerCase()}…`
+                  : "Counting what Lookout can clean up…"}
           </p>
           <Skeleton className="h-2.5 w-[92%]" />
           <Skeleton className="h-2.5 w-[78%]" />
@@ -253,7 +284,15 @@ export function BulkConfirmDialog({
         <div className="flex flex-col gap-3.5 text-fg-2">
           {!nothing && (
             <p>
-              {isClaim ? claimConsequence(b) : isRequest ? requestConsequence(b) : consequence(b)}
+              {isClaim
+                ? claimConsequence(b)
+                : isRequest
+                  ? requestConsequence(b)
+                  : decides
+                    ? decideConsequence(b)
+                    : ofRequests
+                      ? cancelConsequence(b)
+                      : consequence(b)}
               {aboutHowLong(b.estimatedSeconds) &&
                 ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
             </p>
@@ -282,6 +321,26 @@ export function BulkConfirmDialog({
                 value={justification}
                 onChange={(e) => {
                   setJustification(e.target.value);
+                }}
+              />
+            </Field>
+          )}
+          {decides && !nothing && (
+            <Field
+              label="Reason (optional)"
+              help={
+                toDo === 1
+                  ? "Emailed with the decision."
+                  : "One reason for all of them, emailed with each decision."
+              }
+            >
+              <Textarea
+                ref={reasonRef}
+                rows={3}
+                maxLength={JUSTIFICATION_MAX_LENGTH}
+                value={reason}
+                onChange={(e) => {
+                  setReason(e.target.value);
                 }}
               />
             </Field>
@@ -410,7 +469,7 @@ function SkippedNames({
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`${counted(skip.count, "app registration")}: ${skip.message} Show their names`}
+          aria-label={`${counted(skip.count, rowNoun(b.action))}: ${skip.message} Show their names`}
           className={cx(
             "min-w-7 shrink-0 cursor-pointer text-right font-semibold tabular-nums",
             moreStyles,
@@ -426,7 +485,7 @@ function SkippedNames({
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          aria-label={`The ${counted(skip.count, "app registration")} skipped: ${skip.message}`}
+          aria-label={`The ${counted(skip.count, rowNoun(b.action))} skipped: ${skip.message}`}
           className="z-50 max-h-72 max-w-80 overflow-y-auto rounded-md border border-border bg-surface p-2.5 text-[13px] text-fg shadow-md data-[state=open]:animate-fade-in"
         >
           {names.isPending ? (
@@ -504,31 +563,53 @@ function stillShown(b: BulkAction, dismissed: ReadonlySet<string>, now: number):
   return ended !== undefined && now - new Date(ended).getTime() < endedLineMs;
 }
 
+/** What a bulk action's rows change, by its list: the lists its line reloads as they do. */
+const changes = {
+  app_registrations: ["app-registrations"],
+  // An approval claims an app registration, or puts someone on a Team.
+  requests: ["requests", "teams", "app-registrations"],
+} as const;
+
 /**
- * The lines above a list of app registrations of the person's own bulk
- * actions on them: one counting each as it runs, which becomes its result
- * once it ends, until it's dismissed (§9.1, §9.2). They're there on coming
- * back, and after a reload.
+ * The lines above a list of the person's own bulk actions on its rows, of
+ * (app registrations, or requests): one counting each as it runs, which
+ * becomes its result once it ends, until it's dismissed (§9.1, §9.2).
+ * They're there on coming back, and after a reload.
  */
-export function BulkLines({ orgSlug }: { orgSlug: string }) {
+export function BulkLines({
+  orgSlug,
+  of = "app_registrations",
+}: {
+  orgSlug: string;
+  of?: keyof typeof changes;
+}) {
   const mine = useQuery(myBulkActionsQuery(orgSlug));
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const [now] = useState(() => Date.now());
   const shown = (mine.data ?? []).filter(
-    (b) => b.action.startsWith("app_registrations.") && stillShown(b, dismissed, now),
+    (b) => b.action.startsWith(`${of}.`) && stillShown(b, dismissed, now),
   );
   if (shown.length === 0) return null;
   return (
     <div className="mb-3 flex flex-col gap-2">
       {shown.map((b) => (
-        <BulkLiveLine key={b.id} orgSlug={orgSlug} initial={b} />
+        <BulkLiveLine key={b.id} orgSlug={orgSlug} initial={b} reloads={changes[of]} />
       ))}
     </div>
   );
 }
 
 /** One bulk action's line, reading it as it runs, and reloading the lists as its rows change. */
-function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkAction }) {
+function BulkLiveLine({
+  orgSlug,
+  initial,
+  reloads,
+}: {
+  orgSlug: string;
+  initial: BulkAction;
+  /** The lists its rows change, which it reloads. */
+  reloads: readonly string[];
+}) {
   const queryClient = useQueryClient();
   const one = useQuery({
     ...bulkActionQuery(orgSlug, initial.id),
@@ -554,10 +635,12 @@ function BulkLiveLine({ orgSlug, initial }: { orgSlug: string; initial: BulkActi
     const now = Date.now();
     if (!ended && now - was.at < 10_000) return;
     last.current = { settled, ended, at: now };
-    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+    for (const key of reloads) {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] });
+    }
     if (ended)
       void queryClient.invalidateQueries({ queryKey: myBulkActionsQuery(orgSlug).queryKey });
-  }, [settled, ended, orgSlug, queryClient]);
+  }, [settled, ended, orgSlug, queryClient, reloads]);
   const { done, of } = progressOf(b);
   const announcement = useLineAnnouncement(b);
   // "Request those 3…": the rows skipped as the person isn't one of their
@@ -667,7 +750,7 @@ export function BulkLineView({
   requestRef,
 }: {
   orgSlug: string;
-  b: Pick<BulkAction, "id">;
+  b: Pick<BulkAction, "id" | "action">;
   line: Line;
   announcement: string;
   onStop: () => void;
@@ -684,7 +767,7 @@ export function BulkLineView({
 }) {
   const see = (
     <Link
-      to="/o/$orgSlug/bulk-actions/$bulkActionId"
+      to={bulkActionPath(b.action)}
       params={{ orgSlug, bulkActionId: b.id }}
       search={line.failed ? { outcome: "failed" } : {}}
       className={lineLink}

@@ -16,8 +16,15 @@ import {
   bulkActionQuery,
   myBulkActionsQuery,
   stopBulkAction,
+  teamQuery,
 } from "../../api/queries";
-import { bulkActionTitles, pollEvery } from "../../bulkActions";
+import {
+  bulkActionPath,
+  bulkActionTitles,
+  onRequests,
+  pollEvery,
+  rowNoun,
+} from "../../bulkActions";
 import { BulkConfirmDialog } from "../../components/BulkActions";
 import {
   Button,
@@ -40,6 +47,7 @@ import {
 import { usePagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
+import { requestKindPlural } from "../../requests";
 import { FiltersSaid } from "./AppRegistrationsPage";
 import { outcomeFilters, validateBulkActionSearch, type OutcomeFilter } from "./bulkActionSearch";
 import { ToggleChip } from "./TeamsPage";
@@ -97,7 +105,9 @@ export function BulkActionPage() {
   const orgSlug = useOrgSlug();
   const { bulkActionId } = useParams({ strict: false });
   if (bulkActionId === undefined) {
-    throw new Error("BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId");
+    throw new Error(
+      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId and /o/$orgSlug/requests/bulk-actions/$bulkActionId",
+    );
   }
   const one = useQuery({
     ...bulkActionQuery(orgSlug, bulkActionId),
@@ -210,7 +220,7 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
           }}
           onStarted={(started) => {
             void navigate({
-              to: "/o/$orgSlug/bulk-actions/$bulkActionId",
+              to: bulkActionPath(started.action),
               params: { orgSlug, bulkActionId: started.id },
             });
           }}
@@ -249,7 +259,8 @@ function countOf(b: BulkAction, outcome: OutcomeFilter | undefined): number {
 
 /**
  * Who started it, when, and from which list: "Started by Avery Operator,
- * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged".
+ * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged", or
+ * "· from Requests · To decide · Claim requests · “payroll”".
  */
 function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   const query: AppRegistrationFilters = b.selection.query ?? {};
@@ -260,18 +271,60 @@ function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
       <Time at={at} />
       {b.teamName !== undefined && ` · for the ${b.teamName} Team`}
       {" · from "}
-      <Link
-        to="/o/$orgSlug/app-registrations"
-        params={{ orgSlug }}
-        search={query}
-        className={dataLinkStyles}
-      >
-        App registrations
-      </Link>
-      <FiltersSaid orgSlug={orgSlug} filters={query} />
+      {onRequests(b.action) ? (
+        <FromRequests orgSlug={orgSlug} b={b} />
+      ) : (
+        <>
+          <Link
+            to="/o/$orgSlug/app-registrations"
+            params={{ orgSlug }}
+            search={query}
+            className={dataLinkStyles}
+          >
+            App registrations
+          </Link>
+          <FiltersSaid orgSlug={orgSlug} filters={query} />
+        </>
+      )}
       {b.selection.kind === "ids" &&
         b.selection.ids !== undefined &&
         ` · ${b.selection.ids.toLocaleString()} ticked`}
+    </>
+  );
+}
+
+/** The Requests view's tab and filters an action on requests came from, linked: " · To decide · Claim requests · Payments · “payroll”". */
+function FromRequests({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const query = b.selection.requestQuery ?? {};
+  const team = useQuery({
+    ...teamQuery(orgSlug, query.teamId ?? ""),
+    enabled: query.teamId !== undefined,
+    retry: false,
+  });
+  // The tab is the action's own: To decide for an Approve or a Deny, Yours for a Cancel.
+  const yours = b.action === "requests.cancel";
+  const said = [
+    yours ? "Yours" : "To decide",
+    query.kind && requestKindPlural[query.kind],
+    query.teamId !== undefined && (team.data?.name ?? "A Team"),
+    query.q !== undefined && `“${query.q}”`,
+  ].filter((s): s is string => typeof s === "string");
+  return (
+    <>
+      <Link
+        to="/o/$orgSlug/requests"
+        params={{ orgSlug }}
+        search={{
+          ...(yours ? { tab: "yours" as const } : {}),
+          ...(query.kind === undefined ? {} : { kind: query.kind }),
+          ...(query.teamId === undefined ? {} : { teamId: query.teamId }),
+          ...(query.q === undefined ? {} : { q: query.q }),
+        }}
+        className={dataLinkStyles}
+      >
+        Requests
+      </Link>
+      {said.map((s) => ` · ${s}`).join("")}
     </>
   );
 }
@@ -304,13 +357,15 @@ function Rows({
   const width = useWidth(root);
   const narrow = width > 0 && width < 640;
   const items = paged.items ?? [];
-  const head = narrow ? ["App registration"] : ["App registration", "Outcome", "What happened"];
+  const noun = rowNoun(b.action);
+  const first = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const head = narrow ? [first] : [first, "Outcome", "What happened"];
   return (
     <div ref={root} className={className}>
       <ErrorAlert error={paged.query.error} />
       <ListStatus
         count={b.counts.total}
-        noun="app registration"
+        noun={noun}
         qualifiers={[
           b.counts.done > 0 && `${b.counts.done.toLocaleString()} done`,
           b.counts.skipped > 0 && `${b.counts.skipped.toLocaleString()} skipped`,
@@ -363,15 +418,20 @@ function ItemRow({
       {item.message}
     </span>
   );
-  const name = (
-    <Link
-      to="/o/$orgSlug/app-registrations/$appRegistrationId"
-      params={{ orgSlug, appRegistrationId: item.objectId }}
-      className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
-    >
-      {item.name}
-    </Link>
-  );
+  // A request has no page of its own: its row names its app registration
+  // and Team, or who asked to join which, as it was.
+  const name =
+    item.objectKind === undefined ? (
+      <Link
+        to="/o/$orgSlug/app-registrations/$appRegistrationId"
+        params={{ orgSlug, appRegistrationId: item.objectId }}
+        className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
+      >
+        {item.name}
+      </Link>
+    ) : (
+      <span className="font-medium [overflow-wrap:anywhere]">{item.name}</span>
+    );
   if (narrow) {
     return (
       <tr>

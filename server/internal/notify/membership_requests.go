@@ -41,7 +41,8 @@ func (mm MembershipRequestMailer) MembershipRequestSubmitted(ctx context.Context
 }
 
 // MembershipRequestDecided implements tenancy.MembershipRequestMailer. It
-// goes to the requester's address.
+// goes to the requester's address: for a bulk action's row, once the bulk
+// action ends.
 func (mm MembershipRequestMailer) MembershipRequestDecided(ctx context.Context, tx pgx.Tx, e tenancy.MembershipRequestDecidedEmail) error {
 	_, err := mm.Recorder.Record(ctx, tx, e.OrganizationID, Event{
 		Kind:      KindMembershipRequestDecided,
@@ -55,6 +56,7 @@ func (mm MembershipRequestMailer) MembershipRequestDecided(ctx context.Context, 
 			Reason:           e.Reason,
 			TeamURL:          mm.PublicBaseURL + "/o/" + e.OrganizationSlug + "/teams/" + e.TeamID.String(),
 		},
+		BulkActionID: e.BulkActionID,
 	})
 	return err
 }
