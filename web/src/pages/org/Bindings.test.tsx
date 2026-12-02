@@ -651,7 +651,7 @@ describe("creating a Rotation binding with a new client secret", () => {
     const main = await showPage(failed);
     expect(main.querySelector("header")).toHaveTextContent("No client secret yet");
     expect(main).toHaveTextContent(
-      "This Rotation binding has no client secret yet. Nothing is in the vault from it. Force a rotation once the cause below is fixed.",
+      "This Rotation binding has no client secret yet. Force a rotation once the cause below is fixed.",
     );
     // Graph's words, as text.
     expect(main).toHaveTextContent(

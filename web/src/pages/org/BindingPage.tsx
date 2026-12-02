@@ -301,7 +301,7 @@ function BindingView({
           {b.awaitingFirstClientSecret && !b.rotation && (
             <Callout className="mb-3">
               <p>
-                This Rotation binding has no client secret yet. Nothing is in the vault from it.
+                This Rotation binding has no client secret yet.
                 {b.lastError &&
                   (canManage
                     ? " Force a rotation once the cause below is fixed."
