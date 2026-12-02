@@ -90,7 +90,14 @@ export function Dialog({
   const body = (
     <>
       {children !== undefined && (
-        <div className={cx("px-[18px] py-3", fill && "flex min-h-0 flex-1 flex-col")}>
+        <div
+          className={cx(
+            "px-[18px] py-3",
+            // In a window too short even for what can't shrink, it scrolls,
+            // so nothing runs under the footer.
+            fill && "flex min-h-0 flex-1 flex-col overflow-y-auto",
+          )}
+        >
           {children}
         </div>
       )}

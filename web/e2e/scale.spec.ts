@@ -553,8 +553,10 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
     [1280, 800],
     [390, 844],
     [320, 568],
-    // A phone on its side: Close stays in view.
+    // A phone on its side, and a small one: Close stays in view, and
+    // nothing runs under it.
     [844, 390],
+    [568, 320],
   ] as const) {
     await test.step(`at ${String(width)}px`, async () => {
       await page.setViewportSize({ width, height });
@@ -578,8 +580,24 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
         tableScrollsDown: true,
       });
       // However short the window, Close is in view without scrolling the
-      // dialog: the table gives way.
-      await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+      // dialog: the table gives way, and what's shown of it ends above Close.
+      const close = dialog.getByRole("button", { name: "Close" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      const [tableBottom, closeTop] = await Promise.all([
+        // The table's bottom as it's drawn: cut by each box around it that
+        // doesn't let what it holds spill out.
+        table.evaluate((el) => {
+          let bottom = el.getBoundingClientRect().bottom;
+          for (let box = el.parentElement; box; box = box.parentElement) {
+            if (getComputedStyle(box).overflowY !== "visible") {
+              bottom = Math.min(bottom, box.getBoundingClientRect().bottom);
+            }
+          }
+          return bottom;
+        }),
+        close.evaluate((el) => el.getBoundingClientRect().top),
+      ]);
+      expect(tableBottom, "the table ends above Close").toBeLessThanOrEqual(closeTop + 0.5);
       // The heading stays at the top as the table scrolls inside the dialog.
       const scroller = table.locator("..");
       await scroller.evaluate((el) => {
