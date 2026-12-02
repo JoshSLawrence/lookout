@@ -83,6 +83,7 @@ test("transfer an app registration to another Team, with its Rotation binding, a
   test.setTimeout(120_000);
   const { from, to } = await hrPortalWithABinding(page);
 
+  const appUrl = page.url();
   const dialog = await openTransfer(page, to);
   await expect(dialog).toContainText(
     `Transfer it from the ${from} Team to the ${to} Team? Its 1 Rotation binding and its Notes go with it`,
@@ -90,11 +91,10 @@ test("transfer an app registration to another Team, with its Rotation binding, a
   await expect(dialog.getByRole("row", { name: new RegExp(kvName) })).toContainText("No change.");
   expect(await axeViolations(page)).toEqual([]);
   await dialog.getByRole("button", { name: "Transfer", exact: true }).click();
-  await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: `Transferred Contoso HR Portal to the ${to} Team.` }),
-  ).toBeVisible();
+  // The toast, in the Notifications region.
+  const toasts = page.getByRole("region", { name: "Notifications" });
+  await expect(toasts).toContainText(`Transferred Contoso HR Portal to the ${to} Team.`);
+  await expect(toasts).toContainText("Its Rotation binding went with it.");
   await expect(dialog).toHaveCount(0);
   const header = page.getByRole("main").locator("header").first();
   await expect(header.getByRole("link", { name: to })).toBeVisible();
@@ -113,8 +113,7 @@ test("transfer an app registration to another Team, with its Rotation binding, a
 
   // On a phone, the dialog fits, its rows blocks, and nothing scrolls sideways.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goBack();
-  await page.goBack();
+  await page.goto(appUrl);
   await expect(page.getByRole("heading", { level: 1, name: "Contoso HR Portal" })).toBeVisible();
   const back = await openTransfer(page, from);
   const box = await back.boundingBox();
