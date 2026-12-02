@@ -1547,7 +1547,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
       }}
       trigger={<Button variant="danger">Delete Team…</Button>}
       title={`Delete the ${team.name} Team?`}
-      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone."
+      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending requests. It can’t be undone."
       footer={
         <>
           <DialogClose>
