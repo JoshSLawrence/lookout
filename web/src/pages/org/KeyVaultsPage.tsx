@@ -226,9 +226,10 @@ function VaultName({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVa
 
 /**
  * A vault's row as a block, where the table is narrower than 640px: its name
- * over its host, then its health and failing Pills, then one 12px line of
- * its connection, who it's shared with and its Rotation bindings
- * (direction.md §3, Tables).
+ * over its host, then its health and failing Pills, then its connection on a
+ * 12px line of its own, cut to one line, and one 12px line of who it's
+ * shared with and its Rotation bindings (direction.md §3, Tables). The
+ * connection's kind is for a screen reader only, to keep the block short.
  */
 function VaultBlock({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
   return (
@@ -239,9 +240,14 @@ function VaultBlock({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredV
           <HealthPill health={v.health} />
           <FailingPill vault={v} />
         </div>
-        <p className="mt-1.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
-          <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
-          {" · "}
+        <div className="mt-1.5 text-xs text-fg-3">
+          <Name lines={1}>
+            <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
+          </Name>
+          {/* After the Name's box, not in its cut line, so it starts at the cell's edge. */}
+          <span className="sr-only">{connectionKindLabel[v.connection.kind]}</span>
+        </div>
+        <p className="text-xs text-fg-3">
           <SharedWith orgSlug={orgSlug} vault={v} compact />
           {" · "}
           <BindingsLink orgSlug={orgSlug} vault={v}>

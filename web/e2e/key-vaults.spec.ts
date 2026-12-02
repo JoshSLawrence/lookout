@@ -605,6 +605,7 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
   const firstTeam = long("Enterprise Site Reliability Working Group");
   const teams = [firstTeam, ...Array.from({ length: 10 }, (_, i) => `Payments ${String(i + 1)}`)];
   const tenantName = long("Contoso workforce");
+  const loneTeam = long("Identity and Access Management Platform Engineering");
   await page.route(`**${api}/key-vaults`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await route.fetch();
@@ -632,6 +633,17 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
         Object.assign(v, { bindingCount: 3, failingBindingCount: 0 });
       }
     }
+    // And two more, shared with no Team and with one long-named Team.
+    const base = body.vaults.find((v) => v.id === shared.id);
+    body.vaults.push(
+      { ...base, id: randomUUID(), name: "Analytics", sharing: { allTeams: false, teams: [] } },
+      {
+        ...base,
+        id: randomUUID(),
+        name: "Identity",
+        sharing: { allTeams: false, teams: [{ id: randomUUID(), name: loneTeam }] },
+      },
+    );
     await route.fulfill({ response, json: body });
   });
   await page.route(`**${api}/key-vault-connections`, async (route) => {
@@ -662,6 +674,8 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
   const entraTable = page.getByRole("table", { name: "Entra connections" });
   const row = vaultsTable.getByRole("row", { name: /^Payments production/ });
   const other = vaultsTable.getByRole("row", { name: /^Shared platform/ });
+  const noTeam = vaultsTable.getByRole("row", { name: /^Analytics/ });
+  const oneTeam = vaultsTable.getByRole("row", { name: /^Identity/ });
   const failing = row.getByText("8 failing", { exact: true });
   /** How far a table scrolls sideways in its box. */
   const scrolls = (table: typeof vaultsTable) =>
@@ -712,6 +726,10 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
     await page.keyboard.press("Escape");
     await expect(popover).toBeHidden();
     await expect(more).toBeFocused();
+    // A lone Team is one cut line, with no count; none is said in words.
+    await expect(oneTeam.getByRole("link", { name: loneTeam })).toBeVisible();
+    await expect(oneTeam.getByRole("button")).toHaveCount(0);
+    await expect(noTeam).toContainText("No Team");
     await page.goto(`/o/${org.slug}/key-vaults/connections`);
     await expect(entraTable.getByRole("link", { name: tenantName })).toBeVisible();
     expect(await scrolls(entraTable)).toBe(0);
@@ -729,7 +747,11 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
       // Its name, its host, its Pills, then one line of the rest.
       await expect(row).toContainText(host("kv-p"));
       await expect(row.getByText("Healthy", { exact: true })).toBeVisible();
-      await expect(row.getByRole("link", { name: writerName })).toBeVisible();
+      // The connection is one cut line, and its kind is said to a screen reader.
+      const writerLink = row.getByRole("link", { name: writerName });
+      await expect(writerLink).toBeVisible();
+      expect((await writerLink.boundingBox())?.height).toBeLessThan(24);
+      await expect(row).toContainText("Key Vault connection");
       await expect(row.getByRole("link", { name: /^48 Rotation bindings on/ })).toHaveText(
         "48 Rotation bindings",
       );
@@ -742,7 +764,21 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
           .getByRole("link"),
       ).toHaveCount(11);
       await page.keyboard.press("Escape");
+      await expect(teamsCount).toBeFocused();
       await expect(other).toContainText("All Teams");
+      await expect(noTeam).toContainText("No Team");
+      // A lone Team is a count too, so a long name doesn't wrap the line.
+      await expect(oneTeam.getByRole("link", { name: loneTeam })).toHaveCount(0);
+      const oneCount = oneTeam.getByRole("button", { name: `1 Team: ${loneTeam}` });
+      await expect(oneCount).toHaveText("1 Team");
+      await oneCount.click();
+      await expect(page.getByRole("dialog").getByRole("link", { name: loneTeam })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(oneCount).toBeFocused();
+      // No block is taller than its lines: two of the name, the host, the
+      // Pills and three 12px lines are 161px. A name wrapping in a 12px line
+      // adds 16px or more.
+      expect(await tallest(vaultsTable), "the tallest vault's block").toBeLessThanOrEqual(170);
       if (width === 390) expect(await axeInBothThemes(page)).toEqual([]);
 
       await page.goto(`/o/${org.slug}/key-vaults/connections`);

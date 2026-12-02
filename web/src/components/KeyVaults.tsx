@@ -272,9 +272,12 @@ export function TeamLink({ orgSlug, team }: { orgSlug: string; team: VaultTeam }
  * The Teams a Registered vault is shared with, each a link to its page. In a
  * table cell, one Team on one line, cut if it's long, then "and 10 more
  * Teams", which shows the rest in a popover (direction.md §3, Counts that
- * stand for a list). all names every Team, as the vault's own page does.
- * compact is for a 12px line of a row that's a block, on a phone: "All
- * Teams" in words, one Team, or "11 Teams", which shows them.
+ * stand for a list). That cell needs a min-w-* of its own: the Team's name
+ * has no width of its own in the table (contain-inline-size), so without one
+ * the column squeezes it to "…". all names every Team, as the vault's own
+ * page does, and needs no min-w-*. compact is for a 12px line of a row
+ * that's a block, on a phone: "All Teams" or "No Team" in words, or "1 Team"
+ * or "11 Teams", which shows them, so the line never wraps for a long name.
  */
 export function SharedWith({
   orgSlug,
@@ -303,7 +306,7 @@ export function SharedWith({
     );
   }
   const [first, ...rest] = teams;
-  if (compact && rest.length > 0) {
+  if (compact) {
     return (
       <PopoverButton
         label={`${plural(teams.length, "Team")}: ${teams.map((t) => t.name).join(", ")}`}
@@ -320,15 +323,11 @@ export function SharedWith({
   if (!first) return null;
   return (
     <>
-      {compact ? (
-        link(first)
-      ) : (
-        // Its column is as wide as its own min-w-*, not the Team's name,
-        // which is cut to fit it: the vault's name has the room.
-        <Name lines={1} className="contain-inline-size">
-          {link(first)}
-        </Name>
-      )}
+      {/* Its column is as wide as its own min-w-*, not the Team's name,
+          which is cut to fit it: the vault's name has the room. */}
+      <Name lines={1} className="contain-inline-size">
+        {link(first)}
+      </Name>
       {rest.length > 0 && (
         <PopoverButton
           label={`and ${plural(rest.length, "more Team")}: ${rest.map((t) => t.name).join(", ")}`}
