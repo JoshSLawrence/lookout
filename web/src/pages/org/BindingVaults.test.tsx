@@ -1060,6 +1060,34 @@ describe("the vault on a Rotation binding's row, and its page", () => {
   });
 });
 
+// The owner's option C (#398): a row marks a binding on an unregistered
+// vault "Unregistered vault" only where the Organization allows only
+// Registered vaults, as it can't move within that vault; elsewhere its host,
+// in mono above its name, marks it.
+describe("the Unregistered vault Pill on a binding's row", () => {
+  it("is there where only Registered vaults are allowed", async () => {
+    open(detail({ bindings: [unregistered] }), [production], member, false);
+    const row = await bindingRow();
+    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+  });
+
+  it("isn't where unregistered vaults are allowed, even with a Registered vault shared", async () => {
+    const { queryClient } = open(detail({ bindings: [unregistered] }), [production], member, true);
+    const row = await bindingRow();
+    // Once the vaults the Team may use have loaded, and said so.
+    await waitFor(() => {
+      expect(
+        queryClient
+          .getQueriesData({ queryKey: ["orgs", "contoso", "key-vaults", "shared-with"] })
+          .some(([, data]) => data !== undefined),
+      ).toBe(true);
+    });
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toHaveClass("font-mono");
+    expect(row).not.toHaveTextContent("Unregistered vault");
+  });
+});
+
 describe("the Team's default Key Vault", () => {
   const asDefault = {
     registeredVault: { id: production.id, name: production.name },

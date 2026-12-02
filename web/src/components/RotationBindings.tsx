@@ -155,11 +155,11 @@ export function RotationBindings({
     ...teamKeyVaultsQuery(orgSlug, teamId),
     enabled: teamId !== "" && (canManageBindings || detail.canSeeActivity),
   });
-  // An Organization that doesn't use Registered vaults has no use for the
-  // word.
-  const usesRegisteredVaults =
-    vaults.data !== undefined &&
-    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
+  // Where the Organization allows only Registered vaults, a binding on an
+  // unregistered one can't move within it, so its row says so in words.
+  // Elsewhere its host, in mono on the vault's line, marks it (#398, the
+  // owner's option C).
+  const registeredOnly = vaults.data !== undefined && !vaults.data.unregisteredVaultsAllowed;
   const onFailingVault = useOnFailingVault(orgSlug, bindings, isAdmin);
   const { filtering, shown, filter } = useFilter(bindings, marked?.id);
 
@@ -259,7 +259,7 @@ export function RotationBindings({
                 marked={marked?.id === b.id ? marked.links : 0}
                 canManage={canManage}
                 isAdmin={isAdmin}
-                usesRegisteredVaults={usesRegisteredVaults}
+                registeredOnly={registeredOnly}
                 vaultFailing={onFailingVault(b)}
                 waitSeconds={detail.rotationPropagationWaitSeconds}
                 defaults={defaults}
@@ -429,7 +429,7 @@ function BindingRow({
   marked,
   canManage,
   isAdmin,
-  usesRegisteredVaults,
+  registeredOnly,
   vaultFailing,
   waitSeconds,
   defaults,
@@ -447,8 +447,8 @@ function BindingRow({
   marked: number;
   canManage: boolean;
   isAdmin: boolean;
-  /** Whether the Team has a Registered vault to bind to, or needs one. */
-  usesRegisteredVaults: boolean;
+  /** Whether the Organization allows only Registered vaults. */
+  registeredOnly: boolean;
   vaultFailing: boolean;
   /** How long a rotation waits before it writes to Key Vault. */
   waitSeconds: number;
@@ -521,8 +521,8 @@ function BindingRow({
           Vault failing
         </Pill>
       )}
-      {/* The vault's line above the name is its host: this says what that is. */}
-      {usesRegisteredVaults && b.registeredVault === null && (
+      {/* Where only Registered vaults are allowed, it can't move within this one. */}
+      {registeredOnly && b.registeredVault === null && (
         <Pill tone="outline" className="shrink-0">
           Unregistered vault
         </Pill>
