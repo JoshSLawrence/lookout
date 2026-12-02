@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type {
   MyTeamEmailList,
@@ -1186,20 +1186,17 @@ describe("From your Teams", () => {
       expect(window.location.pathname).toBe("/o/contoso/notifications");
 
       await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
-      // Saved at once: the dialog was the question, so there's no Save to press.
-      await waitFor(() => {
-        expect(formStatus()).toHaveTextContent("Saved 1 change.");
-      });
-      expect(sent).toEqual([
-        { teamId: identity, body: { digest: false, routine: false, attention: false } },
-      ]);
-      expect(theBar()).toHaveTextContent("Saved 1 change.");
-      expect(within(theBar()).queryByRole("button")).toBeNull();
-      expect(screen.queryByRole("dialog")).toBeNull();
-      // As the person came from an email, a toast says what stopped, too.
+      // Saved at once, an action: the dialog was the question, so there's no
+      // Save to press, and nothing for the bar to say. As the person came
+      // from an email, a toast says what stopped.
       expect(
         await screen.findByText("Needs attention from the Identity Team turned off."),
       ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: identity, body: { digest: false, routine: false, attention: false } },
+      ]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(bar()).toBeNull();
       // The Team's row stays marked, with its switch now off, saved and focused.
       const identityRow = await row("Identity");
       expect(identityRow).toHaveAttribute("data-highlighted", "true");
@@ -1213,29 +1210,27 @@ describe("From your Teams", () => {
       });
     });
 
-    it("keeps the change, and says why, when Turn off can't save it", async () => {
+    it("stays open, and says why, when Turn off can't save it, and changes nothing", async () => {
       usePage();
-      useServerTeamEmail(() => Promise.resolve(refused(ownerMessage)));
+      const sent = useServerTeamEmail(() => Promise.resolve(refused(ownerMessage)));
       renderApp(stopLink(identity, "attention"));
       const dialog = await screen.findByRole("dialog", {
         name: "Turn off Needs attention emails from the Identity Team?",
       });
-      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
-      // Only its own change was tried, so not "Nothing was saved".
-      expect((await within(theBar()).findByRole("alert")).textContent).toBe(
-        `Your email from the Identity Team didn’t save: ${ownerMessage}Your changes are still here.`,
-      );
-      const identityRow = await row("Identity");
-      const attention = switchFrom(identityRow, "Needs attention", "Identity");
-      expect(attention).not.toBeChecked();
-      expect(attention).toHaveAccessibleName("Needs attention from Identity not saved");
-      expect(within(identityRow).getByText(ownerMessage)).toBeInTheDocument();
-      expect(theBar()).toHaveTextContent("1 unsaved change");
-      await waitFor(() => {
-        expect(attention).toHaveFocus();
-      });
-      // Not saved, so no toast says it stopped.
+      const turnOff = within(dialog).getByRole("button", { name: "Turn off" });
+      await userEvent.click(turnOff);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(ownerMessage);
+      expect(sent).toHaveLength(1);
+      // Focus stays on Turn off, to try again.
+      expect(turnOff).toHaveFocus();
+      // Not saved, so no toast says it stopped, and the form has no change.
       expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep getting them" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const attention = switchFrom(await row("Identity"), "Needs attention", "Identity");
+      expect(attention).toBeChecked();
+      expect(attention).toHaveAccessibleName("Needs attention from Identity");
+      expect(bar()).toBeNull();
     });
 
     // The digest can load, and be changed, before the Teams do and the link
@@ -1377,15 +1372,8 @@ describe("From your Teams", () => {
       it(`leaves focus in "Leave without saving?" when ${close} closes the stop link's dialog over it`, async () => {
         usePage();
         server.use(handlers.teams({ teams: [] }), handlers.emptySummary());
-        const turnOff = held();
         const list = held();
-        const sent = useServerTeamEmail(
-          async () => {
-            await turnOff.gate;
-            return refused(ownerMessage);
-          },
-          () => list.gate,
-        );
+        const sent = useServerTeamEmail(undefined, () => list.gate);
         renderApp(stopLink(identity, "attention"));
         await userEvent.selectOptions(
           await screen.findByRole("combobox", { name: /^How often/ }),
@@ -1416,122 +1404,13 @@ describe("From your Teams", () => {
         await waitFor(() => {
           expect(keep).toHaveFocus();
         });
-        if (close === "Turn off") {
-          expect(within(leave).getByRole("status")).toHaveTextContent("Saving your change…");
-          // The switch, behind the question, is never given focus, not even
-          // for the moment the question's trap would take it back.
-          const focusCalls = vi.spyOn(HTMLElement.prototype, "focus");
-          turnOff.release();
-          await waitFor(() => {
-            expect(within(leave).getByRole("status")).toHaveTextContent(
-              `Your email from the Identity Team didn’t save: ${ownerMessage}`,
-            );
-          });
-          expect(sent).toHaveLength(1);
-          expect(leave).toContainElement(document.activeElement as HTMLElement);
-          const switchFocused = focusCalls.mock.contexts.filter(
-            (el) => el instanceof HTMLElement && el.getAttribute("role") === "switch",
-          );
-          focusCalls.mockRestore();
-          expect(switchFocused).toEqual([]);
-        }
+        // Turn off is an action: the question is as it was, about the digest.
+        expect(within(leave).getByRole("status")).toHaveTextContent(/^$/);
+        expect(leave).toHaveAccessibleDescription(
+          "You have 1 unsaved change on Notifications. If you leave, they’re discarded.",
+        );
+        expect(sent).toHaveLength(close === "Turn off" ? 1 : 0);
       });
-    }
-
-    // After Keep editing on the question busy for Turn off, chained onto a
-    // Save and leave whose own save failed, a way out while Turn off still
-    // saves isn't swallowed by what Save and leave left behind (#388).
-    for (const way of ["Back", "Sign out"] as const) {
-      for (const turnOffFails of [false, true]) {
-        it(`lets ${way} go after Keep editing while Turn off ${turnOffFails ? "fails" : "saves"}`, async () => {
-          const signedOut: Request[] = [];
-          const digestSave = held();
-          usePage();
-          server.use(
-            handlers.teams({ teams: [] }),
-            handlers.emptySummary(),
-            handlers.signOut((request) => {
-              signedOut.push(request);
-            }),
-            handlers.getMeta(),
-            http.put("*/api/v1/orgs/:orgSlug/organization-digest", async () => {
-              await digestSave.gate;
-              return HttpResponse.json(
-                { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
-                { status: 503 },
-              );
-            }),
-          );
-          const turnOff = held();
-          const list = held();
-          useServerTeamEmail(
-            async () => {
-              await turnOff.gate;
-              return turnOffFails ? refused(ownerMessage) : undefined;
-            },
-            () => list.gate,
-          );
-          renderApp("/o/contoso");
-          await screen.findByRole("heading", { level: 1, name: "Contoso" });
-          // To the stop link, so Back has the Overview to go to. Its entry
-          // has no router index, so the form can't take the browser back to
-          // it: that Back isn't undone is guarded in SettingsForm.test.tsx,
-          // in the browser's history.
-          act(() => {
-            window.history.pushState(null, "", stopLink(identity, "attention"));
-          });
-          await userEvent.selectOptions(
-            await screen.findByRole("combobox", { name: /^How often/ }),
-            "daily",
-          );
-          await userEvent.click(
-            within(screen.getByRole("navigation", { name: "Organization" })).getByRole("link", {
-              name: "Overview",
-            }),
-          );
-          const leave = await screen.findByRole("dialog", { name: "Leave without saving?" });
-          await userEvent.click(within(leave).getByRole("button", { name: "Save and leave" }));
-          list.release();
-          const stop = await screen.findByRole("dialog", {
-            name: "Turn off Needs attention emails from the Identity Team?",
-          });
-          await userEvent.click(within(stop).getByRole("button", { name: "Turn off" }));
-          digestSave.release();
-          // The digest didn't save; Turn off is still saving: Keep editing.
-          await waitFor(() => {
-            expect(within(leave).getByRole("status")).toHaveTextContent("Saving your change…");
-          });
-          await userEvent.click(within(leave).getByRole("button", { name: "Keep editing" }));
-          await waitFor(() => {
-            expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
-          });
-
-          // The way out, while Turn off still saves; then Turn off ends.
-          if (way === "Back") {
-            act(() => {
-              window.history.back();
-            });
-          } else {
-            await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
-            await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
-          }
-          turnOff.release();
-          // The digest is still unsaved, so it asks, rather than being dropped.
-          const again = await screen.findByRole("dialog", { name: "Leave without saving?" });
-          await userEvent.click(within(again).getByRole("button", { name: "Discard changes" }));
-          if (way === "Back") {
-            expect(
-              await screen.findByRole("heading", { level: 1, name: "Contoso" }),
-            ).toBeInTheDocument();
-            expect(window.location.pathname).toBe("/o/contoso");
-          } else {
-            expect(
-              await screen.findByRole("heading", { name: "You’re signed out" }),
-            ).toBeInTheDocument();
-            expect(signedOut).toHaveLength(1);
-          }
-        });
-      }
     }
 
     it("waits for a save already under way, then saves its own change alone", async () => {
@@ -1560,8 +1439,13 @@ describe("From your Teams", () => {
       const dialog = await screen.findByRole("dialog", {
         name: "Turn off Needs attention emails from the Identity Team?",
       });
-      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
-      // Nothing of its own yet: the digest's save is still out.
+      const turnOff = within(dialog).getByRole("button", { name: "Turn off" });
+      await userEvent.click(turnOff);
+      // Nothing of its own yet: the digest's save is still out, and the
+      // dialog says it's turning off, with nothing else to press.
+      expect(turnOff).toHaveTextContent("Turning off…");
+      expect(within(dialog).getByRole("button", { name: "Keep getting them" })).toBeDisabled();
+      await act(() => new Promise((r) => setTimeout(r, 50)));
       expect(sent).toEqual([]);
       digestSave.release();
       expect(

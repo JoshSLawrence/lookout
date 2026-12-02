@@ -1925,7 +1925,7 @@ describe("Organization defaults' one save bar", () => {
       expect(signedOut).toHaveLength(1);
     });
 
-    it("signs out once, after the save, however often Sign out is pressed while it saves", async () => {
+    it("asks at once when Sign out is pressed while it saves, and signs out once, after the save", async () => {
       let release = () => {};
       const putHeld = new Promise<void>((resolve) => {
         release = resolve;
@@ -1949,12 +1949,12 @@ describe("Organization defaults' one save bar", () => {
       await waitFor(() => {
         expect(theBar()).toHaveTextContent("Saving 1 change…");
       });
-      for (let i = 0; i < 2; i++) {
-        await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
-        await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
-      }
-      // Nothing asks about changes that are saving, and nothing signs out yet.
-      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+      // The press is answered at once, by the question, which says it's
+      // saving, and nothing signs out yet (#417).
+      const leave = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      expect(within(leave).getByRole("status")).toHaveTextContent("Saving your change…");
       expect(signedOut).toEqual([]);
       release();
       expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
