@@ -1127,6 +1127,69 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       await compare(page, "team", sample.team, title(page, "Payments"));
     });
 
+    // The Overview's Your Teams, with a Team of a 100-character name, which
+    // Avery owns, and one Avery is a Team member of (ui-review-at-scale.md
+    // §5.5): headings that wrap and the role under the name at 1280px, and
+    // a block for each Team at 390px.
+    test("the Overview's Your Teams", async ({ page }) => {
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      const memberOf = "b0b0b0b0-0000-4000-8000-000000000001";
+      const long =
+        "Payments Enterprise Site Reliability and IoT Modernisation Working Group Integration Service EMEA";
+      await page.route(
+        (url) =>
+          url.pathname.startsWith("/api/") &&
+          url.pathname.endsWith("/teams") &&
+          url.searchParams.get("mine") === "true",
+        async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            teams: { id: string; name: string; myRole: string | null; canManage: boolean }[];
+            total: number;
+          };
+          const [payments] = body.teams;
+          if (!payments) throw new Error("Avery is on no Team");
+          body.teams = [
+            {
+              ...payments,
+              id: memberOf,
+              name: "Data Platform",
+              myRole: "member",
+              canManage: false,
+            },
+            { ...payments, name: long },
+          ];
+          body.total = 2;
+          await route.fulfill({ response, json: body });
+        },
+      );
+      // The Team Avery is a member of counts as Payments does.
+      await page.route(
+        (url) => url.pathname.startsWith("/api/") && url.search.includes(memberOf),
+        (route) => route.continue({ url: route.request().url().replaceAll(memberOf, teamId) }),
+      );
+      const yourTeams = page
+        .getByRole("main")
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Your Teams", level: 2 }) });
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(sample.defaults.replace(/\/defaults$/, ""));
+          await expect(yourTeams.getByRole("link", { name: long, exact: true })).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await expect(yourTeams.locator(".animate-pulse")).toHaveCount(0);
+          // Off the rows, so none is tinted as under the pointer.
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(yourTeams)
+            .toHaveScreenshot(`overview-your-teams-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
+    });
+
     // Stacked at 390px; three columns at 1280px (#365).
     test("the audit log", async ({ page }) => {
       const teamId = sample.team.split("/").at(-1) ?? "";

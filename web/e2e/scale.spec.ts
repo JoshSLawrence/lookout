@@ -37,11 +37,6 @@ import { fakeContoso, signIn, unique } from "./helpers";
 
 /** The pages that don't pass yet, each with the finding and the slice or issue that fixes it. */
 const knownFailures = new Map<string, string>([
-  ["Overview at 1280px: Your Teams scrolls sideways", "F2, slice 6"],
-  // A Team with unmanaged client secrets: its share's sr-only text, which is
-  // absolutely placed, isn't clipped by the table's box, which isn't
-  // positioned, so it widens the page.
-  ["Overview at 390px: the page scrolls sideways", "F1, slice 6"],
   ["App registration, Activity at 1280px: Activity has a row taller than 120px", "F24, slice 8"],
   // A Team's members are #391's (ui-review-at-scale.md §10).
   ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
@@ -978,6 +973,124 @@ test("the app registration lists put the Pills and the Entra tenant under a name
       expect((await cell(hrPortal)).under.map((u) => u.text)).toEqual(
         width === 1280 ? [] : [teamName],
       );
+    });
+  }
+});
+
+// The Overview's Your Teams (ui-review-at-scale.md §5.5, slice 6): at
+// 1280px it fits the page, the Team's name takes the spare width with its
+// role under it, and each numeric heading is two lines at most; under 640px
+// each Team is a block, its counts under their labels, so the page doesn't
+// scroll sideways, at 390px nor at 320px.
+test("the Overview's Your Teams fits the page at every width, its headings two lines and each Team a block on a phone", async ({
+  page,
+}) => {
+  requirePinnedBrowser(test.info().project);
+  test.setTimeout(180_000);
+  await lengthenNames(page);
+  await signIn(page, /Avery Operator/);
+  const path = scale.paths.find(([name]) => name === "Overview")?.[1] ?? "";
+  const yourTeams = page
+    .getByRole("main")
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Your Teams", level: 2 }) });
+  const table = yourTeams.getByRole("table");
+  const longRow = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: teamName }) });
+  const unbrokenName = table.getByRole("link", { name: unbrokenTeamName });
+
+  /** How many lines el takes: its content's height over its line height. */
+  const linesOf = (el: Element) => {
+    const style = getComputedStyle(el);
+    const height =
+      el.getBoundingClientRect().height -
+      parseFloat(style.paddingTop) -
+      parseFloat(style.paddingBottom) -
+      parseFloat(style.borderTopWidth) -
+      parseFloat(style.borderBottomWidth);
+    return Math.round(height / parseFloat(style.lineHeight));
+  };
+
+  for (const width of [1280, 390, 320]) {
+    await test.step(`at ${String(width)}px`, async () => {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.goto(path);
+      await expect(longRow).toBeVisible(pageReady);
+      await page.waitForLoadState("networkidle");
+      await expect(yourTeams.locator(".animate-pulse")).toHaveCount(0, pageReady);
+      await page.evaluate(() => document.fonts.ready);
+
+      // Neither the page nor the table scrolls sideways.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(
+        await table.evaluate((t) => {
+          const box = t.parentElement;
+          return box ? box.scrollWidth - box.clientWidth : -1;
+        }),
+      ).toBe(0);
+
+      // A name is two lines at most, and one with no spaces breaks inside
+      // its box rather than widening the table.
+      for (const name of [longRow.getByRole("link", { name: teamName }), unbrokenName]) {
+        expect(await name.evaluate(linesOf)).toBeLessThanOrEqual(2);
+      }
+
+      if (width === 1280) {
+        // The Team's role is words under its name, and the numeric
+        // headings wrap rather than widening the table.
+        const headings = table.locator("thead th");
+        // The row is as tall as its tallest heading, so count each text's lines.
+        const lines = await headings.evaluateAll((ths) =>
+          ths.map((th) => {
+            const text = document.createRange();
+            text.selectNodeContents(th);
+            const tops = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
+            return `${th.textContent}: ${String(tops.size)}`;
+          }),
+        );
+        expect(lines).toEqual([
+          "Team: 1",
+          "App registrations: 2",
+          "Expired, unmanaged: 2",
+          "Expiring in 30 days, unmanaged: 2",
+          "Unmanaged client secrets: 2",
+          "To decide: 1",
+        ]);
+        await expect(longRow.getByRole("cell").first()).toHaveText(`${teamName}Team owner`);
+        // The Team's column takes the spare width.
+        const [team, ...rest] = await headings.evaluateAll((ths) =>
+          ths.map((th) => th.getBoundingClientRect().width),
+        );
+        for (const other of rest) expect(team).toBeGreaterThan(2 * other);
+      } else {
+        // One column: the name, a line of the role and the app
+        // registrations, then each count under its label.
+        await expect(table.locator("thead th")).toHaveText(["Team"]);
+        await expect(longRow.getByRole("cell")).toHaveCount(1);
+        await expect(longRow).toContainText(/Team owner · \d+ app registrations?/);
+        await expect(longRow.getByRole("term")).toHaveText([
+          "Expired, unmanaged",
+          "Expiring in 30 days, unmanaged",
+          "Unmanaged client secrets",
+          "To decide",
+        ]);
+        // Each count ends at the block's right edge.
+        const edges = await longRow.evaluate((tr) => {
+          const cell = tr.querySelector("td");
+          const right = cell
+            ? cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight)
+            : 0;
+          return [...tr.querySelectorAll("dd")].map((dd) =>
+            Math.round(right - dd.getBoundingClientRect().right),
+          );
+        });
+        expect(edges).toEqual([0, 0, 0, 0]);
+      }
+
+      for (const violation of await axeInEachTheme(page, { include: "main" })) {
+        expect(violation, `axe at ${String(width)}px`).toBeUndefined();
+      }
     });
   }
 });
