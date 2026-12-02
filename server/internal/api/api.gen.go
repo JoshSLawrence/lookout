@@ -723,6 +723,7 @@ func (e Management) Valid() bool {
 
 // Defines values for NotificationDeliveryEventKind.
 const (
+	NotificationDeliveryEventKindAppRegistrationTransferred NotificationDeliveryEventKind = "app_registration_transferred"
 	NotificationDeliveryEventKindBrokenBinding              NotificationDeliveryEventKind = "broken_binding"
 	NotificationDeliveryEventKindCheckFailing               NotificationDeliveryEventKind = "check_failing"
 	NotificationDeliveryEventKindCheckRecovered             NotificationDeliveryEventKind = "check_recovered"
@@ -750,6 +751,8 @@ const (
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
 func (e NotificationDeliveryEventKind) Valid() bool {
 	switch e {
+	case NotificationDeliveryEventKindAppRegistrationTransferred:
+		return true
 	case NotificationDeliveryEventKindBrokenBinding:
 		return true
 	case NotificationDeliveryEventKindCheckFailing:
@@ -1417,6 +1420,45 @@ func (e TeamRole) Valid() bool {
 	case TeamRoleMember:
 		return true
 	case TeamRoleOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TransferResultOutcome.
+const (
+	TransferOutcomeTransferred TransferResultOutcome = "transferred"
+)
+
+// Valid indicates whether the value is a known member of the TransferResultOutcome enum.
+func (e TransferResultOutcome) Valid() bool {
+	switch e {
+	case TransferOutcomeTransferred:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TransferValueChangeValue.
+const (
+	TransferValueDeletionWarningOffset TransferValueChangeValue = "deletion_warning_offset"
+	TransferValueHeadsUpOffset         TransferValueChangeValue = "heads_up_offset"
+	TransferValueLifetime              TransferValueChangeValue = "lifetime"
+	TransferValueRotationThreshold     TransferValueChangeValue = "rotation_threshold"
+)
+
+// Valid indicates whether the value is a known member of the TransferValueChangeValue enum.
+func (e TransferValueChangeValue) Valid() bool {
+	switch e {
+	case TransferValueDeletionWarningOffset:
+		return true
+	case TransferValueHeadsUpOffset:
+		return true
+	case TransferValueLifetime:
+		return true
+	case TransferValueRotationThreshold:
 		return true
 	default:
 		return false
@@ -5854,6 +5896,51 @@ type TimeOfDay = string
 // Example: Europe/London
 type TimeZoneName = string
 
+// TransferAppRegistrationRequest defines model for TransferAppRegistrationRequest.
+type TransferAppRegistrationRequest struct {
+	// Fingerprint The preview's fingerprint.
+	Fingerprint string `json:"fingerprint"`
+
+	// TeamId The receiving Team.
+	TeamId openapi_types.UUID `json:"teamId"`
+}
+
+// TransferBinding A Rotation binding that moves with its app registration.
+type TransferBinding struct {
+	// Changes Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does.
+	Changes            []TransferValueChange `json:"changes"`
+	Id                 openapi_types.UUID    `json:"id"`
+	KeyVaultSecretName string                `json:"keyVaultSecretName"`
+
+	// RegisteredVault The Registered vault it writes to, or null for an unregistered vault.
+	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
+
+	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
+	// failed repeatedly, or failed with the current client secret close to
+	// expiry; Lookout keeps trying, and `lastError` says what to fix.
+	// `broken`: its current client secret has gone from Entra, removed by
+	// something outside Lookout; scheduled rotation and cleanup stop until
+	// a Team owner repairs it, by forcing a rotation or by adopting
+	// another client secret. `paused`: its app registration is deleted in
+	// Entra; nothing rotates or is cleaned up, and it resumes if the app
+	// registration is restored within 30 days. When several apply, the
+	// first of paused, broken and failing wins.
+	State BindingState `json:"state"`
+
+	// VaultShared Whether its Registered vault is shared with the receiving Team,
+	// or null for an unregistered vault. One that isn't keeps rotating
+	// into it, but the receiving Team can't move a binding onto it or
+	// create another there.
+	VaultShared *bool  `json:"vaultShared"`
+	VaultUri    string `json:"vaultUri"`
+}
+
+// TransferBlockedBinding A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why.
+type TransferBlockedBinding struct {
+	BindingId openapi_types.UUID `json:"bindingId"`
+	Message   string             `json:"message"`
+}
+
 // TransferOwnershipRequest defines model for TransferOwnershipRequest.
 type TransferOwnershipRequest struct {
 	// RemoveSource Remove the member from the Teams they owned, instead of making them a Team member.
@@ -5865,6 +5952,63 @@ type TransferOwnershipRequest struct {
 	// TeamIds The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams.
 	TeamIds []openapi_types.UUID `json:"teamIds"`
 }
+
+// TransferPreview defines model for TransferPreview.
+type TransferPreview struct {
+	Bindings []TransferBinding `json:"bindings"`
+
+	// Blocked The bindings that stop the transfer. It can go ahead only when this is empty.
+	Blocked []TransferBlockedBinding `json:"blocked"`
+
+	// Exemptions How many exemptions move, the app registration's own and its client secrets'.
+	Exemptions int `json:"exemptions"`
+
+	// Fingerprint What the transfer is confirmed with, so it does what this preview says.
+	Fingerprint string   `json:"fingerprint"`
+	FromTeam    TeamName `json:"fromTeam"`
+
+	// Immediate Whether you may transfer it at once, as you can manage both Teams.
+	Immediate bool     `json:"immediate"`
+	ToTeam    TeamName `json:"toTeam"`
+}
+
+// TransferResult defines model for TransferResult.
+type TransferResult struct {
+	AppRegistration AppRegistrationDetail `json:"appRegistration"`
+
+	// Bindings How many Rotation bindings moved with it.
+	Bindings int `json:"bindings"`
+
+	// Outcome `transferred`: the receiving Team claims it now.
+	Outcome TransferResultOutcome `json:"outcome"`
+}
+
+// TransferResultOutcome `transferred`: the receiving Team claims it now.
+type TransferResultOutcome string
+
+// TransferValueChange One of a Rotation binding's values that a transfer changes: as it is
+// now, under the claiming Team, and as it will be, under the receiving
+// Team's defaults.
+type TransferValueChange struct {
+	// From One of a Rotation binding's values, in days, and where it comes
+	// from: the first that applies of a Locked Organization default, a
+	// Locked Team default, the binding's own value, the Team default and
+	// the Organization default.
+	From RotationValue `json:"from"`
+
+	// OwnValueCleared Whether the binding's own value is cleared, because the receiving Team Locks it.
+	OwnValueCleared bool `json:"ownValueCleared"`
+
+	// To One of a Rotation binding's values, in days, and where it comes
+	// from: the first that applies of a Locked Organization default, a
+	// Locked Team default, the binding's own value, the Team default and
+	// the Organization default.
+	To    RotationValue            `json:"to"`
+	Value TransferValueChangeValue `json:"value"`
+}
+
+// TransferValueChangeValue defines model for TransferValueChange.Value.
+type TransferValueChangeValue string
 
 // UnregisteredVault A vault URI that Rotation bindings write to as an unregistered vault.
 type UnregisteredVault struct {
@@ -6517,6 +6661,12 @@ type ListAppRegistrationActivityParams struct {
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// PreviewAppRegistrationTransferParams defines parameters for PreviewAppRegistrationTransfer.
+type PreviewAppRegistrationTransferParams struct {
+	// TeamId The receiving Team.
+	TeamId openapi_types.UUID `form:"teamId" json:"teamId"`
+}
+
 // ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
 type ListOrganizationAuditParams struct {
 	// From Only entries written at or after this time.
@@ -6929,6 +7079,9 @@ type SetAppRegistrationExemptionJSONRequestBody = SetExemptionRequest
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
 
+// TransferAppRegistrationJSONRequestBody defines body for TransferAppRegistration for application/json ContentType.
+type TransferAppRegistrationJSONRequestBody = TransferAppRegistrationRequest
+
 // PrepareBulkActionJSONRequestBody defines body for PrepareBulkAction for application/json ContentType.
 type PrepareBulkActionJSONRequestBody = PrepareBulkActionRequest
 
@@ -7177,6 +7330,12 @@ type ServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// TransferAppRegistration Transfer an app registration to another Team
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer)
+	TransferAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// PreviewAppRegistrationTransfer Preview transferring an app registration to another Team
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview)
+	PreviewAppRegistrationTransfer(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, params PreviewAppRegistrationTransferParams)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -9296,6 +9455,92 @@ func (siw *ServerInterfaceWrapper) ReleaseAppRegistration(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TransferAppRegistration operation middleware
+func (siw *ServerInterfaceWrapper) TransferAppRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TransferAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAppRegistrationTransfer operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAppRegistrationTransfer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewAppRegistrationTransferParams
+
+	// ------------- Required query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAppRegistrationTransfer(w, r, orgSlug, appRegistrationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14066,6 +14311,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", wrapper.StopBulkAction)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", wrapper.PreviewAppRegistrationTransfer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", wrapper.TransferAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.DeleteRotationBinding)
@@ -17283,6 +17530,208 @@ func (response ReleaseAppRegistration404JSONResponse) VisitReleaseAppRegistratio
 type ReleaseAppRegistration409JSONResponse struct{ ConflictJSONResponse }
 
 func (response ReleaseAppRegistration409JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistrationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *TransferAppRegistrationJSONRequestBody
+}
+
+type TransferAppRegistrationResponseObject interface {
+	VisitTransferAppRegistrationResponse(w http.ResponseWriter) error
+}
+
+type TransferAppRegistration200JSONResponse TransferResult
+
+func (response TransferAppRegistration200JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TransferAppRegistration400JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TransferAppRegistration401JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TransferAppRegistration403JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TransferAppRegistration404JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TransferAppRegistration409JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response TransferAppRegistration413JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransferRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Params            PreviewAppRegistrationTransferParams
+}
+
+type PreviewAppRegistrationTransferResponseObject interface {
+	VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error
+}
+
+type PreviewAppRegistrationTransfer200JSONResponse TransferPreview
+
+func (response PreviewAppRegistrationTransfer200JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransfer400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewAppRegistrationTransfer400JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransfer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAppRegistrationTransfer401JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransfer403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewAppRegistrationTransfer403JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransfer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewAppRegistrationTransfer404JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAppRegistrationTransfer409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewAppRegistrationTransfer409JSONResponse) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -27314,6 +27763,12 @@ type StrictServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(ctx context.Context, request ReleaseAppRegistrationRequestObject) (ReleaseAppRegistrationResponseObject, error)
+	// TransferAppRegistration Transfer an app registration to another Team
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer)
+	TransferAppRegistration(ctx context.Context, request TransferAppRegistrationRequestObject) (TransferAppRegistrationResponseObject, error)
+	// PreviewAppRegistrationTransfer Preview transferring an app registration to another Team
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview)
+	PreviewAppRegistrationTransfer(ctx context.Context, request PreviewAppRegistrationTransferRequestObject) (PreviewAppRegistrationTransferResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -28740,6 +29195,68 @@ func (sh *strictHandler) ReleaseAppRegistration(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReleaseAppRegistrationResponseObject); ok {
 		if err := validResponse.VisitReleaseAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TransferAppRegistration operation middleware
+func (sh *strictHandler) TransferAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request TransferAppRegistrationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body TransferAppRegistrationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TransferAppRegistration(ctx, request.(TransferAppRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TransferAppRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TransferAppRegistrationResponseObject); ok {
+		if err := validResponse.VisitTransferAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAppRegistrationTransfer operation middleware
+func (sh *strictHandler) PreviewAppRegistrationTransfer(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, params PreviewAppRegistrationTransferParams) {
+	var request PreviewAppRegistrationTransferRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewAppRegistrationTransfer(ctx, request.(PreviewAppRegistrationTransferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAppRegistrationTransfer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAppRegistrationTransferResponseObject); ok {
+		if err := validResponse.VisitPreviewAppRegistrationTransferResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

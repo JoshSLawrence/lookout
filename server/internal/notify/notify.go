@@ -76,6 +76,11 @@ const (
 	// or Lookout itself approving or denying a Membership request. It goes
 	// to the requester.
 	KindMembershipRequestDecided Kind = "membership_request_decided"
+	// KindAppRegistrationTransferred is a claimed app registration moving
+	// from one Team to another (#408). It goes to the Team owners of each
+	// Team, one event each: it's a change of who's responsible, not a
+	// client secret's event, so it's in no Opt-out group.
+	KindAppRegistrationTransferred Kind = "app_registration_transferred"
 	// KindRotated is a Rotation binding's client secret being rotated. It
 	// goes to the owning Team's members and the binding's extra
 	// recipients.

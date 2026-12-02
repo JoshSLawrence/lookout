@@ -299,6 +299,10 @@ var roleMatrix = []matrixRow{
 		},
 		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
+	// A transfer to another Team the Team owner owns: it needs both Teams'
+	// Team owner, or an Organization admin.
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
 	// Exemptions, set and removed by the claiming Team's owners (D4).
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},

@@ -332,6 +332,25 @@ var isolationEndpoints = []isolationEndpoint{
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", "teamId={teamId}", nil).
+		with(func(from, to *orgFixture) []attack {
+			// Your own app registration's transfer can't name another
+			// Organization's Team.
+			return []attack{{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer-preview?teamId=" + to.teamID.String(),
+				want: []int{http.StatusNotFound, http.StatusConflict},
+			}}
+		}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", func(to *orgFixture) any {
+		return api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor be transferred to it.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer",
+			body: api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"},
+			want: []int{http.StatusNotFound, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", func(*orgFixture) any {
 		return api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true}
 	}),

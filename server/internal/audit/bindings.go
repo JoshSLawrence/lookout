@@ -211,6 +211,10 @@ var TeamDetails = map[Action][]string{
 	CleanupFailed:                   vaultKeys,
 	NoteEdited:                      vaultKeys,
 	AppRegistrationOverridesCleared: {"cleared.registeredVaultId", "cleared.registeredVault"},
+	// A transfer's entry is its two Teams': each binding's Registered
+	// vault, and whether it's shared with the receiving Team, which would
+	// tell that it's on one.
+	AppRegistrationTransferred: {"bindings.registeredVaultId", "bindings.registeredVault", "bindings.vaultShared"},
 }
 
 // vaultKeys are the details that name the Registered vault a binding is on.
@@ -226,5 +230,8 @@ var AdminDetails = map[Action][]string{
 	BindingUpdated: {
 		"from.vaultConnectionKind", "from.vaultConnectionId", "from.vaultConnectionEntraTenantId", "from.vaultConnection",
 		"to.vaultConnectionKind", "to.vaultConnectionId", "to.vaultConnectionEntraTenantId", "to.vaultConnection",
+	},
+	AppRegistrationTransferred: {
+		"bindings.vaultConnectionKind", "bindings.vaultConnectionId", "bindings.vaultConnectionEntraTenantId", "bindings.vaultConnection",
 	},
 }

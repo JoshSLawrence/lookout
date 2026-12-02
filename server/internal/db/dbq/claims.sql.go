@@ -12,6 +12,65 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearAppBindingOverrides = `-- name: ClearAppBindingOverrides :execrows
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+WHERE b.organization_id = $5 AND b.app_registration_id = $6
+  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
+    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearAppBindingOverridesParams struct {
+	Lifetime              bool
+	RotationThreshold     bool
+	HeadsUpOffset         bool
+	DeletionWarningOffset bool
+	OrganizationID        uuid.UUID
+	AppRegistrationID     uuid.UUID
+}
+
+// Clears, from an app registration's Rotation bindings, their own values of
+// those the flags name: on a transfer, the values its receiving Team
+// Locks, as locking a Team default clears them (ClearTeamLockedBindingOverrides).
+func (q *Queries) ClearAppBindingOverrides(ctx context.Context, arg ClearAppBindingOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearAppBindingOverrides,
+		arg.Lifetime,
+		arg.RotationThreshold,
+		arg.HeadsUpOffset,
+		arg.DeletionWarningOffset,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countExemptionsOfApp = `-- name: CountExemptionsOfApp :one
+SELECT count(*)::integer FROM exemptions
+WHERE organization_id = $1 AND app_registration_id = $2
+`
+
+type CountExemptionsOfAppParams struct {
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// How many exemptions an app registration has: its own and its client
+// secrets'.
+func (q *Queries) CountExemptionsOfApp(ctx context.Context, arg CountExemptionsOfAppParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countExemptionsOfApp, arg.OrganizationID, arg.AppRegistrationID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const decideClaimRequest = `-- name: DecideClaimRequest :one
 UPDATE claim_requests
 SET status = $1, decided_at = now(), decided_by = $2::uuid,
@@ -645,6 +704,80 @@ func (q *Queries) ListTeamClaimsForUpdate(ctx context.Context, arg ListTeamClaim
 	return items, nil
 }
 
+const listTransferBindings = `-- name: ListTransferBindings :many
+
+SELECT b.id, b.vault_uri, b.key_vault_secret_name, b.state,
+    b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
+    b.registered_vault_id, v.name AS registered_vault_name,
+    coalesce(v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = $1
+    ), false)::boolean AS vault_shared
+FROM rotation_bindings b
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+WHERE b.organization_id = $2 AND b.app_registration_id = $3
+ORDER BY b.created_at, b.id
+`
+
+type ListTransferBindingsParams struct {
+	ToTeamID          uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+type ListTransferBindingsRow struct {
+	ID                        uuid.UUID
+	VaultUri                  string
+	KeyVaultSecretName        string
+	State                     string
+	LifetimeDays              *int32
+	RotationThresholdDays     *int32
+	HeadsUpOffsetDays         *int32
+	DeletionWarningOffsetDays *int32
+	RegisteredVaultID         *uuid.UUID
+	RegisteredVaultName       *string
+	VaultShared               bool
+}
+
+// Transfers (#408): a claimed app registration moving to another Team,
+// with its Rotation bindings, exemptions and Notes.
+// An app registration's Rotation bindings as a transfer to the Team
+// to_team_id lists them, oldest first: each one's own values, its state,
+// the Registered vault it's on, if it's on one, and whether that vault is
+// shared with the receiving Team: false for an unregistered vault, which
+// isn't shared with anyone.
+func (q *Queries) ListTransferBindings(ctx context.Context, arg ListTransferBindingsParams) ([]ListTransferBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listTransferBindings, arg.ToTeamID, arg.OrganizationID, arg.AppRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTransferBindingsRow
+	for rows.Next() {
+		var i ListTransferBindingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.VaultUri,
+			&i.KeyVaultSecretName,
+			&i.State,
+			&i.LifetimeDays,
+			&i.RotationThresholdDays,
+			&i.HeadsUpOffsetDays,
+			&i.DeletionWarningOffsetDays,
+			&i.RegisteredVaultID,
+			&i.RegisteredVaultName,
+			&i.VaultShared,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAppRegistrationForClaim = `-- name: LockAppRegistrationForClaim :one
 SELECT id FROM app_registrations
 WHERE organization_id = $1 AND id = $2
@@ -692,4 +825,35 @@ func (q *Queries) TeamRequestedRecently(ctx context.Context, arg TeamRequestedRe
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const transferClaim = `-- name: TransferClaim :execrows
+UPDATE claims SET team_id = $1, method = 'transfer', claimed_by = $2, claimed_at = now()
+WHERE organization_id = $3 AND app_registration_id = $4 AND team_id = $5
+`
+
+type TransferClaimParams struct {
+	ToTeamID          uuid.UUID
+	ClaimedBy         *uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	FromTeamID        uuid.UUID
+}
+
+// Moves a claim from the Team from_team_id to the Team to_team_id, which
+// now claims the app registration by transfer, as of now. Its exemptions
+// follow, by their foreign key's ON UPDATE CASCADE. No row means the claim
+// isn't the giving Team's any more.
+func (q *Queries) TransferClaim(ctx context.Context, arg TransferClaimParams) (int64, error) {
+	result, err := q.db.Exec(ctx, transferClaim,
+		arg.ToTeamID,
+		arg.ClaimedBy,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+		arg.FromTeamID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -1058,6 +1058,17 @@ var requestBuilders = map[string]requestBuilder{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release": func(tg target) opRequest {
 		return tg.at(http.MethodPost, appPathOf(tg.o.freshClaimedApp())+"/release", nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": func(tg target) opRequest {
+		return tg.at(http.MethodGet, appPathOf(tg.o.freshClaimedApp())+"/transfer-preview?teamId="+tg.o.freshTeam().Id.String(), nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer": func(tg target) opRequest {
+		app, to := tg.o.freshClaimedApp(), tg.o.freshTeam()
+		h := tg.o.s.h
+		res := h.get(tg.o.admin.Client, tg.o.path("/app-registrations/"+app.Id.String()+"/transfer-preview?teamId="+to.Id.String()))
+		wantStatus(h.t, res, http.StatusOK)
+		p := decode[api.TransferPreview](h.t, res)
+		return tg.at(http.MethodPost, appPathOf(app)+"/transfer", api.TransferAppRegistrationRequest{TeamId: to.Id, Fingerprint: p.Fingerprint})
+	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
 		return tg.at(http.MethodPut, appPathOf(tg.o.freshClaimedApp())+"/exemption", api.SetExemptionRequest{Reason: "Rotated by the vendor's portal", ExpiryWarnings: true})
 	},

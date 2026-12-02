@@ -5127,6 +5127,111 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview:
+    get:
+      operationId: previewAppRegistrationTransfer
+      summary: Preview transferring an app registration to another Team
+      description: |
+        What transferring the app registration to the Team `teamId` would
+        do, as of now: the Rotation bindings that move with it, each value
+        of theirs that changes under the receiving Team's defaults, the
+        exemptions that move, and the bindings that stop the transfer
+        because their values wouldn't resolve under the receiving Team's
+        defaults (`blocked`). Team owners of the claiming Team, and
+        Organization admins, can ask, for any other Team. `immediate` says
+        whether you may transfer it at once: you can manage the receiving
+        Team too. Confirm with `fingerprint`.
+
+        An app registration that isn't claimed, or is deleted in Entra,
+        answers 409; the Team that claims it already, 400.
+      tags:
+        - claims
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - name: teamId
+          in: query
+          required: true
+          description: The receiving Team.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: What the transfer would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferPreview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer:
+    post:
+      operationId: transferAppRegistration
+      summary: Transfer an app registration to another Team
+      description: |
+        Moves the claim on the app registration from the Team that claims
+        it to the Team `teamId`, at once, with its Rotation bindings, their
+        client secrets and history, its exemptions and its Notes. Nothing
+        changes in Entra or Key Vault, and the receiving Team needs none of
+        its Entra owners. Someone who can manage both Teams, a Team owner
+        of each or an Organization admin, can; anyone else answers 403,
+        `receiving_team_forbidden` if it's the receiving Team they can't
+        manage.
+
+        From the transfer on, the bindings use the receiving Team's
+        defaults: a binding's own value of one the receiving Team Locks is
+        cleared. `fingerprint` is the preview's: if what the transfer does
+        changed since, it answers 409 `transfer_changed`, and if a binding's
+        values wouldn't resolve under the receiving Team's defaults, 409
+        `transfer_blocked`. While Lookout is cleaning up one of its client
+        secrets as an Expired client secret, it answers 409
+        `cleanup_in_progress`; one only queued for cleanup is dropped, and
+        the receiving Team can ask again. A rotation in progress finishes.
+        Each Team's Team owners are emailed.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferAppRegistrationRequest"
+      responses:
+        "200":
+          description: Transferred.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests:
     post:
       operationId: createClaimRequest
@@ -11496,6 +11601,163 @@ components:
           type: string
         keyVaultSecretName:
           type: string
+    TransferValueChange:
+      type: object
+      additionalProperties: false
+      description: |
+        One of a Rotation binding's values that a transfer changes: as it is
+        now, under the claiming Team, and as it will be, under the receiving
+        Team's defaults.
+      required:
+        - value
+        - from
+        - to
+        - ownValueCleared
+      properties:
+        value:
+          type: string
+          enum:
+            - lifetime
+            - rotation_threshold
+            - heads_up_offset
+            - deletion_warning_offset
+          x-enum-varnames:
+            - TransferValueLifetime
+            - TransferValueRotationThreshold
+            - TransferValueHeadsUpOffset
+            - TransferValueDeletionWarningOffset
+        from:
+          $ref: "#/components/schemas/RotationValue"
+        to:
+          $ref: "#/components/schemas/RotationValue"
+        ownValueCleared:
+          type: boolean
+          description: Whether the binding's own value is cleared, because the receiving Team Locks it.
+    TransferBinding:
+      type: object
+      additionalProperties: false
+      description: A Rotation binding that moves with its app registration.
+      required:
+        - id
+        - registeredVault
+        - vaultUri
+        - keyVaultSecretName
+        - state
+        - vaultShared
+        - changes
+      properties:
+        id:
+          type: string
+          format: uuid
+        registeredVault:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/BindingRegisteredVault"
+          nullable: true
+          description: The Registered vault it writes to, or null for an unregistered vault.
+        vaultUri:
+          type: string
+        keyVaultSecretName:
+          type: string
+        state:
+          $ref: "#/components/schemas/BindingState"
+        vaultShared:
+          type: boolean
+          nullable: true
+          description: |
+            Whether its Registered vault is shared with the receiving Team,
+            or null for an unregistered vault. One that isn't keeps rotating
+            into it, but the receiving Team can't move a binding onto it or
+            create another there.
+        changes:
+          type: array
+          description: Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does.
+          items:
+            $ref: "#/components/schemas/TransferValueChange"
+    TransferBlockedBinding:
+      type: object
+      additionalProperties: false
+      description: A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why.
+      required:
+        - bindingId
+        - message
+      properties:
+        bindingId:
+          type: string
+          format: uuid
+        message:
+          type: string
+    TransferPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - fromTeam
+        - toTeam
+        - immediate
+        - fingerprint
+        - exemptions
+        - bindings
+        - blocked
+      properties:
+        fromTeam:
+          $ref: "#/components/schemas/TeamName"
+        toTeam:
+          $ref: "#/components/schemas/TeamName"
+        immediate:
+          type: boolean
+          description: Whether you may transfer it at once, as you can manage both Teams.
+        fingerprint:
+          type: string
+          description: What the transfer is confirmed with, so it does what this preview says.
+        exemptions:
+          type: integer
+          minimum: 0
+          description: How many exemptions move, the app registration's own and its client secrets'.
+        bindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/TransferBinding"
+        blocked:
+          type: array
+          description: The bindings that stop the transfer. It can go ahead only when this is empty.
+          items:
+            $ref: "#/components/schemas/TransferBlockedBinding"
+    TransferAppRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - teamId
+        - fingerprint
+      properties:
+        teamId:
+          type: string
+          format: uuid
+          description: The receiving Team.
+        fingerprint:
+          type: string
+          maxLength: 200
+          description: The preview's fingerprint.
+    TransferResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - appRegistration
+        - bindings
+      properties:
+        outcome:
+          type: string
+          enum:
+            - transferred
+          x-enum-varnames:
+            - TransferOutcomeTransferred
+          description: "`transferred`: the receiving Team claims it now."
+        appRegistration:
+          $ref: "#/components/schemas/AppRegistrationDetail"
+        bindings:
+          type: integer
+          minimum: 0
+          description: How many Rotation bindings moved with it.
     VaultUri:
       type: string
       minLength: 1
@@ -13557,6 +13819,7 @@ components:
             - claim_request_decided
             - membership_request_submitted
             - membership_request_decided
+            - app_registration_transferred
             - rotated
             - rotation_failed
             - connection_rotated

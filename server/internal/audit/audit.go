@@ -127,6 +127,11 @@ func Account(id uuid.UUID, role Role) Actor { return Actor{AccountID: &id, Role:
 type Related struct {
 	AppRegistration *uuid.UUID
 	Team            *uuid.UUID
+	// OtherTeam is a second Team the entry belongs to, besides Team, which
+	// it needs: a transfer's is the Team that gave the app registration,
+	// while Team is the one that received it. A Team's Activity keeps the
+	// entries related to it either way (Filter.Team).
+	OtherTeam *uuid.UUID
 	// EntraTenant is the Entra tenant's tenant ID.
 	EntraTenant *uuid.UUID
 }
@@ -191,6 +196,7 @@ func Record(ctx context.Context, q *dbq.Queries, e Entry) error {
 		Details:           raw,
 		AppRegistrationID: e.Related.AppRegistration,
 		TeamID:            e.Related.Team,
+		OtherTeamID:       e.Related.OtherTeam,
 		EntraTenantID:     e.Related.EntraTenant,
 	})
 	if err != nil {
@@ -241,7 +247,8 @@ type Filter struct {
 	Action Action
 	Group  Group
 	// Team, AppRegistration and EntraTenant keep the entries related to
-	// them (Entry.Related). EntraTenant is a tenant ID.
+	// them (Entry.Related): Team, those related to it as either of their
+	// Teams (Related.OtherTeam). EntraTenant is a tenant ID.
 	Team, AppRegistration, EntraTenant *uuid.UUID
 	// KeyVaultConnection keeps the entries about a Key Vault connection,
 	// those it's the target of (TargetKeyVaultConnection), by Lookout's ID
@@ -401,8 +408,14 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 	if f.System {
 		add("e.actor_account_id IS NULL", "", nil)
 	}
+	// An entry relates to a Team as its Team or its other Team, each read
+	// from its own index, so a Team's entries are those two branches,
+	// merged, as an action group's actions are. No entry is in both: its
+	// two Teams differ (migration 00079).
+	teamConds := []string{""}
 	if f.Team != nil {
-		add("e.team_id = @team_id", "team_id", *f.Team)
+		teamConds = []string{"e.team_id = @team_id", "e.other_team_id = @team_id"}
+		args["team_id"] = *f.Team
 	}
 	if f.AppRegistration != nil {
 		add("e.app_registration_id = @app_registration_id", "app_registration_id", *f.AppRegistration)
@@ -448,26 +461,42 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 		actions = ActionsIn(f.Group)
 	}
 	pageIDs := func(more ...string) string {
-		return "SELECT e.id FROM audit_entries e\n    WHERE " + strings.Join(append(slices.Clip(where), more...), "\n      AND ") +
+		var conds []string
+		for _, c := range more {
+			if c != "" {
+				conds = append(conds, c)
+			}
+		}
+		return "SELECT e.id FROM audit_entries e\n    WHERE " + strings.Join(append(slices.Clip(where), conds...), "\n      AND ") +
 			"\n    ORDER BY e.organization_id, e.id DESC\n    LIMIT @limit"
 	}
-	var ids string
+	actionConds := []string{""}
 	switch len(actions) {
 	case 0:
-		ids = pageIDs()
 	case 1:
 		args["action"] = string(actions[0])
-		ids = pageIDs("e.action = @action")
+		actionConds = []string{"e.action = @action"}
 	default:
-		branches := make([]string, len(actions))
+		actionConds = make([]string, len(actions))
 		for i, a := range actions {
 			name := fmt.Sprintf("action_%d", i)
 			args[name] = string(a)
-			branches[i] = "(" + pageIDs("e.action = @"+name) + ")"
+			actionConds[i] = "e.action = @" + name
 		}
-		ids = "SELECT id FROM (\n    " + strings.Join(branches, "\n    UNION ALL\n    ") + "\n    ) branches\n    ORDER BY id DESC\n    LIMIT @limit"
 	}
-	return ids, args
+	var branches []string
+	for _, t := range teamConds {
+		for _, a := range actionConds {
+			branches = append(branches, pageIDs(t, a))
+		}
+	}
+	if len(branches) == 1 {
+		return branches[0], args
+	}
+	for i, b := range branches {
+		branches[i] = "(" + b + ")"
+	}
+	return "SELECT id FROM (\n    " + strings.Join(branches, "\n    UNION ALL\n    ") + "\n    ) branches\n    ORDER BY id DESC\n    LIMIT @limit", args
 }
 
 // ListOrganization returns a page of an Organization's audit log that f
@@ -490,7 +519,7 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	}
 	for i, e := range entries {
 		keys := f.WithoutDetails[Action(e.Action)]
-		if v := f.TeamDetailsSeenBy; v != nil && (e.TeamID == nil || !slices.Contains(v.Teams, *e.TeamID)) {
+		if v := f.TeamDetailsSeenBy; v != nil && !seenByTeam(v, e.TeamID) && !seenByTeam(v, e.OtherTeamID) {
 			keys = append(slices.Clip(keys), TeamDetails[Action(e.Action)]...)
 		}
 		if !f.AdminDetails {
@@ -508,6 +537,11 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 		return Page{}, err
 	}
 	return p, nil
+}
+
+// seenByTeam reports whether team is one of v's Teams.
+func seenByTeam(v *Viewer, team *uuid.UUID) bool {
+	return team != nil && slices.Contains(v.Teams, *team)
 }
 
 // withoutKeys is the JSON object details without keys. A key such as

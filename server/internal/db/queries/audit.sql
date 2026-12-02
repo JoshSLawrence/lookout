@@ -1,9 +1,9 @@
 -- name: InsertAuditEntry :exec
 -- The only way rows reach audit_entries: it's append-only.
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
-    app_registration_id, team_id, entra_tenant_id)
+    app_registration_id, team_id, other_team_id, entra_tenant_id)
 VALUES (@organization_id, @actor_account_id, @acting_role, @action, @target_type, @target_id, @details,
-    @app_registration_id, @team_id, @entra_tenant_id);
+    @app_registration_id, @team_id, @other_team_id, @entra_tenant_id);
 
 -- name: ListPlatformAuditEntries :many
 -- One page of the platform audit log, newest first: the actions given, such

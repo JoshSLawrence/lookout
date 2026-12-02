@@ -2783,6 +2783,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview transferring an app registration to another Team
+         * @description What transferring the app registration to the Team `teamId` would
+         *     do, as of now: the Rotation bindings that move with it, each value
+         *     of theirs that changes under the receiving Team's defaults, the
+         *     exemptions that move, and the bindings that stop the transfer
+         *     because their values wouldn't resolve under the receiving Team's
+         *     defaults (`blocked`). Team owners of the claiming Team, and
+         *     Organization admins, can ask, for any other Team. `immediate` says
+         *     whether you may transfer it at once: you can manage the receiving
+         *     Team too. Confirm with `fingerprint`.
+         *
+         *     An app registration that isn't claimed, or is deleted in Entra,
+         *     answers 409; the Team that claims it already, 400.
+         */
+        get: operations["previewAppRegistrationTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer an app registration to another Team
+         * @description Moves the claim on the app registration from the Team that claims
+         *     it to the Team `teamId`, at once, with its Rotation bindings, their
+         *     client secrets and history, its exemptions and its Notes. Nothing
+         *     changes in Entra or Key Vault, and the receiving Team needs none of
+         *     its Entra owners. Someone who can manage both Teams, a Team owner
+         *     of each or an Organization admin, can; anyone else answers 403,
+         *     `receiving_team_forbidden` if it's the receiving Team they can't
+         *     manage.
+         *
+         *     From the transfer on, the bindings use the receiving Team's
+         *     defaults: a binding's own value of one the receiving Team Locks is
+         *     cleared. `fingerprint` is the preview's: if what the transfer does
+         *     changed since, it answers 409 `transfer_changed`, and if a binding's
+         *     values wouldn't resolve under the receiving Team's defaults, 409
+         *     `transfer_blocked`. While Lookout is cleaning up one of its client
+         *     secrets as an Expired client secret, it answers 409
+         *     `cleanup_in_progress`; one only queued for cleanup is dropped, and
+         *     the receiving Team can ask again. A rotation in progress finishes.
+         *     Each Team's Team owners are emailed.
+         */
+        post: operations["transferAppRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": {
         parameters: {
             query?: never;
@@ -6039,6 +6108,76 @@ export interface components {
             keyVaultSecretName: string;
         };
         /**
+         * @description One of a Rotation binding's values that a transfer changes: as it is
+         *     now, under the claiming Team, and as it will be, under the receiving
+         *     Team's defaults.
+         */
+        TransferValueChange: {
+            /** @enum {string} */
+            value: "lifetime" | "rotation_threshold" | "heads_up_offset" | "deletion_warning_offset";
+            from: components["schemas"]["RotationValue"];
+            to: components["schemas"]["RotationValue"];
+            /** @description Whether the binding's own value is cleared, because the receiving Team Locks it. */
+            ownValueCleared: boolean;
+        };
+        /** @description A Rotation binding that moves with its app registration. */
+        TransferBinding: {
+            /** Format: uuid */
+            id: string;
+            /** @description The Registered vault it writes to, or null for an unregistered vault. */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
+            vaultUri: string;
+            keyVaultSecretName: string;
+            state: components["schemas"]["BindingState"];
+            /**
+             * @description Whether its Registered vault is shared with the receiving Team,
+             *     or null for an unregistered vault. One that isn't keeps rotating
+             *     into it, but the receiving Team can't move a binding onto it or
+             *     create another there.
+             */
+            vaultShared: boolean | null;
+            /** @description Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does. */
+            changes: components["schemas"]["TransferValueChange"][];
+        };
+        /** @description A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why. */
+        TransferBlockedBinding: {
+            /** Format: uuid */
+            bindingId: string;
+            message: string;
+        };
+        TransferPreview: {
+            fromTeam: components["schemas"]["TeamName"];
+            toTeam: components["schemas"]["TeamName"];
+            /** @description Whether you may transfer it at once, as you can manage both Teams. */
+            immediate: boolean;
+            /** @description What the transfer is confirmed with, so it does what this preview says. */
+            fingerprint: string;
+            /** @description How many exemptions move, the app registration's own and its client secrets'. */
+            exemptions: number;
+            bindings: components["schemas"]["TransferBinding"][];
+            /** @description The bindings that stop the transfer. It can go ahead only when this is empty. */
+            blocked: components["schemas"]["TransferBlockedBinding"][];
+        };
+        TransferAppRegistrationRequest: {
+            /**
+             * Format: uuid
+             * @description The receiving Team.
+             */
+            teamId: string;
+            /** @description The preview's fingerprint. */
+            fingerprint: string;
+        };
+        TransferResult: {
+            /**
+             * @description `transferred`: the receiving Team claims it now.
+             * @enum {string}
+             */
+            outcome: "transferred";
+            appRegistration: components["schemas"]["AppRegistrationDetail"];
+            /** @description How many Rotation bindings moved with it. */
+            bindings: number;
+        };
+        /**
          * @description A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
          *     a DNS suffix the deployment allows for sovereign clouds. Lookout
          *     stores it lowercase, with a trailing slash.
@@ -7143,7 +7282,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "app_registration_transferred" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
             recipient: string;
             /**
              * @description Why the email went to the recipient, which its footer says too:
@@ -11128,6 +11267,74 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    previewAppRegistrationTransfer: {
+        parameters: {
+            query: {
+                /** @description The receiving Team. */
+                teamId: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the transfer would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transferAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferAppRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Transferred. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     createClaimRequest: {
