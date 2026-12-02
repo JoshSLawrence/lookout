@@ -403,7 +403,11 @@ function DefaultsForm({
   // The API has the last word, in case it knows a rule this page doesn't.
   const refused = form.errorOf("defaults");
   if (refused instanceof ValidationFailedError) {
+    const capped = [...caps.values()];
     for (const v of refused.violations) {
+      // The API says a policy's limit once for each Entra tenant; the page
+      // already says it once for all, where it knows the policies.
+      if (capped.some((c) => c.rule === v.rule && c.field === v.field)) continue;
       const list = (errors[v.field] ??= []);
       if (!list.includes(v.message)) list.push(v.message);
     }
