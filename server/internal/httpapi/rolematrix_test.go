@@ -362,6 +362,16 @@ var roleMatrix = []matrixRow{
 		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
 		expect: inOrg(notFound, notFound, allowed, allowed)},
+	// Members and Invitations in bulk select from their own list, which only
+	// those who may see it may (bulk-actions.md slice 8): a Team's members
+	// and Organization admins for a Team's; Organization admins for the
+	// directory and the Invitations.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "a Team's members", build: prepareBulkTeamMembers,
+		expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "the member directory", build: prepareBulkMembers,
+		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "the Invitations", build: prepareBulkInvitations,
+		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
 
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},

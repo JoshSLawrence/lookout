@@ -2560,6 +2560,23 @@ export interface paths {
          *     `teamsTake` sums what the Teams to do take with them, and each row
          *     that was to do as it was prepared says its own (`takes`).
          *
+         *     `team_members.remove` removes each of a Team's members from it,
+         *     `members.remove` each member from the Organization, and
+         *     `invitations.revoke` and `invitations.resend` revoke or resend each
+         *     Invitation, each as its single action does. Each selects from its own
+         *     list: `ids`, or that list's own search, `memberQuery`, for a Team's
+         *     member list or the member directory, or `invitationQuery`. A
+         *     `team_members.remove` needs `selection.teamId`, the Team whose list
+         *     it is, and no other action takes one. Only those who may see the list
+         *     may select from it, as for the list: a Team's members and
+         *     Organization admins for a Team's, Organization admins for the
+         *     directory and the Invitations; anyone else gets 403. The person
+         *     themself is skipped (`self`), and so is a Team's only Team owner
+         *     (`last_team_owner`), as one Remove asks who takes over; a Team member
+         *     who isn't one of its Team owners sees each row skipped (`forbidden`).
+         *     An Invitation accepted, declined or revoked already is skipped
+         *     (`answered`).
+         *
          *     A prepared bulk action can be started for 15 minutes, by the
          *     Account that prepared it; then it's deleted.
          */
@@ -2668,6 +2685,13 @@ export interface paths {
          *     A `teams.delete`'s phrase is "delete 3 Teams". One of a single Team
          *     asks for that Team's name instead, typed exactly, as one Delete Team
          *     does. It emails no one, as one Delete Team doesn't.
+         *
+         *     A `team_members.remove`'s or a `members.remove`'s phrase is "remove
+         *     12 members", an `invitations.revoke`'s "revoke 8 Invitations" and an
+         *     `invitations.resend`'s "resend 8 Invitations". They take nothing
+         *     else: a `team_members.remove`'s Team is the one it was prepared for.
+         *     Each Invitation an `invitations.resend` resends is emailed on its own,
+         *     to its own address, once it ends.
          *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409
@@ -6614,11 +6638,14 @@ export interface components {
          *     request for each, for a Team, with one justification;
          *     `requests.approve` and `requests.deny` decide each request, a claim
          *     request or a Membership request, with one optional reason;
-         *     `requests.cancel` withdraws each of the person's own requests; and
-         *     `teams.delete` deletes each Team.
+         *     `requests.cancel` withdraws each of the person's own requests;
+         *     `teams.delete` deletes each Team; `team_members.remove` removes each
+         *     of a Team's members from it; `members.remove` removes each member
+         *     from the Organization; and `invitations.revoke` and
+         *     `invitations.resend` revoke or resend each Invitation.
          * @enum {string}
          */
-        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel" | "teams.delete";
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel" | "teams.delete" | "team_members.remove" | "members.remove" | "invitations.revoke" | "invitations.resend";
         /**
          * @description `prepared`, until it's started; then `running`, until it has no rows
          *     left to do, when it's `finished`; or `stopped`.
@@ -6637,16 +6664,44 @@ export interface components {
          * @description Which rows: `ids`, those ticked by hand, or every row of the list
          *     that matches a query, less `except`: `query` for an app registration
          *     list, `requestQuery` for the Requests view, `teamQuery` for the
-         *     Teams list. Exactly one of `ids`, `query`, `requestQuery` and
-         *     `teamQuery`, and the query of the action's own list.
+         *     Teams list, `memberQuery` for a Team's member list or the member
+         *     directory, `invitationQuery` for the Invitations. Exactly one of
+         *     `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
+         *     `invitationQuery`, and the query of the action's own list.
          */
         BulkSelection: {
             ids?: string[];
             query?: components["schemas"]["AppRegistrationListQuery"];
             requestQuery?: components["schemas"]["RequestListQuery"];
             teamQuery?: components["schemas"]["TeamListQuery"];
-            /** @description Rows the query matches that were unticked, by ID. Only with `query`, `requestQuery` or `teamQuery`. */
+            memberQuery?: components["schemas"]["MemberListQuery"];
+            invitationQuery?: components["schemas"]["InvitationListQuery"];
+            /**
+             * Format: uuid
+             * @description The Team whose members a `team_members.remove` removes, whose member list `ids` and `memberQuery` are of. Only for that action, which needs it.
+             */
+            teamId?: string;
+            /** @description Rows the query matches that were unticked, by ID. Only with a query. */
             except?: string[];
+        };
+        /**
+         * @description A list of people's search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/members`, or of
+         *     `GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members`, as an object,
+         *     but for `cursor`, `limit` and `countOnly`. The server parses both
+         *     with the same code, so its rows are exactly those the list totals.
+         */
+        MemberListQuery: {
+            q?: string;
+        };
+        /**
+         * @description The Invitations list's search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/invitations`, as an object, but for
+         *     `cursor`, `limit` and `countOnly`. The server parses both with the
+         *     same code, so its rows are exactly those the list totals.
+         */
+        InvitationListQuery: {
+            q?: string;
         };
         PrepareBulkActionRequest: {
             action: components["schemas"]["BulkActionName"];
@@ -6697,12 +6752,18 @@ export interface components {
              *     Team, or whoever asked to join, gone; for an Approve, of a claim
              *     request, `connection_app_registration`, `already_claimed` or
              *     `deleted_in_entra`, and of a Membership request,
-             *     `already_on_team`; and for a Cancel, `not_requester`. For a
-             *     Delete of Teams: as it was prepared, `forbidden`, when the person
-             *     isn't a Team owner of it or an Organization admin; or as it ran,
+             *     `already_on_team`; for a Cancel, `not_requester`. For a Delete
+             *     of Teams: as it was prepared, `forbidden`, when the person isn't
+             *     a Team owner of it or an Organization admin; or as it ran,
              *     `already_deleted`, when someone else deleted it first. A person
              *     who stops being one as it runs fails the rows left, rather than
-             *     skipping them.
+             *     skipping them. For a Remove, as it was prepared or as it ran:
+             *     `self`, the person themself; `last_team_owner`, a Team's only
+             *     Team owner; for a Team's, `forbidden`, for someone who isn't its
+             *     Team owner nor an Organization admin; and as it ran,
+             *     `not_member`, someone no longer on the Team or in the
+             *     Organization, or `last_admin`. For a Revoke or a Resend:
+             *     `answered`, an Invitation accepted, declined or revoked already.
              */
             reason: string;
             /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
@@ -6766,10 +6827,10 @@ export interface components {
             estimatedSeconds: number;
             /**
              * Format: uuid
-             * @description The Team a Claim claims for, or a Request requests for, once it has started. Absent once that Team is deleted.
+             * @description The Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes. Absent once that Team is deleted.
              */
             teamId?: string;
-            /** @description The name of the Team a Claim claims for, or a Request requests for, once it has started, which stays once the Team is deleted. */
+            /** @description The name of the Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes, which stays once the Team is deleted. */
             teamName?: string;
             /**
              * Format: date-time
@@ -6810,6 +6871,8 @@ export interface components {
             query?: components["schemas"]["AppRegistrationListQuery"];
             requestQuery?: components["schemas"]["RequestListQuery"];
             teamQuery?: components["schemas"]["TeamListQuery"];
+            memberQuery?: components["schemas"]["MemberListQuery"];
+            invitationQuery?: components["schemas"]["InvitationListQuery"];
             /** @description How many IDs were sent, for `ids`. */
             ids?: number;
             /** @description How many rows were unticked, for `query`. */

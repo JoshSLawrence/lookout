@@ -10,7 +10,8 @@ import (
 
 // InvitationMailer implements tenancy.InvitationMailer: it records an
 // Invitation event, addressed to the invited address, in the transaction
-// that sends or resends the Invitation.
+// that sends or resends the Invitation. A bulk Resend's is held, and sent
+// once the bulk action ends (§8.7).
 type InvitationMailer struct {
 	Recorder *Recorder
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. The email links to the
@@ -31,6 +32,9 @@ func (im InvitationMailer) SendInvitation(ctx context.Context, tx pgx.Tx, e tena
 			ExpiresAt:        e.ExpiresAt,
 			AccountURL:       im.PublicBaseURL + "/account",
 		},
+		// A bulk Resend's are held until it ends, then sent each on its
+		// own: an Invitation is to one address, and never merges.
+		BulkActionID: e.BulkActionID,
 	})
 	return err
 }

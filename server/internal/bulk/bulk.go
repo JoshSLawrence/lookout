@@ -20,8 +20,12 @@
 // counting once against the Requests an Account may submit in an hour;
 // requests.approve, requests.deny and requests.cancel, which decide or
 // cancel claim requests and Membership requests from the Requests view, as
-// packages claims and tenancy decide or cancel one; and teams.delete, which
-// deletes Teams from the Teams list, as package tenancy's Delete Team does.
+// packages claims and tenancy decide or cancel one; teams.delete, which
+// deletes Teams from the Teams list, as package tenancy's Delete Team does;
+// and team_members.remove, members.remove, invitations.revoke and
+// invitations.resend, which remove members from a Team or the
+// Organization, and revoke or resend Invitations, as package tenancy does
+// one (members.go).
 //
 // A row's emails are held, and sent as one for each kind and recipients
 // once the bulk action ends or stops (notify.Recorder.SendHeld, §8.7).
@@ -84,12 +88,34 @@ const (
 	// DeleteTeams deletes each Team, as one Delete Team does, releasing its
 	// claims and cancelling its pending requests (bulk-actions.md slice 7).
 	DeleteTeams Action = "teams.delete"
+	// RemoveTeamMembers removes each of a Team's members from it, as one
+	// Remove does, but never the person running it, nor, as it names no
+	// replacements, the Team's last Team owner (bulk-actions.md slice 8).
+	RemoveTeamMembers Action = "team_members.remove"
+	// RemoveMembers removes each member from the Organization, as one
+	// Remove does, with the same exceptions.
+	RemoveMembers Action = "members.remove"
+	// RevokeInvitations revokes each pending Invitation, as one Revoke does.
+	RevokeInvitations Action = "invitations.revoke"
+	// ResendInvitations resends each pending Invitation, as one Resend does:
+	// each is emailed on its own, once the bulk action ends.
+	ResendInvitations Action = "invitations.resend"
 )
 
 // Valid reports whether a is an Action.
 func (a Action) Valid() bool {
 	switch a {
 	case CleanUpExpired, Claim, Request, Approve, Deny, Cancel, DeleteTeams:
+		return true
+	}
+	return a.onMembers()
+}
+
+// onMembers reports whether a is of a list of people or of Invitations,
+// rather than of app registrations (members.go).
+func (a Action) onMembers() bool {
+	switch a {
+	case RemoveTeamMembers, RemoveMembers, RevokeInvitations, ResendInvitations:
 		return true
 	}
 	return false
@@ -271,15 +297,35 @@ type TeamQuery struct {
 	Raw json.RawMessage
 }
 
+// SearchQuery is a list's search, as its endpoint parses it: the lists of
+// people and of Invitations have a search and nothing else.
+type SearchQuery struct {
+	// Q is the search, or nil for every row.
+	Q *string
+	// Raw is the query as it was sent, kept with the bulk action as Query's
+	// is. Never a secret: a search for a name or an address.
+	Raw json.RawMessage
+}
+
 // Selection is which rows: IDs ticked by hand, or every row Query, for an
-// app registration list, Requests, for the Requests view, or Teams, for the
-// Teams list, matches but Except.
+// app registration list, Requests, for the Requests view, Teams, for the
+// Teams list, or Members or Invitations, for a list of people or of
+// Invitations, matches but Except.
 type Selection struct {
 	IDs      []uuid.UUID
 	Query    *Query
 	Requests *RequestQuery
 	Teams    *TeamQuery
 	Except   []uuid.UUID
+	// Members is a list of people's search: the member directory's, or a
+	// Team's member list's, for a Remove.
+	Members *SearchQuery
+	// Invitations is the Invitations list's search, for a Revoke or a
+	// Resend.
+	Invitations *SearchQuery
+	// Team is the Team whose members a team_members.remove is of, which
+	// it needs, and no other action takes.
+	Team *uuid.UUID
 }
 
 func (sel Selection) validate(action Action) error {
@@ -345,6 +391,13 @@ func (sel Selection) record() selectionRecord {
 	}
 	if sel.Requests != nil {
 		raw := sel.Requests.Raw
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
+	}
+	if sq := sel.searchQuery(); sq != nil {
+		raw := sq.Raw
 		if len(raw) == 0 {
 			raw = json.RawMessage("{}")
 		}
@@ -523,7 +576,13 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 	if !action.Valid() {
 		return BulkAction{}, fmt.Errorf("%w: unknown action %q", ErrInvalidSelection, action)
 	}
-	if err := sel.validate(action); err != nil {
+	if action.onMembers() {
+		if err := sel.validateMembers(action); err != nil {
+			return BulkAction{}, err
+		}
+	} else if sel.Members != nil || sel.Invitations != nil || sel.Team != nil {
+		return BulkAction{}, fmt.Errorf("%w: %s doesn't select by memberQuery, invitationQuery or teamId", ErrInvalidSelection, action)
+	} else if err := sel.validate(action); err != nil {
 		return BulkAction{}, err
 	}
 	record, err := json.Marshal(sel.record())
@@ -547,6 +606,8 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 			n, err = insertRequestItems(ctx, tx, q, id, action, m, sel)
 		case action.onTeams():
 			n, err = insertTeamItems(ctx, tx, id, m, sel)
+		case action.onMembers():
+			n, err = insertMemberItems(ctx, tx, q, id, action, m, sel)
 		default:
 			n, err = insertItems(ctx, tx, id, action, m, sel, now, expiredBefore)
 		}
@@ -628,6 +689,7 @@ var Reasons = []string{
 	"already_claimed", "not_entra_owner", "owners_out_of_date", "request_pending",
 	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester",
 	"already_deleted",
+	"self", "last_team_owner", "last_admin", "not_member", "answered",
 }
 
 // Items returns a page of a bulk action's rows, in the list's order, after
@@ -824,6 +886,9 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		}
 		if teamID != nil {
 			details["teamId"], details["team"] = teamID.String(), *teamName
+		} else if full.TeamID != nil && full.TeamName != nil {
+			// A team_members.remove's Team, which it was prepared for.
+			details["teamId"], details["team"] = full.TeamID.String(), *full.TeamName
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: m.MemberActor(role), Action: audit.BulkActionStarted,
@@ -1039,6 +1104,12 @@ func confirmPhrase(action Action, rows, clientSecrets int) string {
 		return "cancel " + groupDigits(rows) + " requests"
 	case DeleteTeams:
 		return "delete " + groupDigits(rows) + " Teams"
+	case RemoveTeamMembers, RemoveMembers:
+		return "remove " + groupDigits(rows) + " members"
+	case RevokeInvitations:
+		return "revoke " + groupDigits(rows) + " Invitations"
+	case ResendInvitations:
+		return "resend " + groupDigits(rows) + " Invitations"
 	}
 	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
 }

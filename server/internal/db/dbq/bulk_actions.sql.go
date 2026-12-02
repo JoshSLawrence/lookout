@@ -1090,6 +1090,24 @@ func (q *Queries) SetBulkActionOwnersReadAt(ctx context.Context, id uuid.UUID) e
 	return err
 }
 
+const setBulkActionTeam = `-- name: SetBulkActionTeam :exec
+UPDATE bulk_actions SET team_id = $1, team_name = $2
+WHERE id = $3 AND status = 'prepared'
+`
+
+type SetBulkActionTeamParams struct {
+	TeamID   *uuid.UUID
+	TeamName *string
+	ID       uuid.UUID
+}
+
+// Records the Team a team_members.remove is of, as it's prepared: the Team
+// whose member list it was chosen from.
+func (q *Queries) SetBulkActionTeam(ctx context.Context, arg SetBulkActionTeamParams) error {
+	_, err := q.db.Exec(ctx, setBulkActionTeam, arg.TeamID, arg.TeamName, arg.ID)
+	return err
+}
+
 const setBulkWriteBudget = `-- name: SetBulkWriteBudget :exec
 UPDATE bulk_write_budgets SET full_at = $1 WHERE entra_tenant_id = $2
 `
@@ -1105,7 +1123,8 @@ func (q *Queries) SetBulkWriteBudget(ctx context.Context, arg SetBulkWriteBudget
 }
 
 const startBulkAction = `-- name: StartBulkAction :exec
-UPDATE bulk_actions SET status = 'running', started_at = now(), team_id = $1, team_name = $2,
+UPDATE bulk_actions SET status = 'running', started_at = now(),
+    team_id = coalesce($1, team_id), team_name = coalesce($2, team_name),
     justification = $3, reason = $4
 WHERE id = $5 AND status = 'prepared'
 `
@@ -1120,7 +1139,8 @@ type StartBulkActionParams struct {
 
 // Starts a prepared bulk action, for team_id's Team, named team_name, if
 // its action is for one (a Claim's or a Request's), with a Request's
-// justification, or an Approve's or a Deny's reason, if it was given one.
+// justification, or an Approve's or a Deny's reason, if it was given one. A
+// team_members.remove keeps the Team it was prepared for (SetBulkActionTeam).
 func (q *Queries) StartBulkAction(ctx context.Context, arg StartBulkActionParams) error {
 	_, err := q.db.Exec(ctx, startBulkAction,
 		arg.TeamID,

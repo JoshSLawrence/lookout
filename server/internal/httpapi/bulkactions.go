@@ -66,7 +66,32 @@ func (s *Server) PrepareBulkAction(ctx context.Context, req api.PrepareBulkActio
 		}
 		sel.Teams = &bulk.TeamQuery{Filter: teamListFilter(tq.Q, tq.Mine), Raw: raw}
 	}
+	sel.Team = in.TeamId
+	if mq := in.MemberQuery; mq != nil {
+		raw, err := json.Marshal(mq)
+		if err != nil {
+			return nil, err
+		}
+		sel.Members = &bulk.SearchQuery{Q: mq.Q, Raw: raw}
+	}
+	if iq := in.InvitationQuery; iq != nil {
+		raw, err := json.Marshal(iq)
+		if err != nil {
+			return nil, err
+		}
+		sel.Invitations = &bulk.SearchQuery{Q: iq.Q, Raw: raw}
+	}
 	b, err := s.Bulk.Prepare(ctx, m, bulk.Action(req.Body.Action), sel)
+	switch {
+	case errors.Is(err, tenancy.ErrForbidden):
+		// Only Organization admins see the member directory and the
+		// Invitations (ADR-0012), so only they select from them.
+		return apiError{status: http.StatusForbidden, code: "forbidden",
+			message: "Only Organization admins can see the Organization's members and Invitations, so only they can act on them in bulk."}, nil
+	case errors.Is(err, tenancy.ErrTeamNotFound):
+		return apiError{status: http.StatusNotFound, code: "team_not_found",
+			message: "This Organization has no such Team. It may have been deleted: reload the list of Teams."}, nil
+	}
 	if err != nil {
 		return bulkFailure(err)
 	}
@@ -253,7 +278,9 @@ func bulkFailure(err error) (apiError, error) {
 	var running *bulk.RunningLimitError
 	switch {
 	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter), errors.Is(err, tenancy.ErrInvalidRequestFilter),
-		errors.Is(err, tenancy.ErrInvalidTeamFilter):
+		errors.Is(err, tenancy.ErrInvalidTeamFilter),
+		errors.Is(err, tenancy.ErrInvalidMemberFilter), errors.Is(err, tenancy.ErrInvalidTeamMemberFilter),
+		errors.Is(err, tenancy.ErrInvalidInvitationFilter):
 		return badRequest(err.Error() + ". Check the selection against openapi.yaml."), nil
 	case errors.Is(err, bulk.ErrNoneFound):
 		return apiError{status: http.StatusNotFound, code: "not_found",
@@ -318,6 +345,16 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 			var q api.TeamListQuery
 			if json.Unmarshal(b.Selection.Query, &q) == nil {
 				out.Selection.TeamQuery = &q
+			}
+		case b.Action == bulk.RemoveTeamMembers, b.Action == bulk.RemoveMembers:
+			var q api.MemberListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.MemberQuery = &q
+			}
+		case b.Action == bulk.RevokeInvitations, b.Action == bulk.ResendInvitations:
+			var q api.InvitationListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.InvitationQuery = &q
 			}
 		default:
 			var q api.AppRegistrationListQuery

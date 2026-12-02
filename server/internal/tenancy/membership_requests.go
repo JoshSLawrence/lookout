@@ -566,8 +566,11 @@ func (s *Service) cancelTeamRequests(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 
 // cancelMemberRequests cancels, automatically, every pending Membership
 // request of a member being removed from the Organization, under
-// RemoveMember's lock.
-func (s *Service) cancelMemberRequests(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, accountID uuid.UUID) error {
+// RemoveMember's lock: for a bulk action's row, bulkActionID, whose ID each
+// audit entry gets.
+func (s *Service) cancelMemberRequests(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, accountID uuid.UUID,
+	bulkActionID *uuid.UUID,
+) error {
 	pending, err := q.ListPendingMembershipRequestsByForUpdate(ctx, dbq.ListPendingMembershipRequestsByForUpdateParams{
 		OrganizationID: m.OrgID, RequestedBy: &accountID,
 	})
@@ -575,7 +578,7 @@ func (s *Service) cancelMemberRequests(ctx context.Context, tx pgx.Tx, q *dbq.Qu
 		return fmt.Errorf("list the member's pending Membership requests: %w", err)
 	}
 	for _, r := range pending {
-		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "No longer a member of the Organization.", true, actor, nil); err != nil {
+		if err := s.decideRequest(ctx, tx, q, m, r, RequestCancelled, "No longer a member of the Organization.", true, actor, bulkActionID); err != nil {
 			return err
 		}
 	}

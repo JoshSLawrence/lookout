@@ -270,9 +270,13 @@ const (
 	AppRegistrationsClaim          BulkActionName = "app_registrations.claim"
 	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
 	AppRegistrationsRequest        BulkActionName = "app_registrations.request"
+	InvitationsResend              BulkActionName = "invitations.resend"
+	InvitationsRevoke              BulkActionName = "invitations.revoke"
+	MembersRemove                  BulkActionName = "members.remove"
 	RequestsApprove                BulkActionName = "requests.approve"
 	RequestsCancel                 BulkActionName = "requests.cancel"
 	RequestsDeny                   BulkActionName = "requests.deny"
+	TeamMembersRemove              BulkActionName = "team_members.remove"
 	TeamsDelete                    BulkActionName = "teams.delete"
 )
 
@@ -285,11 +289,19 @@ func (e BulkActionName) Valid() bool {
 		return true
 	case AppRegistrationsRequest:
 		return true
+	case InvitationsResend:
+		return true
+	case InvitationsRevoke:
+		return true
+	case MembersRemove:
+		return true
 	case RequestsApprove:
 		return true
 	case RequestsCancel:
 		return true
 	case RequestsDeny:
+		return true
+	case TeamMembersRemove:
 		return true
 	case TeamsDelete:
 		return true
@@ -2253,8 +2265,11 @@ type BulkAction struct {
 	// request for each, for a Team, with one justification;
 	// `requests.approve` and `requests.deny` decide each request, a claim
 	// request or a Membership request, with one optional reason;
-	// `requests.cancel` withdraws each of the person's own requests; and
-	// `teams.delete` deletes each Team.
+	// `requests.cancel` withdraws each of the person's own requests;
+	// `teams.delete` deletes each Team; `team_members.remove` removes each
+	// of a Team's members from it; `members.remove` removes each member
+	// from the Organization; and `invitations.revoke` and
+	// `invitations.resend` revoke or resend each Invitation.
 	Action BulkActionName `json:"action"`
 
 	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
@@ -2312,10 +2327,10 @@ type BulkAction struct {
 	StoppedAt     *time.Time       `json:"stoppedAt,omitempty"`
 	StoppedByName *string          `json:"stoppedByName,omitempty"`
 
-	// TeamId The Team a Claim claims for, or a Request requests for, once it has started. Absent once that Team is deleted.
+	// TeamId The Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes. Absent once that Team is deleted.
 	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 
-	// TeamName The name of the Team a Claim claims for, or a Request requests for, once it has started, which stays once the Team is deleted.
+	// TeamName The name of the Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes, which stays once the Team is deleted.
 	TeamName *string `json:"teamName,omitempty"`
 
 	// TeamsTake For a Delete of Teams, what deleting Teams takes with them, as each
@@ -2412,8 +2427,11 @@ type BulkActionList struct {
 // request for each, for a Team, with one justification;
 // `requests.approve` and `requests.deny` decide each request, a claim
 // request or a Membership request, with one optional reason;
-// `requests.cancel` withdraws each of the person's own requests; and
-// `teams.delete` deletes each Team.
+// `requests.cancel` withdraws each of the person's own requests;
+// `teams.delete` deletes each Team; `team_members.remove` removes each
+// of a Team's members from it; `members.remove` removes each member
+// from the Organization; and `invitations.revoke` and
+// `invitations.resend` revoke or resend each Invitation.
 type BulkActionName string
 
 // BulkActionRequestKinds For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
@@ -2428,8 +2446,21 @@ type BulkActionSelectionSummary struct {
 	Except *int `json:"except,omitempty"`
 
 	// Ids How many IDs were sent, for `ids`.
-	Ids  *int                           `json:"ids,omitempty"`
-	Kind BulkActionSelectionSummaryKind `json:"kind"`
+	Ids *int `json:"ids,omitempty"`
+
+	// InvitationQuery The Invitations list's search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/invitations`, as an object, but for
+	// `cursor`, `limit` and `countOnly`. The server parses both with the
+	// same code, so its rows are exactly those the list totals.
+	InvitationQuery *InvitationListQuery           `json:"invitationQuery,omitempty"`
+	Kind            BulkActionSelectionSummaryKind `json:"kind"`
+
+	// MemberQuery A list of people's search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/members`, or of
+	// `GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members`, as an object,
+	// but for `cursor`, `limit` and `countOnly`. The server parses both
+	// with the same code, so its rows are exactly those the list totals.
+	MemberQuery *MemberListQuery `json:"memberQuery,omitempty"`
 
 	// Query The master list's search, filters and order: the query parameters of
 	// `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
@@ -2484,12 +2515,18 @@ type BulkActionSkip struct {
 	// Team, or whoever asked to join, gone; for an Approve, of a claim
 	// request, `connection_app_registration`, `already_claimed` or
 	// `deleted_in_entra`, and of a Membership request,
-	// `already_on_team`; and for a Cancel, `not_requester`. For a
-	// Delete of Teams: as it was prepared, `forbidden`, when the person
-	// isn't a Team owner of it or an Organization admin; or as it ran,
+	// `already_on_team`; for a Cancel, `not_requester`. For a Delete
+	// of Teams: as it was prepared, `forbidden`, when the person isn't
+	// a Team owner of it or an Organization admin; or as it ran,
 	// `already_deleted`, when someone else deleted it first. A person
 	// who stops being one as it runs fails the rows left, rather than
-	// skipping them.
+	// skipping them. For a Remove, as it was prepared or as it ran:
+	// `self`, the person themself; `last_team_owner`, a Team's only
+	// Team owner; for a Team's, `forbidden`, for someone who isn't its
+	// Team owner nor an Organization admin; and as it ran,
+	// `not_member`, someone no longer on the Team or in the
+	// Organization, or `last_admin`. For a Revoke or a Resend:
+	// `answered`, an Invitation accepted, declined or revoked already.
 	Reason string `json:"reason"`
 }
 
@@ -2515,12 +2552,27 @@ type BulkActionTeamTakes struct {
 // BulkSelection Which rows: `ids`, those ticked by hand, or every row of the list
 // that matches a query, less `except`: `query` for an app registration
 // list, `requestQuery` for the Requests view, `teamQuery` for the
-// Teams list. Exactly one of `ids`, `query`, `requestQuery` and
-// `teamQuery`, and the query of the action's own list.
+// Teams list, `memberQuery` for a Team's member list or the member
+// directory, `invitationQuery` for the Invitations. Exactly one of
+// `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
+// `invitationQuery`, and the query of the action's own list.
 type BulkSelection struct {
-	// Except Rows the query matches that were unticked, by ID. Only with `query`, `requestQuery` or `teamQuery`.
+	// Except Rows the query matches that were unticked, by ID. Only with a query.
 	Except *[]openapi_types.UUID `json:"except,omitempty"`
 	Ids    *[]openapi_types.UUID `json:"ids,omitempty"`
+
+	// InvitationQuery The Invitations list's search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/invitations`, as an object, but for
+	// `cursor`, `limit` and `countOnly`. The server parses both with the
+	// same code, so its rows are exactly those the list totals.
+	InvitationQuery *InvitationListQuery `json:"invitationQuery,omitempty"`
+
+	// MemberQuery A list of people's search: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/members`, or of
+	// `GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members`, as an object,
+	// but for `cursor`, `limit` and `countOnly`. The server parses both
+	// with the same code, so its rows are exactly those the list totals.
+	MemberQuery *MemberListQuery `json:"memberQuery,omitempty"`
 
 	// Query The master list's search, filters and order: the query parameters of
 	// `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
@@ -2534,6 +2586,9 @@ type BulkSelection struct {
 	// there, and the server parses both with the same code, so its rows
 	// are exactly those the tab totals.
 	RequestQuery *RequestListQuery `json:"requestQuery,omitempty"`
+
+	// TeamId The Team whose members a `team_members.remove` removes, whose member list `ids` and `memberQuery` are of. Only for that action, which needs it.
+	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
 
 	// TeamQuery The Teams list's search and toggle: the query parameters of
 	// `GET /api/v1/orgs/{orgSlug}/teams`, as an object, but for `cursor`,
@@ -3450,6 +3505,14 @@ type InvitationList struct {
 	Total int `json:"total"`
 }
 
+// InvitationListQuery The Invitations list's search: the query parameters of
+// `GET /api/v1/orgs/{orgSlug}/invitations`, as an object, but for
+// `cursor`, `limit` and `countOnly`. The server parses both with the
+// same code, so its rows are exactly those the list totals.
+type InvitationListQuery struct {
+	Q *string `json:"q,omitempty"`
+}
+
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
 type InvitationStatus string
 
@@ -3723,6 +3786,15 @@ type MemberList struct {
 
 	// Total How many members match `q`, on all pages together. 0 with close matches.
 	Total int `json:"total"`
+}
+
+// MemberListQuery A list of people's search: the query parameters of
+// `GET /api/v1/orgs/{orgSlug}/members`, or of
+// `GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members`, as an object,
+// but for `cursor`, `limit` and `countOnly`. The server parses both
+// with the same code, so its rows are exactly those the list totals.
+type MemberListQuery struct {
+	Q *string `json:"q,omitempty"`
 }
 
 // MemberSearchResults defines model for MemberSearchResults.
@@ -4334,15 +4406,20 @@ type PrepareBulkActionRequest struct {
 	// request for each, for a Team, with one justification;
 	// `requests.approve` and `requests.deny` decide each request, a claim
 	// request or a Membership request, with one optional reason;
-	// `requests.cancel` withdraws each of the person's own requests; and
-	// `teams.delete` deletes each Team.
+	// `requests.cancel` withdraws each of the person's own requests;
+	// `teams.delete` deletes each Team; `team_members.remove` removes each
+	// of a Team's members from it; `members.remove` removes each member
+	// from the Organization; and `invitations.revoke` and
+	// `invitations.resend` revoke or resend each Invitation.
 	Action BulkActionName `json:"action"`
 
 	// Selection Which rows: `ids`, those ticked by hand, or every row of the list
 	// that matches a query, less `except`: `query` for an app registration
 	// list, `requestQuery` for the Requests view, `teamQuery` for the
-	// Teams list. Exactly one of `ids`, `query`, `requestQuery` and
-	// `teamQuery`, and the query of the action's own list.
+	// Teams list, `memberQuery` for a Team's member list or the member
+	// directory, `invitationQuery` for the Invitations. Exactly one of
+	// `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
+	// `invitationQuery`, and the query of the action's own list.
 	Selection BulkSelection `json:"selection"`
 }
 

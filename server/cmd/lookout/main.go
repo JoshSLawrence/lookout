@@ -404,9 +404,12 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// bulk Requests request as one Request does; bulk Approves, Denies and
 	// Cancels decide or cancel claim requests and Membership requests as one
 	// does; bulk Deletes delete Teams as one Delete Team does, releasing what
-	// each claims. Their rows' emails go once each ends.
+	// each claims; bulk Removes remove members, and bulk Revokes and Resends
+	// revoke and resend Invitations, as one does. Their rows' emails go once
+	// each ends.
 	claimer := claims.New(pool, entra.New(pool, cfg.MasterKey, set.Azure.Graph, log), recorder, cfg.PublicBaseURL, log)
-	teams := tenancy.New(pool, nil, log, tenancy.WithTeamReleaser(claimer),
+	teams := tenancy.New(pool, notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}, log,
+		tenancy.WithTeamReleaser(claimer),
 		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}))
 	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks,
 		worker.WithClaims(claimer, teams, recorder))
