@@ -1341,7 +1341,8 @@ test("a person lands on the Rotation bindings: they're in the first screen, a ro
     expect(rows.filter((r) => r.bottom <= 800).length).toBeGreaterThanOrEqual(3);
     // The seventh's last rotation failed, which takes a second line to say.
     for (const [n, r] of rows.entries()) expect(r.height).toBeLessThanOrEqual(n === 6 ? 80 : 68);
-    const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret$/ });
+    // Named by what's seen, then its vault.
+    const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret, / });
     expect(await link.evaluate((a) => a.scrollWidth > a.clientWidth)).toBe(true);
     await expect(link).toHaveAttribute("title", /-0-client-secret$/);
     // Cut short, it's still on one line; and nothing scrolls sideways, even in the table.
@@ -1464,6 +1465,8 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
   const { org } = await bindHrPortal(page, "E2E Marked");
   // Each is named vault first, by its unregistered vault's host (#398).
   const named = (name: string) => vaultFirst(org, name);
+  // A row's link: what's seen, then its vault.
+  const linkName = (name: string) => `${name}, e2e-${org.suffix.slice(-8)}.vault.azure.net`;
   let shown: { id: string; keyVaultSecretName: string }[] = [];
   const { path, bound } = await patchDetail(page, (d) => {
     d.bindings = shown;
@@ -1572,12 +1575,12 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     // After the panel itself.
     expect(reached.slice(1)).toEqual([
       "Show only those",
-      "contoso-payroll-api-production-client-secret",
+      linkName("contoso-payroll-api-production-client-secret"),
       `More actions for ${named("contoso-payroll-api-production-client-secret")}`,
-      "payroll-reporting-client-secret",
+      linkName("payroll-reporting-client-secret"),
       `Write now to ${named("payroll-reporting-client-secret")}`,
       `More actions for ${named("payroll-reporting-client-secret")}`,
-      "payroll-ledger-sync-client-secret",
+      linkName("payroll-ledger-sync-client-secret"),
     ]);
     const more = page.getByRole("button", {
       name: `More actions for ${named("payroll-webhook-client-secret")}`,
