@@ -84,9 +84,12 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   // On a phone, what a request asks stays in view beside its actions,
   // rather than under them, and the page doesn't scroll sideways.
   await page.setViewportSize({ width: 390, height: 844 });
+  // The request's own row, with its actions: the expanded row under it,
+  // still open, names Mallory too.
   const row = page
     .getByRole("table", { name: "Requests to decide" })
-    .getByRole("row", { name: /Mallory Spoofer/ });
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: `Approve ${request}` }) });
   const approveButton = row.getByRole("button", { name: `Approve ${request}` });
   const summary = [
     row.getByText("Mallory Spoofer", { exact: true }),
