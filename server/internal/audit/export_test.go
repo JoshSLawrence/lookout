@@ -9,3 +9,6 @@ import (
 func ListSQL(orgID uuid.UUID, f Filter, before int64, limit int32) (string, pgx.NamedArgs) {
 	return f.listSQL(orgID, before, limit)
 }
+
+// WithoutKeys exposes withoutKeys, which leaves out what a reader may not see.
+var WithoutKeys = withoutKeys
