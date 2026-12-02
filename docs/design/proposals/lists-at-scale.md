@@ -552,7 +552,7 @@ The header's one action group, for a Team owner:
 - **A Team member who isn't an owner** sees `Subscribe` · | · `Leave Team…`. Leaving is then the last action, as the one that removes something of theirs.
 - **An Organization admin who isn't on the Team** has no Leave Team….
 - **"Leave Team" leaves your own row**, both the red button a member has and the item in an owner's ⋯ menu (`pages/org/TeamPage.tsx:542`). One place for an action. Your row's ⋯ keeps what it has for anyone else: changing the role.
-- On a phone the primary is stretched and the rest wrap under it, as the header does today. At 390px they fit one line.
+- On a phone the primary is stretched and the rest wrap under it, as the header does today. *As built (#466): the primary is a line of its own. At 390px the rest don't fit one line: Leave Team… and Subscribe share the second, and Delete Team… wraps to the right end of the third, as the action that removes the object, last of several, sits at the right end of its line in every header (direction.md §3, Page header), so it isn't under Leave Team….*
 
 **The dialog**, a `ConfirmDialog` as today, with the subject under the title:
 
