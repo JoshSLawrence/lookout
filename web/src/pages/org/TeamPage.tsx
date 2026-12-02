@@ -1129,7 +1129,7 @@ function MemberRow({
                       onAction("remove", menuButton.current);
                     }}
                   >
-                    Remove
+                    Remove…
                   </DropdownMenuItem>
                 )}
               </DropdownMenu>
