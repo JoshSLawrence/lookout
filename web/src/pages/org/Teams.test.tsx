@@ -1686,13 +1686,14 @@ describe("Teams for members who aren't Organization admins", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/fabrikam/teams/${payments.id}`);
-    // Last sign-ins are for Organization admins.
+    // Last sign-ins are for Organization admins. A Team owner selects rows,
+    // to remove them in bulk, from the box column, first.
     const members = await screen.findByRole("table", { name: "Members of Payments" });
     expect(
       within(members)
         .getAllByRole("columnheader")
         .map((c) => c.textContent),
-    ).toEqual(["Name", "Team role", "Actions"]);
+    ).toEqual(["Select", "Name", "Team role", "Actions"]);
     await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a member to the Payments Team" });
     await userEvent.type(

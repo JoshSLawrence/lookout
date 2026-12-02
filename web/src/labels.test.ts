@@ -1293,4 +1293,51 @@ describe("bulk action labels", () => {
       ),
     ).toBe("Deleted 3 Teams; 1 failed");
   });
+
+  it("says a bulk Remove's Team or the Organization, and a Revoke's or a Resend's Invitations", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", {
+          action: "team_members.remove",
+          rows: 12,
+          skipped: 1,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Started removing 12 members from the Payments Team, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: "team_members.remove",
+          done: 3,
+          notStarted: 4,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Stopped removing members from the Payments Team: 3 members removed, 4 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "members.remove", done: 1, failed: 2 }),
+      ),
+    ).toBe("Removed 1 member from the Organization; 2 failed");
+    expect(
+      describeAuditEntry(bulk("bulk_action.started", { action: "invitations.revoke", rows: 8 })),
+    ).toBe("Started revoking 8 Invitations");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: "invitations.resend",
+          done: 1,
+          notStarted: 2,
+          failed: 0,
+        }),
+      ),
+    ).toBe("Stopped resending Invitations: 1 Invitation resent, 2 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "invitations.resend", done: 8, failed: 0 }),
+      ),
+    ).toBe("Resent 8 Invitations");
+  });
 });

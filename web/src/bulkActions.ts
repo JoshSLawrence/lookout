@@ -5,6 +5,14 @@ import type {
   BulkActionName,
   Team,
 } from "./api/client";
+import {
+  memberEndingLead,
+  memberIng,
+  memberNoun,
+  memberSkippedWords,
+  memberTitle,
+  onMembers,
+} from "./bulkMembers";
 import { cleanableExpired } from "./expiredCleanup";
 import { canBeClaimed, counted, isConnection } from "./labels";
 import type { RequestItem, RequestsSearch } from "./requests";
@@ -262,9 +270,11 @@ export function onRequests(action: BulkActionName): boolean {
   return action.startsWith("requests.");
 }
 
-/** What a bulk action's rows are: "request", "Team", or "app registration". */
+/** What a bulk action's rows are: "request", "Team", "member", "Invitation" or "app registration". */
 export function rowNoun(action: BulkActionName): string {
-  return onRequests(action) ? "request" : onTeams(action) ? "Team" : "app registration";
+  if (onRequests(action)) return "request";
+  if (onTeams(action)) return "Team";
+  return onMembers(action) ? memberNoun(action) : "app registration";
 }
 
 /**
@@ -344,6 +354,10 @@ export const bulkActionTitles: Record<BulkActionName, string> = {
   "requests.deny": "Deny requests",
   "requests.cancel": "Cancel requests",
   "teams.delete": "Delete Teams",
+  "team_members.remove": memberTitle("team_members.remove"),
+  "members.remove": memberTitle("members.remove"),
+  "invitations.revoke": memberTitle("invitations.revoke"),
+  "invitations.resend": memberTitle("invitations.resend"),
 };
 
 /**
@@ -550,6 +564,7 @@ function skippedAsItRanWords(b: BulkAction): string[] {
   if (b.action === "app_registrations.request") return requestSkippedWords(b);
   if (onRequests(b.action)) return decisionSkippedWords(b);
   if (onTeams(b.action)) return deleteSkippedWords(b);
+  if (onMembers(b.action)) return memberSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
   const askedAgain = skippedFor(b, "asked_again");
   return [
@@ -769,6 +784,7 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   if (b.action === "app_registrations.request") return requestEnding(b);
   if (onRequests(b.action)) return decisionEnding(b);
   if (onTeams(b.action)) return deleteEnding(b);
+  if (onMembers(b.action)) return memberEnding(b);
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
     // Every row failed, or the rest were skipped as it ran: it says which.
@@ -928,7 +944,51 @@ function ing(b: BulkAction): string {
       return `${decisionWords[b.action]?.ing ?? ""} requests`;
     case "teams.delete":
       return "Deleting Teams";
+    case "team_members.remove":
+    case "members.remove":
+    case "invitations.revoke":
+    case "invitations.resend":
+      return memberIng(b);
   }
+}
+
+/**
+ * How a Remove, a Revoke or a Resend ended: "Removed 38 members from the
+ * Payments Team.", with what was skipped as it ran; with failures, a
+ * warning; nothing done, danger if any failed.
+ */
+function memberEnding(b: BulkAction): BulkLine {
+  const failed = b.counts.failed;
+  const n = (k: number) => k.toLocaleString();
+  const skipped = memberSkippedWords(b);
+  const seeFailed = `See the ${n(failed)} that failed`;
+  const lead = memberEndingLead(b);
+  if (b.counts.done === 0) {
+    const rest =
+      failed === 0
+        ? skipped.join(" ")
+        : skipped.length === 0
+          ? failed === 1
+            ? "It failed."
+            : `All ${n(failed)} failed.`
+          : [`${n(failed)} failed.`, ...skipped].join(" ");
+    return {
+      tone: failed > 0 ? "danger" : "info",
+      running: false,
+      lead,
+      rest,
+      see: failed > 0 ? seeFailed : "See each result",
+      failed: failed > 0,
+    };
+  }
+  return {
+    tone: failed > 0 ? "warning" : "success",
+    running: false,
+    lead,
+    rest: [failed > 0 && `${n(failed)} failed.`, ...skipped].filter(Boolean).join(" "),
+    see: failed > 0 ? seeFailed : "See each result",
+    failed: failed > 0,
+  };
 }
 
 /** What a bulk action's line says to a screen reader: its words, with the true count. */

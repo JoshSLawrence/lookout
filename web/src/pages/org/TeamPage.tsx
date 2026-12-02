@@ -29,9 +29,12 @@ import {
   teamMemberListQuery,
   teamQuery,
 } from "../../api/queries";
+import { removeTeamMembers } from "../../bulkMembers";
 import { TeamActivity } from "../../components/Activity";
+import { BulkLines } from "../../components/BulkActions";
 import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard } from "../../components/Digests";
+import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamDefaultsPanel } from "../../components/TeamDefaults";
@@ -69,6 +72,8 @@ import {
   PageHeader,
   Pill,
   SearchBox,
+  SelectCell,
+  SelectionBar,
   Select,
   SkeletonRows,
   Table,
@@ -771,8 +776,61 @@ function MembersPanel({
   const closest = list.data?.pages[0]?.members.length ?? 0;
   const label = `Members of ${team.name}`;
 
+  // Selection (bulk-actions.md slice 8), for those who manage the Team, the
+  // only ones a bulk Remove applies to: of the rows ticked or every member
+  // that matches the search.
+  const selectable = team.canManage;
+  const bulk = useMemberBulkSelection<TeamMember>({
+    orgSlug,
+    queryKey: teamMemberListQuery(orgSlug, team.id, q === undefined ? {} : { q }, paged.foot.rows)
+      .queryKey,
+    rows: selectable ? members : [],
+    id: (m) => m.account.id,
+    total,
+    q,
+    plural: "members",
+    actions: [
+      {
+        ...removeTeamMembers,
+        applies: (m) => removeTeamMembers.applies({ self: m.account.id === myId }),
+      },
+    ],
+    query: (except) => ({ teamId: team.id, memberQuery: q === undefined ? {} : { q }, except }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const status = (covered: boolean) =>
+    searching ? (
+      <ListStatus count={wholeCount} noun="member" searching covered={covered} className="" />
+    ) : closeMatches ? (
+      <ListStatus
+        count={0}
+        of={wholeCount}
+        noun="member"
+        qualifiers={[
+          quoted,
+          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
+        ]}
+        covered={covered}
+        className=""
+      />
+    ) : (
+      <ListStatus
+        count={total}
+        of={q === undefined ? undefined : wholeCount}
+        noun="member"
+        qualifiers={[quoted]}
+        loaded={paged.status}
+        covered={covered}
+        className=""
+      />
+    );
+  const skeletonHead = selectable
+    ? [{ label: "Select", hidden: true, className: "w-10" }, ...columns]
+    : columns;
+
   return (
     <>
+      <BulkLines orgSlug={orgSlug} of="team_members" teamId={team.id} />
       <SearchBox
         box={box}
         label="Search this Team’s members"
@@ -782,33 +840,25 @@ function MembersPanel({
       />
       <div ref={root} className="mt-4">
         <ErrorAlert error={list.error} />
-        {searching ? (
-          <ListStatus count={wholeCount} noun="member" searching />
-        ) : closeMatches ? (
-          <ListStatus
-            count={0}
-            of={wholeCount}
-            noun="member"
-            qualifiers={[
-              quoted,
-              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-            ]}
+        {selectable ? (
+          <SelectionBar
+            status={status}
+            words={bulk.words}
+            label="Actions for the selected members"
+            actions={bulk.barActions}
+            onSelectAll={bulk.selection.selectAllMatching}
+            onClear={bulk.selection.clear}
           />
         ) : (
-          <ListStatus
-            count={total}
-            of={q === undefined ? undefined : wholeCount}
-            noun="member"
-            qualifiers={[quoted]}
-            loaded={paged.status}
-          />
+          <div className="mb-2.5">{status(false)}</div>
         )}
+        {bulk.dialog}
         {members === undefined ? (
           !list.isError && (
             <>
               <p className="sr-only">Loading members…</p>
-              <Table head={columns} label={label}>
-                <SkeletonRows columns={columns.length} />
+              <Table head={skeletonHead} label={label}>
+                <SkeletonRows columns={skeletonHead.length} />
               </Table>
             </>
           )
@@ -842,11 +892,31 @@ function MembersPanel({
                 <p>Nothing matches “{q}” exactly. These are close.</p>
               </Callout>
             )}
-            <Table head={columns} label={label}>
+            <Table
+              head={columns}
+              label={label}
+              selection={
+                selectable
+                  ? {
+                      head: bulk.selection.head,
+                      label: `Select all ${members.length.toLocaleString()} shown`,
+                      onToggle: bulk.selection.toggleShown,
+                    }
+                  : undefined
+              }
+            >
               {members.map((m) => (
                 <MemberRow
                   key={m.account.id}
                   member={m}
+                  selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
+                  onSelect={
+                    selectable
+                      ? (on, shift) => {
+                          bulk.selection.toggle(m.account.id, on, shift);
+                        }
+                      : undefined
+                  }
                   team={team}
                   showSignIn={showSignIns}
                   compact={compact}
@@ -919,6 +989,8 @@ function focusPageTitle() {
  */
 function MemberRow({
   member,
+  selected = false,
+  onSelect,
   team,
   showSignIn,
   compact,
@@ -927,6 +999,10 @@ function MemberRow({
   onAction,
 }: {
   member: TeamMember;
+  /** Whether it's ticked, in a table with selection. */
+  selected?: boolean;
+  /** Ticks or unticks it, in a table with selection; shift, with Shift held, the rows between (bulk-actions.md §5). */
+  onSelect?: (on: boolean, shift: boolean) => void;
   team: Team;
   /** Whether to show their last sign-in, which only Organization admins see. */
   showSignIn: boolean;
@@ -951,7 +1027,10 @@ function MemberRow({
   const menu = canRemove || (team.canManage && compact);
 
   return (
-    <tr>
+    <tr data-selected={selected || undefined}>
+      {onSelect && (
+        <SelectCell checked={selected} label={`Select ${name}`} onChange={onSelect} top={compact} />
+      )}
       <Cell className={cx(compact && "w-full")}>
         <div className="flex items-center gap-2.5">
           <Avatar name={name} size="sm" />
