@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests the e2e job's check that CI's e2e shards ran every test between
 # them, as .github/workflows/ci.yml runs it, for as many shards as its
-# matrix has, and gallery_shard (lookout.sh), which spares a shard of only
-# the gallery's tests the stack. `mise run test:shell` runs it.
+# matrix has, and the checks of a run's projects (lookout.sh) that spare a
+# run of only the gallery's tests the stack. `mise run test:shell` runs it.
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -124,16 +124,18 @@ else
   expect_match "with a test run in two shards, it fails" "ran in e2e-results-1 and e2e-results-2: \\[chromium\\] › a.spec.ts › test 1" "$output"
 fi
 
-# A shard whose arguments name only the gallery's projects needs no stack;
-# one with any other project does.
-log_step "gallery_shard"
+# A run whose tests are all in the gallery's projects needs no stack; one
+# with any other project does. Its projects come from a shard's arguments or
+# from the JSON list of its tests.
+log_step "A run's projects"
 # shard_args NAME WANT ARGS... -> write ARGS, one a line, as `e2e-shards.ts
-# plan` prints a shard's, and check gallery_shard says WANT (yes or no).
+# plan` prints a shard's, and check gallery_projects_only says WANT (yes or
+# no) of their projects.
 shard_args() {
   local name="$1" want="$2" got=no
   shift 2
   printf '%s\n' "$@" >"$work/args"
-  if gallery_shard "$work/args"; then got=yes; fi
+  if gallery_projects_only "$(shard_projects "$work/args")"; then got=yes; fi
   expect "$name" "$want" "$got"
 }
 shard_args "components.spec.ts's shard, components and components-visual, needs no stack" yes \
@@ -145,6 +147,38 @@ shard_args "so does one with visual, or scale" no --project=visual --project=sca
 shard_args "a project whose name only ends like the gallery's needs it" no --project=xcomponents
 shard_args "and so does one with more after a gallery project's name" no --project=components-extra
 shard_args "arguments with no project need the stack" no '/a\.spec\.ts$'
+
+# listed NAME WANT_GALLERY WANT_SCREENSHOTS PROJECT:COUNT... -> a --list JSON
+# report with COUNT tests in each PROJECT, and check what its projects say:
+# whether it's only the gallery's, and whether it needs the screenshot
+# browser. The list is long, as a run of many specs is: a check that stops
+# reading early must not change the answer.
+listed() {
+  local name="$1" want_gallery="$2" want_screenshots="$3" projects gallery=no screenshots=no
+  shift 3
+  printf '%s\n' "$@" | awk -F: '
+    BEGIN { printf "{\"suites\": [{\"title\": \"a.spec.ts\", \"file\": \"a.spec.ts\", \"specs\": [" }
+    {
+      for (i = 0; i < $2; i++) {
+        printf "%s{\"title\": \"test %d of a long title to fill the list\", \"file\": \"a.spec.ts\", \"tests\": [{\"projectName\": \"%s\", \"status\": \"skipped\"}]}", sep, i, $1
+        sep = ","
+      }
+    }
+    END { print "]}]}" }
+  ' >"$work/list.json"
+  projects="$(cd "$root/web" && listed_projects "$work/list.json")"
+  if gallery_projects_only "$projects"; then gallery=yes; fi
+  if needs_screenshot_browser "$projects"; then screenshots=yes; fi
+  expect "$name" "$want_gallery/$want_screenshots" "$gallery/$screenshots"
+}
+listed "a long list of only the gallery's tests needs no stack" yes yes \
+  components:3000 components-visual:3000
+listed "a long list with one test that isn't the gallery's needs the stack" no no \
+  components:3000 chromium:1
+listed "and one with the gallery's tests after many others needs it too" no yes \
+  chromium:3000 visual:3000 components:1
+listed "a long list of chromium's tests needs no screenshot browser" no no chromium:6000
+listed "one with the scale test needs it" no yes chromium:3000 scale:1
 
 [[ "$failures" -eq 0 ]] || die "$failures e2e check test(s) failed. See the errors above."
 log_ok "e2e check tests passed"
