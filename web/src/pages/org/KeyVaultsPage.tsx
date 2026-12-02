@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { KeyRound, Plus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { RegisteredVault } from "../../api/client";
 import {
@@ -17,7 +17,7 @@ import {
   SharingFields,
 } from "../../components/KeyVaults";
 import { PageAction } from "../../components/TabbedPage";
-import { HealthSummary } from "../../components/VaultHealth";
+import { HealthPill, HealthSummary } from "../../components/VaultHealth";
 import {
   Button,
   Callout,
@@ -29,6 +29,7 @@ import {
   Field,
   Input,
   ListStatus,
+  Name,
   Pill,
   SkeletonRows,
   Table,
@@ -48,6 +49,7 @@ import {
   type SharingDraft,
 } from "../../keyVaults";
 import { counted, plural, registersTeamDefaultVault } from "../../labels";
+import { useWidth } from "../../useWidth";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -58,6 +60,10 @@ const head: Column[] = [
   "Health",
   { label: "Bindings", kind: "num" },
 ];
+
+/** Below this width, each vault is a block: its name, its Pills, then a line of the rest. */
+const COMPACT_WIDTH = 640;
+const compactHead: Column[] = ["Vault"];
 
 /**
  * The Key Vaults page's Vaults tab, for Organization admins: the Registered
@@ -75,6 +81,12 @@ export function KeyVaultsPage() {
   // vault replaced that, the list it was in.
   const opener = useRef<HTMLElement | null>(null);
   const unregistered = useRef<HTMLHeadingElement>(null);
+  // The table's width: under 640px, as on a phone, each vault is a block.
+  // Unmeasured, such as before the first layout, assume room for all.
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const compact = width !== 0 && width < COMPACT_WIDTH;
+  const columns = compact ? compactHead : head;
   const register = (vaultUri: string, from: HTMLElement) => {
     opener.current = from;
     setDialog((d) => ({ open: true, startUri: vaultUri, key: d.key + 1 }));
@@ -95,24 +107,26 @@ export function KeyVaultsPage() {
         </Button>
       </PageAction>
       <VaultsStatus vaults={vaults.data} />
-      {vaults.isPending && (
-        <>
-          <p className="sr-only">Loading Key Vaults…</p>
-          <Table head={head} label="Registered vaults">
-            <SkeletonRows columns={head.length} />
-          </Table>
-        </>
-      )}
-      <ErrorAlert error={vaults.error} />
-      {vaults.data?.length === 0 && (
-        <EmptyState icon={KeyRound} title="No Registered vaults yet">
-          Register one, and choose which Teams may bind their app registrations to it. Nothing
-          changes for the Rotation bindings you have.
-        </EmptyState>
-      )}
-      {vaults.data && vaults.data.length > 0 && (
-        <VaultTable orgSlug={orgSlug} vaults={vaults.data} />
-      )}
+      <div ref={root}>
+        {vaults.isPending && (
+          <>
+            <p className="sr-only">Loading Key Vaults…</p>
+            <Table head={columns} label="Registered vaults">
+              <SkeletonRows columns={columns.length} />
+            </Table>
+          </>
+        )}
+        <ErrorAlert error={vaults.error} />
+        {vaults.data?.length === 0 && (
+          <EmptyState icon={KeyRound} title="No Registered vaults yet">
+            Register one, and choose which Teams may bind their app registrations to it. Nothing
+            changes for the Rotation bindings you have.
+          </EmptyState>
+        )}
+        {vaults.data && vaults.data.length > 0 && (
+          <VaultTable orgSlug={orgSlug} vaults={vaults.data} compact={compact} />
+        )}
+      </div>
       <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
       <RegisterDialog
         key={dialog.key}
@@ -147,73 +161,159 @@ function VaultsStatus({ vaults }: { vaults: RegisteredVault[] | undefined }) {
   );
 }
 
-function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVault[] }) {
+function VaultTable({
+  orgSlug,
+  vaults,
+  compact,
+}: {
+  orgSlug: string;
+  vaults: RegisteredVault[];
+  compact: boolean;
+}) {
   return (
-    <Table head={head} label="Registered vaults">
-      {vaults.map((v) => (
-        <tr key={v.id}>
-          <Cell className="min-w-56">
-            <Link
-              to="/o/$orgSlug/key-vaults/$vaultId"
-              params={{ orgSlug, vaultId: v.id }}
-              className={cx("font-medium", dataLinkStyles)}
-            >
-              {v.name}
-            </Link>
-            <span className="block font-mono text-xs text-fg-3">{vaultHost(v.vaultUri)}</span>
-          </Cell>
-          <Cell className="min-w-40">
-            <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
-            <span className="block text-xs text-fg-3">
-              {connectionKindLabel[v.connection.kind]}
-            </span>
-          </Cell>
-          <Cell className="min-w-40">
-            <SharedWith orgSlug={orgSlug} vault={v} />
-          </Cell>
-          <Cell className="whitespace-nowrap">
-            <HealthSummary of={v} />
-          </Cell>
-          <Cell num className="whitespace-nowrap">
-            <BindingCount orgSlug={orgSlug} vault={v} />
-          </Cell>
-        </tr>
-      ))}
+    <Table head={compact ? compactHead : head} label="Registered vaults">
+      {vaults.map((v) =>
+        compact ? (
+          <VaultBlock key={v.id} orgSlug={orgSlug} vault={v} />
+        ) : (
+          <tr key={v.id}>
+            <Cell className="min-w-56">
+              <VaultName orgSlug={orgSlug} vault={v} />
+            </Cell>
+            <Cell className="min-w-40">
+              <Name>
+                <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
+              </Name>
+              <span className="block text-xs text-fg-3">
+                {connectionKindLabel[v.connection.kind]}
+              </span>
+            </Cell>
+            <Cell className="min-w-48">
+              <SharedWith orgSlug={orgSlug} vault={v} />
+            </Cell>
+            <Cell className="whitespace-nowrap">
+              <HealthSummary of={v} />
+            </Cell>
+            <Cell num className="whitespace-nowrap">
+              <BindingCount orgSlug={orgSlug} vault={v} />
+            </Cell>
+          </tr>
+        ),
+      )}
     </Table>
   );
 }
 
+/** A vault's name, a link to its page, over its host. */
+function VaultName({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
+  return (
+    <>
+      <Name>
+        <Link
+          to="/o/$orgSlug/key-vaults/$vaultId"
+          params={{ orgSlug, vaultId: v.id }}
+          className={cx("font-medium", dataLinkStyles)}
+        >
+          {v.name}
+        </Link>
+      </Name>
+      <span className="block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
+        {vaultHost(v.vaultUri)}
+      </span>
+    </>
+  );
+}
+
 /**
- * How many Rotation bindings are on a vault, a link to them, with those
- * failing, and those that still reach it as an unregistered vault.
+ * A vault's row as a block, where the table is narrower than 640px: its name
+ * over its host, then its health and failing Pills, then one 12px line of
+ * its connection, who it's shared with and its Rotation bindings
+ * (direction.md §3, Tables).
+ */
+function VaultBlock({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
+  return (
+    <tr>
+      <Cell className="w-full max-w-0">
+        <VaultName orgSlug={orgSlug} vault={v} />
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          <HealthPill health={v.health} />
+          <FailingPill vault={v} />
+        </div>
+        <p className="mt-1.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
+          <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
+          {" · "}
+          <SharedWith orgSlug={orgSlug} vault={v} compact />
+          {" · "}
+          <BindingsLink orgSlug={orgSlug} vault={v}>
+            {v.bindingCount === 0
+              ? "No Rotation bindings"
+              : plural(v.bindingCount, "Rotation binding")}
+          </BindingsLink>
+        </p>
+        <UnregisteredBindings vault={v} />
+      </Cell>
+    </tr>
+  );
+}
+
+/**
+ * How many Rotation bindings are on a vault, a link to them, after those
+ * failing, so every row's count ends at the same edge; and under it those
+ * that still reach it as an unregistered vault.
  */
 function BindingCount({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
   return (
     <>
-      {v.bindingCount === 0 ? (
-        "0"
-      ) : (
-        <Link
-          to="/o/$orgSlug/key-vaults/$vaultId"
-          params={{ orgSlug, vaultId: v.id }}
-          hash="bindings"
-          className={dataLinkStyles}
-          aria-label={`${plural(v.bindingCount, "Rotation binding")} on ${v.name}`}
-        >
-          {v.bindingCount}
-        </Link>
-      )}
-      {v.failingBindingCount > 0 && (
-        <Pill tone="danger" dot className="ml-2">
-          {v.failingBindingCount} failing
-        </Pill>
-      )}
-      {v.unregisteredBindingCount > 0 && (
-        <span className="block text-xs text-fg-3">
-          {v.unregisteredBindingCount} more as an unregistered vault
-        </span>
-      )}
+      <FailingPill vault={v} className="mr-2" />
+      <BindingsLink orgSlug={orgSlug} vault={v}>
+        {v.bindingCount}
+      </BindingsLink>
+      <UnregisteredBindings vault={v} />
     </>
+  );
+}
+
+/** How many of a vault's Rotation bindings are failing, if any are. */
+function FailingPill({ vault: v, className }: { vault: RegisteredVault; className?: string }) {
+  if (v.failingBindingCount === 0) return null;
+  return (
+    <Pill tone="danger" dot className={className}>
+      {v.failingBindingCount} failing
+    </Pill>
+  );
+}
+
+/** A link to a vault's Rotation bindings, on its page, or plain text when it has none. */
+function BindingsLink({
+  orgSlug,
+  vault: v,
+  children,
+}: {
+  orgSlug: string;
+  vault: RegisteredVault;
+  children: ReactNode;
+}) {
+  if (v.bindingCount === 0) return children;
+  return (
+    <Link
+      to="/o/$orgSlug/key-vaults/$vaultId"
+      params={{ orgSlug, vaultId: v.id }}
+      hash="bindings"
+      className={dataLinkStyles}
+      aria-label={`${plural(v.bindingCount, "Rotation binding")} on ${v.name}`}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** How many Rotation bindings still reach a vault as an unregistered vault, if any do. */
+function UnregisteredBindings({ vault: v }: { vault: RegisteredVault }) {
+  if (v.unregisteredBindingCount === 0) return null;
+  return (
+    <span className="block text-xs text-fg-3">
+      {v.unregisteredBindingCount} more as an unregistered vault
+    </span>
   );
 }
 

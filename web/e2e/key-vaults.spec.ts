@@ -552,3 +552,199 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
   });
   await mallory.context().close();
 });
+
+// The Vaults and Entra connections tables with long names and a vault with
+// failing bindings, as the API answers them, changed: every count ends at
+// the same edge, Shared with is one Team and a count, and under 640px each
+// row is a block, so neither table scrolls sideways
+// (ui-review-at-scale.md §5.2).
+test("the Vaults and Entra connections tables line up their counts, and are blocks on a phone", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const org = unique("E2E Vault tables");
+  const api = `/api/v1/orgs/${org.slug}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const connection = await page.request.post(`${api}/key-vault-connections`, {
+    headers: await csrf(page),
+    data: {
+      displayName: "Vault writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(connection.status()).toBe(201);
+  const writer = (await connection.json()) as { id: string };
+  const host = (prefix: string) =>
+    `${prefix}-${org.suffix}`.slice(0, 24).replace(/-$/, "") + ".vault.azure.net";
+  const vaults: Vault[] = [];
+  for (const [name, prefix] of [
+    ["Payments production", "kv-p"],
+    ["Shared platform", "kv-s"],
+  ] as const) {
+    vaults.push(
+      await register(page, org.slug, {
+        name,
+        vaultUri: `https://${host(prefix)}/`,
+        connection: { kind: "key_vault", id: writer.id },
+        sharing: { allTeams: true },
+      }),
+    );
+  }
+  const [payments, shared] = vaults as [Vault, Vault];
+
+  // A name a person chose, made long.
+  const long = (name: string) =>
+    `${name} for the Image Resizer Consolidation Programme EU Data Boundary Multi-region Failover`.slice(
+      0,
+      100,
+    );
+  const writerName = long("Contoso vault writer");
+  const firstTeam = long("Enterprise Site Reliability Working Group");
+  const teams = [firstTeam, ...Array.from({ length: 10 }, (_, i) => `Payments ${String(i + 1)}`)];
+  const tenantName = long("Contoso workforce");
+  await page.route(`**${api}/key-vaults`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { vaults: Record<string, unknown>[] };
+    for (const v of body.vaults) {
+      (v.connection as { displayName: string }).displayName = writerName;
+      if (v.id === payments.id) {
+        Object.assign(v, {
+          name: long("Payments production"),
+          sharing: {
+            allTeams: false,
+            teams: teams.map((name) => ({ id: randomUUID(), name })),
+          },
+          bindingCount: 48,
+          failingBindingCount: 8,
+        });
+      } else {
+        Object.assign(v, { bindingCount: 3, failingBindingCount: 0 });
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route(`**${api}/key-vault-connections`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    body.entraConnections = [
+      {
+        entraTenantId: randomUUID(),
+        displayName: tenantName,
+        clientId: randomUUID(),
+        writeMode: "tenant_wide",
+        uses: {
+          vaults: [
+            { id: payments.id, name: "Payments production" },
+            { id: shared.id, name: "Shared platform" },
+          ],
+          vaultBindingCount: 51,
+          unregisteredVaults: false,
+          unregisteredBindingCount: 19,
+        },
+      },
+    ];
+    await route.fulfill({ response, json: body });
+  });
+
+  const vaultsTable = page.getByRole("table", { name: "Registered vaults", exact: true });
+  const entraTable = page.getByRole("table", { name: "Entra connections" });
+  const row = vaultsTable.getByRole("row", { name: /^Payments production/ });
+  const other = vaultsTable.getByRole("row", { name: /^Shared platform/ });
+  const failing = row.getByText("8 failing", { exact: true });
+  /** How far a table scrolls sideways in its box. */
+  const scrolls = (table: typeof vaultsTable) =>
+    table.evaluate((t) => {
+      const box = t.parentElement;
+      return box ? box.scrollWidth - box.clientWidth : 0;
+    });
+  const pageScrolls = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+  /** The tallest row of a table, in pixels. */
+  const tallest = async (table: typeof vaultsTable) =>
+    Math.max(
+      ...(await table
+        .locator("tbody > tr")
+        .evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))),
+    );
+
+  await test.step("at 1280px, every count ends at the same edge, after its Pill", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/o/${org.slug}/key-vaults`);
+    const count = row.getByRole("link", { name: /^48 Rotation bindings on/ });
+    const plain = other.getByRole("link", { name: "3 Rotation bindings on Shared platform" });
+    await expect(count).toHaveText("48");
+    const [c, p, f] = await Promise.all([count, plain, failing].map((l) => l.boundingBox()));
+    if (!c || !p || !f) throw new Error("a count or the failing Pill isn't shown");
+    expect(Math.abs(c.x + c.width - (p.x + p.width)), "the counts' right edges").toBeLessThan(1);
+    expect(f.x + f.width, "the failing Pill's right edge").toBeLessThanOrEqual(c.x);
+    expect(await scrolls(vaultsTable)).toBe(0);
+    expect(await tallest(vaultsTable)).toBeLessThanOrEqual(120);
+  });
+
+  await test.step("Shared with is one Team, cut, and a count of the rest", async () => {
+    const team = row.getByRole("link", { name: firstTeam });
+    // One line, cut, with the whole name in its tooltip.
+    expect((await team.boundingBox())?.height).toBeLessThan(24);
+    await expect(team.locator("xpath=..")).toHaveAttribute("title", firstTeam);
+    await expect(row.getByRole("link", { name: "Payments 1", exact: true })).toHaveCount(0);
+    const more = row.getByRole("button", { name: /^and 10 more Teams: Payments 1, / });
+    await expect(more).toHaveText("and 10 more Teams");
+    await more.click();
+    const popover = page.getByRole("dialog", {
+      name: `More Teams ${long("Payments production")} is shared with`,
+    });
+    await expect(popover.getByRole("link")).toHaveCount(10);
+    expect(await axeInBothThemes(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(more).toBeFocused();
+    await page.goto(`/o/${org.slug}/key-vaults/connections`);
+    await expect(entraTable.getByRole("link", { name: tenantName })).toBeVisible();
+    expect(await scrolls(entraTable)).toBe(0);
+    expect(await tallest(entraTable)).toBeLessThanOrEqual(120);
+    expect(await axeInBothThemes(page)).toEqual([]);
+  });
+
+  for (const width of [390, 320]) {
+    await test.step(`at ${String(width)}px, each row is a block`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`/o/${org.slug}/key-vaults`);
+      await expect(failing).toBeVisible();
+      expect(await scrolls(vaultsTable)).toBe(0);
+      expect(await pageScrolls()).toBe(0);
+      // Its name, its host, its Pills, then one line of the rest.
+      await expect(row).toContainText(host("kv-p"));
+      await expect(row.getByText("Healthy", { exact: true })).toBeVisible();
+      await expect(row.getByRole("link", { name: writerName })).toBeVisible();
+      await expect(row.getByRole("link", { name: /^48 Rotation bindings on/ })).toHaveText(
+        "48 Rotation bindings",
+      );
+      const teamsCount = row.getByRole("button", { name: /^11 Teams: / });
+      await expect(teamsCount).toHaveText("11 Teams");
+      await teamsCount.click();
+      await expect(
+        page
+          .getByRole("dialog", { name: `Teams ${long("Payments production")} is shared with` })
+          .getByRole("link"),
+      ).toHaveCount(11);
+      await page.keyboard.press("Escape");
+      await expect(other).toContainText("All Teams");
+      if (width === 390) expect(await axeInBothThemes(page)).toEqual([]);
+
+      await page.goto(`/o/${org.slug}/key-vaults/connections`);
+      const tenant = entraTable.getByRole("row", { name: new RegExp(`^${tenantName}`) });
+      await expect(tenant.getByText("Tenant-wide")).toBeVisible();
+      await expect(tenant.getByRole("link", { name: "Payments production" })).toBeVisible();
+      expect(await scrolls(entraTable)).toBe(0);
+      expect(await pageScrolls()).toBe(0);
+      if (width === 390) expect(await axeInBothThemes(page)).toEqual([]);
+    });
+  }
+});
