@@ -4,13 +4,14 @@ import { KeyRound } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import {
-  ApiError,
   type AppRegistration,
   type AppRegistrationDetail,
   type EntraTenant,
   type ManagedClientSecret,
   type RotationBinding,
   type VaultHealth,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   appRegistrationQuery,
@@ -103,9 +104,7 @@ export function BindingPage() {
 
   // A reload that fails for a moment, as one of many while a rotation runs may,
   // leaves the page, and any dialog open on it, as it was.
-  const failed = [binding, detail].find(
-    (q) => q.isError && (q.data === undefined || isNotFound(q.error)),
-  );
+  const failed = [binding, detail].find(loadFailed);
   if (failed) {
     return (
       <main className={`${pageWidth} py-8`}>
@@ -138,10 +137,6 @@ export function BindingPage() {
       error={binding.error ?? detail.error}
     />
   );
-}
-
-function isNotFound(error: Error | null): boolean {
-  return error instanceof ApiError && error.status === 404;
 }
 
 function BindingView({

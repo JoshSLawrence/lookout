@@ -9,6 +9,8 @@ import {
   type RegisteredVaultBinding,
   type RegisteredVaultBindingList,
   type RegisteredVaultDetail,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   keyVaultConnectionsQuery,
@@ -95,21 +97,35 @@ export function RegisteredVaultPage() {
       </main>
     );
   }
-  if (detail.isError) {
-    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // A reload that fails for a moment leaves the page, and any dialog open on
+  // it, as it was.
+  if (loadFailed(detail) || detail.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
-          title={notFound ? "Registered vault not found" : "Couldn’t load the Registered vault"}
+          title={
+            isNotFound(detail.error)
+              ? "Registered vault not found"
+              : "Couldn’t load the Registered vault"
+          }
         />
         <ErrorAlert error={detail.error} />
       </main>
     );
   }
-  return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} />;
+  return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} error={detail.error} />;
 }
 
-function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
+function VaultDetail({
+  orgSlug,
+  detail,
+  error,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  /** Why the last reload failed, while what last loaded is shown. */
+  error: Error | null;
+}) {
   const { vault } = detail;
   // Its Rotation bindings, a paged list of their own (lists-at-scale.md
   // slice 9). Every vault's share one rows at a time.
@@ -172,6 +188,12 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
           </>
         }
       />
+      {/* A reload that keeps failing: what's shown is what last loaded. */}
+      {error && (
+        <div className="mb-5">
+          <ErrorAlert error={error} />
+        </div>
+      )}
       <div className="flex flex-col gap-3">
         <Card>
           <DefinitionList

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { Copy, Ellipsis, Inbox } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { ApiError, type EntraTenant } from "../../api/client";
+import { type EntraTenant, isNotFound, loadFailed } from "../../api/client";
 import { entraTenantQuery, orgQuery, setEntraSelfRotation } from "../../api/queries";
 import { ActivityLog } from "../../components/Activity";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
@@ -99,14 +99,15 @@ export function EntraTenantPage() {
       </AdminsOnly>
     );
   }
-  const notFound = tenant.error instanceof ApiError && tenant.error.status === 404;
   // A reload that fails for a moment leaves the page, and any dialog open on
   // it, as it was.
-  if (tenant.isError && (tenant.data === undefined || notFound)) {
+  if (loadFailed(tenant)) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
-          title={notFound ? "Entra tenant not found" : "Couldn’t load the Entra tenant"}
+          title={
+            isNotFound(tenant.error) ? "Entra tenant not found" : "Couldn’t load the Entra tenant"
+          }
         />
         <ErrorAlert error={tenant.error} />
       </main>

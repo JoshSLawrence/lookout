@@ -11,6 +11,8 @@ import {
   type TeamMember,
   type TeamMemberList,
   type TeamRole,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   addTeamMember,
@@ -295,13 +297,12 @@ export function TeamPage() {
       </main>
     );
   }
-  const notFound = team.error instanceof ApiError && team.error.status === 404;
   // A reload that fails for a moment leaves the page as it was, with a
   // settings form's unsaved changes, under why. A Team that's gone doesn't.
-  if (team.data === undefined || notFound) {
+  if (loadFailed(team) || team.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
-        <PageHeader title={notFound ? "Team not found" : "Couldn’t load the Team"} />
+        <PageHeader title={isNotFound(team.error) ? "Team not found" : "Couldn’t load the Team"} />
         <ErrorAlert error={team.error} />
       </main>
     );

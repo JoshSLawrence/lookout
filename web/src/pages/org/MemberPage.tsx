@@ -3,10 +3,11 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import {
-  ApiError,
   type AccountSummary,
   type MemberDetail,
   type OwnershipTransfer,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   memberQuery,
@@ -74,11 +75,14 @@ export function MemberPage() {
       </main>
     );
   }
-  if (detail.isError) {
-    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // A reload that fails for a moment leaves the page, and any dialog open on
+  // it, as it was.
+  if (loadFailed(detail) || detail.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
-        <PageHeader title={notFound ? "Member not found" : "Couldn’t load the member"} />
+        <PageHeader
+          title={isNotFound(detail.error) ? "Member not found" : "Couldn’t load the member"}
+        />
         <ErrorAlert error={detail.error} />
       </main>
     );
@@ -120,6 +124,12 @@ export function MemberPage() {
         }
       />
 
+      {/* A reload that keeps failing: what's shown is what last loaded. */}
+      {detail.error && (
+        <div className="mb-5">
+          <ErrorAlert error={detail.error} />
+        </div>
+      )}
       <Section title="Teams" className="mt-0">
         {teams.length === 0 ? (
           <EmptyState title="Not on any Team">

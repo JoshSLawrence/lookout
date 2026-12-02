@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { KeyRound } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { ApiError, type KeyVaultConnection } from "../../api/client";
+import { type KeyVaultConnection, isNotFound, loadFailed } from "../../api/client";
 import {
   keyVaultConnectionQuery,
   keyVaultConnectionsQuery,
@@ -89,15 +89,16 @@ function ConnectionLoader({ orgSlug, connectionId }: { orgSlug: string; connecti
       </main>
     );
   }
-  const notFound = connection.error instanceof ApiError && connection.error.status === 404;
   // A reload that fails for a moment leaves the page, and any dialog open on
   // it, as it was.
-  if (connection.isError && (connection.data === undefined || notFound)) {
+  if (loadFailed(connection) || connection.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
           title={
-            notFound ? "Key Vault connection not found" : "Couldn’t load the Key Vault connection"
+            isNotFound(connection.error)
+              ? "Key Vault connection not found"
+              : "Couldn’t load the Key Vault connection"
           }
         />
         <ErrorAlert error={connection.error} />

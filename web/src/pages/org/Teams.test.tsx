@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
+import { memberQuery } from "../../api/queries";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -1477,6 +1478,34 @@ describe("Teams", () => {
       "–",
     ]);
     expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(8);
+  });
+
+  it("keeps a member's page, and an open dialog, when a reload fails, and gives way once they've gone", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+    );
+    const { queryClient } = renderApp(`/o/contoso/members/${blake.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from Organization…" }));
+    const dialog = screen.getByRole("dialog");
+    const reload = () =>
+      act(() =>
+        queryClient.refetchQueries({ queryKey: memberQuery("contoso", blake.id).queryKey }),
+      );
+
+    server.use(handlers.memberError(500, "internal", "They couldn’t be reloaded."));
+    await reload();
+    expect(await screen.findByText("They couldn’t be reloaded.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Blake Member", hidden: true }),
+    ).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+
+    server.use(handlers.memberError(404, "not_found", "There’s no such member."));
+    await reload();
+    expect(await screen.findByRole("heading", { name: "Member not found" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {

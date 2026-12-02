@@ -13,6 +13,8 @@ import {
   type ManagedClientSecret,
   type Note,
   type RotationBinding,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   appRegistrationQuery,
@@ -144,14 +146,17 @@ export function AppRegistrationPage() {
       </main>
     );
   }
-  const notFound = detail.error instanceof ApiError && detail.error.status === 404;
   // A reload that fails for a moment, as one of many while a rotation runs may,
   // leaves the page, and any dialog open on it, as it was.
-  if (detail.isError && (detail.data === undefined || notFound)) {
+  if (loadFailed(detail) || detail.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
-          title={notFound ? "App registration not found" : "Couldn’t load the app registration"}
+          title={
+            isNotFound(detail.error)
+              ? "App registration not found"
+              : "Couldn’t load the app registration"
+          }
         />
         <ErrorAlert error={detail.error} />
       </main>
