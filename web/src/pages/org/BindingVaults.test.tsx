@@ -684,6 +684,28 @@ describe("editing a Rotation binding's vault", () => {
     expect(sent[1]).not.toHaveProperty("vaultUri");
   });
 
+  // As a new binding's is (above): a URI that's a Registered vault's shared
+  // with the Team goes onto that vault, so what's said is the answer's.
+  it("names an edited binding by the vault the API put it on, not the URI typed", async () => {
+    // The API answers with it on Payments production, at the URI sent.
+    const { sent } = open(detail({ bindings: [unregistered] }), [production]);
+    const form = await openEdit();
+    expect(option(form, another)).toBeChecked();
+    await userEvent.clear(uriField(form));
+    await userEvent.type(uriField(form), production.vaultUri);
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ vaultUri: production.vaultUri });
+    expect(sent[0]).not.toHaveProperty("registeredVaultId");
+    // After the row's name as it was, which a move leaves before it.
+    expect(
+      await screen.findByText(/Saved Payments production \/ storefront\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Saved kv-contoso/)).toBeNull();
+  });
+
   it("keeps what it opened with while the page and the list behind it reload", async () => {
     const d = detail({ bindings: [registered] });
     const sent: unknown[] = [];
