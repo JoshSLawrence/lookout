@@ -44,9 +44,6 @@ type InvitationEmail struct {
 	To               string
 	InvitedBy        string
 	ExpiresAt        time.Time
-	// BulkActionID is the bulk action whose row resent it, if one did: its
-	// email is held, and sent with the bulk action's others once it ends.
-	BulkActionID *uuid.UUID
 }
 
 // InvitationMailer emails Invitations when they're sent or resent.
@@ -73,8 +70,8 @@ func (n NoInvitationMail) SendInvitation(ctx context.Context, _ pgx.Tx, e Invita
 }
 
 // mail records an Invitation email in tx, to be sent once it commits, or,
-// for a bulk action's row, bulkActionID, once the bulk action ends.
-func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Invitation, invitedBy string, bulkActionID *uuid.UUID) error {
+// whether one Resend's or a bulk Resend's row's.
+func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Invitation, invitedBy string) error {
 	err := s.mailer.SendInvitation(ctx, tx, InvitationEmail{
 		InvitationID:     inv.ID,
 		OrganizationID:   m.OrgID,
@@ -82,7 +79,6 @@ func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Inv
 		To:               inv.Email,
 		InvitedBy:        invitedBy,
 		ExpiresAt:        inv.ExpiresAt,
-		BulkActionID:     bulkActionID,
 	})
 	if err != nil {
 		return fmt.Errorf("record the Invitation email: %w", err)
@@ -141,7 +137,7 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 		}); err != nil {
 			return err
 		}
-		return s.mail(ctx, tx, m, inv, inviterName, nil)
+		return s.mail(ctx, tx, m, inv, inviterName)
 	})
 	if err != nil {
 		return dbq.GetInvitationRow{}, err
@@ -168,9 +164,10 @@ func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterNam
 // Resend does: for a bulk action's row, bulkActionID, whose status it checks
 // after the Organization's lock and before anything changes
 // (ErrBulkActionStopped), and on whose row it records that it resent it, in
-// the same transaction. Its audit entry then names the bulk action, and its
-// email is held, to go once the bulk action ends: on its own, as each is to
-// its own address.
+// the same transaction. Its audit entry then names the bulk action. Its
+// email is sent once it commits, as one Resend's is, not held until the
+// bulk action ends: so one revoked or accepted after its row is never sent
+// a fresh Invitation at the end.
 func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, inviterName string, id uuid.UUID,
 	bulkActionID *uuid.UUID,
 ) error {
@@ -202,7 +199,7 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 	}); err != nil {
 		return err
 	}
-	if err := s.mail(ctx, tx, m, inv, inviterName, bulkActionID); err != nil {
+	if err := s.mail(ctx, tx, m, inv, inviterName); err != nil {
 		return err
 	}
 	if bulkActionID != nil {

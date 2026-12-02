@@ -276,8 +276,8 @@ func memberDone(action Action, team string) string {
 // can't act on for one of §6.3's reasons is skipped, in the words it was
 // prepared with; one the person may no longer act on at all, as they're no
 // longer an Organization admin or the Team's Team owner, or the Team is
-// gone, fails, with why. A Resend's email is held, and sent once the bulk
-// action ends.
+// gone, fails, with why. A Resend's email is sent as its row commits, as
+// one Resend's is: it isn't held, as an Invitation never merges.
 func (r *Runner) members(ctx context.Context, log *slog.Logger, action dbq.GetBulkActionToRunRow, it row) outcome {
 	a := Action(action.Action)
 	team := ""

@@ -2691,9 +2691,9 @@ export interface paths {
          *     `invitations.resend`'s "resend 8 Invitations". They take nothing
          *     else: a `team_members.remove`'s Team is the one it was prepared for.
          *     Each Invitation an `invitations.resend` resends is emailed on its own,
-         *     to its own address, once it ends. A `team_members.remove` whose Team
-         *     was deleted after it was prepared answers 404 `team_not_found`, and
-         *     starts nothing.
+         *     to its own address, as its row resends it, as one Resend's is. A
+         *     `team_members.remove` whose Team was deleted after it was prepared
+         *     answers 404 `team_not_found`, and starts nothing.
          *
          *     Starting one that's already started answers 200 with its state and
          *     starts nothing. One prepared more than 15 minutes ago answers 409

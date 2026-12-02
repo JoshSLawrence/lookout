@@ -83,7 +83,7 @@ describe("the dialog", () => {
       "Its link stops working, so it can’t be used to join. You can send a new Invitation later.",
     );
     expect(memberConsequence(bulk("invitations.resend", {}, { waiting: 1 }))).toBe(
-      "It can be accepted for 14 days from now. It’s emailed again once it’s done.",
+      "It can be accepted for 14 days from now, and is emailed again.",
     );
     expect(bulkActionTitles["invitations.resend"]).toBe("Resend Invitations");
     expect(rowNoun("members.remove")).toBe("member");

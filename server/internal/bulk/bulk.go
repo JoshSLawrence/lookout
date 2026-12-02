@@ -98,7 +98,7 @@ const (
 	// RevokeInvitations revokes each pending Invitation, as one Revoke does.
 	RevokeInvitations Action = "invitations.revoke"
 	// ResendInvitations resends each pending Invitation, as one Resend does:
-	// each is emailed on its own, once the bulk action ends.
+	// each is emailed on its own, as its row commits.
 	ResendInvitations Action = "invitations.resend"
 )
 

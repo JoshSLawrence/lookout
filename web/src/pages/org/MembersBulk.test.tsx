@@ -316,7 +316,7 @@ describe("resending and revoking Invitations in bulk", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: "Resend 2 Invitations" });
     expect(dialog).toHaveTextContent(
-      "Each can be accepted for 14 days from now. Each is emailed again, on its own, to its own address, once it’s done.",
+      "Each can be accepted for 14 days from now, and is emailed again, on its own, to its own address.",
     );
     expect(dialog).toHaveTextContent("Already accepted.");
     const phrase = await within(dialog).findByRole("textbox", {

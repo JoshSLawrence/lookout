@@ -388,8 +388,8 @@ func TestBulkMembersRunAsThePersonNow(t *testing.T) {
 // TestBulkInvitations covers revoking and resending Invitations in bulk:
 // those accepted, declined or revoked already are skipped, saying which; an
 // expired one is resent; each resent Invitation is emailed on its own, to
-// its own address, once the bulk action ends and not before; and each entry
-// names the bulk action.
+// its own address, as its row commits; and each entry names the bulk
+// action.
 func TestBulkInvitations(t *testing.T) {
 	parallel(t)
 	o := newBulkMembersOrg(t)
@@ -419,10 +419,13 @@ func TestBulkInvitations(t *testing.T) {
 	r := h.bulkRunner()
 	r.Parallel = 1
 	r.BeforeRow = func(position int) {
-		if position == 3 {
-			// Nothing is emailed while it runs.
-			if got := h.mailSince(sent, ""); len(got) != 0 {
-				t.Errorf("emailed %v before the bulk action ended", subjects(got))
+		// Newest first: Ned's, revoked already, at 1, skipped; then Max's,
+		// Lee's and Kim's.
+		if position == 4 {
+			// Each is emailed as its row commits, as one Resend is: the
+			// two rows before the last are, by then.
+			if got := h.mailSince(sent, ""); len(got) != 2 {
+				t.Errorf("emailed %v by the last row, want the two rows' before it", subjects(got))
 			}
 		}
 	}
@@ -920,6 +923,58 @@ func TestBulkMembersNeverRemoveThePersonAsTheyRun(t *testing.T) {
 		if n := c.still(); n != 1 {
 			t.Errorf("%s removed the person running it", c.name)
 		}
+	}
+}
+
+// TestBulkResendEmailsAsEachRowCommits: a bulk Resend's Invitation emails
+// aren't held until it ends, as they never merge: each goes as its row
+// commits, as one Resend's does. So an Invitation revoked after its row,
+// while the Resend still runs, is never sent a fresh one at the end: one
+// email for each row, and none after the revoke.
+func TestBulkResendEmailsAsEachRowCommits(t *testing.T) {
+	parallel(t)
+	o := newBulkMembersOrg(t)
+	h := o.h
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mailSettings(ptr(mailSecret))), http.StatusOK)
+	kim := h.invite(o.avery, "contoso", "kim@adatum.example")
+	lee := h.invite(o.avery, "contoso", "lee@adatum.example")
+	h.deliverAll()
+	sent := len(h.mail.Sent())
+
+	a := h.mustPrepareMembers(o.avery, bulk.ResendInvitations, api.BulkSelection{Ids: &[]uuid.UUID{kim.Id, lee.Id}})
+	h.mustStartBulk(o.avery, a)
+	// Newest first: Lee's row, then Kim's.
+	r := h.bulkRunner()
+	r.Parallel = 1
+	atRevoke := -1
+	r.BeforeRow = func(position int) {
+		if position != 2 {
+			return
+		}
+		// Lee's row has committed: Lee's email is queued already.
+		if got := h.messagesTo(sent, "lee@adatum.example"); len(got) != 1 {
+			t.Errorf("Lee was sent %d emails as their row committed, want 1", len(got))
+		}
+		// Then Lee's Invitation is revoked, while the Resend still runs.
+		wantStatus(t, h.call(o.avery, http.MethodPost, "/api/v1/orgs/contoso/invitations/"+lee.Id.String()+"/revoke", nil), http.StatusOK)
+		atRevoke = len(h.mail.Sent())
+	}
+	h.runBulk(r, a.Id)
+	if atRevoke < 0 {
+		t.Fatal("the second row never came")
+	}
+	if got := h.bulkAction(o.avery, a.Id); got.Status != api.BulkActionStatus(bulk.StatusFinished) || got.Counts.Done != 2 {
+		t.Fatalf("after its run: %s %+v", got.Status, got.Counts)
+	}
+	h.deliverAll()
+	if got := h.messagesTo(atRevoke, "lee@adatum.example"); len(got) != 0 {
+		t.Errorf("Lee was sent %d more emails after their Invitation was revoked, want none", len(got))
+	}
+	if got := h.mailSince(sent, ""); len(got) != 2 {
+		t.Errorf("sent %v, want one Invitation for each row", subjects(got))
+	}
+	if got := h.messagesTo(sent, "kim@adatum.example"); len(got) != 1 {
+		t.Errorf("Kim was sent %d emails, want 1", len(got))
 	}
 }
 

@@ -102,8 +102,7 @@ func (s *Service) RevokeInvitationForBulk(ctx context.Context, m Membership, id,
 // ResendInvitationForBulk resends an Invitation for a bulk action's row, as
 // m, now, by the rules one Resend has, failing as RevokeInvitationForBulk
 // does. Its email names m as who invited them, as one Resend's does, and is
-// held until the bulk action ends, then sent on its own, as each is to its
-// own address.
+// sent once its row commits, on its own, to its own address.
 func (s *Service) ResendInvitationForBulk(ctx context.Context, m Membership, id, bulkActionID uuid.UUID) error {
 	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		inviter, err := displayName(ctx, q, m.AccountID)

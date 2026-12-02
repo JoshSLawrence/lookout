@@ -182,8 +182,8 @@ export function memberConsequence(b: BulkAction): string {
         : "Their links stop working, so none of them can be used to join. You can send new Invitations later.";
     case "invitations.resend":
       return one
-        ? "It can be accepted for 14 days from now. It’s emailed again once it’s done."
-        : "Each can be accepted for 14 days from now. Each is emailed again, on its own, to its own address, once it’s done.";
+        ? "It can be accepted for 14 days from now, and is emailed again."
+        : "Each can be accepted for 14 days from now, and is emailed again, on its own, to its own address.";
   }
   return "";
 }
