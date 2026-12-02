@@ -4,7 +4,7 @@ import { Copy, Ellipsis, Inbox } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { type EntraTenant, isNotFound, loadFailed } from "../../api/client";
-import { entraTenantQuery, orgQuery, setEntraSelfRotation } from "../../api/queries";
+import { entraTenantQuery, setEntraSelfRotation } from "../../api/queries";
 import { ActivityLog } from "../../components/Activity";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
@@ -57,6 +57,7 @@ import { writeModeHelp } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "./useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads its sync status while it's open. */
@@ -73,8 +74,7 @@ export function EntraTenantPage() {
   if (tenantId === undefined) {
     throw new Error("EntraTenantPage is only for /o/$orgSlug/entra-tenants/$tenantId");
   }
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   const tenant = useQuery({
     ...entraTenantQuery(orgSlug, tenantId),
     // Only Organization admins see it: nobody else asks.
@@ -84,7 +84,7 @@ export function EntraTenantPage() {
     refetchInterval: (query) => (keepsReloading(query.state.error) ? REFRESH_MS : false),
   });
 
-  if (org.data && !isAdmin) {
+  if (!isAdmin) {
     return (
       <AdminsOnly title="Entra tenant">
         <p>
