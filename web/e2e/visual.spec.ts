@@ -1191,6 +1191,51 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
     });
 
+    // 64 Teams set their own Lifetime, one with a 100-character name, 6
+    // Locked: the count, and the dialog it opens (ui-review-at-scale.md
+    // §5.3), at each width in each theme.
+    test("Defaults, the Teams that set their own Lifetime", async ({ page }) => {
+      const long =
+        "Enterprise Site Reliability and IoT Modernisation Working Group Integration Service for the Image R";
+      const names = [
+        long,
+        ...Array.from(
+          { length: 63 },
+          (_, i) => `Payments Platform ${String(i + 1).padStart(2, "0")} Operations`,
+        ),
+      ];
+      await page.route(
+        (url) => url.pathname.endsWith("/defaults/overrides"),
+        (route) =>
+          route.fulfill({
+            json: {
+              overrides: [],
+              teamDefaults: names.map((team, i) => ({
+                teamId: `a0a0a0a0-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+                team,
+                field: "lifetimeDays",
+                days: i % 3 === 0 ? 90 : 365,
+                locked: i % 10 === 1,
+              })),
+            },
+          }),
+      );
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(sample.defaults);
+          await page.getByRole("button", { name: "64 Teams" }).click();
+          const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+          await expect(dialog.getByRole("status")).toHaveText("64 Teams · 7 Locked");
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(dialog)
+            .toHaveScreenshot(`defaults-teams-dialog-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
+    });
+
     test("Entra tenants", async ({ page }) => {
       await compare(page, "entra-tenants", sample.entraTenants, () =>
         expect(page.getByRole("row", { name: /Contoso/ }).getByText("Tenant-wide")).toBeVisible(),

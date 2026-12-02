@@ -265,6 +265,125 @@ function checkAllowedLifetimes(
 }
 
 /**
+ * One passwordLifetime limit that Organization defaults break, with every
+ * Entra tenant whose policy sets it, said once.
+ */
+export interface PolicyCap {
+  field: string;
+  rule: ViolationRule;
+  limit: number;
+  /** The Entra tenants whose policies set the limit, in the order given. */
+  entraTenants: string[];
+  /**
+   * What's wrong and how to fix it. It names up to three Entra tenants;
+   * with more, it counts them, in count's words.
+   */
+  message: string;
+  /** With more than three Entra tenants, how the message counts them: "5 Entra tenants". */
+  count?: string;
+}
+
+/** "A", "A and B", "A, B and C". */
+function andList(names: readonly string[]): string {
+  if (names.length < 2) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+}
+
+/**
+ * The passwordLifetime limits that Organization defaults break, each said
+ * once for all the Entra tenants whose policies set it, strictest first:
+ * the Defaults page's warning names up to three tenants, and counts more
+ * (ui-review-at-scale.md §5.3). validateDefaults, as the API, gives one
+ * violation for each tenant; with one tenant, the message is the same.
+ */
+export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[]): PolicyCap[] {
+  const strict = strictest(policies);
+  if (strict === undefined) return [];
+  const byLimit = new Map<number, TenantPolicy[]>();
+  for (const p of policies) {
+    const limit = p.maxPasswordLifetimeDays;
+    if (limit !== undefined) byLimit.set(limit, [...(byLimit.get(limit) ?? []), p]);
+  }
+  // A fix is offered only if some Lifetime on offer meets every policy.
+  const unavailable = !LIFETIMES.some((x) => x <= strict);
+  const relax = (n: number) => `ask an Entra admin to relax the ${n === 1 ? "policy" : "policies"}`;
+  /** The whole message, from what's refused and the fix that changes the Lifetimes. */
+  const capOf = (
+    ps: TenantPolicy[],
+    limit: number,
+    rule: ViolationRule,
+    field: string,
+    refused: { one: string; several: string },
+    fix: Fix,
+  ): PolicyCap => {
+    const tenants = ps.map((p) => p.entraTenant ?? "");
+    const [only] = ps;
+    if (ps.length === 1 && only) {
+      return {
+        field,
+        rule,
+        limit,
+        entraTenants: tenants,
+        message: `${limits(only, limit)}, so ${refused.one}. ${fixes(fix, { locked: null, text: relax(1) })}`,
+      };
+    }
+    const count = `${String(ps.length)} Entra tenants`;
+    const named = ps.length <= 3 ? `, ${andList(tenants)},` : "";
+    const open = [fix, { locked: null, text: relax(ps.length) }]
+      .filter((f) => f.locked === null)
+      .map((f) => f.text)
+      .join(", or ");
+    return {
+      field,
+      rule,
+      limit,
+      entraTenants: tenants,
+      message: `The app management policies of ${count}${named} limit client secrets to ${String(limit)} days, so they would refuse ${refused.several}. ${open.charAt(0).toUpperCase()}${open.slice(1)}.`,
+      ...(ps.length > 3 ? { count } : {}),
+    };
+  };
+
+  const caps: PolicyCap[] = [];
+  const limitsInOrder = [...byLimit.entries()].sort(([a], [b]) => a - b);
+  const lifetime = d.lifetime.days;
+  for (const [limit, ps] of limitsInOrder) {
+    if (lifetime <= limit) continue;
+    const days = `a Lifetime of ${String(lifetime)} days`;
+    caps.push(
+      capOf(
+        ps,
+        limit,
+        "lifetime_policy_cap",
+        defaultsFields.lifetime,
+        { one: `${days} would be refused`, several: days },
+        lifetimeFix(null, unavailable, `choose a Lifetime of ${String(strict)} days or less`),
+      ),
+    );
+  }
+  // As validateDefaults: allowed Lifetimes that are invalid, or ignored
+  // while the Lifetime is Locked, aren't checked against the policies.
+  const allowed: number[] = d.lifetime.allowedDays;
+  if (allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered)) return caps;
+  if (d.lifetime.locked) return caps;
+  for (const [limit, ps] of limitsInOrder) {
+    const over = allowed.filter((x) => x > limit).sort((a, b) => a - b);
+    if (over.length === 0) continue;
+    const which = `${over.length > 1 ? "the allowed Lifetimes of " : "the allowed Lifetime of "}${daysList(over, "and")}`;
+    caps.push(
+      capOf(
+        ps,
+        limit,
+        "allowed_lifetimes_policy_cap",
+        ALLOWED_LIFETIMES_FIELD,
+        { one: `it would refuse ${which}`, several: which },
+        fixFor(unavailable, `allow only Lifetimes of ${String(strict)} days or less`),
+      ),
+    );
+  }
+  return caps;
+}
+
+/**
  * The rule for which value a Rotation binding uses, for one of the four:
  * the first that applies of the Organization default, Locked; the Team
  * default, Locked; the binding's own value; the Team default; the

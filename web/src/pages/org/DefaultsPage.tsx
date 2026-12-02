@@ -19,10 +19,9 @@ import {
   setOrgTimeZone,
   setOrphanHandling,
 } from "../../api/queries";
-import { describeOverride, describeTeamDefault, plural, teamsThatSetTheirOwn } from "../../labels";
 import { timeZoneOptions } from "../../timeZones";
+import { LockClears, PolicyCapMessage, TeamsSetTheirOwn } from "../../components/DefaultsLists";
 import {
-  Callout,
   Card,
   ChangedMark,
   DaysSetting,
@@ -41,9 +40,11 @@ import {
   ALLOWED_LIFETIMES_FIELD,
   LIFETIMES,
   POLICY_CAP_RULES,
+  policyCaps,
   sameLifetime,
   validateDefaults,
   type LifetimeDays,
+  type PolicyCap,
   type TenantPolicy,
 } from "../../rotationPolicy";
 import { AdminsOnly } from "./MembersPage";
@@ -270,18 +271,30 @@ const DEFAULTS_KEYS = [
  * The same rules the API applies, checked as people type: the defaults
  * the values make, if they make some, the reasons each setting can't be
  * saved, by the API's field, and the warnings that don't block saving.
+ * The Entra tenants' passwordLifetime limits are said once for each limit,
+ * not once for each tenant (policyCaps), and caps has each, by its message.
  */
 function check(values: Values, saved: OrganizationDefaults, policies: TenantPolicy[]) {
   const { defaults, errors } = parse(values);
   // Saved Lifetimes that an Entra tenant's policy has since tightened below
   // don't block saving: the API checks the policies only when the Lifetime
   // changes, and holds each Rotation binding to its own Entra tenant's.
-  const lifetimeWarnings: string[] = [];
+  const lifetimeWarnings: PolicyCap[] = [];
+  const caps = new Map<string, PolicyCap>();
   if (defaults) {
     const lifetimeUnchanged = sameLifetime(defaults.lifetime, saved.lifetime);
     for (const v of validateDefaults(defaults, policies)) {
-      if (lifetimeUnchanged && POLICY_CAP_RULES.includes(v.rule)) lifetimeWarnings.push(v.message);
-      else (errors[v.field] ??= []).push(v.message);
+      // One for each Entra tenant: said for each limit, below.
+      if (POLICY_CAP_RULES.includes(v.rule)) continue;
+      (errors[v.field] ??= []).push(v.message);
+    }
+    for (const cap of policyCaps(defaults, policies)) {
+      if (lifetimeUnchanged) {
+        lifetimeWarnings.push(cap);
+      } else {
+        caps.set(cap.message, cap);
+        (errors[cap.field] ??= []).push(cap.message);
+      }
     }
     const seconds = defaults.syncIntervalSeconds;
     if (seconds < MIN_SYNC_INTERVAL_SECONDS || seconds > MAX_SYNC_INTERVAL_SECONDS) {
@@ -295,7 +308,7 @@ function check(values: Values, saved: OrganizationDefaults, policies: TenantPoli
       errors[LIST_SYNC_INTERVAL_FIELD] = [listSyncIntervalRange];
     }
   }
-  return { defaults, errors, lifetimeWarnings };
+  return { defaults, errors, lifetimeWarnings, caps };
 }
 
 function DefaultsForm({
@@ -381,7 +394,12 @@ function DefaultsForm({
   const draft = form.values;
   const changed = form.isChanged;
 
-  const { errors, lifetimeWarnings } = check(draft, saved, policies);
+  const { errors, lifetimeWarnings, caps } = check(draft, saved, policies);
+  /** An error, with any count of Entra tenants in it that opens their names. */
+  const rich = (message: string) => {
+    const cap = caps.get(message);
+    return cap ? <PolicyCapMessage cap={cap} /> : message;
+  };
   // The API has the last word, in case it knows a rule this page doesn't.
   const refused = form.errorOf("defaults");
   if (refused instanceof ValidationFailedError) {
@@ -402,12 +420,23 @@ function DefaultsForm({
   }
   const clearing = (overrides.data?.overrides ?? []).filter((o) => locking.has(o.field));
   const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
-  // Each unlocked default names the Teams that set their own value of it.
-  const teamsOwn = (field: string, locked: boolean) => {
-    const teams = (overrides.data?.teamDefaults ?? []).filter((t) => t.field === field);
-    if (locked || teams.length === 0) return undefined;
-    return <p className="text-xs text-fg-3">{teamsThatSetTheirOwn(teams)}</p>;
+  // Each unlocked default names the Teams that set their own value of it,
+  // beside its value as saved.
+  const savedDays: Record<string, number> = {
+    lifetimeDays: saved.lifetime.days,
+    rotationThresholdDays: saved.rotationThreshold.days,
+    headsUpOffsetDays: saved.headsUpOffset.days,
+    deletionWarningOffsetDays: saved.deletionWarningOffset.days,
   };
+  const teamsOwn = (field: string, locked: boolean) =>
+    !locked && (
+      <TeamsSetTheirOwn
+        orgSlug={orgSlug}
+        field={field}
+        defaultDays={savedDays[field] ?? 0}
+        teams={(overrides.data?.teamDefaults ?? []).filter((t) => t.field === field)}
+      />
+    );
 
   return (
     <SettingsForm form={form} label="Organization defaults" className="max-w-3xl">
@@ -423,11 +452,14 @@ function DefaultsForm({
             errors={[
               ...(errors["lifetime.days"] ?? []),
               ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
-            ]}
-            warnings={lifetimeWarnings.map(
-              (m) =>
-                `${m} Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.`,
-            )}
+            ].map(rich)}
+            warnings={lifetimeWarnings.map((cap) => (
+              <PolicyCapMessage
+                key={cap.message}
+                cap={cap}
+                after={`Until then, Rotation bindings in ${cap.entraTenants.length === 1 ? "that Entra tenant" : "those Entra tenants"} can’t use the longer Lifetimes.`}
+              />
+            ))}
             lock={{
               locked: draft.lifetimeLocked,
               label: "Lock the Lifetime",
@@ -620,39 +652,7 @@ function DefaultsForm({
         </Card>
       </div>
 
-      {(clearing.length > 0 || clearingTeams.length > 0) && (
-        <Callout
-          tone="warning"
-          className="mt-5"
-          title={`Locking clears ${[
-            clearingTeams.length > 0 ? plural(clearingTeams.length, "Team default") : "",
-            clearing.length > 0 ? plural(clearing.length, "override") : "",
-          ]
-            .filter(Boolean)
-            .join(" and ")}:`}
-        >
-          <ul
-            aria-label={
-              clearingTeams.length > 0
-                ? "Team defaults and overrides the Lock clears"
-                : "Overrides the Lock clears"
-            }
-            className="list-disc pl-4"
-          >
-            {clearingTeams.map((t) => (
-              <li key={`team ${t.teamId} ${t.field}`}>{describeTeamDefault(t)}</li>
-            ))}
-            {clearing.map((o) => (
-              <li key={`${o.kind} ${o.id} ${o.field}`}>{describeOverride(o, o.days)}</li>
-            ))}
-          </ul>
-          <p className="mt-1">
-            {clearingTeams.length > 0
-              ? "Every Team and every Rotation binding then uses the Locked value. The audit log records each value, so it can be set again after unlocking."
-              : "Every Rotation binding then uses the Locked value. The audit log records each override and its value, so it can be set again after unlocking."}
-          </p>
-        </Callout>
-      )}
+      <LockClears orgSlug={orgSlug} teamDefaults={clearingTeams} overrides={clearing} />
     </SettingsForm>
   );
 }
