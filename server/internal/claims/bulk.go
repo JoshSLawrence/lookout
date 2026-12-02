@@ -111,7 +111,7 @@ func (s *Service) ClaimForBulk(ctx context.Context, m tenancy.Membership, appReg
 			return err
 		}
 		n, err := q.MarkBulkItemAsked(ctx, dbq.MarkBulkItemAskedParams{
-			BulkActionID: bulkActionID, AppRegistrationID: app.ID, Skipped: []byte("{}"),
+			BulkActionID: bulkActionID, AppRegistrationID: app.ID,
 		})
 		if err != nil {
 			return fmt.Errorf("record that the bulk action's row claimed: %w", err)
@@ -182,7 +182,7 @@ func (s *Service) RequestForBulk(ctx context.Context, m tenancy.Membership, appR
 			return err
 		}
 		n, err := q.MarkBulkItemAsked(ctx, dbq.MarkBulkItemAskedParams{
-			BulkActionID: bulkActionID, AppRegistrationID: app.ID, Skipped: []byte("{}"),
+			BulkActionID: bulkActionID, AppRegistrationID: app.ID,
 		})
 		if err != nil {
 			return fmt.Errorf("record that the bulk action's row submitted its claim request: %w", err)

@@ -590,7 +590,6 @@ const (
 	ExpiredCleanupSkippedReasonNotExpired      ExpiredCleanupSkippedReason = "not_expired"
 	ExpiredCleanupSkippedReasonNotFound        ExpiredCleanupSkippedReason = "not_found"
 	ExpiredCleanupSkippedReasonOrphaned        ExpiredCleanupSkippedReason = "orphaned"
-	ExpiredCleanupSkippedReasonRunning         ExpiredCleanupSkippedReason = "running"
 )
 
 // Valid indicates whether the value is a known member of the ExpiredCleanupSkippedReason enum.
@@ -611,8 +610,6 @@ func (e ExpiredCleanupSkippedReason) Valid() bool {
 	case ExpiredCleanupSkippedReasonNotFound:
 		return true
 	case ExpiredCleanupSkippedReasonOrphaned:
-		return true
-	case ExpiredCleanupSkippedReasonRunning:
 		return true
 	default:
 		return false
@@ -1990,11 +1987,6 @@ type AppRegistrationDetail struct {
 	// Teams the Account is on and its own. Oldest first, at most 500.
 	ClaimRequests []ClaimRequest `json:"claimRequests"`
 
-	// ClientSecretCleanups The cleanups of its Expired client secrets that are queued, or
-	// whose last try failed, by key ID. A superseded client secret's
-	// cleanup is its Rotation binding's instead.
-	ClientSecretCleanups []ClientSecretCleanup `json:"clientSecretCleanups"`
-
 	// ClientSecretNotes The Notes on its client secrets that someone has written.
 	ClientSecretNotes []ClientSecretNote `json:"clientSecretNotes"`
 
@@ -2498,9 +2490,7 @@ type BulkActionSkip struct {
 	// Reason Why, as a code. For a cleanup: `nothing_expired`, `exempt`,
 	// `not_claimed`, `forbidden`, `no_write_access`, `not_owner`,
 	// `deleted_in_entra` or `connection_app_registration` as it was
-	// prepared, or as it ran, `nothing_to_clean_up`, or `asked_again`
-	// when someone asked for each of its client secrets again, whose
-	// request does them. For a Claim, as it was prepared or as it ran:
+	// prepared, or as it ran, `nothing_to_clean_up`. For a Claim, as it was prepared or as it ran:
 	// `connection_app_registration`, `already_claimed`,
 	// `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
 	// when Lookout's copy of its Entra tenant's owners isn't fresh, or
@@ -2728,22 +2718,6 @@ type ClientSecret struct {
 	// expire and doesn't count towards `nextExpiryAt` or the master
 	// list's expiry filters.
 	Superseded bool `json:"superseded"`
-}
-
-// ClientSecretCleanup A cleanup of one of the app registration's Expired client secrets, queued or failed.
-type ClientSecretCleanup struct {
-	// CleanupError Why its last try failed, and what to do, if it did; or, while
-	// `cleanupUncertain`, why Lookout can't tell yet whether it was
-	// deleted.
-	CleanupError *string `json:"cleanupError"`
-
-	// CleanupQueued Whether it's queued, and not yet done.
-	CleanupQueued bool `json:"cleanupQueued"`
-
-	// CleanupUncertain Whether Lookout decided to delete it and can't tell yet whether it
-	// did: it looks again in a few minutes. Not a failure.
-	CleanupUncertain bool               `json:"cleanupUncertain"`
-	KeyId            openapi_types.UUID `json:"keyId"`
 }
 
 // ClientSecretCounts defines model for ClientSecretCounts.
@@ -3344,16 +3318,27 @@ type ExemptionEditor struct {
 	Id          openapi_types.UUID `json:"id"`
 }
 
-// ExpiredCleanupQueued defines model for ExpiredCleanupQueued.
-type ExpiredCleanupQueued struct {
-	// Queued The key IDs queued for deletion, in the order asked.
-	Queued []openapi_types.UUID `json:"queued"`
+// ExpiredCleanupFailed defines model for ExpiredCleanupFailed.
+type ExpiredCleanupFailed struct {
+	KeyId openapi_types.UUID `json:"keyId"`
+
+	// Message Why Lookout couldn't delete it, and what to do, ending with what Microsoft Graph said, if it answered.
+	Message string `json:"message"`
+}
+
+// ExpiredCleanupResult defines model for ExpiredCleanupResult.
+type ExpiredCleanupResult struct {
+	// Deleted The key IDs deleted from Entra, or found gone from it, each audited, in the order asked.
+	Deleted []openapi_types.UUID `json:"deleted"`
+
+	// Failed Those Lookout tried to delete and couldn't, and why.
+	Failed []ExpiredCleanupFailed `json:"failed"`
+
+	// Message What it did, for the person who asked: what it deleted ("Deleted 3 expired client secrets from Entra.", or the one by name), then why the others were left, "The other one …" or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it, then why any failed.
+	Message string `json:"message"`
 
 	// Skipped Those left, and why.
 	Skipped []ExpiredCleanupSkipped `json:"skipped"`
-
-	// SkippedSummary Why those left were left, for the person who asked, to follow what Lookout is deleting: "The other one …" if one was left, or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left.
-	SkippedSummary string `json:"skippedSummary"`
 }
 
 // ExpiredCleanupSkipped defines model for ExpiredCleanupSkipped.
@@ -3367,9 +3352,8 @@ type ExpiredCleanupSkipped struct {
 	// never expires (`no_expiry`), hasn't expired (`not_expired`), or
 	// expired less than 5 minutes ago (`expired_recently`); a Rotation
 	// binding manages it (`managed`); it's orphaned (`orphaned`) or
-	// exempt (`exempt`); a rotation that hasn't finished may have
-	// created it (`attempted`); or a cleanup of it is already running
-	// (`running`).
+	// exempt (`exempt`); or a rotation that hasn't finished may have
+	// created it (`attempted`).
 	Reason ExpiredCleanupSkippedReason `json:"reason"`
 }
 
@@ -3377,9 +3361,8 @@ type ExpiredCleanupSkipped struct {
 // never expires (`no_expiry`), hasn't expired (`not_expired`), or
 // expired less than 5 minutes ago (`expired_recently`); a Rotation
 // binding manages it (`managed`); it's orphaned (`orphaned`) or
-// exempt (`exempt`); a rotation that hasn't finished may have
-// created it (`attempted`); or a cleanup of it is already running
-// (`running`).
+// exempt (`exempt`); or a rotation that hasn't finished may have
+// created it (`attempted`).
 type ExpiredCleanupSkippedReason string
 
 // ExtraAddressAllowedDomains The email domains extra addresses may be in: exactly one of
@@ -16383,16 +16366,16 @@ type CleanUpExpiredClientSecretsResponseObject interface {
 	VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error
 }
 
-type CleanUpExpiredClientSecrets202JSONResponse ExpiredCleanupQueued
+type CleanUpExpiredClientSecrets200JSONResponse ExpiredCleanupResult
 
-func (response CleanUpExpiredClientSecrets202JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+func (response CleanUpExpiredClientSecrets200JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(202)
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -16477,6 +16460,20 @@ func (response CleanUpExpiredClientSecrets413JSONResponse) VisitCleanUpExpiredCl
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CleanUpExpiredClientSecrets502JSONResponse struct{ GraphFailedJSONResponse }
+
+func (response CleanUpExpiredClientSecrets502JSONResponse) VisitCleanUpExpiredClientSecretsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }

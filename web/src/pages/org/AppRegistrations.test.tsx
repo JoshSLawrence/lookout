@@ -139,7 +139,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: payroll,
     note: emptyNote,
     clientSecretNotes: [],
-    clientSecretCleanups: [],
     canEditNotes: true,
     claimRequests: [],
     bindings: [],

@@ -315,12 +315,13 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.ConnectionRotationFailed:       "TestEveryWorkerChangeIsAudited",
 	audit.PlatformOperatorConfigRevoked:  "signin.TestRevokeDelistedOperatorsKeepsGrants",
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
-	// The worker's, as the person who asked.
+	// Clean up expired's, as the person who asked, and a bulk action's row's.
 	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
 	// The worker's, as the system, once a bulk action has no rows left.
 	audit.BulkActionFinished: "TestBulkCleanUpExpired",
-	// The worker's, as the person who asked, giving up without knowing.
-	audit.ExpiredCleanupUnconfirmed: "TestCleanUpExpiredKeepsWhatItCantTell",
+	// Nothing writes it since Clean up expired became synchronous; older
+	// entries keep it.
+	audit.ExpiredCleanupUnconfirmed: "TestOldUnconfirmedEntriesStillRead",
 	audit.BindingRecovered:          "TestFalseBrokenClearsItself",
 	audit.BindingPaused:             "TestDeletedInEntraPausesBindings",
 	audit.BindingResumed:            "TestDeletedInEntraPausesBindings",

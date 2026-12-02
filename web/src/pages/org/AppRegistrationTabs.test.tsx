@@ -223,7 +223,6 @@ function now(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> =
         appRegistration: app,
         note: emptyNote,
         clientSecretNotes: [],
-        clientSecretCleanups: [],
         canEditNotes: true,
         claimRequests: [],
         bindings,

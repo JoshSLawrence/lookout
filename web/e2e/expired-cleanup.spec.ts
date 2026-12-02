@@ -14,8 +14,8 @@ import {
 
 // Cleaning up an app registration's Expired client secrets (#400, slice 1 of
 // docs/design/proposals/bulk-actions.md): once a Team has claimed it, a Team
-// owner or an Organization admin deletes one from its row, and the worker
-// deletes it from Entra and says so in Activity. No Team claims it: the tab
+// owner or an Organization admin deletes one from its row: Lookout deletes
+// it from Entra as it answers, and says so at once, and in Activity. No Team claims it: the tab
 // says to claim it first.
 
 const payroll = "Contoso Payroll API";
@@ -87,31 +87,12 @@ test("clean up an expired client secret, once a Team has claimed its app registr
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
   await dialog.getByRole("button", { name: "Delete from Entra" }).click();
   await expect(dialog).toBeHidden();
-  await expect(secrets.getByRole("status").first()).toHaveText(
-    "Lookout is deleting payroll-old from Entra. Reload the app registration in a minute to see how it went.",
-  );
+  // Done as it answers: it says so, and the row is gone, with no reload.
+  await expect(secrets.getByRole("status").first()).toHaveText("Deleted payroll-old from Entra.");
+  await expect(secrets.getByRole("row", { name: /payroll-old/ })).toHaveCount(0);
+  await expect(secrets.getByRole("row", { name: /payroll-prod/ })).toBeVisible();
   expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
-
-  // The worker reads Entra, deletes it, and drops it from the mirror.
-  await expect(async () => {
-    await page.reload();
-    await expect(
-      page
-        .getByRole("tabpanel", { name: /^Client secrets/ })
-        .getByRole("row", { name: /payroll-prod/ }),
-    ).toBeVisible({ timeout: 2_000 });
-    await expect(
-      page
-        .getByRole("tabpanel", { name: /^Client secrets/ })
-        .getByRole("row", { name: /payroll-old/ }),
-    ).toHaveCount(0, { timeout: 2_000 });
-  }).toPass({ timeout: 45_000 });
-  await expect(
-    page
-      .getByRole("tabpanel", { name: /^Client secrets/ })
-      .getByRole("status")
-      .first(),
-  ).not.toContainText("unmanaged, expired");
+  await expect(secrets).not.toContainText("unmanaged, expired");
 
   // Activity says who, and which.
   await page.getByRole("tab", { name: "Activity" }).click();

@@ -605,59 +605,6 @@ func TestBulkDeleteTeamsWaitsForARotation(t *testing.T) {
 	}
 }
 
-// TestBulkDeleteTeamsWaitsForACleanup: a job holding an expired client
-// secret of an app registration the Team claims holds the row up, as it
-// refuses one Delete Team: the row waits and tries again, naming the app
-// registration, and the Team stays; if the job still holds it after the
-// third try, the row fails, saying so, and the Team stays. Once the job
-// lets go, a new Delete deletes it.
-func TestBulkDeleteTeamsWaitsForACleanup(t *testing.T) {
-	parallel(t)
-	o := newDeleteTeamsOrg(t)
-	h := o.h
-	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
-	h.sync(o.contoso)
-	wantStatus(t, h.cleanUpExpired(o.blake, o.build.Id, key), http.StatusAccepted)
-	h.exec(`UPDATE expired_client_secret_cleanups SET lease = gen_random_uuid(), lease_until = now() + interval '5 minutes' WHERE key_id = $1`, key)
-
-	a := h.prepareDelete(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.payments.Id}})
-	wantStatus(t, h.startDelete(o.blake, a), http.StatusAccepted)
-	if wait := h.runBulk(h.bulkRunner(), a.Id); wait < 30*time.Second {
-		t.Errorf("waits %s, want about a minute", wait)
-	}
-	row := h.rowOf(o.blake, a.Id, o.payments.Id)
-	waiting := "Lookout is cleaning up an expired client secret of " + o.build.DisplayName + ", and will try again once it's done."
-	if row.State != api.BulkActionItemState(bulk.StateRunning) || row.NextTryAt == nil || row.Message == nil || *row.Message != waiting {
-		t.Fatalf("Payments' row while a cleanup holds a client secret: %+v %v, want waiting, saying why", row, row.Message)
-	}
-	if !h.teamExists(o.payments.Id) {
-		t.Fatal("Payments was deleted while a cleanup held one of its app registrations' client secrets")
-	}
-
-	// Still held after its last try: it fails, and the Team stays.
-	h.exec(`UPDATE bulk_action_items SET retries = $2 WHERE bulk_action_id = $1`, a.Id, bulk.MaxRetries)
-	h.due(a.Id)
-	h.runBulk(h.bulkRunner(), a.Id)
-	row = h.rowOf(o.blake, a.Id, o.payments.Id)
-	gaveUp := "Lookout was cleaning up an expired client secret of " + o.build.DisplayName +
-		" each time it tried, so it left it. Delete it once that's done."
-	if row.State != api.BulkActionItemState(bulk.StateFailed) || row.Message == nil || *row.Message != gaveUp {
-		t.Errorf("Payments' row after its last try: %+v %v, want failed, saying why", row, row.Message)
-	}
-	if !h.teamExists(o.payments.Id) {
-		t.Error("Payments was deleted while a cleanup held one of its app registrations' client secrets")
-	}
-
-	// Once the job lets go, a new Delete deletes it.
-	h.exec(`UPDATE expired_client_secret_cleanups SET lease = NULL, lease_until = NULL WHERE key_id = $1`, key)
-	b := h.prepareDelete(o.blake, api.BulkSelection{Ids: &[]uuid.UUID{o.payments.Id}})
-	wantStatus(t, h.startDelete(o.blake, b), http.StatusAccepted)
-	h.runBulk(h.bulkRunner(), b.Id)
-	if h.teamExists(o.payments.Id) || h.bulkAction(o.blake, b.Id).Counts.Done != 1 {
-		t.Error("Payments wasn't deleted once the cleanup let go")
-	}
-}
-
 // startOwnBulkDelete starts, as the persona, a bulk Delete of a fresh Team
 // that they prepared, with its name typed: its Team owner may, and an
 // Organization admin; anyone else's row is skipped, so it has nothing to do.
