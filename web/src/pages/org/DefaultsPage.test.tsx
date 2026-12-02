@@ -980,6 +980,15 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
             field: "lifetimeDays",
             days: 365,
           },
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000002",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: null,
+            field: "lifetimeDays",
+            days: 180,
+          },
         ],
         teamDefaults: teamDefaults(manyTeams(7), "lifetimeDays", 2),
       }),
@@ -989,7 +998,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
 
     expect(
-      await screen.findByText("Locking clears 7 Team defaults and 1 override:"),
+      await screen.findByText("Locking clears 7 Team defaults and 2 overrides:"),
     ).toBeInTheDocument();
     const list = screen.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
     expect(
@@ -1003,14 +1012,14 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       "Lifetime 90 days, the Team default of Payments Platform 04 Operations",
       "Lifetime 90 days, the Team default of Payments Platform 05 Operations",
     ]);
-    const more = screen.getByRole("button", { name: "and 3 more" });
+    const more = screen.getByRole("button", { name: "and 4 more" });
     await userEvent.click(more);
 
     const dialog = screen.getByRole("dialog", {
       name: "Team defaults and overrides the Lock clears",
     });
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "8 Team defaults and overrides · 2 Locked",
+      "9 Team defaults and overrides · 2 Locked",
     );
     const table = within(dialog).getByRole("table");
     expect(
@@ -1018,18 +1027,26 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
     ).toEqual(["Team or Rotation binding", "Lifetime", "Lock"]);
-    expect(bodyRows(table)).toHaveLength(8);
+    expect(bodyRows(table)).toHaveLength(9);
+    // A binding without a Key Vault secret's name is named once.
+    expect(
+      bodyRows(table)
+        .map((r) => r.textContent)
+        .filter((t) => t.includes("Contoso Payroll API")),
+    ).toEqual(["Rotation binding of Contoso Payroll API180 days"]);
     expect(within(table).getByRole("link", { name: "hr-sync-secret" })).toHaveAttribute(
       "href",
       "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1b1b1b1-0000-4000-8000-000000000001",
     );
     await userEvent.type(
-      within(dialog).getByRole("searchbox", { name: "Search Team defaults and overrides" }),
+      within(dialog).getByRole("searchbox", {
+        name: "Search by Team, Key Vault secret or app registration",
+      }),
       "hr sync",
     );
     await waitFor(() => {
       expect(within(dialog).getByRole("status")).toHaveTextContent(
-        "1 of 8 Team defaults and overrides · “hr sync”",
+        "1 of 9 Team defaults and overrides · “hr sync”",
       );
     });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
