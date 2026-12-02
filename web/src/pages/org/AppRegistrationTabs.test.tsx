@@ -492,11 +492,13 @@ describe("what needs attention", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
     await userEvent.click(
       within(row("payroll-ledger")).getByRole("button", {
-        name: "More actions for payroll-ledger",
+        name: "More actions for Storefront sign-in / payroll-ledger",
       }),
     );
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
-    const form = await screen.findByRole("form", { name: "Edit payroll-ledger" });
+    const form = await screen.findByRole("form", {
+      name: "Edit Storefront sign-in / payroll-ledger",
+    });
     now([
       healthy,
       // Rotating still, so the page reloads.
@@ -646,7 +648,7 @@ describe("a binding's row", () => {
   it("opens the binding's page, or its dialogs, from its menu with the keyboard", async () => {
     await show(mixed);
     const more = within(row("payroll-webhook")).getByRole("button", {
-      name: "More actions for payroll-webhook",
+      name: "More actions for contoso-payments.vault.azure.net / payroll-webhook",
     });
     more.focus();
     await userEvent.keyboard("{Enter}");
@@ -662,9 +664,9 @@ describe("a binding's row", () => {
     );
     // Each dialog gives focus back to the menu it opened from.
     for (const [downs, name] of [
-      [1, "Repair payroll-webhook"],
-      [2, "Force a rotation of payroll-webhook?"],
-      [3, "Edit payroll-webhook"],
+      [1, "Repair the Rotation binding contoso-payments.vault.azure.net / payroll-webhook"],
+      [2, "Force a rotation contoso-payments.vault.azure.net / payroll-webhook"],
+      [3, "Edit the Rotation binding contoso-payments.vault.azure.net / payroll-webhook"],
     ] as const) {
       if (screen.queryByRole("menu") === null) await userEvent.keyboard("{Enter}");
       await userEvent.keyboard("{ArrowDown}".repeat(downs));
@@ -741,21 +743,32 @@ describe("a binding's row", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("says all of its vault's name in its title, as it may be cut short", async () => {
+  it("names its vault on a line above its name, one line, cut, as it may be long", async () => {
     await show([onFailingVault, healthy]);
-    expect(within(row("payroll-sso")).getByText("Storefront sign-in")).toHaveAttribute(
-      "title",
-      "Storefront sign-in",
+    for (const [name, vault] of [
+      ["payroll-sso", "Storefront sign-in"],
+      ["payroll-api", "contoso-payments.vault.azure.net"],
+    ] as const) {
+      const link = within(row(name)).getByRole("link", { name });
+      const line = within(row(name)).getByText(vault);
+      // Above the name, in the same cell, as one line that's cut, with the
+      // whole of it in its title when it is (Name).
+      expect(line.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(line.closest("td")).toBe(link.closest("td"));
+      expect(line).toHaveAttribute("data-lines", "1");
+    }
+    // An unregistered vault's host is mono, as hosts are.
+    expect(within(row("payroll-api")).getByText("contoso-payments.vault.azure.net")).toHaveClass(
+      "font-mono",
     );
-    expect(
-      within(row("payroll-api")).getByText("contoso-payments.vault.azure.net"),
-    ).toHaveAttribute("title", "contoso-payments.vault.azure.net");
   });
 
   it("offers Repair only while it's Broken", async () => {
     await show(mixed);
     await userEvent.click(
-      within(row("payroll-api")).getByRole("button", { name: "More actions for payroll-api" }),
+      within(row("payroll-api")).getByRole("button", {
+        name: "More actions for contoso-payments.vault.azure.net / payroll-api",
+      }),
     );
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "Open",
@@ -1094,9 +1107,9 @@ describe("who may change what", () => {
             "Create a Rotation binding",
             ...(role === "admin" ? ["Release Contoso Payroll API"] : []),
             "More actions for Contoso Payroll API",
-            "More actions for payroll-api",
-            "More actions for payroll-reporting",
-            "Write now to payroll-reporting",
+            "More actions for contoso-payments.vault.azure.net / payroll-api",
+            "More actions for contoso-payments.vault.azure.net / payroll-reporting",
+            "Write now to contoso-payments.vault.azure.net / payroll-reporting",
           ].sort(),
         );
       });
@@ -1154,7 +1167,11 @@ describe("who may change what", () => {
   it("says why above the table when there are some", async () => {
     await show(mixed, { appRegistration: { ...app, writeAccess: false } });
     expect(within(panel()).getByText(/can’t create client secrets/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "More actions for payroll-api" })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: "More actions for contoso-payments.vault.azure.net / payroll-api",
+      }),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: /^Write now/ })).toBeNull();
   });
 });

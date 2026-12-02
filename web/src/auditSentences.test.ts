@@ -857,7 +857,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the Rotation binding ${B} of ${A}, moving it to ${V}`,
+      // Named as it was, vault first, as the move says where it went.
+      `Changed the Rotation binding [Payments dev / payroll](rotation_binding ${appId}/${bindingId}) of ${A}, moving it to ${V}`,
       3,
     ],
     [
@@ -878,7 +879,7 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the Rotation binding ${B} of ${A}`,
+      `Changed the Rotation binding [Payments prod / payroll](rotation_binding ${appId}/${bindingId}) of ${A}`,
       2,
     ],
     [

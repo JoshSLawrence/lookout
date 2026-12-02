@@ -29,6 +29,7 @@ import {
   stillWorks,
   whyNotRotatable,
 } from "../../bindings";
+import { bindingLabel } from "../../bindingNames";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
@@ -347,7 +348,7 @@ function BindingView({
         </div>
 
         <aside
-          aria-label={`About ${b.keyVaultSecretName}`}
+          aria-label={`About ${bindingLabel(b)}`}
           className="grid min-w-0 items-start gap-4 min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
         >
           <DetailsCard orgSlug={orgSlug} binding={b} detail={detail} health={vault?.health} />
@@ -357,7 +358,7 @@ function BindingView({
             bindingId={b.id}
             note={b.note}
             canEdit={detail.canEditNotes}
-            label={`Note on the Rotation binding ${b.keyVaultSecretName}`}
+            label={`Note on the Rotation binding ${bindingLabel(b)}`}
           />
         </aside>
       </div>
@@ -513,7 +514,7 @@ function ClientSecretsSection({
                 : undefined}
           </EmptyState>
         ) : (
-          <Table head={columns} label={`Client secrets of ${b.keyVaultSecretName}`}>
+          <Table head={columns} label={`Client secrets of ${bindingLabel(b)}`}>
             {secrets.map((s) => {
               const superseded = s !== b.currentClientSecret;
               const props = { secret: s, superseded, gone: !superseded && currentIsGone(b) };

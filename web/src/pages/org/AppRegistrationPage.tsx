@@ -30,6 +30,8 @@ import {
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
+import { BindingName } from "../../components/BindingName";
+import { bindingLabel } from "../../bindingNames";
 import {
   CleanupDialog,
   InterruptedRotationLine,
@@ -68,7 +70,6 @@ import {
   ErrorAlert,
   ListStatus,
   Loading,
-  Name,
   Notice,
   PageHeader,
   Pill,
@@ -300,7 +301,7 @@ function AppRegistrationView({
             app={app}
             bindings={d.bindings.map((b) => ({
               id: b.id,
-              name: `${b.keyVaultSecretName} in ${b.vaultUri}`,
+              name: bindingLabel(b),
             }))}
           />
           <DropdownMenu
@@ -817,20 +818,20 @@ function SecretPills({
       </div>
       {/* Keep this space: without it the row's text, which screen readers and
           tests read, runs together as "Currentof …". */}{" "}
-      {/* The binding's name on one line, cut, and whole on its page, which
-          it links to. No wider than the column, or the cell on a phone, so
-          a long one doesn't widen the table. */}
+      {/* The binding's name, vault first, on one line, cut, the vault
+          first, and whole in its title and on its page, which it links to.
+          No wider than the column, or the cell on a phone, so a long one
+          doesn't widen the table. */}
       <span className="flex w-0 min-w-full items-baseline gap-1 text-xs text-fg-2">
         <span className="shrink-0">of </span>
-        <Name lines={1}>
-          <Link
-            to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-            params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
-            className={dataLinkStyles}
-          >
-            <code>{b.keyVaultSecretName}</code>
-          </Link>
-        </Name>
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+          aria-label={bindingLabel(b)}
+          className={cx(dataLinkStyles, "flex min-w-0")}
+        >
+          <BindingName binding={b} form="inline" oneLine />
+        </Link>
       </span>
       {cleanup}
     </div>
@@ -996,7 +997,7 @@ function ClientSecrets({
                   app={app}
                   binding={role.binding}
                   secret={role.secret}
-                  triggerLabel={`Clean up ${role.secret.displayName ?? role.secret.keyId} of ${role.binding.keyVaultSecretName}`}
+                  triggerLabel={`Clean up ${role.secret.displayName ?? role.secret.keyId} of ${bindingLabel(role.binding)}`}
                   onOpen={clear}
                   onDone={setMessage}
                 />

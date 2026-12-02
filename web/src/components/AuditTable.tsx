@@ -6,6 +6,7 @@ import type { AuditEntry, AuditObject } from "../api/client";
 import type { AuditList } from "../auditList";
 import { OpenableObjects, actorLink, sentenceLinks } from "../auditLinks";
 import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
+import { BindingName } from "./BindingName";
 import {
   Button,
   Cell,
@@ -117,14 +118,20 @@ function Sentence({
   return sentence.map((part, i) => {
     if (typeof part === "string") return part;
     const link = links[i];
-    if (link === undefined) return part.name;
+    // A Rotation binding is named vault first, as BindingName draws it.
+    const shown = part.binding ? (
+      <BindingName key={i} binding={part.binding} form="inline" />
+    ) : (
+      part.name
+    );
+    if (link === undefined) return shown;
     return (
       // Its kind is in its name, after the words it shows, rather than in
       // hidden text, which Chromium sets apart with a space ("Vault writer ,
       // Key Vault connection") and places outside the table's scroll
       // container, widening a phone's page.
       <Link key={link.key} {...link.link} className={dataLinkStyles} aria-label={link.label}>
-        {part.name}
+        {shown}
       </Link>
     );
   });

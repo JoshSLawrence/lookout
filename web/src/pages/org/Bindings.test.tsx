@@ -199,6 +199,9 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
 }
 
 const kvName = binding.keyVaultSecretName;
+// Its name where its vault isn't in view: its vault's host first, as it's
+// on an unregistered vault (ui-review-at-scale.md §5.8).
+const kvLabel = "contoso-payments.vault.azure.net / contoso-payroll-api-client-secret";
 const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
 
 /** The app registration's page, with these bindings, and the first one's row. */
@@ -304,7 +307,7 @@ describe("creating a Rotation binding", () => {
     expect(submit).toBeEnabled();
     await userEvent.click(submit);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Created payroll-client-secret. Lookout rotates its client secret into the vault now; its page says when the value is written.",
+      "Created contoso-payments.vault.azure.net / payroll-client-secret. Lookout rotates its client secret into the vault now; its page says when the value is written.",
     );
     expect(sent).toEqual([
       {
@@ -519,7 +522,7 @@ describe("creating a Rotation binding with a new client secret", () => {
     );
     await userEvent.click(within(form).getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Created contoso-payroll-api-client-secret. Lookout is creating its first client secret; its page says when the value is in the vault.",
+      `Created ${kvLabel}. Lookout is creating its first client secret; its page says when the value is in the vault.`,
     );
     expect(sent).toEqual([
       {
@@ -723,10 +726,10 @@ describe("a Rotation binding", () => {
     expect(row).toHaveTextContent(/Active.*Next .*Expires in \d+ days/);
     await choose(row, "Force rotation…");
     // It asks first.
-    const confirm = screen.getByRole("dialog", { name: `Force a rotation of ${kvName}?` });
+    const confirm = screen.getByRole("dialog", { name: `Force a rotation ${kvLabel}` });
     expect(forced).toEqual([]);
     await userEvent.click(within(confirm).getByRole("button", { name: "Force rotation" }));
-    await done(`${kvName}: Rotation queued.`);
+    await done(`${kvLabel}: Rotation queued.`);
     expect(confirm).not.toBeInTheDocument();
     expect(forced).toEqual([binding.id]);
   });
@@ -734,7 +737,7 @@ describe("a Rotation binding", () => {
   it("shows its current and superseded client secrets on its page", async () => {
     useOrg();
     const main = await showPage(binding);
-    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvLabel}` });
     const [, current, old] = within(table).getAllByRole("row");
     expect(current).toHaveTextContent(`Lookout: ${kvName} 2026-11-16`);
     expect(old).toHaveTextContent("payroll-prod");
@@ -751,7 +754,7 @@ describe("a Rotation binding", () => {
   }
   const restart = "restart apps reading the vault at startup.";
   const supersededRow = (main: HTMLElement) =>
-    within(within(main).getByRole("table", { name: `Client secrets of ${kvName}` }))
+    within(within(main).getByRole("table", { name: `Client secrets of ${kvLabel}` }))
       .getAllByRole("row")
       .at(-1);
 
@@ -870,7 +873,7 @@ describe("a Rotation binding", () => {
       blockedExtraRecipients: ["vendor@fabrikam.example"],
     });
     const list = within(main).getByRole("list", {
-      name: "Extra addresses of contoso-payroll-api-client-secret",
+      name: `Extra addresses of ${kvLabel}`,
     });
     expect(
       within(list).getByRole("listitem", { name: "oncall@contoso.example" }),
@@ -1082,19 +1085,23 @@ describe("the Client secrets table", () => {
     );
     renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
-    expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
+    expect(r.current).toHaveTextContent(`Current of ${kvLabel}`);
     expect(r.current).toHaveTextContent(/Expires in \d+ days/);
     expect(r.current).not.toHaveTextContent("Superseded");
     expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
-    expect(r.superseded).toHaveTextContent("Superseded of contoso-payroll-api-client-secret");
+    expect(r.superseded).toHaveTextContent(`Superseded of ${kvLabel}`);
     for (const row of [r.current, r.superseded]) {
-      const link = within(row).getByRole("link", { name: kvName });
+      const link = within(row).getByRole("link", { name: kvLabel });
       expect(link).toHaveAttribute(
         "href",
         `/o/contoso/app-registrations/${app.id}/bindings/${binding.id}`,
       );
-      // One line, cut, as its page shows it whole.
-      expect(link.closest("[data-name]")).toHaveAttribute("data-lines", "1");
+      // One line, cut, the vault and then the secret's name, as its page
+      // shows them whole.
+      expect([...link.querySelectorAll(".truncate")].map((part) => part.textContent)).toEqual([
+        "contoso-payments.vault.azure.net",
+        "contoso-payroll-api-client-secret",
+      ]);
     }
     expect(r.superseded).toHaveTextContent(/Cleanup in \d+ days/);
     expect(r.superseded).not.toHaveTextContent(/Expires in|Cleanup queued/);
@@ -1140,7 +1147,7 @@ describe("the Client secrets table", () => {
     expect(within(r.table).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
     expect(
       within(r.superseded).getByRole("button", {
-        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+        name: `Clean up payroll-prod of ${kvLabel}`,
       }),
     ).toBeInTheDocument();
     for (const row of [r.current, r.unmanaged]) {
@@ -1187,7 +1194,7 @@ describe("the Client secrets table", () => {
       renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
       const r = await rows();
       // It still says what each is.
-      expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
+      expect(r.current).toHaveTextContent(`Current of ${kvLabel}`);
       expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^Clean up/ })).toBeNull();
     },
@@ -1212,7 +1219,7 @@ describe("the Client secrets table", () => {
     const r = await rows();
     await userEvent.click(
       within(r.superseded).getByRole("button", {
-        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+        name: `Clean up payroll-prod of ${kvLabel}`,
       }),
     );
     const form = screen.getByRole("form", {
@@ -1272,12 +1279,10 @@ describe("the Client secrets table", () => {
     expect(r.superseded).toHaveTextContent(
       `${sentence}Last cleanup failed: Microsoft Graph didn't delete the client secret.`,
     );
-    expect(r.superseded).toHaveTextContent(
-      /SupersededInterrupted rotation of contoso-payroll-api-client-secret/,
-    );
+    expect(r.superseded).toHaveTextContent(`SupersededInterrupted rotation of ${kvLabel}`);
     expect(
       within(r.superseded).getByRole("button", {
-        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+        name: `Clean up payroll-prod of ${kvLabel}`,
       }),
     ).toBeEnabled();
     for (const row of [r.current, r.unmanaged]) {
@@ -1377,7 +1382,7 @@ describe("a Broken binding", () => {
     );
     await choose(row, "Repair…");
     const form = screen.getByRole("form", {
-      name: "Repair contoso-payroll-api-client-secret",
+      name: `Repair ${kvLabel}`,
     });
     const select = within(form).getByLabelText("Or adopt an existing client secret");
     // Only unmanaged ones: not the binding's own superseded one.
@@ -1388,7 +1393,7 @@ describe("a Broken binding", () => {
     ).toEqual([expect.stringContaining("set-by-hand")]);
     await userEvent.selectOptions(select, handMade.id);
     await userEvent.click(within(form).getByRole("button", { name: "Adopt as current" }));
-    await done(/^Repaired contoso-payroll-api-client-secret\.$/);
+    await done(`Repaired ${kvLabel}.`);
     expect(sent).toEqual([{ clientSecretId: handMade.id }]);
   });
 
@@ -1397,7 +1402,7 @@ describe("a Broken binding", () => {
     const main = await showPage(broken);
     expect(main).toHaveTextContent("Broken");
     expect(main).toHaveTextContent("its current client secret no longer exists in Entra");
-    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvLabel}` });
     const current = within(table).getAllByRole("row")[1];
     expect(current).toHaveTextContent(/Key ID \S+Gone from Entra—/);
     expect(main).not.toHaveTextContent("latest sync");
@@ -1420,7 +1425,7 @@ describe("a Broken binding", () => {
       },
       { appRegistration: { ...app, deletedInEntraAt: "2026-11-17T11:00:00Z" } },
     );
-    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvLabel}` });
     expect(within(table).getAllByRole("row")[1]).toHaveTextContent(/Key ID \S+Gone from Entra—/);
     // Whether a superseded one is too, the API doesn't say.
     expect(
@@ -1437,10 +1442,12 @@ describe("a Broken binding", () => {
       ),
     );
     await choose(await showRow([broken]), "Repair…");
-    const form = screen.getByRole("form", { name: "Repair contoso-payroll-api-client-secret" });
+    const form = screen.getByRole("form", { name: `Repair ${kvLabel}` });
     await userEvent.click(within(form).getByRole("button", { name: "Rotate now" }));
     await done(
-      /^contoso-payroll-api-client-secret: Rotation queued\..*the binding is no longer broken/,
+      new RegExp(
+        `^${kvLabel.replaceAll(".", "\\.")}: Rotation queued\\..*the binding is no longer broken`,
+      ),
     );
     expect(forced).toEqual([binding.id]);
   });

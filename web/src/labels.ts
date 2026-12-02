@@ -20,6 +20,7 @@ import type {
   TeamRole,
   WriteMode,
 } from "./api/client";
+import { bindingLabel, type NamedBinding } from "./bindingNames";
 import { vaultHost } from "./keyVaults";
 
 /** How the UI names each role, in the glossary's words. */
@@ -510,6 +511,11 @@ export interface AuditName {
    */
   appRegistrationId?: string;
   /**
+   * A Rotation binding named vault first, which `BindingName` draws: name is
+   * its text, "contoso-prod / test-secret".
+   */
+  binding?: NamedBinding;
+  /**
    * The Team of a request or an extra address, whose requests or tab shows
    * it. An extra address with none is the Organization digest's.
    */
@@ -612,16 +618,42 @@ function team(
 }
 
 /**
- * A Rotation binding an entry names by its Key Vault secret's name: its
- * target, or the binding whose ID is id. Its page is under its app
- * registration's, so it needs that too.
+ * A Rotation binding an entry names: its target, or the binding whose ID is
+ * id. Its page is under its app registration's, so it needs that too.
+ *
+ * It's named vault first, "contoso-prod / test-secret", as a Key Vault
+ * secret's name is unique only within its vault (#398): by the Registered
+ * vault its details name, where the reader may know it, or else by the host
+ * of their vaultUri, or, in an entry that has neither, by the Key Vault
+ * secret's name alone. of is the part of the details that has them, the
+ * entry's own by default. With alone, the sentence names its Registered
+ * vault in words of its own, so it's the name alone.
  */
-function binding(e: AuditEntry, id?: string): AuditName | string {
-  const name = text(e.details, "keyVaultSecretName");
+function binding(
+  e: AuditEntry,
+  {
+    id,
+    of = e.details,
+    alone = false,
+  }: { id?: string; of?: Record<string, unknown>; alone?: boolean } = {},
+): AuditName | string {
+  const vault = text(of, "registeredVault");
+  const named: NamedBinding = {
+    registeredVault: vault ? { name: vault } : null,
+    vaultUri: alone ? "" : text(of, "vaultUri"),
+    keyVaultSecretName: text(of, "keyVaultSecretName"),
+  };
+  const name = bindingLabel(alone ? { ...named, registeredVault: null } : named);
   const bindingId = id ?? (e.target.type === "rotation_binding" ? e.target.id : "");
   const appRegistrationId = e.appRegistrationId ?? text(e.details, "appRegistrationId");
   if (!bindingId || !appRegistrationId) return name;
-  return { type: "rotation_binding", id: bindingId, name, appRegistrationId };
+  return {
+    type: "rotation_binding",
+    id: bindingId,
+    name,
+    appRegistrationId,
+    ...(name === named.keyVaultSecretName ? {} : { binding: named }),
+  };
 }
 
 /**
@@ -875,7 +907,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return describeExtraAddressSettingsChange(d);
     case "note.edited":
       if (text(d, "bindingId")) {
-        return s`Edited the Note on the Rotation binding ${binding(e, text(d, "bindingId"))} of ${app(e)}`;
+        return s`Edited the Note on the Rotation binding ${binding(e, { id: text(d, "bindingId") })} of ${app(e)}`;
       }
       return text(d, "clientSecret") || text(d, "clientSecretId")
         ? s`Edited the Note on the client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "clientSecretKeyId"), text(d, "clientSecretKeyId"))} of ${app(e)}`
@@ -906,15 +938,23 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Removed the exemption of ${exemptionSubject(e)}`;
     case "app_registration.dropped":
       return s`Dropped ${target(e, text(d, "displayName"))}, 30 days after it was deleted in Entra`;
-    case "rotation_binding.created":
+    case "rotation_binding.created": {
+      // " in Payments production" names its Registered vault, where it
+      // does: otherwise the binding's name says its vault first.
+      const created = binding(e, { alone: text(d, "registeredVault") !== "" });
       if (d.startedFrom === "new") {
-        return s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, starting with a new client secret`;
+        return s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}, starting with a new client secret`;
       }
       return d.adopted === true
-        ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
-        : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
-    case "rotation_binding.updated":
-      return s`Changed the Rotation binding ${binding(e)} of ${app(e)}${movedTo(d)}`;
+        ? s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
+        : s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}${endedExemption(d)}`;
+    }
+    case "rotation_binding.updated": {
+      // As it was, if it moved, as the move says where to; else as it is.
+      const moved = movedTo(d);
+      const was = { ...d, ...record(moved.length > 0 ? d.from : d.to) };
+      return s`Changed the Rotation binding ${binding(e, { of: was })} of ${app(e)}${moved}`;
+    }
     case "rotation_binding.deleted": {
       // It's gone, so its name is plain text (#377). Only what was still
       // in Entra stays there: a Broken binding's current client secret isn't.
@@ -933,12 +973,19 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         vault && d.keyVaultSecretWritten === true
           ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}`
           : inVault(d);
+      // Where that names its Registered vault, its name is alone; else it
+      // says its vault first. It's gone, so it's plain text either way.
+      const gone = bindingLabel({
+        registeredVault: null,
+        vaultUri: vault ? "" : text(d, "vaultUri"),
+        keyVaultSecretName: text(d, "keyVaultSecretName"),
+      });
       if (tracked.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}: the binding had no client secret yet`;
+        return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}: the binding had no client secret yet`;
       }
       // It had some, all gone from Entra already, such as a Broken one's.
       if (left.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving nothing in Entra`;
+        return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}, leaving nothing in Entra`;
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
@@ -952,7 +999,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
               about: names(app(e)),
               ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
             };
-      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving ${secrets} in Entra`;
+      return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
@@ -1724,16 +1771,28 @@ type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
    */
   kind: RotationOverride["kind"] | "app_registration_default";
   keyVaultSecretName?: string | null;
+  /**
+   * The binding's vault, which names it first: an audit entry's from before
+   * entries recorded it has none.
+   */
+  vaultUri?: string;
+  registeredVault?: { name: string } | null;
 };
 
 /**
  * One override of an Organization default, set to days, as a phrase:
- * "rotation threshold 21 days on the Rotation binding payroll of Payroll API".
+ * "rotation threshold 21 days on the Rotation binding contoso-prod / payroll
+ * of Payroll API".
  */
 export function describeOverride(o: OverrideOf, days: number): string {
+  const named = bindingLabel({
+    registeredVault: o.registeredVault ?? null,
+    vaultUri: o.vaultUri ?? "",
+    keyVaultSecretName: o.keyVaultSecretName ?? "",
+  });
   const where =
     o.kind === "rotation_binding"
-      ? `the Rotation binding ${o.keyVaultSecretName ?? ""} of ${o.appRegistration}`
+      ? `the Rotation binding ${named} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
   return `${overrideFieldNames[o.field] ?? o.field} ${String(days)} days on ${where}`;
 }
@@ -1827,6 +1886,10 @@ function describeClearedOverrides(v: unknown): string {
             kind,
             appRegistration: text(o, "appRegistration"),
             keyVaultSecretName: text(o, "keyVaultSecretName"),
+            vaultUri: text(o, "vaultUri"),
+            registeredVault: text(o, "registeredVault")
+              ? { name: text(o, "registeredVault") }
+              : null,
             field: text(o, "field") as RotationOverride["field"],
           },
           old,

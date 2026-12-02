@@ -6,6 +6,7 @@ import type { RotationOverride, TeamDefaultOverride } from "../api/client";
 import { describeOverride, describeTeamDefault, overrideFieldName, plural } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
 import { PopoverButton } from "./AppRegistrationParts";
+import { BindingName } from "./BindingName";
 import { CountButton, ListDialog, type ListDialogRow } from "./ListDialog";
 import { Callout, Cell, Name, cx, dataLinkStyles, moreStyles, type Column } from "./ui";
 
@@ -302,15 +303,21 @@ function LockClearsDialog({
       cells: (
         <>
           <Cell>
-            <Name anywhere className="min-w-32">
-              <Link
-                to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-                params={{ orgSlug, appRegistrationId: o.appRegistrationId, bindingId: o.id }}
-                className={dataLinkStyles}
-              >
-                {o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`}
-              </Link>
-            </Name>
+            {/* Its vault above its name, as two can share the name. */}
+            <BindingName
+              binding={{ ...o, keyVaultSecretName: o.keyVaultSecretName ?? "" }}
+              form="stacked"
+            >
+              <Name anywhere className="min-w-32">
+                <Link
+                  to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+                  params={{ orgSlug, appRegistrationId: o.appRegistrationId, bindingId: o.id }}
+                  className={dataLinkStyles}
+                >
+                  {o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`}
+                </Link>
+              </Name>
+            </BindingName>
             {/* Without a Key Vault secret's name, the link says it all. */}
             {o.keyVaultSecretName && (
               <Name className="text-xs text-fg-2">Rotation binding of {o.appRegistration}</Name>

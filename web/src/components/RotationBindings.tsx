@@ -25,13 +25,14 @@ import {
   policyOf,
   whyNotRotatable,
 } from "../bindings";
-import { vaultHost } from "../keyVaults";
+import { bindingLabel } from "../bindingNames";
 import { plural } from "../labels";
 import type { TenantPolicy } from "../rotationPolicy";
 import { useRotationNews } from "../useRotationNews";
 import { useReplaceSearch } from "../useUrlSearch";
 import { useWidth } from "../useWidth";
 import { ExpiryPill } from "./AppRegistrationParts";
+import { BindingName } from "./BindingName";
 import {
   CreateBindingDialog,
   EditBindingDialog,
@@ -407,7 +408,7 @@ function FailingVaultLine({
 type RowDialog = "repair" | "force" | "edit";
 
 /**
- * One binding: its name, which links to its page, over its vault; its state,
+ * One binding: its vault, over its name, which links to its page; its state,
  * over a line of it; when its current client secret expires; and, for those
  * who manage it, Write now while a rotation waits, and a menu of the rest.
  * With no room, its state and expiry go under its name.
@@ -474,6 +475,9 @@ function BindingRow({
   );
 
   const name = b.keyVaultSecretName;
+  // Two rows can have the same Key Vault secret's name in different vaults,
+  // so what it says, and its buttons' names, say the vault too.
+  const label = bindingLabel(b);
   const action = {
     orgSlug,
     app,
@@ -483,11 +487,11 @@ function BindingRow({
     },
     // Above the table, it says which binding it's about.
     onDone: (text: string) => {
-      onMessage({ text: text.includes(name) ? text : `${name}: ${text}` });
+      onMessage({ text: text.includes(label) ? text : `${label}: ${text}` });
     },
   };
   const rotationDone = (text: string) => {
-    onMessage({ text: `${name}: ${text}`, rotationOf: b.id });
+    onMessage({ text: `${label}: ${text}`, rotationOf: b.id });
   };
   const openedBy = {
     returnFocus: menu,
@@ -506,6 +510,12 @@ function BindingRow({
       {vaultFailing && (
         <Pill tone="warning" dot className="shrink-0">
           Vault failing
+        </Pill>
+      )}
+      {/* The vault's line above the name is its host: this says what that is. */}
+      {usesRegisteredVaults && b.registeredVault === null && (
+        <Pill tone="outline" className="shrink-0">
+          Unregistered vault
         </Pill>
       )}
     </div>
@@ -527,27 +537,25 @@ function BindingRow({
           layout === "narrow" && "w-full max-w-0",
         )}
       >
-        <Link
-          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
-          title={name}
-          className={cx(
-            dataLinkStyles,
-            "font-mono",
-            layout === "narrow" ? "text-xs" : "text-[13px]",
-            layout === "wide" && "block w-fit max-w-full truncate",
-            // Names may differ only at their ends, and there's less room.
-            layout === "narrow" && "line-clamp-3 w-fit [overflow-wrap:anywhere]",
-            compact && "[overflow-wrap:anywhere]",
-          )}
-        >
-          {name}
-        </Link>
-        <BindingVaultName
-          binding={b}
-          usesRegisteredVaults={usesRegisteredVaults}
-          className={compact ? "[overflow-wrap:anywhere]" : "truncate"}
-        />
+        {/* The vault above, as two rows can have the same name in different vaults. */}
+        <BindingName binding={b} form="stacked">
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+            params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+            title={name}
+            className={cx(
+              dataLinkStyles,
+              "font-mono",
+              layout === "narrow" ? "text-xs" : "text-[13px]",
+              layout === "wide" && "block w-fit max-w-full truncate",
+              // Names may differ only at their ends, and there's less room.
+              layout === "narrow" && "line-clamp-3 w-fit [overflow-wrap:anywhere]",
+              compact && "[overflow-wrap:anywhere]",
+            )}
+          >
+            {name}
+          </Link>
+        </BindingName>
         {compact && (
           <div className="mt-2 flex flex-col items-start gap-1.5">
             <div>
@@ -585,7 +593,7 @@ function BindingRow({
             <WriteNowDialog {...action} returnFocus={menu} onDone={rotationDone} />
             <DropdownMenu
               align="end"
-              label={`More actions for ${name}`}
+              label={`More actions for ${label}`}
               onOpenChange={setMenuOpen}
               trigger={
                 <Button
@@ -593,7 +601,7 @@ function BindingRow({
                   size="sm"
                   variant="ghost"
                   icon={Ellipsis}
-                  aria-label={`More actions for ${name}`}
+                  aria-label={`More actions for ${label}`}
                 />
               }
             >
@@ -682,30 +690,6 @@ function RowMenu({
         Edit…
       </DropdownMenuItem>
     </>
-  );
-}
-
-/**
- * The vault a row's binding writes to, under its name: its Registered vault's
- * name, or that it's an unregistered one, or, where the word means nothing,
- * its host.
- */
-function BindingVaultName({
-  binding: b,
-  usesRegisteredVaults,
-  className,
-}: {
-  binding: RotationBinding;
-  usesRegisteredVaults: boolean;
-  className: string;
-}) {
-  const vault =
-    b.registeredVault?.name ??
-    (usesRegisteredVaults ? "Unregistered vault" : vaultHost(b.vaultUri));
-  return (
-    <span title={vault} className={cx("mt-1 block text-xs text-fg-3", className)}>
-      {vault}
-    </span>
   );
 }
 

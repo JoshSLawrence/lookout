@@ -175,9 +175,12 @@ async function openCreate() {
 }
 
 async function openEdit() {
-  await userEvent.click(await screen.findByRole("button", { name: "More actions for storefront" }));
+  // Named by its vault, then the Key Vault secret's name, which is storefront.
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^More actions for .+ \/ storefront$/ }),
+  );
   await userEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
-  return screen.findByRole("form", { name: "Edit storefront" });
+  return screen.findByRole("form", { name: /^Edit .+ \/ storefront$/ });
 }
 
 /** The binding's row on the app registration's page. */
@@ -217,7 +220,9 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(option(form, /Shared platform/));
     expect(group(form)).not.toHaveAccessibleDescription(/Choose a Key Vault/);
     await userEvent.click(create);
-    expect(await screen.findByText(/^Created storefront-client-secret/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Created Shared platform \/ storefront-client-secret\./),
+    ).toBeInTheDocument();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ registeredVaultId: platform.id });
     expect(sent[0]).not.toHaveProperty("vaultUri");
@@ -559,7 +564,7 @@ describe("editing a Rotation binding's vault", () => {
       expect(radio).toHaveFocus();
     });
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Saved storefront.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved Payments production / storefront.")).toBeInTheDocument();
     expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
     expect(sent[0]).not.toHaveProperty("vaultUri");
   });
@@ -662,7 +667,10 @@ describe("editing a Rotation binding's vault", () => {
     );
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
-    expect(await screen.findByText("Shared platform", { ignore: "label *" })).toBeInTheDocument();
+    // The row behind it, not the dialog, which names it as it is too.
+    expect(
+      await screen.findByText("Shared platform", { ignore: "label *, [role=dialog] *" }),
+    ).toBeInTheDocument();
     expect(option(form, /Payments production/)).toBeChecked();
     expect(option(form, /Shared platform/)).toBeInTheDocument();
     server.use(handlers.teamKeyVaultsFails("Lookout hit an error. Try again."));
@@ -923,7 +931,7 @@ describe("the vault on a Rotation binding's row, and its page", () => {
   it.each([
     ["Organization admins", contoso],
     ["everyone else", member],
-  ])("names it on its row, in a line under the binding, for %s", async (_, org) => {
+  ])("names it on its row, in a line above the binding's name, for %s", async (_, org) => {
     server.use(handlers.registeredVaults([]));
     open(detail({ bindings: [registered] }), [production], org);
     const row = await bindingRow();
@@ -934,13 +942,15 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     expect(row).not.toHaveTextContent("vault.azure.net");
   });
 
-  it("marks an unregistered vault once the Team has a Registered one", async () => {
+  it("marks an unregistered vault once the Team has a Registered one, and names its host", async () => {
     open(detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }), [
       production,
     ]);
     const row = await bindingRow();
+    // Its host above its name says which vault, as two can share a name;
+    // the Pill, with its state, says it's an unregistered one.
     expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
-    expect(row).not.toHaveTextContent("vault.azure.net");
+    expect(within(row).getByText("kv-contoso-legacy.vault.azure.net")).toBeInTheDocument();
   });
 
   it.each([
