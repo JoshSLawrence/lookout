@@ -1,7 +1,14 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { ArrowRight, Ellipsis, KeyRound, Pencil, RotateCw, Wrench } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import type {
   AppRegistration,
@@ -475,6 +482,8 @@ function BindingRow({
   );
 
   const name = b.keyVaultSecretName;
+  const nameLink = useRef<HTMLAnchorElement>(null);
+  const nameCut = useCut(nameLink, `${layout} ${name}`);
   // Two rows can have the same Key Vault secret's name in different vaults,
   // so what it says, and its buttons' names, say the vault too.
   const label = bindingLabel(b);
@@ -540,9 +549,12 @@ function BindingRow({
         {/* The vault above, as two rows can have the same name in different vaults. */}
         <BindingName binding={b} form="stacked">
           <Link
+            ref={nameLink}
             to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
             params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
-            title={name}
+            // The whole name only while it's cut: else a screen reader would
+            // hear it again after the link's name, as a description.
+            title={nameCut ? name : undefined}
             aria-label={bindingLinkLabel(b)}
             className={cx(
               dataLinkStyles,
@@ -692,6 +704,31 @@ function RowMenu({
       </DropdownMenuItem>
     </>
   );
+}
+
+/**
+ * Whether what ref holds is cut, on one line or after its last line, as its
+ * layout or its text, key, changes, or its box is resized, or once fonts
+ * arrive.
+ */
+function useCut(ref: RefObject<HTMLElement | null>, key: string): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => {
+      // A pixel of slack below: a line's height can round up by a fraction.
+      setCut(el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1);
+    };
+    check();
+    const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(check);
+    resized?.observe(el);
+    if ("fonts" in document) void document.fonts.ready.then(check);
+    return () => {
+      resized?.disconnect();
+    };
+  }, [ref, key]);
+  return cut;
 }
 
 /** When its current client secret expires, if it has one that's still in Entra. */

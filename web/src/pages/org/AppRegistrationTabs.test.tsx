@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type {
   AppRegistration,
@@ -632,8 +632,27 @@ describe("a binding's row", () => {
     expect(row("payroll-webhook")).toHaveTextContent(
       /BrokenCurrent client secret gone from EntraNoneNo current client secret$/,
     );
-    // A long name is cut short, so its title has all of it.
-    expect(within(row("payroll-api")).getByRole("link")).toHaveAttribute("title", "payroll-api");
+  });
+
+  it("has its whole name in its link's title only while the name is cut", async () => {
+    // jsdom lays nothing out: here the second binding's name runs past its box.
+    const widths = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.textContent === "payroll-reporting" ? 400 : 0;
+      });
+    onTestFinished(() => {
+      widths.mockRestore();
+    });
+    await show([healthy, rotating]);
+    const link = (name: string) =>
+      within(row(name)).getByRole("link", { name: (n) => n.startsWith(`${name}, `) });
+    // Whole, no title, which a screen reader would hear again after its name.
+    expect(link("payroll-api")).not.toHaveAttribute("title");
+    // Cut, its title has all of it.
+    await waitFor(() => {
+      expect(link("payroll-reporting")).toHaveAttribute("title", "payroll-reporting");
+    });
   });
 
   it("says dates, and no time of day but of a write that's soon", async () => {
