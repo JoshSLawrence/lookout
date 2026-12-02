@@ -1387,7 +1387,12 @@ function errorOf(list: string[] | undefined): ReactNode {
 
 const lockedHelp = "Locked by the Organization defaults.";
 
-/** Which vault a binding's page says it writes to, above its URI. */
+/**
+ * Which vault a binding writes to, as its page's header says it above the
+ * title, whole: its Registered vault's name, or an unregistered vault's
+ * host in mono, with an outline Pill "Unregistered vault" once its Team has
+ * a Registered vault to bind to or needs one.
+ */
 export function BindingVault({
   orgSlug,
   binding: b,
@@ -1402,7 +1407,7 @@ export function BindingVault({
   if (b.registeredVault) {
     const { id, name } = b.registeredVault;
     return (
-      <span className="block text-fg [overflow-wrap:anywhere]">
+      <span className="font-medium text-fg">
         {/* Only Organization admins may open its page. */}
         {isAdmin ? (
           <Link
@@ -1418,11 +1423,18 @@ export function BindingVault({
       </span>
     );
   }
-  if (!usesRegisteredVaults) return null;
   return (
-    <span className="mb-1 block">
-      <Pill tone="outline">Unregistered vault</Pill>
-    </span>
+    <>
+      <span className="font-mono text-fg">{vaultHost(b.vaultUri)}</span>
+      {usesRegisteredVaults && (
+        <>
+          {" "}
+          <Pill tone="outline" className="align-middle">
+            Unregistered vault
+          </Pill>
+        </>
+      )}
+    </>
   );
 }
 

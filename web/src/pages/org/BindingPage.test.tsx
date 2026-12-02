@@ -18,6 +18,11 @@ import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
 const name = "payroll-reporting-client-secret";
+/**
+ * Matches the page's heading by its title, the Key Vault secret's name: the
+ * line above it, its vault's, comes first in the heading's name.
+ */
+const titled = (secret: string) => (heading: string) => heading.endsWith(` ${secret}`);
 const inDays = (n: number) => new Date(Date.now() + n * 24 * 60 * 60_000).toISOString();
 const emptyNote = { body: "", version: 0, updatedAt: null, updatedBy: null };
 
@@ -243,7 +248,7 @@ function serve(
 async function show(...args: Parameters<typeof serve>) {
   serve(...args);
   renderApp(path);
-  await screen.findByRole("heading", { level: 1, name });
+  await screen.findByRole("heading", { level: 1, name: titled(name) });
   return screen.getByRole("main");
 }
 
@@ -299,8 +304,9 @@ describe("a healthy binding's page", () => {
       note: { ...emptyNote, body: "Read by the payroll job", version: 1 },
     });
     expect(within(main).getByText("Active")).toBeInTheDocument();
-    expect(main).toHaveTextContent(
-      "Rotation binding on Contoso Payroll API, writing to kv-contoso-pay-prod.vault.azure.net.",
+    // Its vault is above its title, so the line under it doesn't repeat it.
+    expect(within(main).getByText(/^Rotation binding on/)).toHaveTextContent(
+      /^Rotation binding on Contoso Payroll API$/,
     );
     for (const link of within(main).getAllByRole("link", { name: "Contoso Payroll API" })) {
       expect(link).toHaveAttribute("href", `/o/contoso/app-registrations/${app.id}`);
@@ -335,9 +341,19 @@ describe("a healthy binding's page", () => {
       /Works until .*; restart apps reading the vault at startup\./,
     );
 
+    // The header names the vault and the Key Vault secret, so the rail
+    // starts with the vault's URI.
     const rail = within(screen.getByRole("complementary", { name: `About ${name}` }));
-    expect(rail.getByText(healthy.vaultUri)).toBeInTheDocument();
-    expect(said("App registration")).toHaveTextContent(/^Contoso Payroll API · Payments$/);
+    expect(rail.getAllByRole("term").map((t) => t.textContent)[0]).toBe("Vault URI");
+    expect(said("Vault URI")).toHaveTextContent(
+      /^https:\/\/kv-contoso-pay-prod\.vault\.azure\.net\/$/,
+    );
+    expect(said("Key Vault secret")).toBeUndefined();
+    expect(said("Vault")).toBeUndefined();
+    expect(said("App registration")).toHaveTextContent(/^Contoso Payroll API$/);
+    expect(
+      within(said("Team") as HTMLElement).getByRole("link", { name: "Payments" }),
+    ).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}`);
     expect(said("Extra addresses")).toHaveTextContent("Blocked: domain not allowed");
     expect(said("Created")?.querySelector("time")).toHaveAttribute("datetime", healthy.createdAt);
     expect(rail.getByText("Read by the payroll job")).toBeInTheDocument();
@@ -374,7 +390,9 @@ describe("a healthy binding's page", () => {
       name: "Rotation bindings of Contoso Payroll API",
     });
     await userEvent.click(within(table).getByRole("link", { name }));
-    expect(await screen.findByRole("heading", { level: 1, name })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: titled(name) }),
+    ).toBeInTheDocument();
     expect(window.location.pathname).toBe(path);
   });
 
@@ -671,7 +689,7 @@ describe("a rotating binding's page", () => {
     expect(
       await screen.findByRole("heading", { name: "Rotation binding not found" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 1, name })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1, name: titled(name) })).toBeNull();
     // It's gone for good, so there's nothing to reload.
     now(waiting);
     const before = loads;
@@ -682,7 +700,7 @@ describe("a rotating binding's page", () => {
   it("starts afresh on another binding's page", async () => {
     serve(healthy);
     const { queryClient } = renderApp(path);
-    await screen.findByRole("heading", { level: 1, name });
+    await screen.findByRole("heading", { level: 1, name: titled(name) });
     server.use(handlers.forceRotation(queued));
     await userEvent.click(force() as HTMLElement);
     await userEvent.click(
@@ -701,7 +719,7 @@ describe("a rotating binding's page", () => {
     act(() => {
       window.history.pushState(null, "", path.replace(healthy.id, other.id));
     });
-    await screen.findByRole("heading", { level: 1, name: other.keyVaultSecretName });
+    await screen.findByRole("heading", { level: 1, name: titled(other.keyVaultSecretName) });
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("main").querySelector("[aria-live=polite]")).toBeEmptyDOMElement();
   });
@@ -902,15 +920,28 @@ describe("the vault on a binding's page", () => {
     failingSince: "2026-11-22T21:40:00Z",
   };
 
-  it("shows an Organization admin that its Registered vault is healthy", async () => {
+  /** The page's heading, and the line above its title, which names the vault. */
+  const heading = () => screen.getByRole("heading", { level: 1 });
+  const vaultLine = () => heading().firstElementChild as HTMLElement;
+
+  it("names its vault above its title, in its heading, and links a Registered vault for Organization admins", async () => {
     const main = await show(onVault);
-    const row = said("Vault") as HTMLElement;
-    expect(await within(row).findByText("Healthy")).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: vault.name })).toHaveAttribute(
+    expect(heading()).toHaveAccessibleName(`Key Vault ${vault.name} ${name}`);
+    // The vault first, then the title.
+    expect(vaultLine()).toHaveTextContent(/^Key Vault Payments production$/);
+    expect(within(vaultLine()).getByRole("link", { name: vault.name })).toHaveAttribute(
       "href",
       `/o/contoso/key-vaults/${vault.id}`,
     );
-    expect(main).toHaveTextContent("writing to Payments production.");
+    expect(heading().lastChild?.textContent).toBe(name);
+    expect(within(main).getByText(/^Rotation binding on/)).not.toHaveTextContent(/writing to/);
+  });
+
+  it("shows an Organization admin that its Registered vault is healthy, beside its URI", async () => {
+    const main = await show(onVault);
+    const row = said("Vault URI") as HTMLElement;
+    expect(await within(row).findByText("Healthy")).toBeInTheDocument();
+    expect(row).toHaveTextContent(`${vault.vaultUri} Healthy`);
     expect(within(main).queryByText("Vault failing")).toBeNull();
   });
 
@@ -920,23 +951,24 @@ describe("the vault on a binding's page", () => {
     expect(main).toHaveTextContent(
       /Lookout’s checks of Payments production have been failing since .*\. Rotations into this vault fail until one passes\./,
     );
-    expect(within(said("Vault") as HTMLElement).getByText("Failing")).toBeInTheDocument();
+    expect(within(said("Vault URI") as HTMLElement).getByText("Failing")).toBeInTheDocument();
     // The binding itself is as it was.
     expect(within(main).getByText("Active")).toBeInTheDocument();
   });
 
   it("tells a Team owner its name, and nothing of its health", async () => {
     const main = await show(onVault, {}, { role: "member", vault: failing });
-    await waitFor(() => {
-      expect(said("Vault")).toHaveTextContent(vault.name);
-    });
+    expect(heading()).toHaveAccessibleName(`Key Vault ${vault.name} ${name}`);
     expect(within(main).queryByRole("link", { name: vault.name })).toBeNull();
+    expect(said("Vault URI")).toHaveTextContent(
+      /^https:\/\/kv-contoso-pay-prod\.vault\.azure\.net\/$/,
+    );
     expect(main).not.toHaveTextContent(/failing|healthy/i);
     expect(vaultLoads).toBe(0);
     expect(edit()).toBeInTheDocument();
   });
 
-  it("says an unregistered vault is one, where the Team has Registered ones", async () => {
+  it("names an unregistered vault by its host, and says it's one, where the Team has Registered ones", async () => {
     serve(healthy);
     server.use(
       handlers.teamKeyVaults([
@@ -944,9 +976,22 @@ describe("the vault on a binding's page", () => {
       ]),
     );
     renderApp(path);
-    await screen.findByRole("heading", { level: 1, name });
-    expect(await screen.findByText("Unregistered vault")).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 1, name: titled(name) });
+    await waitFor(() => {
+      expect(heading()).toHaveAccessibleName(
+        `Key Vault kv-contoso-pay-prod.vault.azure.net Unregistered vault ${name}`,
+      );
+    });
+    expect(within(vaultLine()).getByText("kv-contoso-pay-prod.vault.azure.net")).toHaveClass(
+      "font-mono",
+    );
     expect(vaultLoads).toBe(0);
+  });
+
+  it("names an unregistered vault by its host alone, where the Team has no Registered vault", async () => {
+    await show(healthy);
+    expect(heading()).toHaveAccessibleName(`Key Vault kv-contoso-pay-prod.vault.azure.net ${name}`);
+    expect(screen.queryByText("Unregistered vault")).toBeNull();
   });
 });
 

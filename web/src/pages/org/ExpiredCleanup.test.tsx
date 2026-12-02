@@ -358,6 +358,13 @@ describe("cleaning up expired client secrets", () => {
     expect(failed).toHaveTextContent(
       "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
     );
+    // Two lines at most, and the whole of it in its title.
+    const why = within(failed).getByText(/^Last cleanup failed/);
+    expect(why).toHaveClass("line-clamp-2");
+    expect(why).toHaveAttribute(
+      "title",
+      "Last cleanup failed: Microsoft Graph didn't delete the client secret. If it keeps failing, check Lookout's logs.",
+    );
     expect(
       within(failed).getByRole("button", { name: /^Clean up the expired/ }),
     ).toBeInTheDocument();
@@ -378,6 +385,8 @@ describe("cleaning up expired client secrets", () => {
     const line = within(row).getByText(unsure);
     expect(line).toHaveClass("text-warning-soft-fg");
     expect(line).not.toHaveClass("text-danger");
+    expect(line).toHaveClass("line-clamp-2");
+    expect(line).toHaveAttribute("title", unsure);
     expect(row).not.toHaveTextContent("Last cleanup failed");
     expect(row).toHaveTextContent("Cleanup queued");
   });

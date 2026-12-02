@@ -222,7 +222,10 @@ async function showPage(b: RotationBinding, over: Partial<AppRegistrationDetail>
     handlers.rotationBinding(b),
   );
   renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
-  await screen.findByRole("heading", { level: 1, name: b.keyVaultSecretName });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: (heading) => heading.endsWith(` ${b.keyVaultSecretName}`),
+  });
   return screen.getByRole("main");
 }
 
@@ -1002,9 +1005,16 @@ describe("forced cleanup", () => {
         },
       ],
     });
-    const row = within(main).getByText("payroll-prod").closest("tr");
+    const row = within(main).getByText("payroll-prod").closest("tr") as HTMLElement;
     expect(row).toHaveTextContent("Cleanup queued");
     expect(row).toHaveTextContent(
+      "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
+    );
+    // Two lines at most, and the whole of it in its title.
+    const why = within(row).getByText(/^Last cleanup failed/);
+    expect(why).toHaveClass("line-clamp-2");
+    expect(why).toHaveAttribute(
+      "title",
       "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
     );
   });
@@ -1078,10 +1088,13 @@ describe("the Client secrets table", () => {
     expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
     expect(r.superseded).toHaveTextContent("Superseded of contoso-payroll-api-client-secret");
     for (const row of [r.current, r.superseded]) {
-      expect(within(row).getByRole("link", { name: kvName })).toHaveAttribute(
+      const link = within(row).getByRole("link", { name: kvName });
+      expect(link).toHaveAttribute(
         "href",
         `/o/contoso/app-registrations/${app.id}/bindings/${binding.id}`,
       );
+      // One line, cut, as its page shows it whole.
+      expect(link.closest("[data-name]")).toHaveAttribute("data-lines", "1");
     }
     expect(r.superseded).toHaveTextContent(/Cleanup in \d+ days/);
     expect(r.superseded).not.toHaveTextContent(/Expires in|Cleanup queued/);
@@ -1300,6 +1313,13 @@ describe("the Client secrets table", () => {
     expect(r.superseded).toHaveTextContent(
       "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
     );
+    // Two lines at most, and the whole of it in its title.
+    const why = within(r.superseded).getByText(/^Last cleanup failed/);
+    expect(why).toHaveClass("line-clamp-2");
+    expect(why).toHaveAttribute(
+      "title",
+      "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
+    );
     expect(r.current).not.toHaveTextContent(/Cleanup queued|Last cleanup failed/);
   });
 });
@@ -1447,7 +1467,10 @@ describe("a paused binding", () => {
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
 
     await userEvent.click(within(row).getByRole("link", { name: kvName }));
-    await screen.findByRole("heading", { level: 1, name: kvName });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: (heading) => heading.endsWith(` ${kvName}`),
+    });
     const main = screen.getByRole("main");
     expect(main).toHaveTextContent("Paused");
     expect(main).toHaveTextContent("Restore it in Entra within 30 days");

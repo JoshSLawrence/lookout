@@ -47,4 +47,34 @@ describe("PageHeader", () => {
     render(<PageHeader title="Payments Platform" />);
     expect(screen.getByRole("heading", { level: 1 })).not.toHaveClass("max-[640px]:text-lg/6");
   });
+
+  it("puts what's above the title inside its heading, first, and the pills outside it", () => {
+    render(
+      <PageHeader
+        above={
+          <>
+            Key Vault <a href="/vault">contoso-prod</a>
+          </>
+        }
+        title="test-secret"
+        identifier
+        pills={<span>Active</span>}
+      />,
+    );
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveAccessibleName("Key Vault contoso-prod test-secret");
+    expect(heading.firstElementChild).toHaveTextContent(/^Key Vault contoso-prod$/);
+    expect(heading.lastChild?.textContent).toBe("test-secret");
+    expect(heading).not.toHaveTextContent("Active");
+    // The heading is inline, so the pills follow the title's last line.
+    expect(heading).toHaveClass("inline");
+    const pills = screen.getByText("Active").parentElement;
+    expect(pills).toHaveClass("inline-flex");
+    expect(pills?.previousElementSibling).toBe(heading);
+  });
+
+  it("has nothing above a title without it", () => {
+    render(<PageHeader title="Payments Platform" />);
+    expect(screen.getByRole("heading", { level: 1 }).childNodes).toHaveLength(1);
+  });
 });

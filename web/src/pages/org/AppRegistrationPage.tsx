@@ -68,6 +68,7 @@ import {
   ErrorAlert,
   ListStatus,
   Loading,
+  Name,
   Notice,
   PageHeader,
   Pill,
@@ -800,9 +801,6 @@ function SecretPills({
     );
   }
   const { binding: b, secret: managed, superseded } = role;
-  // The Key Vault secret's name wraps at its hyphens to fit the column, or,
-  // under the client secret's name, on a phone, the cell.
-  const fit = "w-0 min-w-full text-xs [overflow-wrap:anywhere]";
   return (
     <div className="flex flex-col items-start gap-1 self-stretch">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -819,15 +817,20 @@ function SecretPills({
       </div>
       {/* Keep this space: without it the row's text, which screen readers and
           tests read, runs together as "Currentof …". */}{" "}
-      <span className={cx(fit, "text-fg-2")}>
-        of{" "}
-        <Link
-          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
-          className={dataLinkStyles}
-        >
-          <code>{b.keyVaultSecretName}</code>
-        </Link>
+      {/* The binding's name on one line, cut, and whole on its page, which
+          it links to. No wider than the column, or the cell on a phone, so
+          a long one doesn't widen the table. */}
+      <span className="flex w-0 min-w-full items-baseline gap-1 text-xs text-fg-2">
+        <span className="shrink-0">of </span>
+        <Name lines={1}>
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+            params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+            className={dataLinkStyles}
+          >
+            <code>{b.keyVaultSecretName}</code>
+          </Link>
+        </Name>
       </span>
       {cleanup}
     </div>
@@ -836,7 +839,7 @@ function SecretPills({
 
 /**
  * Why a client secret's last cleanup failed, if it did, under its key ID:
- * the widest column, where a long error reads in a line or two. A binding's
+ * the widest column, in two lines at most, whole in its title. A binding's
  * superseded one says so in the binding's record of it; an Expired client
  * secret's in its cleanup. One Lookout can't tell was deleted yet isn't a
  * failure: it says so as it is, in --warning-soft-fg, as an uncertain state
@@ -844,12 +847,24 @@ function SecretPills({
  */
 function CleanupError({ role, expired }: { role?: BindingRole; expired?: ClientSecretCleanup }) {
   if (expired?.cleanupUncertain && expired.cleanupError) {
-    return <p className="mt-0.5 text-xs text-warning-soft-fg">{expired.cleanupError}</p>;
+    return (
+      <p title={expired.cleanupError} className={cx(clampedError, "text-warning-soft-fg")}>
+        {expired.cleanupError}
+      </p>
+    );
   }
   const error = role?.secret.cleanupError ?? expired?.cleanupError;
   if (!error) return null;
-  return <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {error}</p>;
+  const text = `Last cleanup failed: ${error}`;
+  return (
+    <p title={text} className={cx(clampedError, "text-danger")}>
+      {text}
+    </p>
+  );
 }
+
+/** At most two lines, as a failed rotation's error is: the whole of it is in its title. */
+const clampedError = "mt-0.5 line-clamp-2 text-xs [overflow-wrap:anywhere]";
 
 /**
  * When a client secret expires: its pill, and the moment beneath it. A
