@@ -49,16 +49,17 @@ export function WhenCell({ children }: { children: ReactNode }) {
  * lines at most (direction.md, Names), in a column of 170px, as What takes
  * the rest. Stacked, it's an inline box as wide as the name, up to the
  * row's width, so the role follows a short name on its line and a long
- * one's next line. What it holds, a link or plain text, has 4px of padding
- * above and below, the link's tap area, and its margins take that back, so
- * the line stays 24px tall and a name sits on it as its role does.
+ * one's next line. What it holds, a link or plain text, is a block of 24px
+ * lines, so a link's box is its lines, each the 24px tap area, with no
+ * padding: an inline link needs 4px above and below its text to fill its
+ * line, and a block's would reach into What's first line.
  */
 export function WhoCell({ children, actingRole }: { children: ReactNode; actingRole: string }) {
   return (
-    <Cell className="align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6 @max-[40rem]:[&_a]:py-1">
+    <Cell className="align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6">
       <Name
         anywhere
-        className="@min-[40rem]:min-w-37.5 @max-[40rem]:-my-1 @max-[40rem]:inline-block @max-[40rem]:max-w-full @max-[40rem]:align-top @max-[40rem]:*:py-1"
+        className="@min-[40rem]:min-w-37.5 @max-[40rem]:inline-block @max-[40rem]:max-w-full @max-[40rem]:align-top"
       >
         {children}
       </Name>

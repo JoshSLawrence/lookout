@@ -103,9 +103,10 @@ describe("AuditTable", () => {
     // so a name with no spaces can't widen it; stacked, as wide as the name.
     expect(name).toHaveClass("@min-[40rem]:min-w-37.5", "[overflow-wrap:anywhere]");
     expect(name).not.toHaveClass("min-w-37.5");
-    // Stacked, what it holds, a link or plain text, has the link's 4px of
-    // padding, which its margins take back, so every name sits on its
-    // 24px line as its role does.
-    expect(name).toHaveClass("@max-[40rem]:-my-1", "@max-[40rem]:*:py-1");
+    // Stacked, what it holds is a block of 24px lines, which a link's
+    // padding would make taller (e2e: stacked.ts, audit-places.spec.ts).
+    expect(name).toHaveClass("@max-[40rem]:inline-block", "@max-[40rem]:align-top");
+    expect(who?.className).not.toMatch(/py-1/);
+    expect(name?.className).not.toMatch(/py-1|-my-1/);
   });
 });

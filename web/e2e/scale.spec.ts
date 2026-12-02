@@ -1421,15 +1421,13 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
         expect(widths.Who).toBe(170);
         expect(widths.What).toBeGreaterThan((widths.When ?? 0) + (widths.Who ?? 0));
       } else {
-        // Its lines are still 24px, the link's tap area: two of them, as
-        // its margins take back the link's padding.
+        // Its link is its two 24px lines, the tap area, and no taller.
         expect(
           await whoName.evaluate((n) => {
-            const style = getComputedStyle(n);
-            const box = n.getBoundingClientRect().height;
+            const link = n.firstElementChild ?? n;
             return [
-              getComputedStyle(n.firstElementChild ?? n).lineHeight,
-              Math.round(box + parseFloat(style.marginTop) + parseFloat(style.marginBottom)),
+              getComputedStyle(link).lineHeight,
+              Math.round(link.getBoundingClientRect().height),
             ];
           }),
         ).toEqual(["24px", 48]);
