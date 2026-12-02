@@ -17,6 +17,13 @@ async function openDefaults(page: Page) {
   const org = unique("E2E Save");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
+  // createOrganization opens the Overview in a page load of its own, and
+  // the tests of Back twice need two entries before the form in the app:
+  // Teams, then the Overview.
+  await orgTab(page, "Teams").click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
+  await orgTab(page, "Overview").click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await orgTab(page, "Defaults").click();
   const form = page.getByRole("form", { name: "Organization defaults" });
   await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("30");
@@ -382,8 +389,8 @@ test.describe("leaving with changes unsaved", () => {
 
     await backTwice(page, leave);
     await leave.getByRole("button", { name: "Discard changes" }).click();
-    // Two entries back: the operator console, which opened the Organization.
-    await expect(page).toHaveURL(/\/platform$/);
+    // Two entries back: Teams, from which openDefaults opened the Overview.
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
     await expect(page.getByRole("form", { name: "Organization defaults" })).toHaveCount(0);
     expect(await entryIndex(page)).toBe((at ?? 0) - 2);
     // Forward twice: Defaults, as saved.

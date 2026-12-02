@@ -4,6 +4,7 @@ import type { AuditEntry, AuditObject } from "../src/api/client";
 
 import {
   allowUnregisteredVaults,
+  createOrganization,
   createTeam,
   csrf,
   entraTenantFleet,
@@ -80,13 +81,7 @@ async function freeTenant(page: Page) {
  */
 async function createVisualOrganization(page: Page, name: string, prefix: string) {
   const slug = `${slugPrefix}${unique(prefix).suffix}`;
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
-  await page.getByRole("textbox", { name: "Slug" }).fill(slug);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  await expect(page.getByRole("row", { name: new RegExp(slug) })).toBeVisible();
-  await page.goto(`/o/${slug}`);
-  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await createOrganization(page, { name, slug });
   return slug;
 }
 

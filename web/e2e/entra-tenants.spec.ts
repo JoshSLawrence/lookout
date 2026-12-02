@@ -42,13 +42,7 @@ test("an Organization admin registers an Entra tenant, which syncs", async ({ pa
   const name = `Contoso ${suffix}`;
 
   await signIn(page);
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(org.name);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  await page
-    .getByRole("row", { name: new RegExp(org.name) })
-    .getByRole("link", { name: `Open ${org.name}` })
-    .click();
+  await createOrganization(page, org);
   await page
     .getByRole("navigation", { name: "Organization" })
     .getByRole("link", { name: "Entra tenants" })
