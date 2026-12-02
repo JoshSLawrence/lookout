@@ -1418,11 +1418,11 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
       await open(pathOf("Requests, Decided"), decidedRow);
       expect(await pageScrolls()).toBe(0);
       expect(await tableScrolls(decided)).toBe(0);
-      const decider = decidedRow.locator("[data-name]").filter({ hasText: /^by / });
+      const decider = decidedRow.locator("[data-name]").filter({ hasText: /^by\s/ });
       expect(await decider.evaluate(nameOf)).toEqual({
         lines: 2,
         cut: true,
-        title: `by ${memberName}`,
+        title: `by\u00a0${memberName}`,
       });
 
       // The audit log: Who is two lines, cut, in a 170px column at 1280px;
@@ -1537,6 +1537,30 @@ test("Requests don't scroll sideways with a requester's and decider's name that 
           };
         });
         expect(scrolls).toEqual({ table: 0, page: 0 });
+        if (label === "Decided requests") {
+          // The name starts on the line "by" is on, and fills both lines.
+          const decider = table.locator("[data-name]").filter({ hasText: /^by\s/ });
+          expect(
+            await decider.evaluate((box) => {
+              const texts: Text[] = [];
+              const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+              for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
+              const name = texts.find((t) => t.data.length > 3);
+              const top = (text: Text | undefined, at: number) => {
+                if (!text) return -1;
+                const range = document.createRange();
+                range.setStart(text, at);
+                range.setEnd(text, at + 1);
+                return Math.round(range.getBoundingClientRect().top);
+              };
+              const style = getComputedStyle(box);
+              return {
+                nameOnByLine: top(texts[0], 0) === top(name, 0),
+                lines: Math.round(box.clientHeight / parseFloat(style.lineHeight)),
+              };
+            }),
+          ).toEqual({ nameOnByLine: true, lines: 2 });
+        }
       });
     }
   }

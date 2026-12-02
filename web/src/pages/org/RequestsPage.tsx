@@ -1110,11 +1110,16 @@ function PendingRow({
         <tr id={detailId}>
           <td colSpan={columns} className="bg-surface-2 py-3 pr-4 pl-12">
             {/* Who asked, whole, as the row cuts it at two lines
-                (direction.md, Names), then what they wrote. */}
+                (direction.md, Names), then what they wrote. Not on Yours,
+                where it's always you. */}
             <dl className="max-w-[70ch] [overflow-wrap:anywhere]">
-              <dt className="text-xs font-medium text-fg-3">Requested by</dt>
-              <dd className="mt-1">{capitalize(requesterName(item))}</dd>
-              <dt className="mt-3 text-xs font-medium text-fg-3">
+              {variant !== "yours" && (
+                <>
+                  <dt className="mb-1 text-xs font-medium text-fg-3">Requested by</dt>
+                  <dd className="mb-3">{capitalize(requesterName(item))}</dd>
+                </>
+              )}
+              <dt className="text-xs font-medium text-fg-3">
                 {item.kind === "claim" ? "Justification" : "Message"}
               </dt>
               <dd className="mt-1 whitespace-pre-wrap">
@@ -1159,9 +1164,12 @@ function DecidedRow({
         </span>
       )}
       {r.decidedBy && (
-        // 170px at least where it's a column, as Requested by.
+        // 170px at least where it's a column, as Requested by. A no-break
+        // space after "by", so a name with no spaces starts on its line
+        // and has both lines, rather than "by" a line of its own.
         <Name anywhere className={narrow ? undefined : "min-w-37.5 text-xs"}>
-          by {r.decidedBy.displayName}
+          by{"\u00a0"}
+          {r.decidedBy.displayName}
         </Name>
       )}
     </>

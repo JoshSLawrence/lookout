@@ -487,6 +487,42 @@ describe("the Requests view", () => {
     ]);
   });
 
+  // On Yours, who asked is always you, so the expanded row leaves it out;
+  // your Teams' requests beside it still name who asked.
+  it("leaves out who asked in Yours' expanded row, and keeps it in your Teams'", async () => {
+    useOrg(fabrikam);
+    const own: MembershipRequest = {
+      ...membershipRequest,
+      requestedBy: avery,
+      team: billing,
+      canDecide: false,
+      canCancel: true,
+    };
+    const teams: ClaimRequest = { ...claimRequest, requestedBy: alex, canDecide: false };
+    serveRequests({ claimPending: [teams], membershipPending: [own] });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    /** The terms and descriptions of the expanded row under the button named name. */
+    const details = async (table: HTMLElement, name: string) => {
+      await userEvent.click(within(table).getByRole("button", { name }));
+      const dl = within(table).getAllByRole("definition")[0]?.closest("dl");
+      if (!dl) throw new Error(`no details under ${name}`);
+      return [...dl.querySelectorAll("dt, dd")].map((el) => el.textContent);
+    };
+    expect(
+      await details(
+        await within(panel).findByRole("table", { name: "Your requests" }),
+        "Show the message of Avery Operator’s request to join the Billing Team",
+      ),
+    ).toEqual(["Message", "I run the payments batch."]);
+    expect(
+      await details(
+        within(panel).getByRole("table", { name: "Your Teams’ pending requests" }),
+        "Show the justification of the Payments Team’s request for Data Export",
+      ),
+    ).toEqual(["Requested by", "Alex Chen", "Justification", "Payments runs the nightly export."]);
+  });
+
   it("offers to clear filters when nothing matches them", async () => {
     useOrg();
     serveRequests({ membershipPending: [membershipRequest] });
