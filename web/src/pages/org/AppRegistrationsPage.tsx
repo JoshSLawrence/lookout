@@ -1440,12 +1440,24 @@ function Row({
           </Name>
           {phone ? (
             <>
+              {/* "Entra tenant · Team": two Names, so a long tenant can't
+                  hide the Team, a link focus would land on unseen. The
+                  tenant is one line, cut, as its page's header has it
+                  whole; the Team, or Unclaimed, follows it on its line, or
+                  takes the next, two lines at most. */}
               {(layout.tenant || layout.teamShown) && (
-                <Name anywhere className="mt-0.5 text-xs text-fg-3">
-                  {layout.tenant && <TenantName tenant={tenant} />}
-                  {layout.tenant && layout.teamShown && " · "}
-                  {layout.teamShown && <TeamLink orgSlug={orgSlug} app={app} />}
-                </Name>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-xs text-fg-3">
+                  {layout.tenant && (
+                    <Name lines={1} anywhere>
+                      <TenantName tenant={tenant} dot={layout.teamShown} />
+                    </Name>
+                  )}
+                  {layout.teamShown && (
+                    <Name anywhere>
+                      <TeamLink orgSlug={orgSlug} app={app} />
+                    </Name>
+                  )}
+                </div>
               )}
               {hasBindingsHint(app) && (
                 <div className="mt-0.5">
@@ -1460,13 +1472,15 @@ function Row({
             </>
           ) : (
             // Each part of the line is an item of its own, so they pack as
-            // words would. The "·" ends the Entra tenant's last line, so the
-            // Rotation bindings can start the next.
+            // words would. The Entra tenant is one line, cut, as its page's
+            // header has it whole, so a long one costs the row one line at
+            // most; the "·" after it lets the Rotation bindings start the
+            // next.
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <RowPills app={app} />
               {attention}
               {layout.tenant && (
-                <Name anywhere className="text-xs text-fg-3">
+                <Name lines={1} anywhere className="text-xs text-fg-3">
                   <TenantName tenant={tenant} dot={hasBindingsHint(app)} />
                 </Name>
               )}
@@ -1540,7 +1554,7 @@ function Row({
 /**
  * The Entra tenant's name, in a Name, which gives it a title while it's cut.
  * With dot, a "·" after it, which the title leaves out: what follows it is
- * an item of its own.
+ * an item of its own. Cut, the "·" goes with what's cut.
  */
 function TenantName({ tenant, dot = false }: { tenant: EntraTenant | undefined; dot?: boolean }) {
   return (

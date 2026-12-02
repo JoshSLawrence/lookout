@@ -791,11 +791,17 @@ describe("the master list", () => {
         // The Entra tenant has no column: it's under the name, at any width.
         const name = within(row).getByRole("link", { name: "Payroll API" });
         expect(name.closest("td")).toHaveTextContent("Contoso production");
-        // On a phone, with the Team after it, or Unclaimed (§6.5).
+        // On a phone, with the Team after it, or Unclaimed (§6.5): each a
+        // Name of its own, so a long tenant can't hide the Team. The tenant
+        // is one line, and the "·" after it is drawn, not text.
         if (width < 640) {
-          expect(
-            within(row).getByText("Contoso production").closest("[data-name]"),
-          ).toHaveTextContent(/^Contoso production · Unclaimed$/);
+          const tenantName = within(row).getByText("Contoso production");
+          const names = [...(tenantName.closest("div")?.querySelectorAll("[data-name]") ?? [])];
+          expect(names.map((n) => [n.textContent, n.getAttribute("data-lines")])).toEqual([
+            ["Contoso production", "1"],
+            ["Unclaimed", "2"],
+          ]);
+          expect(tenantName).toHaveAttribute("data-after", "\u00a0·");
         }
         await userEvent.click(
           within(row).getByRole("button", { name: "Show the client secrets of Payroll API" }),
@@ -851,6 +857,11 @@ describe("the master list", () => {
         .closest("span.text-xs");
       expect(hint).toHaveTextContent(new RegExp(`^${line}$`));
       expect(under.lastElementChild).toBe(hint);
+      // The Entra tenant, one line, with a "·" drawn after it, as its
+      // Rotation bindings follow.
+      const tenantName = within(under).getByText("Contoso production");
+      expect(tenantName.closest("[data-name]")).toHaveAttribute("data-lines", "1");
+      expect(tenantName).toHaveAttribute("data-after", "\u00a0·");
       // The name and the count, and nothing else, open the app registration's
       // page, on its Rotation bindings.
       const page = `/o/contoso/app-registrations/${app.id}`;
@@ -882,6 +893,8 @@ describe("the master list", () => {
     for (const name of [/Payroll API/, /Lookout Entra connection/]) {
       const row = await screen.findByRole("row", { name });
       expect(within(row).queryByText(/Rotation binding/)).toBeNull();
+      // So nothing follows the Entra tenant: no "·" after it.
+      expect(within(row).getByText("Contoso production")).not.toHaveAttribute("data-after");
     }
   });
 
@@ -1314,6 +1327,9 @@ describe("a Team's app registrations", () => {
 
   it.each([
     ["wide", 0],
+    // As the Team's tab is at 1280px, beside the page's rail: no Team
+    // column, so a master list's row would show the Team when expanded.
+    ["at 700px", 700],
     ["on a phone", 358],
   ])("don't name the Team on each row, %s", async (_, width) => {
     if (width > 0) stubWidth(width);
@@ -1360,6 +1376,20 @@ describe("a Team's app registrations", () => {
       if (width > 0) {
         expect(tenantName.closest("[data-name]")).toHaveTextContent(/^Contoso production$/);
       }
+      // On a phone it's alone on its line, with no "·" after it; wider,
+      // its Rotation bindings follow it after one.
+      if (width > 0 && width < 640) {
+        expect(tenantName).not.toHaveAttribute("data-after");
+      } else {
+        expect(tenantName).toHaveAttribute("data-after", "\u00a0·");
+      }
+      // Expanded, it doesn't name the Team either.
+      await userEvent.click(
+        within(row).getByRole("button", { name: "Show the client secrets of Payroll API" }),
+      );
+      const details = row.nextElementSibling as HTMLElement;
+      expect([...details.querySelectorAll("dt")].map((dt) => dt.textContent)).not.toContain("Team");
+      expect(within(details).queryByRole("link", { name: "Payments" })).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -152,7 +152,8 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const tenantId = randomUUID();
   await api("POST", `${o}/entra-tenants`, {
     tenantId,
-    displayName: `Contoso ${org.suffix}`,
+    // 20 to 40 characters, as an Entra tenant's name often is.
+    displayName: `Contoso Customer Identity ${org.suffix}`,
     clientId: fakeContoso.clientId,
     clientSecret: fakeContoso.clientSecret,
   });
@@ -266,7 +267,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const teamPath = `${base}/teams/${team.id}`;
   scale = {
     slug: org.slug,
-    tenant: `Contoso ${org.suffix}`,
+    tenant: `Contoso Customer Identity ${org.suffix}`,
     names,
     // Not the Account page nor the Platform pages: they list every
     // Organization Avery is in, or every one there is, and their operators
@@ -312,6 +313,18 @@ test.beforeAll(async ({ browser }, testInfo) => {
 });
 
 /**
+ * The app registration whose row says the most: HR Portal, which the Team
+ * with the long name claims, has 6 Rotation bindings, 3 needing attention,
+ * in every answer that counts them, so its rows have "3 need attention" and
+ * "6 Rotation bindings · 1 rotating" beside its Entra tenant. Its one real
+ * binding couldn't fail on cue.
+ */
+const busy = {
+  name: "Contoso HR Portal",
+  rotationBindings: { total: 6, needingAttention: 3, rotating: 1 },
+};
+
+/**
  * Gives the page the long names: in every answer of the API, a string that
  * is one of the fake names becomes its long one, or the one names gives it.
  */
@@ -321,7 +334,11 @@ async function lengthenNames(page: Page, names: [string, string][] = scale.names
     if (typeof value === "string") return long.get(value) ?? value;
     if (Array.isArray(value)) return value.map(swap);
     if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v)]));
+      const swapped = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v)]));
+      if ("rotationBindings" in swapped && "displayName" in value) {
+        if (value.displayName === busy.name) swapped.rotationBindings = busy.rotationBindings;
+      }
+      return swapped;
     }
     return value;
   };
@@ -713,14 +730,16 @@ test("the app registration lists put the Pills and the Entra tenant under a name
 }) => {
   requirePinnedBrowser(test.info().project);
   test.setTimeout(180_000);
-  // Payroll API's name is 60 characters, which shows whole at 1280px.
+  // Payroll API's name is 60 characters, which shows whole at 1280px. The
+  // Entra tenant's is 49, so on a phone it can't share a line with the Team.
   const medium = lengthen("Contoso Payroll API", 60);
-  await lengthenNames(
-    page,
-    scale.names.map(([fake, long]): [string, string] =>
+  const tenantName = lengthen("Contoso Corporation Customer Identity (B2C)", 49);
+  await lengthenNames(page, [
+    ...scale.names.map(([fake, long]): [string, string] =>
       fake === "Contoso Payroll API" ? [fake, medium] : [fake, long],
     ),
-  );
+    [scale.tenant, tenantName],
+  ]);
   await signIn(page, /Avery Operator/);
   const long = (fake: string) => scale.names.find(([f]) => f === fake)?.[1] ?? "";
   const hrPortal = long("Contoso HR Portal");
@@ -754,12 +773,42 @@ test("the app registration lists put the Pills and the Entra tenant under a name
           pills: pills.map((p) => box(p)),
           under: under.map((n) => ({
             text: n.textContent,
+            lines: n.getAttribute("data-lines"),
             box: box(n),
             links: [...n.querySelectorAll("a")].map((a) => a.textContent),
           })),
           right: td.getBoundingClientRect().right,
         };
       });
+  /**
+   * Each box around what's given that cuts it, or its focus ring when it has
+   * focus: what can't be seen whole. `ring` is how far out the ring goes,
+   * when it has none yet, such as for text.
+   */
+  const ringClippedBy = (target: ReturnType<Page["locator"]>, ring?: number) =>
+    target.evaluate((a, given) => {
+      const style = getComputedStyle(a);
+      const out =
+        given >= 0 ? given : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = a.getBoundingClientRect();
+      const clippedBy: string[] = [];
+      for (let el = a.parentElement; el && el !== document.body; el = el.parentElement) {
+        const s = getComputedStyle(el);
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        const r = el.getBoundingClientRect();
+        const left = r.left + el.clientLeft;
+        const top = r.top + el.clientTop;
+        if (
+          box.left - out < left - 0.5 ||
+          box.top - out < top - 0.5 ||
+          box.right + out > left + el.clientWidth + 0.5 ||
+          box.bottom + out > top + el.clientHeight + 0.5
+        ) {
+          clippedBy.push(`${el.tagName.toLowerCase()}.${el.className}`);
+        }
+      }
+      return clippedBy;
+    }, ring ?? -1);
   const noSidewaysScroll = async () => {
     expect(
       await page.evaluate(
@@ -796,8 +845,10 @@ test("the app registration lists put the Pills and the Entra tenant under a name
     expect(hr.pills.length).toBeGreaterThanOrEqual(1);
     for (const p of hr.pills)
       expect(p?.top ?? 0).toBeGreaterThanOrEqual((hr.name?.bottom ?? 0) - 1);
-    // The Entra tenant is under the name too, the only other name there.
-    expect(hr.under.map((u) => u.text)).toEqual([scale.tenant]);
+    // The Entra tenant is under the name too, the only other name there,
+    // one line.
+    expect(hr.under.map((u) => u.text)).toEqual([tenantName]);
+    expect(hr.under.map((u) => u.lines)).toEqual(["1"]);
     expect(hr.under[0]?.box?.top ?? 0).toBeGreaterThanOrEqual((hr.name?.bottom ?? 0) - 1);
 
     // The 60-character name is whole, so it has no tooltip.
@@ -828,7 +879,9 @@ test("the app registration lists put the Pills and the Entra tenant under a name
       row(hrPortal).getByRole("button", { name: `Show the client secrets of ${hrPortal}` }),
     ).toBeVisible();
     await expect(
-      row(hrPortal).getByRole("link", { name: `1 Rotation binding of ${hrPortal}` }),
+      row(hrPortal).getByRole("link", {
+        name: `6 Rotation bindings of ${hrPortal}, 3 need attention`,
+      }),
     ).toBeVisible();
     await expect(row(medium).getByRole("button", { name: `Claim ${medium}` })).toBeVisible();
   });
@@ -840,24 +893,31 @@ test("the app registration lists put the Pills and the Entra tenant under a name
       await expect(row(hrPortal)).toBeVisible(pageReady);
       await page.evaluate(() => document.fonts.ready);
       await noSidewaysScroll();
-      // Under the name: "Entra tenant · Team", the Team a link, then the Pills.
+      // Under the name: "Entra tenant · Team", each a Name, the tenant one
+      // line and cut, the Team a link of two lines at most, then the Pills.
       const hr = await cell(hrPortal);
-      expect(hr.under.map((u) => u.text)).toEqual([`${scale.tenant} · ${teamName}`]);
-      expect(hr.under[0]?.links).toEqual([teamName]);
+      expect(hr.under.map((u) => [u.text, u.lines])).toEqual([
+        [tenantName, "1"],
+        [teamName, "2"],
+      ]);
+      expect(hr.under[1]?.links).toEqual([teamName]);
       for (const p of hr.pills)
-        expect(p?.top ?? 0).toBeGreaterThanOrEqual((hr.under[0]?.box?.bottom ?? 0) - 1);
+        expect(p?.top ?? 0).toBeGreaterThanOrEqual((hr.under[1]?.box?.bottom ?? 0) - 1);
       expect(hr.under[0]?.box?.top ?? 0).toBeGreaterThanOrEqual((hr.name?.bottom ?? 0) - 1);
-      // Two lines at most, cut, with the whole line in its tooltip.
-      await expect(
-        row(hrPortal).locator('td[data-cell="name"] > [data-name]').nth(1),
-      ).toHaveAttribute("title", new RegExp(` · ${teamName}$`));
-      // Or Unclaimed, in words.
+      // The long tenant can't hide the Team: its link shows, and its focus
+      // ring isn't clipped, as focus can land on it.
+      const teamLink = row(hrPortal).getByRole("link", { name: teamName });
+      await teamLink.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(teamLink).toBeFocused();
+      expect(await ringClippedBy(teamLink)).toEqual([]);
+      // Or Unclaimed, in words, which shows too.
       const payroll = await cell(medium);
-      expect(payroll.under.map((u) => u.text)).toEqual([`${scale.tenant} · Unclaimed`]);
-      expect(payroll.under[0]?.links).toEqual([]);
-      expect(payroll.under[0]?.box ? payroll.under[0].box.right : 0).toBeLessThanOrEqual(
-        payroll.right,
-      );
+      expect(payroll.under.map((u) => u.text)).toEqual([tenantName, "Unclaimed"]);
+      expect(payroll.under[1]?.links).toEqual([]);
+      const unclaimed = row(medium).getByText("Unclaimed", { exact: true });
+      expect(await ringClippedBy(unclaimed, 0)).toEqual([]);
     });
   }
 
@@ -870,7 +930,19 @@ test("the app registration lists put the Pills and the Entra tenant under a name
       expect(await table.getByRole("columnheader").allTextContents()).not.toContain("Team");
       await expect(row(hrPortal).getByRole("link", { name: teamName })).toHaveCount(0);
       // The Entra tenant alone under the name.
-      expect((await cell(hrPortal)).under.map((u) => u.text)).toEqual([scale.tenant]);
+      expect((await cell(hrPortal)).under.map((u) => u.text)).toEqual([tenantName]);
+      // Expanded, the row doesn't name the Team either, though it has no
+      // Team column.
+      await row(hrPortal)
+        .getByRole("button", { name: `Show the client secrets of ${hrPortal}` })
+        .click();
+      const details = table.locator("tbody > tr").filter({ has: page.locator("td[colspan]") });
+      await expect(details).toHaveCount(1);
+      // What the row has no column for, but not the Team.
+      await expect(details.locator("dt")).toHaveText(
+        width === 1280 ? ["Client secrets"] : ["Client secrets", "Write access"],
+      );
+      await expect(details.getByRole("link", { name: teamName })).toHaveCount(0);
     });
   }
 
@@ -880,7 +952,7 @@ test("the app registration lists put the Pills and the Entra tenant under a name
       await page.goto(`${path("Entra tenant")}?tab=app-registrations`);
       await expect(row(hrPortal)).toBeVisible(pageReady);
       await noSidewaysScroll();
-      await expect(row(hrPortal).locator('td[data-cell="name"]')).not.toContainText(scale.tenant);
+      await expect(row(hrPortal).locator('td[data-cell="name"]')).not.toContainText(tenantName);
       // The Team stays: a column at 1280px, alone under the name on a phone.
       await expect(row(hrPortal).getByRole("link", { name: teamName })).toBeVisible();
       expect((await cell(hrPortal)).under.map((u) => u.text)).toEqual(
