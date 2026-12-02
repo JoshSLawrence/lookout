@@ -1054,7 +1054,10 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
         .map((r) => r.textContent)
         .filter((t) => t.includes("Contoso Payroll API")),
     ).toEqual(["contoso-prodRotation binding of Contoso Payroll API180 days"]);
-    expect(within(table).getByRole("link", { name: "hr-sync-secret" })).toHaveAttribute(
+    // Named by what's seen, then the vault above it.
+    expect(
+      within(table).getByRole("link", { name: "hr-sync-secret, contoso-prod" }),
+    ).toHaveAttribute(
       "href",
       "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1b1b1b1-0000-4000-8000-000000000001",
     );

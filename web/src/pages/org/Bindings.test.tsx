@@ -201,7 +201,8 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
 const kvName = binding.keyVaultSecretName;
 // Its name where its vault isn't in view: its vault's host first, as it's
 // on an unregistered vault (ui-review-at-scale.md §5.8).
-const kvLabel = "contoso-payments.vault.azure.net / contoso-payroll-api-client-secret";
+const kvHost = "contoso-payments.vault.azure.net";
+const kvLabel = `${kvHost} / contoso-payroll-api-client-secret`;
 const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
 
 /** The app registration's page, with these bindings, and the first one's row. */
@@ -213,7 +214,10 @@ async function showRow(bindings: RotationBinding[], over: Partial<AppRegistratio
 
 /** The row of the binding to a Key Vault secret. */
 async function rowOf(name: string) {
-  const row = (await screen.findByRole("link", { name })).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const row = (
+    await screen.findByRole("link", { name: (accessible) => accessible.startsWith(`${name}, `) })
+  ).closest("tr");
   if (!row) throw new Error(`no row for ${name}`);
   return row;
 }
@@ -723,7 +727,7 @@ describe("a Rotation binding", () => {
       ),
     );
     const row = await showRow([binding]);
-    expect(within(row).getByRole("link", { name: kvName })).toHaveAttribute(
+    expect(within(row).getByRole("link", { name: `${kvName}, ${kvHost}` })).toHaveAttribute(
       "href",
       `/o/contoso/app-registrations/${app.id}/bindings/${binding.id}`,
     );
@@ -1477,7 +1481,7 @@ describe("a paused binding", () => {
     expect(screen.queryByText(/It was deleted in Entra, so Lookout can’t create/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
 
-    await userEvent.click(within(row).getByRole("link", { name: kvName }));
+    await userEvent.click(within(row).getByRole("link", { name: `${kvName}, ${kvHost}` }));
     await screen.findByRole("heading", {
       level: 1,
       name: (heading) => heading.endsWith(` ${kvName}`),

@@ -176,7 +176,10 @@ function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
 async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   serve(b, over);
   renderApp(`/o/contoso/app-registrations/${app.id}`);
-  const row = (await screen.findByRole("link", { name })).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const row = (
+    await screen.findByRole("link", { name: (accessible) => accessible.startsWith(`${name}, `) })
+  ).closest("tr");
   if (!row) throw new Error("no row for the binding");
   return row;
 }

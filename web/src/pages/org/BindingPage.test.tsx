@@ -20,7 +20,8 @@ import { server } from "../../test/server";
 const name = "payroll-reporting-client-secret";
 // Its name where its vault isn't in view, as in an accessible name: its
 // vault's host first, as it's on an unregistered vault.
-const label = `kv-contoso-pay-prod.vault.azure.net / ${name}`;
+const host = "kv-contoso-pay-prod.vault.azure.net";
+const label = `${host} / ${name}`;
 /**
  * Matches the page's heading by its title, the Key Vault secret's name: the
  * line above it, its vault's, comes first in the heading's name.
@@ -392,7 +393,7 @@ describe("a healthy binding's page", () => {
     const table = await screen.findByRole("table", {
       name: "Rotation bindings of Contoso Payroll API",
     });
-    await userEvent.click(within(table).getByRole("link", { name }));
+    await userEvent.click(within(table).getByRole("link", { name: `${name}, ${host}` }));
     expect(
       await screen.findByRole("heading", { level: 1, name: titled(name) }),
     ).toBeInTheDocument();
@@ -1082,7 +1083,7 @@ describe("deleting a binding", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Contoso Payroll API" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name })).toBeNull();
+    expect(screen.queryByRole("link", { name: `${name}, ${host}` })).toBeNull();
   });
 
   it("says a binding with no client secret yet leaves nothing", async () => {

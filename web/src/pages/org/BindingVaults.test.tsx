@@ -185,7 +185,12 @@ async function openEdit() {
 
 /** The binding's row on the app registration's page. */
 async function bindingRow() {
-  const row = (await screen.findByRole("link", { name: "storefront" })).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const row = (
+    await screen.findByRole("link", {
+      name: (accessible) => accessible.startsWith("storefront, "),
+    })
+  ).closest("tr");
   if (!row) throw new Error("no row for storefront");
   return row;
 }
@@ -947,7 +952,11 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     const [d] = args;
     server.use(...d.bindings.map((b) => handlers.rotationBinding(b)));
     open(...args);
-    await userEvent.click(await screen.findByRole("link", { name: "storefront" }));
+    await userEvent.click(
+      await screen.findByRole("link", {
+        name: (accessible) => accessible.startsWith("storefront, "),
+      }),
+    );
     const heading = await screen.findByRole("heading", {
       level: 1,
       name: (name) => name.endsWith(" storefront"),

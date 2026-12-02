@@ -5,6 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import type { RotationOverride, TeamDefaultOverride } from "../api/client";
 import { describeOverride, describeTeamDefault, overrideFieldName, plural } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
+import { bindingLinkLabel } from "../bindingNames";
 import { PopoverButton } from "./AppRegistrationParts";
 import { BindingName } from "./BindingName";
 import { CountButton, ListDialog, type ListDialogRow } from "./ListDialog";
@@ -312,6 +313,11 @@ function LockClearsDialog({
                 <Link
                   to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
                   params={{ orgSlug, appRegistrationId: o.appRegistrationId, bindingId: o.id }}
+                  // What's seen, then the vault above it, as two can share a name.
+                  aria-label={bindingLinkLabel(
+                    { ...o, keyVaultSecretName: o.keyVaultSecretName ?? "" },
+                    o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`,
+                  )}
                   className={dataLinkStyles}
                 >
                   {o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`}

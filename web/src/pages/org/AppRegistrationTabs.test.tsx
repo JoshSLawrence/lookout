@@ -277,7 +277,10 @@ const names = () =>
     .slice(1)
     .map((r) => within(r).getAllByRole("link")[0]?.textContent);
 function row(name: string) {
-  const found = within(panel()).getByRole("link", { name }).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const found = within(panel())
+    .getByRole("link", { name: (accessible) => accessible.startsWith(`${name}, `) })
+    .closest("tr");
   if (!found) throw new Error(`no row for ${name}`);
   return found;
 }
@@ -714,7 +717,9 @@ describe("a binding's row", () => {
     now([rotating]);
     await poll();
     await waitFor(() => {
-      expect(screen.queryByRole("link", { name: "payroll-api" })).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: "payroll-api, contoso-payments.vault.azure.net" }),
+      ).toBeNull();
     });
     await waitFor(() => {
       expect(panel()).toHaveFocus();
@@ -763,9 +768,16 @@ describe("a binding's row", () => {
       binding(4, "test-secret", { vaultUri: "https://kv-contoso-prod.vault.azure.net/" }),
     ];
     await show(same);
-    const rows = within(panel())
-      .getAllByRole("link", { name: "test-secret" })
-      .map((link) => link.closest("tr") as HTMLElement);
+    // Each link is named by the Key Vault secret's name, then its vault, so
+    // no two are alike.
+    const links = within(panel()).getAllByRole("link", { name: /^test-secret, / });
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "test-secret, contoso-dev",
+      "test-secret, contoso-test",
+      "test-secret, contoso-staging",
+      "test-secret, kv-contoso-prod.vault.azure.net",
+    ]);
+    const rows = links.map((link) => link.closest("tr") as HTMLElement);
     expect(rows.map((r) => r.querySelector("td")?.textContent)).toEqual([
       "contoso-devtest-secret",
       "contoso-testtest-secret",
@@ -789,7 +801,7 @@ describe("a binding's row", () => {
       ["payroll-sso", "Storefront sign-in"],
       ["payroll-api", "contoso-payments.vault.azure.net"],
     ] as const) {
-      const link = within(row(name)).getByRole("link", { name });
+      const link = within(row(name)).getByRole("link", { name: `${name}, ${vault}` });
       const line = within(row(name)).getByText(vault);
       // Above the name, in the same cell, as one line that's cut, with the
       // whole of it in its title when it is (Name).

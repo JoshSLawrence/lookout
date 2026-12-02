@@ -951,11 +951,20 @@ test("four bindings named test-secret, in four vaults, each say which vault firs
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(hrPath);
-      await expect(table.getByRole("link", { name: "test-secret", exact: true })).toHaveCount(2);
+      // Each name link says its vault after the name, so the two differ.
+      await expect(table.getByRole("link", { name: /^test-secret, / })).toHaveText([
+        "test-secret",
+        "test-secret",
+      ]);
+      expect(
+        await table
+          .getByRole("link", { name: /^test-secret, / })
+          .evaluateAll((links) => links.map((a) => a.getAttribute("aria-label") ?? "").sort()),
+      ).toEqual(["test-secret, contoso-dev", "test-secret, contoso-test"]);
       for (const vault of ["contoso-dev", "contoso-test"]) {
         const row = rowOf(vault);
         const line = row.getByText(vault, { exact: true });
-        const name = row.getByRole("link", { name: "test-secret", exact: true });
+        const name = row.getByRole("link", { name: `test-secret, ${vault}`, exact: true });
         const [lineBox, nameBox] = [await line.boundingBox(), await name.boundingBox()];
         if (!lineBox || !nameBox) throw new Error(`${vault}'s row isn't showing`);
         // Above, on one line of its own, in the same cell.

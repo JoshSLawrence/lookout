@@ -25,7 +25,7 @@ import {
   policyOf,
   whyNotRotatable,
 } from "../bindings";
-import { bindingLabel } from "../bindingNames";
+import { bindingLabel, bindingLinkLabel } from "../bindingNames";
 import { plural } from "../labels";
 import type { TenantPolicy } from "../rotationPolicy";
 import { useRotationNews } from "../useRotationNews";
@@ -543,6 +543,7 @@ function BindingRow({
             to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
             params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
             title={name}
+            aria-label={bindingLinkLabel(b)}
             className={cx(
               dataLinkStyles,
               "font-mono",

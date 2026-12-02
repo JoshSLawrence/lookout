@@ -37,3 +37,14 @@ export function bindingLabel(b: NamedBinding): string {
   const vault = bindingVaultName(b);
   return vault ? `${vault}${BINDING_SEPARATOR}${b.keyVaultSecretName}` : b.keyVaultSecretName;
 }
+
+/**
+ * The accessible name of a link to a binding whose text is its Key Vault
+ * secret's name, or text, under its vault's line: that text first, as what's
+ * seen starts its name, then its vault, "test-secret, contoso-dev", so a
+ * list of links doesn't name two of them alike.
+ */
+export function bindingLinkLabel(b: NamedBinding, text = b.keyVaultSecretName): string {
+  const vault = bindingVaultName(b);
+  return vault ? `${text}, ${vault}` : text;
+}
