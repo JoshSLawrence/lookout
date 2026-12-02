@@ -89,6 +89,7 @@ import type {
 } from "../api/client";
 import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
 import { WhatCell, WhenCell, WhoCell } from "../components/AuditTable";
+import { CountButton, ListDialog } from "../components/ListDialog";
 import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
@@ -984,7 +985,7 @@ function Overlays() {
   return (
     <Section
       title="Overlays"
-      description="Dialog, ConfirmDialog, DropdownMenu (with external links and a line of text), Toast (and the one that stays, with an action) and Tooltip."
+      description="Dialog, ConfirmDialog, a count that opens its list in a ListDialog, DropdownMenu (with external links and a line of text), Toast (and the one that stays, with an action) and Tooltip."
     >
       <div className="flex flex-wrap items-center gap-3">
         <Dialog
@@ -1083,9 +1084,52 @@ function Overlays() {
           <Button variant="ghost">Hover for a tooltip</Button>
         </Tooltip>
       </div>
+      <p className="mt-3 text-xs text-fg-3">
+        <ListDialog
+          trigger={<CountButton>12 Teams</CountButton>}
+          title="Teams that set their own Lifetime"
+          description="The Organization default is 180 days."
+          searchLabel="Search Teams"
+          placeholder="Team name contains…"
+          noun="Team"
+          qualifiers={["2 Locked"]}
+          head={["Team", { label: "Lifetime", kind: "num" }]}
+          rows={sampleOwnLifetimes.map(([team, days], i) => ({
+            key: String(i),
+            search: [team],
+            cells: (
+              <>
+                <Cell>
+                  <Name>{team}</Name>
+                </Cell>
+                <Cell num className="whitespace-nowrap">
+                  {days} days
+                </Cell>
+              </>
+            ),
+          }))}
+        />{" "}
+        set their own, 2 of them Locked.
+      </p>
     </Section>
   );
 }
+
+/** Teams and their own Lifetimes, for the gallery's ListDialog. */
+const sampleOwnLifetimes: [string, number][] = [
+  "Analytics",
+  "Commerce",
+  "Commerce EMEA",
+  "Data Platform",
+  "Identity",
+  "Operations",
+  "Payments",
+  "Payments Platform",
+  "Platform Engineering",
+  "Search",
+  "Security Operations",
+  "Warehouse Systems",
+].map((team, i) => [team, i % 3 === 0 ? 90 : 365]);
 
 /** The error a PageHeader shows under itself in the gallery. */
 const reloadFailed = new Error("Lookout couldn’t reach its database. Try again.");

@@ -7,15 +7,17 @@ import { PopoverContainer } from "./popoverContainer";
 import { cx, type ButtonSize, type ButtonVariant } from "./styles";
 
 /**
- * Whether Escape, pressed in target, is for a combobox rather than the
- * dialog around it: its list is open, or it has text to clear that isn't
- * the option chosen (the ARIA combobox pattern). A Combobox marks the
+ * Whether Escape, pressed in target, is for a field rather than the dialog
+ * around it. A combobox's: its list is open, or it has text to clear that
+ * isn't the option chosen (the ARIA combobox pattern). A Combobox marks the
  * chosen option's untouched name with data-picked, so Escape there closes
- * the dialog rather than clearing the choice.
+ * the dialog rather than clearing the choice. A search box's: it has text,
+ * which Escape empties (SearchBox).
  */
-function escapeIsForCombobox(target: EventTarget | null): boolean {
+function escapeIsForField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLInputElement)) return false;
+  if (target.type === "search") return target.value !== "";
   return (
-    target instanceof HTMLInputElement &&
     target.getAttribute("role") === "combobox" &&
     (target.getAttribute("aria-expanded") === "true" ||
       (target.value !== "" && !target.hasAttribute("data-picked")))
@@ -27,7 +29,8 @@ function escapeIsForCombobox(target: EventTarget | null): boolean {
  * footer with Cancel and the verb. Focus moves to its first field (or
  * button), stays inside it, and goes back to what opened it when it closes.
  * Escape and the backdrop close it, though Escape in a combobox first
- * closes its list and clears text that isn't its choice. A popover inside
+ * closes its list and clears text that isn't its choice, and Escape in a
+ * search box with text first empties it. A popover inside
  * it, such as a Combobox's list, is portalled into its frame, outside the
  * part that scrolls, so it isn't cut off.
  */
@@ -105,8 +108,8 @@ export function Dialog({
             onEscapeKeyDown={(event) => {
               // A combobox with its list open, or with text in it that isn't
               // its choice, uses Escape first: to close the list, then to
-              // clear the text.
-              if (escapeIsForCombobox(event.target)) event.preventDefault();
+              // clear the text. So does a search box with text, to empty it.
+              if (escapeIsForField(event.target)) event.preventDefault();
             }}
             className={cx(
               "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
