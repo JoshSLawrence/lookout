@@ -18,7 +18,7 @@ import { Name, cx } from "./ui";
  *   "contoso-prod / test-secret", the vault (an unregistered vault's host in
  *   mono), a `--fg-3` slash, then the Key Vault secret's name in mono. It
  *   wraps as text. With `oneLine` it's one line, cut: the vault first, down
- *   to about 12 characters, then the secret's name, which is what it's about,
+ *   to 12 characters, then the secret's name, which is what it's about,
  *   with the whole of it in its `title` while it's cut. Put it inside the
  *   link, which is what makes a cut name one click from whole, and give the
  *   link `bindingLabel` as its `aria-label`: its parts are flex items, whose
@@ -76,9 +76,10 @@ export function BindingName(
 }
 
 /**
- * The inline form on one line, cut: the vault gives way first, to about 12
- * characters (a longer one shrinks a thousand times faster), then the
- * secret's name. Its title is the whole name while either is cut.
+ * The inline form on one line, cut: the vault gives way first, keeping 12
+ * characters and its ellipsis (13ch; a longer one shrinks a thousand times
+ * faster), then the secret's name. Its title is the whole name while either
+ * is cut.
  */
 function OneLine({
   binding: b,
@@ -119,7 +120,7 @@ function OneLine({
         className={cx(
           "truncate",
           host && "font-mono",
-          long ? "min-w-[12ch] shrink-[1000]" : "shrink-0",
+          long ? "min-w-[13ch] shrink-[1000]" : "shrink-0",
         )}
       >
         {vault}

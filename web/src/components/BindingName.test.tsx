@@ -64,7 +64,7 @@ describe("BindingName", () => {
     const line = container.firstElementChild as HTMLElement;
     expect(line).toHaveAttribute("title", "contoso-production-eu / test-secret");
     const [vault, separator, secret] = [...line.children];
-    expect(vault).toHaveClass("truncate", "shrink-[1000]", "min-w-[12ch]");
+    expect(vault).toHaveClass("truncate", "shrink-[1000]", "min-w-[13ch]");
     expect(separator).toHaveClass("shrink-0");
     expect(secret).toHaveClass("truncate", "min-w-0");
     // A vault of 12 characters or fewer isn't cut at all.
