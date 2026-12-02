@@ -1130,25 +1130,47 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     // The Overview's Your Teams, with a Team of a 100-character name, which
     // Avery owns, and one Avery is a Team member of (ui-review-at-scale.md
     // §5.5): headings that wrap and the role under the name at 1280px, and
-    // a block for each Team at 390px.
+    // a block for each Team at 390px. Avery shows as a plain member of the
+    // Organization, so To decide is only on the Team she owns: a dash on the
+    // other at 1280px, and no line in its block at 390px.
     test("the Overview's Your Teams", async ({ page }) => {
+      const base = sample.defaults.replace(/\/defaults$/, "");
+      const slug = base.split("/").at(-1) ?? "";
       const teamId = sample.team.split("/").at(-1) ?? "";
       const memberOf = "b0b0b0b0-0000-4000-8000-000000000001";
       const long =
         "Payments Enterprise Site Reliability and IoT Modernisation Working Group Integration Service EMEA";
+      // The Organization, as a plain member sees it.
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}`,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          const body = (await response.json()) as { role: string };
+          await route.fulfill({ response, json: { ...body, role: "member" } });
+        },
+      );
+      // The Overview's own list of Avery's Teams, and no other request for
+      // Teams, such as a count (countOnly), which has no rows.
+      let listed = false;
       await page.route(
         (url) =>
-          url.pathname.startsWith("/api/") &&
-          url.pathname.endsWith("/teams") &&
-          url.searchParams.get("mine") === "true",
+          url.pathname === `/api/v1/orgs/${slug}/teams` &&
+          url.searchParams.get("mine") === "true" &&
+          url.searchParams.get("limit") === "10" &&
+          url.searchParams.get("countOnly") !== "true",
         async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
           const response = await route.fetch();
           const body = (await response.json()) as {
             teams: { id: string; name: string; myRole: string | null; canManage: boolean }[];
             total: number;
           };
-          const [payments] = body.teams;
-          if (!payments) throw new Error("Avery is on no Team");
+          const payments = body.teams.find((t) => t.id === teamId);
+          // Unchanged without Payments, so the page says why below rather
+          // than the request failing.
+          if (!payments) return route.fulfill({ response });
+          listed = true;
           body.teams = [
             {
               ...payments,
@@ -1176,7 +1198,13 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         for (const viewport of widths) {
           await page.emulateMedia({ colorScheme });
           await page.setViewportSize(viewport);
-          await page.goto(sample.defaults.replace(/\/defaults$/, ""));
+          await page.goto(base);
+          await expect
+            .poll(() => listed, { message: "Your Teams lists Payments, the Team Avery owns" })
+            .toBe(true);
+          await expect(
+            yourTeams.getByRole("link", { name: "Data Platform", exact: true }),
+          ).toBeVisible();
           await expect(yourTeams.getByRole("link", { name: long, exact: true })).toBeVisible();
           await page.waitForLoadState("networkidle");
           await expect(yourTeams.locator(".animate-pulse")).toHaveCount(0);
