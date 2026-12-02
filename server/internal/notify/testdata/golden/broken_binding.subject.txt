@@ -1,1 +1,1 @@
-Broken binding: Payroll API → payroll-client-secret
+Broken binding: Payroll API → contoso-payments.vault.azure.net / payroll-client-secret

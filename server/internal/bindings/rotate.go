@@ -1182,8 +1182,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}
 		data := notify.RotatedData{
 			OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
-			VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, NewKeyID: secret.KeyID.String(),
-			Forced: forced, First: first, AppRegistrationURL: r.appRegistrationURL(cur), RotationBindingURL: r.bindingURL(cur),
+			VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, RegisteredVault: deref(cur.RegisteredVaultName),
+			NewKeyID: secret.KeyID.String(),
+			Forced:   forced, First: first, AppRegistrationURL: r.appRegistrationURL(cur), RotationBindingURL: r.bindingURL(cur),
 		}
 		if secret.End != nil {
 			data.ExpiresAt = *secret.End
@@ -1283,8 +1284,9 @@ func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBind
 			AppRegistrationID: &cur.AppRegistrationID, KeyIDs: keyIDs(cur.CurrentKeyID),
 			Data: notify.RotationFailedData{
 				OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
-				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, Failures: int(updated.ConsecutiveFailures),
-				Error: message, CurrentExpiresAt: cur.CurrentEndAt, AppRegistrationURL: r.appRegistrationURL(cur),
+				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, RegisteredVault: deref(cur.RegisteredVaultName),
+				Failures: int(updated.ConsecutiveFailures),
+				Error:    message, CurrentExpiresAt: cur.CurrentEndAt, AppRegistrationURL: r.appRegistrationURL(cur),
 				RotationBindingURL: r.bindingURL(cur),
 			},
 		})
