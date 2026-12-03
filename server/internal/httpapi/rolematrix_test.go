@@ -234,6 +234,10 @@ var roleMatrix = []matrixRow{
 	{op: "PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/organization-admin-email", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/organization-admin-email/choices", expect: adminOnly},
+	// An Organization admin's own Opt-outs: nobody else has any.
+	{op: "GET /api/v1/orgs/{orgSlug}/organization-admin-email/me", expect: adminOnly},
+	{op: "PUT /api/v1/orgs/{orgSlug}/organization-admin-email/me", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/organization-admin-email/addresses", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", expect: adminOnly},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", expect: adminOnly},

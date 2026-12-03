@@ -12,10 +12,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// Organization admin email (GLOSSARY.md) and its extra addresses.
-// authorize lets only Organization admins reach these routes (none is in
-// OrgMemberRoutes), and package extraaddress checks the role again, under
-// the Organization's lock for a change.
+// Organization admin email (GLOSSARY.md): each Organization admin's
+// Opt-outs of it, and its extra addresses. authorize lets only
+// Organization admins reach these routes (none is in OrgMemberRoutes), and
+// packages optout and extraaddress check the role again, under the
+// Organization's lock for a change.
 
 // GetOrganizationAdminEmail implements GET
 // /api/v1/orgs/{orgSlug}/organization-admin-email.
@@ -28,7 +29,15 @@ func (s *Server) GetOrganizationAdminEmail(ctx context.Context, _ api.GetOrganiz
 	if err != nil {
 		return organizationAdminExtraFailure(err, m)
 	}
+	r, err := s.OptOuts.AdminReceiving(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
 	out := api.GetOrganizationAdminEmail200JSONResponse{
+		Admins: r.Admins,
+		Receiving: api.OrganizationAdminEmailCounts{
+			Routine: r.Receiving.Routine, Attention: r.Receiving.Attention, ClaimRequests: r.Receiving.ClaimRequests,
+		},
 		ExtraAddresses:    make([]api.OrganizationAdminExtraAddress, len(x.Addresses)),
 		ExtraAddressLimit: extraaddress.MaxPerOrganizationAdmins,
 		AllowedDomains:    allowedDomainsJSON(x.Allowed),
@@ -37,6 +46,68 @@ func (s *Server) GetOrganizationAdminEmail(ctx context.Context, _ api.GetOrganiz
 		out.ExtraAddresses[i] = organizationAdminExtraAddressJSON(a)
 	}
 	return out, nil
+}
+
+// ListOrganizationAdminEmailChoices implements GET
+// /api/v1/orgs/{orgSlug}/organization-admin-email/choices.
+func (s *Server) ListOrganizationAdminEmailChoices(ctx context.Context, req api.ListOrganizationAdminEmailChoicesRequestObject) (api.ListOrganizationAdminEmailChoicesResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := optout.AdminChoiceFilter{Limit: optout.DefaultAdminChoiceLimit}
+	if req.Params.Limit != nil {
+		f.Limit = *req.Params.Limit
+	}
+	if req.Params.Cursor != nil {
+		f.After = *req.Params.Cursor
+	}
+	list, err := s.OptOuts.AdminChoices(ctx, m, f)
+	if errors.Is(err, optout.ErrInvalidAdminChoiceLimit) {
+		return badRequest(err.Error() + "."), nil
+	}
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.OrganizationAdminEmailChoiceList{Choices: make([]api.OrganizationAdminEmailChoice, len(list.Choices)), Total: list.Total}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, c := range list.Choices {
+		out.Choices[i] = api.OrganizationAdminEmailChoice{
+			Account:  api.AccountName{Id: c.AccountID, DisplayName: c.DisplayName},
+			Receives: adminReceivesJSON(c.Receives),
+		}
+	}
+	return api.ListOrganizationAdminEmailChoices200JSONResponse(out), nil
+}
+
+// GetMyOrganizationAdminEmail implements GET
+// /api/v1/orgs/{orgSlug}/organization-admin-email/me.
+func (s *Server) GetMyOrganizationAdminEmail(ctx context.Context, _ api.GetMyOrganizationAdminEmailRequestObject) (api.GetMyOrganizationAdminEmailResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.OptOuts.AdminMine(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.GetMyOrganizationAdminEmail200JSONResponse{Receives: adminReceivesJSON(r)}, nil
+}
+
+// SetMyOrganizationAdminEmail implements PUT
+// /api/v1/orgs/{orgSlug}/organization-admin-email/me.
+func (s *Server) SetMyOrganizationAdminEmail(ctx context.Context, req api.SetMyOrganizationAdminEmailRequestObject) (api.SetMyOrganizationAdminEmailResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.OptOuts.SetAdminMine(ctx, m, adminReceivesFromJSON(*req.Body))
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.SetMyOrganizationAdminEmail200JSONResponse{Receives: adminReceivesJSON(r)}, nil
 }
 
 // AddOrganizationAdminExtraAddress implements POST
@@ -91,12 +162,13 @@ func adminReceivesFromJSON(r api.OrganizationAdminEmailReceives) optout.AdminRec
 	return optout.AdminReceives{Routine: r.Routine, Attention: r.Attention, ClaimRequests: r.ClaimRequests}
 }
 
+func adminReceivesJSON(r optout.AdminReceives) api.OrganizationAdminEmailReceives {
+	return api.OrganizationAdminEmailReceives{Routine: r.Routine, Attention: r.Attention, ClaimRequests: r.ClaimRequests}
+}
+
 func organizationAdminExtraAddressJSON(a extraaddress.OrganizationAdminAddress) api.OrganizationAdminExtraAddress {
 	out := api.OrganizationAdminExtraAddress{
-		Id: a.ID, Address: a.Address, AddedAt: a.AddedAt,
-		Receives: api.OrganizationAdminEmailReceives{
-			Routine: a.Receives.Routine, Attention: a.Receives.Attention, ClaimRequests: a.Receives.ClaimRequests,
-		},
+		Id: a.ID, Address: a.Address, AddedAt: a.AddedAt, Receives: adminReceivesJSON(a.Receives),
 	}
 	if d := a.LastDelivery; d != nil {
 		out.LastDelivery = &api.ExtraAddressDelivery{Status: api.ExtraAddressDeliveryStatus(d.Status), At: d.At}
@@ -118,7 +190,7 @@ func organizationAdminExtraFailure(err error, m tenancy.Membership) (apiError, e
 	}
 	if e, ok := errors.AsType[*extraaddress.OrganizationMemberError](err); ok {
 		return apiError{status: http.StatusConflict, code: "is_organization_member",
-			message: e.Address + " is an Organization member. Make them an Organization admin instead."}, nil
+			message: e.Address + " is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves."}, nil
 	}
 	switch {
 	case errors.Is(err, extraaddress.ErrLimitReached):
@@ -132,6 +204,18 @@ func organizationAdminExtraFailure(err error, m tenancy.Membership) (apiError, e
 }
 
 func (e apiError) VisitGetOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
+func (e apiError) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
+func (e apiError) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
+func (e apiError) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 

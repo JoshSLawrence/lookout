@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -72,7 +73,10 @@ func (s *Service) ListOrganizations(ctx context.Context, operatorID uuid.UUID) (
 }
 
 // SetMemberRole promotes or demotes a member. Only Organization admins can,
-// and the Organization must keep at least one Organization admin.
+// and the Organization must keep at least one Organization admin. An
+// Organization admin made a member loses their Opt-outs of Organization
+// admin email, so made one again they start with every group on, and the
+// role change's audit entry lists them (adminEmailOptOutsEnded).
 func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uuid.UUID, role Role) (dbq.GetMemberRow, error) {
 	if !m.IsAdmin() {
 		return dbq.GetMemberRow{}, ErrForbidden
@@ -99,13 +103,23 @@ func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uui
 			return fmt.Errorf("set member role: %w", err)
 		}
 		member.Role = string(role)
+		details := map[string]any{"displayName": target.DisplayName, "from": target.Role, "to": string(role)}
+		if role != RoleAdmin {
+			ended, err := q.EndOrganizationAdminEmailOptOuts(ctx, dbq.EndOrganizationAdminEmailOptOutsParams{OrganizationID: m.OrgID, AccountID: accountID})
+			if err != nil {
+				return fmt.Errorf("end the member's Opt-outs of Organization admin email: %w", err)
+			}
+			if len(ended) > 0 {
+				details["adminEmailOptOutsEnded"] = adminEmailGroupsInOrder(ended)
+			}
+		}
 		return audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.actor(),
 			Action:       audit.MemberRoleChanged,
 			TargetType:   audit.TargetAccount,
 			TargetID:     accountID.String(),
-			Details:      map[string]any{"displayName": target.DisplayName, "from": target.Role, "to": string(role)},
+			Details:      details,
 		})
 	})
 	if err != nil {
@@ -371,4 +385,20 @@ func (s *Service) ExportOrganizationAudit(ctx context.Context, m Membership, f a
 		return fmt.Errorf("commit the download's audit entry: %w", err)
 	}
 	return sendErr
+}
+
+// adminEmailGroups are the groups of Organization admin email
+// (notify.AdminGroups), as stored, in the order people see them. This
+// package can't import notify, which imports it.
+var adminEmailGroups = []string{"routine", "attention", "claim_requests"}
+
+// adminEmailGroupsInOrder is groups, in adminEmailGroups' order.
+func adminEmailGroupsInOrder(groups []string) []string {
+	out := make([]string, 0, len(groups))
+	for _, g := range adminEmailGroups {
+		if slices.Contains(groups, g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }

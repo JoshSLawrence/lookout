@@ -27,6 +27,8 @@ https://lookout.contoso.example/o/contoso/key-vaults/connections/7c1d0000-0000-4
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
+Stop Needs attention emails as an Organization admin:
+https://lookout.contoso.example/o/contoso/notifications?as=organization-admin&stop=attention
 Manage your notifications:
 https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

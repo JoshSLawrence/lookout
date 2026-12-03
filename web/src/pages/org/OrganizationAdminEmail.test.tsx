@@ -51,6 +51,8 @@ const blake: OrganizationAdminExtraAddress = {
 
 function email(extraAddresses: OrganizationAdminExtraAddress[]): OrganizationAdminEmail {
   return {
+    admins: 2,
+    receiving: { routine: 2, attention: 2, claimRequests: 2 },
     extraAddresses,
     extraAddressLimit: 20,
     allowedDomains: { anyDomain: false, domains: ["contoso.example"] },
@@ -386,7 +388,7 @@ describe("The Email page's Organization admin email tab", () => {
     [
       "is_organization_member",
       409,
-      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead.",
+      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves.",
       true,
     ],
     [

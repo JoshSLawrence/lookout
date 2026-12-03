@@ -86,6 +86,20 @@ const (
 	OrganizationAdminExtraAddressRemoved Action = "organization.admin_extra_address_removed"
 )
 
+// Actions on Organization admins' choices about Organization admin email.
+const (
+	// OrganizationAdminEmailOptOutChanged is an Organization admin turning
+	// one group of Organization admin email off, or on again, for
+	// themselves (an Opt-out). It targets the Organization and names no
+	// Team, so only Organization admins, who read the audit log, see it.
+	// details.group is "routine", "attention" or "claim_requests", and
+	// details.receiving whether they receive it now. Saving the same choice
+	// again records nothing. A role change that ends an admin's Opt-outs
+	// says so in its own entry (MemberRoleChanged's
+	// details.adminEmailOptOutsEnded).
+	OrganizationAdminEmailOptOutChanged Action = "organization.admin_email_opt_out_changed"
+)
+
 // Actions on Team members' choices about their Teams' email.
 const (
 	// TeamEmailOptOutChanged is a Team member, or Team owner, turning one

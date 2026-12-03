@@ -182,6 +182,7 @@ var auditRules = map[string]auditRule{
 		audit.OrganizationDigestExtraAddressRemoved),
 	"PUT /api/v1/orgs/{orgSlug}/extra-address-settings":              writes(actsAsAdmin, audit.OrganizationExtraAddressSettingsChanged),
 	"POST /api/v1/orgs/{orgSlug}/organization-admin-email/addresses": writes(actsAsAdmin, audit.OrganizationAdminExtraAddressAdded),
+	"PUT /api/v1/orgs/{orgSlug}/organization-admin-email/me":         writes(actsAsAdmin, audit.OrganizationAdminEmailOptOutChanged),
 	"PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}": writes(actsAsAdmin,
 		audit.OrganizationAdminExtraAddressChanged),
 	"DELETE /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}": writes(actsAsAdmin,

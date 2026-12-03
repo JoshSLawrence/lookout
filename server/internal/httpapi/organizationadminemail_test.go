@@ -143,6 +143,13 @@ func TestOrganizationAdminExtraAddresses(t *testing.T) {
 		})
 	}
 
+	// The refusal says why they should be an Organization admin instead.
+	res = h.addAdminEmailAddress(o.avery, "Blake@contoso.example", nil)
+	if msg, want := decode[api.Error](t, res).Message,
+		"Blake@contoso.example is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves."; msg != want {
+		t.Errorf("is_organization_member says %q, want %q", msg, want)
+	}
+
 	// Every group, then the same again. A body that leaves one out is
 	// refused, as TestRequestBodiesNeedEveryRequiredBoolean checks.
 	every := api.OrganizationAdminEmailReceives{Routine: true, Attention: true, ClaimRequests: true}

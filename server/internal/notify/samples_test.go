@@ -592,6 +592,10 @@ func samples() []sample {
 		// attention email, which says they're a Team owner, with its stop
 		// link as every Team member's sample has.
 		{"rotation_failed_team_owner", KindRotationFailed, rotationFailed},
+		// An Organization admin's footer, with its stop link for the
+		// email's group of Organization admin email, as every Organization
+		// admin's sample has.
+		{"check_failing_stop_link", KindCheckFailing, connFailing},
 		// Each kind of extra address, which gets only "Open Lookout": a
 		// Team's, with and without the Organization's Notification
 		// contact, on the Team digest, which leaves out its settings link;

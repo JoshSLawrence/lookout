@@ -1857,7 +1857,8 @@ type AddOrganizationAdminExtraAddressRequest struct {
 	// Address One bare email address, such as lookout-admins@contoso.example.
 	Address string `json:"address"`
 
-	// Receives Which groups of Organization admin email an extra address gets.
+	// Receives Which groups of Organization admin email an Organization admin, or
+	// an extra address, gets.
 	// `routine` is Routine updates: Lookout rotated a connection's client
 	// secret. `attention` is Needs attention: a connection, a Registered
 	// vault or a Rotation binding has a problem, or an orphaned client
@@ -4017,6 +4018,19 @@ type MyOrganization struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// MyOrganizationAdminEmail Which groups of Organization admin email the signed-in Organization admin gets.
+type MyOrganizationAdminEmail struct {
+	// Receives Which groups of Organization admin email an Organization admin, or
+	// an extra address, gets.
+	// `routine` is Routine updates: Lookout rotated a connection's client
+	// secret. `attention` is Needs attention: a connection, a Registered
+	// vault or a Rotation binding has a problem, or an orphaned client
+	// secret was left on an app registration no Team claims.
+	// `claimRequests` is Claim requests: a Team asks to claim an app
+	// registration.
+	Receives OrganizationAdminEmailReceives `json:"receives"`
+}
+
 // MyTeam A Team the signed-in Account is on, and its role there.
 type MyTeam struct {
 	// OrganizationSlug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
@@ -4198,6 +4212,9 @@ type Organization struct {
 
 // OrganizationAdminEmail Who gets Organization admin email, for Organization admins.
 type OrganizationAdminEmail struct {
+	// Admins How many Organization admins Lookout can email, those with an email address or UPN.
+	Admins int `json:"admins"`
+
 	// AllowedDomains The email domains extra addresses may be in: exactly one of
 	// `domains`, ignoring case, or any domain with `anyDomain`. With
 	// neither, none may be added.
@@ -4208,9 +4225,47 @@ type OrganizationAdminEmail struct {
 
 	// ExtraAddresses Organization admin email's extra addresses, by address.
 	ExtraAddresses []OrganizationAdminExtraAddress `json:"extraAddresses"`
+
+	// Receiving How many Organization admins get each group of Organization admin email.
+	Receiving OrganizationAdminEmailCounts `json:"receiving"`
 }
 
-// OrganizationAdminEmailReceives Which groups of Organization admin email an extra address gets.
+// OrganizationAdminEmailChoice One Organization admin's choices about Organization admin email.
+type OrganizationAdminEmailChoice struct {
+	Account AccountName `json:"account"`
+
+	// Receives Which groups of Organization admin email an Organization admin, or
+	// an extra address, gets.
+	// `routine` is Routine updates: Lookout rotated a connection's client
+	// secret. `attention` is Needs attention: a connection, a Registered
+	// vault or a Rotation binding has a problem, or an orphaned client
+	// secret was left on an app registration no Team claims.
+	// `claimRequests` is Claim requests: a Team asks to claim an app
+	// registration.
+	Receives OrganizationAdminEmailReceives `json:"receives"`
+}
+
+// OrganizationAdminEmailChoiceList defines model for OrganizationAdminEmailChoiceList.
+type OrganizationAdminEmailChoiceList struct {
+	// Choices Organization admins, by name.
+	Choices []OrganizationAdminEmailChoice `json:"choices"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+
+	// Total How many Organization admins there are, with or without an address, on all pages together.
+	Total int `json:"total"`
+}
+
+// OrganizationAdminEmailCounts How many Organization admins get each group of Organization admin email.
+type OrganizationAdminEmailCounts struct {
+	Attention     int `json:"attention"`
+	ClaimRequests int `json:"claimRequests"`
+	Routine       int `json:"routine"`
+}
+
+// OrganizationAdminEmailReceives Which groups of Organization admin email an Organization admin, or
+// an extra address, gets.
 // `routine` is Routine updates: Lookout rotated a connection's client
 // secret. `attention` is Needs attention: a connection, a Registered
 // vault or a Rotation binding has a problem, or an orphaned client
@@ -4241,7 +4296,8 @@ type OrganizationAdminExtraAddress struct {
 	// LastDelivery The last email Lookout sent, or tried to send, to it as one of Organization admin email's extra addresses, or null if none yet.
 	LastDelivery *ExtraAddressDelivery `json:"lastDelivery"`
 
-	// Receives Which groups of Organization admin email an extra address gets.
+	// Receives Which groups of Organization admin email an Organization admin, or
+	// an extra address, gets.
 	// `routine` is Routine updates: Lookout rotated a connection's client
 	// secret. `attention` is Needs attention: a connection, a Registered
 	// vault or a Rotation binding has a problem, or an orphaned client
@@ -7167,6 +7223,15 @@ type ListNotificationDeliveriesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListOrganizationAdminEmailChoicesParams defines parameters for ListOrganizationAdminEmailChoices.
+type ListOrganizationAdminEmailChoicesParams struct {
+	// Cursor The `nextCursor` of the previous page. Leave it out for the first.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Organization admins to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListRequestsParams defines parameters for ListRequests.
 type ListRequestsParams struct {
 	// Tab Which requests. To decide when left out.
@@ -7431,6 +7496,9 @@ type AddOrganizationAdminExtraAddressJSONRequestBody = AddOrganizationAdminExtra
 
 // SetOrganizationAdminExtraAddressJSONRequestBody defines body for SetOrganizationAdminExtraAddress for application/json ContentType.
 type SetOrganizationAdminExtraAddressJSONRequestBody = OrganizationAdminEmailReceives
+
+// SetMyOrganizationAdminEmailJSONRequestBody defines body for SetMyOrganizationAdminEmail for application/json ContentType.
+type SetMyOrganizationAdminEmailJSONRequestBody = OrganizationAdminEmailReceives
 
 // SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
 type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
@@ -7818,6 +7886,15 @@ type ServerInterface interface {
 	// SetOrganizationAdminExtraAddress Choose which of Organization admin email an extra address gets
 	// (PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId})
 	SetOrganizationAdminExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, addressId ExtraAddressId)
+	// ListOrganizationAdminEmailChoices List each Organization admin's choices about Organization admin email
+	// (GET /api/v1/orgs/{orgSlug}/organization-admin-email/choices)
+	ListOrganizationAdminEmailChoices(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAdminEmailChoicesParams)
+	// GetMyOrganizationAdminEmail See which Organization admin email you get
+	// (GET /api/v1/orgs/{orgSlug}/organization-admin-email/me)
+	GetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetMyOrganizationAdminEmail Choose which Organization admin email you get
+	// (PUT /api/v1/orgs/{orgSlug}/organization-admin-email/me)
+	SetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// GetOrganizationDigest Get your Organization digest settings
 	// (GET /api/v1/orgs/{orgSlug}/organization-digest)
 	GetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -12581,6 +12658,113 @@ func (siw *ServerInterfaceWrapper) SetOrganizationAdminExtraAddress(w http.Respo
 	handler.ServeHTTP(w, r)
 }
 
+// ListOrganizationAdminEmailChoices operation middleware
+func (siw *ServerInterfaceWrapper) ListOrganizationAdminEmailChoices(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrganizationAdminEmailChoicesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrganizationAdminEmailChoices(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyOrganizationAdminEmail operation middleware
+func (siw *ServerInterfaceWrapper) GetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyOrganizationAdminEmail(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMyOrganizationAdminEmail operation middleware
+func (siw *ServerInterfaceWrapper) SetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMyOrganizationAdminEmail(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOrganizationDigest operation middleware
 func (siw *ServerInterfaceWrapper) GetOrganizationDigest(w http.ResponseWriter, r *http.Request) {
 
@@ -14840,6 +15024,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", wrapper.RemoveOrganizationDigestExtraAddress)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", wrapper.SetOrganizationDigestExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email", wrapper.GetOrganizationAdminEmail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/choices", wrapper.ListOrganizationAdminEmailChoices)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/me", wrapper.GetMyOrganizationAdminEmail)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/me", wrapper.SetMyOrganizationAdminEmail)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", wrapper.AddOrganizationAdminExtraAddress)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", wrapper.RemoveOrganizationAdminExtraAddress)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", wrapper.SetOrganizationAdminExtraAddress)
@@ -24359,6 +24546,256 @@ func (response SetOrganizationAdminExtraAddress413JSONResponse) VisitSetOrganiza
 	return err
 }
 
+type ListOrganizationAdminEmailChoicesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListOrganizationAdminEmailChoicesParams
+}
+
+type ListOrganizationAdminEmailChoicesResponseObject interface {
+	VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error
+}
+
+type ListOrganizationAdminEmailChoices200JSONResponse OrganizationAdminEmailChoiceList
+
+func (response ListOrganizationAdminEmailChoices200JSONResponse) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAdminEmailChoices400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListOrganizationAdminEmailChoices400JSONResponse) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAdminEmailChoices401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListOrganizationAdminEmailChoices401JSONResponse) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAdminEmailChoices403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListOrganizationAdminEmailChoices403JSONResponse) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAdminEmailChoices404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListOrganizationAdminEmailChoices404JSONResponse) VisitListOrganizationAdminEmailChoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyOrganizationAdminEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetMyOrganizationAdminEmailResponseObject interface {
+	VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error
+}
+
+type GetMyOrganizationAdminEmail200JSONResponse MyOrganizationAdminEmail
+
+func (response GetMyOrganizationAdminEmail200JSONResponse) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyOrganizationAdminEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMyOrganizationAdminEmail400JSONResponse) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyOrganizationAdminEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMyOrganizationAdminEmail401JSONResponse) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyOrganizationAdminEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetMyOrganizationAdminEmail403JSONResponse) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyOrganizationAdminEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMyOrganizationAdminEmail404JSONResponse) VisitGetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetMyOrganizationAdminEmailJSONRequestBody
+}
+
+type SetMyOrganizationAdminEmailResponseObject interface {
+	VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error
+}
+
+type SetMyOrganizationAdminEmail200JSONResponse MyOrganizationAdminEmail
+
+func (response SetMyOrganizationAdminEmail200JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMyOrganizationAdminEmail400JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMyOrganizationAdminEmail401JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMyOrganizationAdminEmail403JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMyOrganizationAdminEmail404JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyOrganizationAdminEmail413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetMyOrganizationAdminEmail413JSONResponse) VisitSetMyOrganizationAdminEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrganizationDigestRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -29319,6 +29756,15 @@ type StrictServerInterface interface {
 	// SetOrganizationAdminExtraAddress Choose which of Organization admin email an extra address gets
 	// (PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId})
 	SetOrganizationAdminExtraAddress(ctx context.Context, request SetOrganizationAdminExtraAddressRequestObject) (SetOrganizationAdminExtraAddressResponseObject, error)
+	// ListOrganizationAdminEmailChoices List each Organization admin's choices about Organization admin email
+	// (GET /api/v1/orgs/{orgSlug}/organization-admin-email/choices)
+	ListOrganizationAdminEmailChoices(ctx context.Context, request ListOrganizationAdminEmailChoicesRequestObject) (ListOrganizationAdminEmailChoicesResponseObject, error)
+	// GetMyOrganizationAdminEmail See which Organization admin email you get
+	// (GET /api/v1/orgs/{orgSlug}/organization-admin-email/me)
+	GetMyOrganizationAdminEmail(ctx context.Context, request GetMyOrganizationAdminEmailRequestObject) (GetMyOrganizationAdminEmailResponseObject, error)
+	// SetMyOrganizationAdminEmail Choose which Organization admin email you get
+	// (PUT /api/v1/orgs/{orgSlug}/organization-admin-email/me)
+	SetMyOrganizationAdminEmail(ctx context.Context, request SetMyOrganizationAdminEmailRequestObject) (SetMyOrganizationAdminEmailResponseObject, error)
 	// GetOrganizationDigest Get your Organization digest settings
 	// (GET /api/v1/orgs/{orgSlug}/organization-digest)
 	GetOrganizationDigest(ctx context.Context, request GetOrganizationDigestRequestObject) (GetOrganizationDigestResponseObject, error)
@@ -32551,6 +32997,92 @@ func (sh *strictHandler) SetOrganizationAdminExtraAddress(w http.ResponseWriter,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationAdminExtraAddressResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationAdminExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOrganizationAdminEmailChoices operation middleware
+func (sh *strictHandler) ListOrganizationAdminEmailChoices(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAdminEmailChoicesParams) {
+	var request ListOrganizationAdminEmailChoicesRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListOrganizationAdminEmailChoices(ctx, request.(ListOrganizationAdminEmailChoicesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOrganizationAdminEmailChoices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOrganizationAdminEmailChoicesResponseObject); ok {
+		if err := validResponse.VisitListOrganizationAdminEmailChoicesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyOrganizationAdminEmail operation middleware
+func (sh *strictHandler) GetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetMyOrganizationAdminEmailRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyOrganizationAdminEmail(ctx, request.(GetMyOrganizationAdminEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyOrganizationAdminEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyOrganizationAdminEmailResponseObject); ok {
+		if err := validResponse.VisitGetMyOrganizationAdminEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMyOrganizationAdminEmail operation middleware
+func (sh *strictHandler) SetMyOrganizationAdminEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetMyOrganizationAdminEmailRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetMyOrganizationAdminEmailJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMyOrganizationAdminEmail(ctx, request.(SetMyOrganizationAdminEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMyOrganizationAdminEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMyOrganizationAdminEmailResponseObject); ok {
+		if err := validResponse.VisitSetMyOrganizationAdminEmailResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

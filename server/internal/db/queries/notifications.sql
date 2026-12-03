@@ -18,10 +18,17 @@ RETURNING *;
 -- name: ListOrganizationAdminRecipients :many
 -- The Organization's admins, as notification recipients: each Account's
 -- email, or its UPN if it has none. Accounts with neither are left out.
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+-- opted_out is whether the admin has an Opt-out of email_group, the
+-- event's group of Organization admin email
+-- (organization_admin_email_opt_outs): the Deliverer drops them from this
+-- path before it deduplicates, after it has read who they are.
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address,
+    EXISTS (SELECT 1 FROM organization_admin_email_opt_outs o
+        WHERE o.organization_id = organization_members.organization_id AND o.account_id = organization_members.account_id
+          AND o.email_group = @email_group::text)::boolean AS opted_out
 FROM organization_members
 JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = $1 AND organization_members.role = 'admin'
+WHERE organization_members.organization_id = @organization_id AND organization_members.role = 'admin'
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id;
 

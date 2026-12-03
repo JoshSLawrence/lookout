@@ -533,23 +533,36 @@ func (q *Queries) ListHeldNotificationEvents(ctx context.Context, arg ListHeldNo
 }
 
 const listOrganizationAdminRecipients = `-- name: ListOrganizationAdminRecipients :many
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address,
+    EXISTS (SELECT 1 FROM organization_admin_email_opt_outs o
+        WHERE o.organization_id = organization_members.organization_id AND o.account_id = organization_members.account_id
+          AND o.email_group = $1::text)::boolean AS opted_out
 FROM organization_members
 JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = $1 AND organization_members.role = 'admin'
+WHERE organization_members.organization_id = $2 AND organization_members.role = 'admin'
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id
 `
 
+type ListOrganizationAdminRecipientsParams struct {
+	EmailGroup     string
+	OrganizationID uuid.UUID
+}
+
 type ListOrganizationAdminRecipientsRow struct {
-	ID      uuid.UUID
-	Address string
+	ID       uuid.UUID
+	Address  string
+	OptedOut bool
 }
 
 // The Organization's admins, as notification recipients: each Account's
 // email, or its UPN if it has none. Accounts with neither are left out.
-func (q *Queries) ListOrganizationAdminRecipients(ctx context.Context, organizationID uuid.UUID) ([]ListOrganizationAdminRecipientsRow, error) {
-	rows, err := q.db.Query(ctx, listOrganizationAdminRecipients, organizationID)
+// opted_out is whether the admin has an Opt-out of email_group, the
+// event's group of Organization admin email
+// (organization_admin_email_opt_outs): the Deliverer drops them from this
+// path before it deduplicates, after it has read who they are.
+func (q *Queries) ListOrganizationAdminRecipients(ctx context.Context, arg ListOrganizationAdminRecipientsParams) ([]ListOrganizationAdminRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, listOrganizationAdminRecipients, arg.EmailGroup, arg.OrganizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +570,7 @@ func (q *Queries) ListOrganizationAdminRecipients(ctx context.Context, organizat
 	var items []ListOrganizationAdminRecipientsRow
 	for rows.Next() {
 		var i ListOrganizationAdminRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address, &i.OptedOut); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

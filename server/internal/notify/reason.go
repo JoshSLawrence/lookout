@@ -148,8 +148,9 @@ func explicitData(raw []byte) explicitFields {
 type reasonView struct {
 	Because, Advice string
 	// Stop, if its URL is set, is a Team member's link to stop this group of
-	// the Team's email, first among the footer's links. Its URL is a path
-	// under LOOKOUT_PUBLIC_BASE_URL (StopPath).
+	// the Team's email (StopPath), or an Organization admin's to stop this
+	// group of Organization admin email (AdminStopPath), first among the
+	// footer's links. Its URL is a path under LOOKOUT_PUBLIC_BASE_URL.
 	Stop buttonView
 	// ExtraAddress is whether the recipient is an extra address: a Team's,
 	// a Rotation binding's, the Organization digest's or Organization admin
@@ -163,14 +164,15 @@ type reasonView struct {
 // footerContext is what a footer says besides the reason itself.
 type footerContext struct {
 	// Organization is the email's Organization's name, and OrgSlug its
-	// slug, for a Team member's stop link.
+	// slug, for a Team member's or an Organization admin's stop link.
 	Organization, OrgSlug string
 	// Contact is the Organization's Notification contact, if an
 	// Organization admin set one: an extra address's footer says to write
 	// to it.
 	Contact string
-	// Group is the Group of the email's kind.
-	Group Group
+	// Group is the Group of the email's kind (GroupOf), and AdminGroup its
+	// group of Organization admin email (AdminGroupOf).
+	Group, AdminGroup Group
 	// TeamID is the Team whose members the email went to
 	// (Event.TeamMembersOf), for a Team member's stop link.
 	TeamID string
@@ -187,6 +189,25 @@ var stopLabels = map[Group]string{
 	GroupAttention: "Needs attention emails",
 }
 
+// adminStopLabels name each group of Organization admin email in an
+// Organization admin's stop link: "Stop Needs attention emails as an
+// Organization admin". It doesn't name the Organization, which the footer's
+// sentence does.
+var adminStopLabels = map[Group]string{
+	GroupRoutine:       "Routine updates",
+	GroupAttention:     "Needs attention emails",
+	GroupClaimRequests: "Claim requests",
+}
+
+// AdminStopPath is where an Organization admin's footer link to stop one
+// group of Organization admin email goes, under LOOKOUT_PUBLIC_BASE_URL: the
+// Notifications page of the Organization whose slug is orgSlug, which needs
+// a sign-in and asks them to confirm before it turns anything off, as
+// StopPath's does.
+func AdminStopPath(orgSlug string, g Group) string {
+	return "/o/" + url.PathEscape(orgSlug) + "/notifications?as=organization-admin&stop=" + url.QueryEscape(string(g))
+}
+
 // StopPath is where a Team member's footer link to stop one group of a
 // Team's email goes, under LOOKOUT_PUBLIC_BASE_URL: the Notifications page
 // of the Organization whose slug is orgSlug, which needs a sign-in and
@@ -199,9 +220,11 @@ func StopPath(orgSlug, teamID string, g Group) string {
 //
 // A Team member reached through the Team gets a link to stop that group of
 // its email; a Needs attention email to one of its Team owners says they're
-// one. An extra address can't sign in, so it's told which role can remove
-// it, never by name, since anyone on a distribution list may read it, and
-// to write to the Notification contact, if there is one.
+// one. An Organization admin reached as one gets a link to stop that group
+// of Organization admin email. An extra address can't sign in, so it's
+// told which role can remove it, never by name, since anyone on a
+// distribution list may read it, and to write to the Notification contact,
+// if there is one.
 func (r Reason) view(c footerContext) reasonView {
 	team := r.TeamName
 	org := c.Organization
@@ -241,7 +264,11 @@ func (r Reason) view(c footerContext) reasonView {
 	case ReasonSubscription:
 		return reasonView{Because: "because one of your Subscriptions matched it"}
 	case ReasonOrganizationAdmin:
-		return reasonView{Because: fmt.Sprintf("because you’re an Organization admin of %s", org)}
+		v := reasonView{Because: fmt.Sprintf("because you’re an Organization admin of %s", org)}
+		if label, ok := adminStopLabels[c.AdminGroup]; ok && c.OrgSlug != "" {
+			v.Stop = buttonView{Label: fmt.Sprintf("Stop %s as an Organization admin", label), URL: AdminStopPath(c.OrgSlug, c.AdminGroup)}
+		}
+		return v
 	case ReasonOrganizationDigest:
 		return reasonView{Because: "because you chose to receive the Organization digest"}
 	case ReasonOrganizationDigestAddress:

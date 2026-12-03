@@ -242,6 +242,77 @@ func TestStopPath(t *testing.T) {
 	}
 }
 
+// TestAdminStopPath: an Organization admin's stop link opens the
+// Organization's Notifications page, as one, with the group, escaped.
+func TestAdminStopPath(t *testing.T) {
+	if got, want := AdminStopPath("contoso", GroupClaimRequests), "/o/contoso/notifications?as=organization-admin&stop=claim_requests"; got != want {
+		t.Errorf("AdminStopPath = %q, want %q", got, want)
+	}
+	if got, want := AdminStopPath("a b", "x&y"), "/o/a%20b/notifications?as=organization-admin&stop=x%26y"; got != want {
+		t.Errorf("AdminStopPath = %q, want %q", got, want)
+	}
+}
+
+// TestAdminStopLink: an Organization admin reached as one gets a link to
+// stop the email's group of Organization admin email, first among the
+// footer's links, labelled by the group, whatever the email's Team group;
+// only an Organization admin does; and without LOOKOUT_PUBLIC_BASE_URL
+// there's none.
+func TestAdminStopLink(t *testing.T) {
+	const manage = "Manage your notifications <" + sampleBaseURL + sampleManagePath + ">"
+	const open = "Open Lookout <" + sampleBaseURL + ">"
+	admin := Reason{Kind: ReasonOrganizationAdmin}
+	for _, tc := range []struct {
+		kind  Kind
+		data  any
+		label string
+		group Group
+	}{
+		{KindConnectionRotated, ConnectionRotatedData{OrganizationName: "Contoso"}, "Routine updates", GroupRoutine},
+		{KindCheckFailing, CheckFailingData{CheckData: CheckData{OrganizationName: "Contoso"}}, "Needs attention emails", GroupAttention},
+		{KindRotationFailed, RotationFailedData{OrganizationName: "Contoso", TeamName: "Payments"}, "Needs attention emails", GroupAttention},
+		{KindClaimRequestSubmitted, ClaimRequestSubmittedData{OrganizationName: "Contoso", TeamName: "Payments"}, "Claim requests", GroupClaimRequests},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			raw, err := json.Marshal(tc.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(tc.kind, raw, sampleTo, admin, sampleContext, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{
+				"Stop " + tc.label + " as an Organization admin <" + sampleBaseURL + AdminStopPath("contoso", tc.group) + ">", manage, open,
+			}
+			if got := htmlFooterLinks(t, msg.HTML); !slices.Equal(got, want) {
+				t.Errorf("HTML footer links:\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+			if got := textFooterLinks(t, msg.Text); !slices.Equal(got, want) {
+				t.Errorf("text footer links:\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+			msg, err = render(tc.kind, raw, sampleTo, admin, sendContext{OrgSlug: "contoso"}, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := textFooterLinks(t, msg.Text); len(got) != 0 {
+				t.Errorf("without a base URL, links %q", got)
+			}
+		})
+	}
+	for _, kind := range Reasons {
+		for _, g := range append([]Group{GroupNone}, AdminGroups...) {
+			v := Reason{Kind: kind, TeamName: "Payments"}.view(footerContext{Organization: "Contoso", OrgSlug: "contoso", AdminGroup: g})
+			if want := kind == ReasonOrganizationAdmin && g != GroupNone; (v.Stop.URL != "") != want {
+				t.Errorf("%s, %q: stop link %+v, want one: %v", kind, g, v.Stop, want)
+			}
+		}
+	}
+	if v := admin.view(footerContext{Organization: "Contoso", AdminGroup: GroupAttention}); v.Stop.URL != "" {
+		t.Errorf("without the Organization's slug: %+v", v.Stop)
+	}
+}
+
 // TestFooterLinks: both footers link, in order, to a Team member's stop
 // link, the kind's own link, "Manage your notifications" and "Open
 // Lookout"; a Team owner's Needs attention has its stop link too; an extra

@@ -31,6 +31,8 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
+Stop Needs attention emails as an Organization admin:
+https://lookout.contoso.example/o/contoso/notifications?as=organization-admin&stop=attention
 Manage your notifications:
 https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

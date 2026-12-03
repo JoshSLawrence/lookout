@@ -137,7 +137,8 @@ tags:
     description: |
       Organization admin email: what Lookout emails every Organization
       admin because they're one, in three groups, Routine updates, Needs
-      attention and Claim requests, and the extra addresses that get it.
+      attention and Claim requests; each Organization admin's Opt-outs of
+      them; and the extra addresses that get it.
       Only Organization admins see or change any of it.
   - name: bulk-actions
     description: |
@@ -2859,15 +2860,20 @@ paths:
         Registered vault or a Rotation binding has a problem, or an orphaned
         client secret was left on an app registration no Team claims) and
         Claim requests (a Team asks to claim an app registration). Every
-        Organization admin gets it, and so do its extra addresses, mailboxes
-        with no Lookout Account, each the groups switched on for it.
+        Organization admin gets each group unless they opted out of it, and
+        so do its extra addresses, mailboxes with no Lookout Account, each
+        the groups switched on for it. `admins` counts the Organization
+        admins Lookout can email, those with an email address or UPN, and
+        `receiving` how many of them get each group. Each admin's choices,
+        by name, are a list of their own,
+        `GET /organization-admin-email/choices`.
       tags:
         - organization-admin-email
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
       responses:
         "200":
-          description: Organization admin email's extra addresses.
+          description: Who gets Organization admin email.
           content:
             application/json:
               schema:
@@ -2880,6 +2886,123 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-admin-email/choices:
+    get:
+      operationId: listOrganizationAdminEmailChoices
+      summary: List each Organization admin's choices about Organization admin email
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. A page
+        of every Organization admin, with or without an address, by name,
+        and which groups of Organization admin email each gets, which only
+        that admin can change. `total` counts every Organization admin, on
+        every page, and `nextCursor` gets the next page.
+      tags:
+        - organization-admin-email
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page. Leave it out for the first.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 8192
+        - name: limit
+          in: query
+          description: How many Organization admins to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: One page of the Organization admins' choices.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationAdminEmailChoiceList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-admin-email/me:
+    get:
+      operationId: getMyOrganizationAdminEmail
+      summary: See which Organization admin email you get
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`, and
+        has no choices here. Which groups of Organization admin email you
+        get: each starts on.
+      tags:
+        - organization-admin-email
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: What you get of Organization admin email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyOrganizationAdminEmail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setMyOrganizationAdminEmail
+      summary: Choose which Organization admin email you get
+      description: |
+        Organization admins only, each for themselves; anyone else gets 403
+        `forbidden`. `false` turns a group off (an Opt-out), and `true`
+        turns it on again. A body that leaves out any of the three gets
+        400. Any of them may be off, whoever else gets them: nothing keeps
+        a group from reaching nobody.
+        An Opt-out stops only the Organization admin path to you. A Team
+        you're on, or your own Subscription, still reaches you, and you get
+        each email once. An extra address that is your own email or UPN
+        gets nothing as one. Each group that changes is audited, in the
+        Organization's audit log; saving the same choices again records
+        nothing. Your Opt-outs end when you stop being an Organization
+        admin, so made one again you start with every group on.
+      tags:
+        - organization-admin-email
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+      responses:
+        "200":
+          description: What you get of Organization admin email now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyOrganizationAdminEmail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/organization-admin-email/addresses:
     post:
       operationId: addOrganizationAdminExtraAddress
@@ -9460,7 +9583,8 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Which groups of Organization admin email an extra address gets.
+        Which groups of Organization admin email an Organization admin, or
+        an extra address, gets.
         `routine` is Routine updates: Lookout rotated a connection's client
         secret. `attention` is Needs attention: a connection, a Registered
         vault or a Rotation binding has a problem, or an orphaned client
@@ -9478,15 +9602,83 @@ components:
           type: boolean
         claimRequests:
           type: boolean
+    OrganizationAdminEmailCounts:
+      type: object
+      additionalProperties: false
+      description: How many Organization admins get each group of Organization admin email.
+      required:
+        - routine
+        - attention
+        - claimRequests
+      properties:
+        routine:
+          type: integer
+          minimum: 0
+        attention:
+          type: integer
+          minimum: 0
+        claimRequests:
+          type: integer
+          minimum: 0
+    MyOrganizationAdminEmail:
+      type: object
+      additionalProperties: false
+      description: Which groups of Organization admin email the signed-in Organization admin gets.
+      required:
+        - receives
+      properties:
+        receives:
+          $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+    OrganizationAdminEmailChoice:
+      type: object
+      additionalProperties: false
+      description: One Organization admin's choices about Organization admin email.
+      required:
+        - account
+        - receives
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountName"
+        receives:
+          $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+    OrganizationAdminEmailChoiceList:
+      type: object
+      additionalProperties: false
+      required:
+        - choices
+        - total
+        - nextCursor
+      properties:
+        choices:
+          type: array
+          description: Organization admins, by name.
+          items:
+            $ref: "#/components/schemas/OrganizationAdminEmailChoice"
+        total:
+          type: integer
+          minimum: 0
+          description: How many Organization admins there are, with or without an address, on all pages together.
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
     OrganizationAdminEmail:
       type: object
       additionalProperties: false
       description: Who gets Organization admin email, for Organization admins.
       required:
+        - admins
+        - receiving
         - extraAddresses
         - extraAddressLimit
         - allowedDomains
       properties:
+        admins:
+          type: integer
+          minimum: 0
+          description: How many Organization admins Lookout can email, those with an email address or UPN.
+        receiving:
+          $ref: "#/components/schemas/OrganizationAdminEmailCounts"
         extraAddresses:
           type: array
           maxItems: 20

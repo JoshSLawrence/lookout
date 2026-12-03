@@ -1,6 +1,6 @@
 # Organization admin email: extra addresses and an Opt-out
 
-**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slices 1 and 2 (groups and extra addresses, server, and the Email page's tab) are built**; slices 3 and 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
+**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slices 1 to 3 (groups and extra addresses, server; the Email page's tab; and the Opt-out, server) are built**; slice 4 isn't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
 
 **Mockup:** [`admin-email/mock.html`](admin-email/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the Notifications page's new card, the stop link's question, the Email page's new tab with its two tables and its Save, the Add dialog, and the two email footers. Every name in it is a placeholder.
 
@@ -344,6 +344,19 @@ Serial, one pull request each. Each updates `GLOSSARY.md`, `direction.md` and `e
 | 4 | **The Opt-out, web** | M | The Notifications page's card in its one form, the stop link's marking, question and refusals, and the choices table on the Email tab. `direction.md`: Switches' "From an email's stop link" gains the admin's. e2e. If slice 3 hasn't, restore the end of the `is_organization_member` refusal, "…, so they choose what they get for themselves.", once this ships |
 
 Slices 1 and 2 alone give the owner's Organization the list. Slices 3 and 4 remove the doubles.
+
+### As built: slice 3
+
+Where slice 3 departs from the text above, or settles what it left open:
+
+- **The choices are a paged list of their own** (§13, #390): `GET /organization-admin-email/choices` (`listOrganizationAdminEmailChoices`), with `limit` (25 by default, 1 to 100) and `cursor`, answering `choices`, `total` and `nextCursor`, by folded display name, then Account ID, as the member directory orders by name. §8 put `choices` in `GET /`; there it would be a list that grows with the Organization's people, which `TestListEndpointsTakeALimit` refuses, and paging `GET /` itself would page its extra addresses too. `GET /` keeps the counts: `admins`, the Organization admins Lookout can email (with an email address or UPN), and `receiving`, how many of them get each group, so "5 of 6" never comes from the rows. `total` counts every Organization admin, with or without an address, as a Team's choices list every member. Each page and the counts read the Organization's memberships and each one's Account by its key (`TestAdminChoicesPlansReadOnlyTheOrganization`, at 10,000 members, two in three of them admins). Slice 4's choices table pages it with `usePagedList` and `ListFoot`.
+- **`GET` and `PUT /me`** answer `{receives}` (`MyOrganizationAdminEmail`). Anyone but an Organization admin gets 403 `organization_admin_required` from the router, as for slice 1's routes, and the service refuses them again under the Organization's lock, so an admin made a member mid-request saves nothing.
+- **Delivery** follows §9's second half: `ListOrganizationAdminRecipients` takes the event's group (`AdminGroupOf`) and returns every admin, each with `opted_out`; `OrganizationAdmins` marks them (`Recipient.OptedOut`), and `withoutOptOuts` drops the marked ones before `Dedupe`, after `mayKnowVault` has read them all. It doesn't leave them out in the query, as §9's first sentence has it. Only the Organization admin path carries the mark, so a Team or a Subscription still reaches them.
+- **The role change**: `member.role_changed` has `adminEmailOptOutsEnded`, the groups in order, only when it ended any. The audit log's sentence ends ", ending their Opt-outs of Organization admin email (Needs attention, Claim requests)".
+- **The audit entry** targets the Organization, with the admin as actor: "Turned off Needs attention emails as an Organization admin". Its label is "Organization admin email turned on or off".
+- **The footer**: every Organization admin's email has the stop link, so every Organization admin's sample shows it, and the email screenshots of `check_failing_connection`, `check_recovered_connection`, `claim_request_submitted_long` and `connection_expiry_unknown` were re-rendered. `check_failing_stop_link` is the sample `email.md` names. The link's page half (marking, the question, the refusals) is slice 4's: until then it opens the Notifications page and changes nothing.
+- **The `is_organization_member` refusal** says "…Make them an Organization admin instead, so they choose what they get for themselves." again.
+- **Known, and left:** an extra address listed before its owner became an Organization admin, that differs from their email or UPN only by a +tag, such as `erin+lookout@contoso.example` for `erin@contoso.example`, still reaches an admin who opted out: the check that leaves an admin's own address out (`ListOrganizationAdminExtraAddressRecipients`) matches exactly, ignoring case. A Team's extra addresses and a Team member's Opt-out have the same gap. Adding one is refused, as the check as it's added ignores a +tag.
 
 ### 12.1 A mailbox on two lists
 

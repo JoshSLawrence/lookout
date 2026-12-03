@@ -551,6 +551,13 @@ type Organization struct {
 	TimeZoneChangedAt                     *time.Time
 }
 
+type OrganizationAdminEmailOptOut struct {
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+	EmailGroup     string
+	CreatedAt      time.Time
+}
+
 type OrganizationAdminExtraAddress struct {
 	ID                    uuid.UUID
 	OrganizationID        uuid.UUID
