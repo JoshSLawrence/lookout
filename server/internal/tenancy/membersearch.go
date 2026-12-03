@@ -68,7 +68,7 @@ func (s *Service) SearchMembers(ctx context.Context, m Membership, query string,
 	}
 	var out MemberSearchResult
 	// One snapshot, so a member is never both a match and a close match.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		sql, args := memberSearchQuery(m.OrgID, q, limit)
 		rows, err := tx.Query(ctx, sql, args)
 		if err != nil {

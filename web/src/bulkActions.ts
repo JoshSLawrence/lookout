@@ -1,3 +1,5 @@
+import type { LinkProps } from "@tanstack/react-router";
+
 import type {
   AppRegistration,
   AppRegistrationFilters,
@@ -310,6 +312,35 @@ export function bulkActionPath(action: BulkActionName) {
     : onTeams(action)
       ? ("/o/$orgSlug/teams/bulk-actions/$bulkActionId" as const)
       : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
+}
+
+/**
+ * A bulk action's result page, where its list is: under the Team for a
+ * Team's members, so its crumb is the Team; under Members for the
+ * Organization's members and its Invitations; and otherwise where
+ * bulkActionPath says (§9.3). It opens on the rows of outcome, or all.
+ */
+export function bulkResultPage(
+  orgSlug: string,
+  b: Pick<BulkAction, "id" | "action" | "teamId">,
+  outcome?: "failed",
+): LinkProps {
+  const search = outcome === undefined ? {} : { outcome };
+  if (b.action === "team_members.remove" && b.teamId !== undefined) {
+    return {
+      to: "/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId",
+      params: { orgSlug, teamId: b.teamId, bulkActionId: b.id },
+      search,
+    };
+  }
+  if (onMembers(b.action)) {
+    return {
+      to: "/o/$orgSlug/members/bulk-actions/$bulkActionId",
+      params: { orgSlug, bulkActionId: b.id },
+      search,
+    };
+  }
+  return { to: bulkActionPath(b.action), params: { orgSlug, bulkActionId: b.id }, search };
 }
 
 /**

@@ -317,12 +317,9 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 	}
 	var out TeamDigest
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		access, err := tenancy.LockTeam(ctx, q, m, teamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 		if err != nil {
 			return err
-		}
-		if !access.CanManage() {
-			return tenancy.ErrForbidden
 		}
 		row, err := q.GetTeamDigestSettings(ctx, dbq.GetTeamDigestSettingsParams{OrganizationID: m.OrgID, TeamID: teamID})
 		if err != nil {

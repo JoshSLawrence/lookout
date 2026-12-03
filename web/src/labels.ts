@@ -2,6 +2,7 @@ import type {
   AppRegistration,
   AuditEntry,
   AuditObject,
+  BulkActionName,
   ClientSecret,
   ClaimRequest,
   DigestCadence,
@@ -519,9 +520,12 @@ export interface AuditName {
   binding?: NamedBinding;
   /**
    * The Team of a request or an extra address, whose requests or tab shows
-   * it. An extra address with none is the Organization digest's.
+   * it, or of a bulk action on its members, whose result page is under it.
+   * An extra address with none is the Organization digest's.
    */
   teamId?: string;
+  /** A bulk action's action, which says where its result page is. */
+  bulkAction?: BulkActionName;
   /**
    * Several client secrets with one name, by key ID: it links, to their
    * tab, if any one of them may be opened.
@@ -1104,7 +1108,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "bulk_action.started":
     case "bulk_action.stopped":
     case "bulk_action.finished":
-      return describeBulkAction(e.action, d);
+      return describeBulkAction(e);
     default:
       return e.action;
   }
@@ -2008,99 +2012,93 @@ const memberBulkActions: Record<
 /**
  * A bulk action's own entry: what it does, as the result line will say it
  * (bulk-actions.md §9), and how many rows. Each object it changed has an
- * entry of its own.
+ * entry of its own. The first count names the bulk action, which links to
+ * its result page while it's kept.
  */
-function describeBulkAction(action: string, d: Record<string, unknown>): string {
+function describeBulkAction(e: AuditEntry): AuditSentence {
+  const d = e.details;
+  const action = e.action;
   const n = (key: string) => (typeof d[key] === "number" ? d[key] : 0);
-  const cleanup = text(d, "action") === "app_registrations.clean_up_expired";
-  const claim = text(d, "action") === "app_registrations.claim";
-  const request = text(d, "action") === "app_registrations.request";
+  const bulkAction = text(d, "action");
+  const teamId = text(d, "teamId");
+  // The words that link to its result page: one of its counts.
+  const result = (words: string): AuditName => ({
+    ...target(e, words),
+    ...(bulkAction ? { bulkAction: bulkAction as BulkActionName } : {}),
+    ...(teamId ? { teamId } : {}),
+  });
+  const cleanup = bulkAction === "app_registrations.clean_up_expired";
+  const claim = bulkAction === "app_registrations.claim";
+  const request = bulkAction === "app_registrations.request";
   const forTeam = text(d, "team") ? ` for the ${text(d, "team")} Team` : "";
-  const decision = requestDecisions[text(d, "action")];
+  const skipping = n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : "";
+  const notStarted = n("notStarted").toLocaleString();
+  const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+  const decision = requestDecisions[bulkAction];
   if (decision) {
-    const requests = (k: number) => counted(k, "request");
+    const requests = (k: number) => result(counted(k, "request"));
     switch (action) {
       case "bulk_action.started":
-        return `Started ${decision.ing} ${requests(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+        return s`Started ${decision.ing} ${requests(n("rows"))}${skipping}`;
       case "bulk_action.stopped":
-        return `Stopped ${decision.ing} requests: ${requests(n("done"))} ${decision.ed}, ${n("notStarted").toLocaleString()} not started`;
-      default: {
-        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
-        return `${decision.Ed} ${requests(n("done"))}${failed}`;
-      }
+        return s`Stopped ${decision.ing} requests: ${requests(n("done"))} ${decision.ed}, ${notStarted} not started`;
+      default:
+        return s`${decision.Ed} ${requests(n("done"))}${failed}`;
     }
   }
-  const member = memberBulkActions[text(d, "action")];
+  const member = memberBulkActions[bulkAction];
   if (member) {
     const from =
-      text(d, "action") === "team_members.remove"
+      bulkAction === "team_members.remove"
         ? ` from the ${text(d, "team") || "deleted"} Team`
-        : text(d, "action") === "members.remove"
+        : bulkAction === "members.remove"
           ? " from the Organization"
           : "";
-    const rows = (k: number) => counted(k, member.noun);
+    const rows = (k: number) => result(counted(k, member.noun));
     switch (action) {
       case "bulk_action.started":
-        return `Started ${member.ing} ${rows(n("rows"))}${from}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+        return s`Started ${member.ing} ${rows(n("rows"))}${from}${skipping}`;
       case "bulk_action.stopped":
-        return `Stopped ${member.ing} ${member.noun}s${from}: ${rows(n("done"))} ${member.ed}, ${n("notStarted").toLocaleString()} not started`;
-      default: {
-        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
-        return `${member.Ed} ${rows(n("done"))}${from}${failed}`;
-      }
+        return s`Stopped ${member.ing} ${member.noun}s${from}: ${rows(n("done"))} ${member.ed}, ${notStarted} not started`;
+      default:
+        return s`${member.Ed} ${rows(n("done"))}${from}${failed}`;
     }
   }
-  if (request) {
-    const apps = (k: number) => counted(k, "app registration");
+  if (request || claim) {
+    const apps = (k: number) => result(counted(k, "app registration"));
+    const [ing, ed, Ed] = request
+      ? ["requesting", "requested", "Requested"]
+      : ["claiming", "claimed", "Claimed"];
     switch (action) {
       case "bulk_action.started":
-        return `Started requesting ${apps(n("rows"))}${forTeam}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+        return s`Started ${ing} ${apps(n("rows"))}${forTeam}${skipping}`;
       case "bulk_action.stopped":
-        return `Stopped requesting${forTeam}: ${apps(n("done"))} requested, ${n("notStarted").toLocaleString()} not started`;
-      default: {
-        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
-        return `Requested ${apps(n("done"))}${forTeam}${failed}`;
-      }
+        return s`Stopped ${ing}${forTeam}: ${apps(n("done"))} ${ed}, ${notStarted} not started`;
+      default:
+        return s`${Ed} ${apps(n("done"))}${forTeam}${failed}`;
     }
   }
-  if (claim) {
-    const apps = (k: number) => counted(k, "app registration");
+  if (bulkAction === "teams.delete") {
+    const teams = (k: number) => result(counted(k, "Team"));
     switch (action) {
       case "bulk_action.started":
-        return `Started claiming ${apps(n("rows"))}${forTeam}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+        return s`Started deleting ${teams(n("rows"))}${skipping}`;
       case "bulk_action.stopped":
-        return `Stopped claiming${forTeam}: ${apps(n("done"))} claimed, ${n("notStarted").toLocaleString()} not started`;
-      default: {
-        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
-        return `Claimed ${apps(n("done"))}${forTeam}${failed}`;
-      }
-    }
-  }
-  if (text(d, "action") === "teams.delete") {
-    const teams = (k: number) => counted(k, "Team");
-    switch (action) {
-      case "bulk_action.started":
-        return `Started deleting ${teams(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
-      case "bulk_action.stopped":
-        return `Stopped deleting Teams: ${teams(n("done"))} deleted, ${n("notStarted").toLocaleString()} not started`;
-      default: {
-        const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
-        return `Deleted ${teams(n("done"))}${failed}`;
-      }
+        return s`Stopped deleting Teams: ${teams(n("done"))} deleted, ${notStarted} not started`;
+      default:
+        return s`Deleted ${teams(n("done"))}${failed}`;
     }
   }
   const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
-  const rows = (k: number) => counted(k, cleanup ? "app registration" : "row");
+  const rows = (k: number) => result(counted(k, cleanup ? "app registration" : "row"));
   switch (action) {
     case "bulk_action.started":
-      return `Started ${what} on ${rows(n("rows"))}${n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : ""}`;
+      return s`Started ${what} on ${rows(n("rows"))}${skipping}`;
     case "bulk_action.stopped":
-      return `Stopped ${what}: ${rows(n("done"))} done, ${n("notStarted").toLocaleString()} not started`;
-    default: {
-      const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+      return s`Stopped ${what}: ${rows(n("done"))} done, ${notStarted} not started`;
+    default:
       return cleanup
-        ? `Cleaned up ${counted(n("clientSecretsDeleted"), "expired client secret")} on ${rows(n("done"))}${failed}`
-        : `Finished a bulk action: ${rows(n("done"))} done${failed}`;
-    }
+        ? s`Cleaned up ${counted(n("clientSecretsDeleted"), "expired client secret")} on ${rows(n("done"))}${failed}`
+        : s`Finished a bulk action: ${rows(n("done"))} done${failed}`;
   }
 }

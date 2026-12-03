@@ -266,6 +266,29 @@ var ActivityRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/activity": true,
 }
 
+// MemberRouteLists are the route lists above, by name: every route any
+// Organization member may reach, each of which the package its list names
+// authorizes past here. A list opens its routes only once it's here, and
+// the role matrix test fails while a list is missing (memberRouteLists).
+var MemberRouteLists = map[string]map[string]bool{
+	"OrgMemberRoutes": OrgMemberRoutes, "TeamRoutes": TeamRoutes, "NoteRoutes": NoteRoutes,
+	"BindingRoutes": BindingRoutes, "ClaimRoutes": ClaimRoutes, "MembershipRequestRoutes": MembershipRequestRoutes,
+	"DigestRoutes": DigestRoutes, "SubscriptionRoutes": SubscriptionRoutes, "TeamEmailRoutes": TeamEmailRoutes,
+	"BulkActionRoutes": BulkActionRoutes, "ActivityRoutes": ActivityRoutes,
+}
+
+// MemberReachable reports whether any Organization member may reach route,
+// a ServeMux pattern: whether one of MemberRouteLists has it. Every other
+// route under OrgPrefix needs an Organization admin.
+func MemberReachable(route string) bool {
+	for _, routes := range MemberRouteLists {
+		if routes[route] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.Pattern
@@ -305,10 +328,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
-			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !BulkActionRoutes[r.Pattern] &&
-			!m.IsAdmin() {
+		if !MemberReachable(r.Pattern) && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

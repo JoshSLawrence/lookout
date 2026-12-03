@@ -20,8 +20,8 @@ import {
   teamQuery,
 } from "../../api/queries";
 import {
-  bulkActionPath,
   bulkActionTitles,
+  bulkResultPage,
   onRequests,
   onTeams,
   pollEvery,
@@ -37,6 +37,7 @@ import {
   ListFoot,
   ListStatus,
   Loading,
+  Name,
   PageHeader,
   Pill,
   SkeletonRows,
@@ -239,23 +240,8 @@ function Result({
             setRetry(undefined);
           }}
           onStarted={(started) => {
-            // Where its list is, as this one's (BulkResultLink).
-            if (started.action === "team_members.remove" && started.teamId !== undefined) {
-              void navigate({
-                to: "/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId",
-                params: { orgSlug, teamId: started.teamId, bulkActionId: started.id },
-              });
-            } else if (onMembers(started.action)) {
-              void navigate({
-                to: "/o/$orgSlug/members/bulk-actions/$bulkActionId",
-                params: { orgSlug, bulkActionId: started.id },
-              });
-            } else {
-              void navigate({
-                to: bulkActionPath(started.action),
-                params: { orgSlug, bulkActionId: started.id },
-              });
-            }
+            // Where its list is, as this one's.
+            void navigate(bulkResultPage(orgSlug, started));
           }}
         />
       )}
@@ -534,6 +520,15 @@ function ItemRow({
   linked: boolean;
 }) {
   const pill = outcomePills[item.state];
+  // An app registration's Entra tenant, in 12px under its name, as the
+  // master list has it, one line, cut: it tells apart two of one name. Its
+  // cell is max-w-0, as the master list's name cell is, so a long tenant is
+  // cut rather than widening the table.
+  const tenant = item.entraTenantName !== undefined && (
+    <Name lines={1} anywhere className="mt-0.5 text-xs text-fg-3">
+      {item.entraTenantName}
+    </Name>
+  );
   const outcome = (
     <Pill tone={pill.tone} dot={pill.dot}>
       {pill.label}
@@ -572,8 +567,9 @@ function ItemRow({
   if (narrow) {
     return (
       <tr>
-        <Cell>
+        <Cell className="max-w-0">
           {name}
+          {tenant}
           <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
             {outcome}
             {why}
@@ -584,7 +580,10 @@ function ItemRow({
   }
   return (
     <tr>
-      <Cell className="w-[30%] align-top">{name}</Cell>
+      <Cell className="w-[30%] max-w-0 align-top">
+        {name}
+        {tenant}
+      </Cell>
       <Cell className="align-top whitespace-nowrap">{outcome}</Cell>
       <Cell className="align-top">{why}</Cell>
     </tr>

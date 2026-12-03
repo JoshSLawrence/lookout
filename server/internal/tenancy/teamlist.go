@@ -2,19 +2,17 @@ package tenancy
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
 )
@@ -91,39 +89,18 @@ func listKey(q search.Query, f TeamFilter) uint64 {
 	return h.Sum64()
 }
 
-func (c listCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-// decodeListCursor reads s, a cursor encode gave out for list, whose tier
-// is at most maxTier, whose role rank is at most maxRole, and whose name
-// has at most maxName bytes. It reports false for anything else.
-func decodeListCursor(s string, list uint64, maxTier, maxRole, maxName int) (listCursor, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return listCursor{}, false
+// listCursorOf accepts a cursor given out for list, whose role rank is at
+// most maxRole, and whose name has at most maxName bytes.
+func listCursorOf(list uint64, maxRole, maxName int) func(listCursor) bool {
+	return func(c listCursor) bool {
+		return c.ID != uuid.Nil && c.List == list && c.Tier >= search.TierExact && c.Tier <= search.TierOther &&
+			c.Role >= 0 && c.Role <= maxRole && cursor.Text(c.Name, maxName)
 	}
-	var c listCursor
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list ||
-		c.Tier < search.TierExact || c.Tier > maxTier || c.Role < 0 || c.Role > maxRole || !cursorText(c.Name, maxName) {
-		return listCursor{}, false
-	}
-	return c, true
 }
 
 // maxTeamCursorName is the longest name a Teams list cursor may hold, in
 // bytes: well over a Team name's 100 characters, lower-cased.
 const maxTeamCursorName = 1000
-
-// cursorText reports whether s is text a cursor gave out may hold: UTF-8,
-// with no NUL, which PostgreSQL's text can't store, and of at most max
-// bytes.
-func cursorText(s string, max int) bool {
-	return len(s) <= max && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
-}
 
 // teamListRow is one row of the page query.
 type teamListRow struct {
@@ -147,49 +124,29 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 	if err != nil {
 		return TeamList{}, fmt.Errorf("%w: %w", ErrInvalidTeamFilter, err)
 	}
-	if f.Limit < 1 || f.Limit > MaxTeamLimit {
-		return TeamList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamFilter, MaxTeamLimit)
-	}
 	list := listKey(q, f)
-	var after *listCursor
-	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, search.TierOther, 0, maxTeamCursorName)
-		if !ok {
-			return TeamList{}, ErrInvalidTeamCursor
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxTeamLimit, f.After, listCursorOf(list, 0, maxTeamCursorName), ErrInvalidTeamFilter, ErrInvalidTeamCursor)
+	if err != nil {
+		return TeamList{}, err
 	}
 
 	var out TeamList
 	// One snapshot, so the total, the page and what's read with it agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		lq := buildTeamList(m, q, f)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count Teams: %w", err)
-		}
-		if f.CountOnly {
-			out.Teams = []Team{}
-			return nil
-		}
-		var rows []teamListRow
-		switch {
-		case out.Total == 0 && after == nil && q.CloseMatches():
-			out.CloseMatches = true
-			rows, err = lq.closeMatches(ctx, tx, q)
-		default:
-			rows, err = lq.page(ctx, tx, after, f.Limit+1)
-		}
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
+		p, err := readPage(ctx, tx, buildTeamList(m, q, f), keysetRead[teamListRow, listCursor]{
+			what: "Teams", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r teamListRow) listCursor {
+				return listCursor{List: list, Tier: r.Tier, Name: r.SortName, ID: r.ID}
+			},
+		})
 		if err != nil {
 			return err
 		}
-		if !out.CloseMatches && len(rows) > f.Limit {
-			rows = rows[:f.Limit]
-			last := rows[len(rows)-1]
-			out.Next = listCursor{List: list, Tier: last.Tier, Name: last.SortName, ID: last.ID}.encode()
+		out = TeamList{Total: p.Total, Next: p.Next, CloseMatches: p.CloseMatches, Teams: make([]Team, len(p.Rows))}
+		if f.CountOnly {
+			return nil
 		}
-		out.CloseMatches = out.CloseMatches && len(rows) > 0
-		out.Teams = make([]Team, len(rows))
-		for i, r := range rows {
+		for i, r := range p.Rows {
 			out.Teams[i] = teamFromRow(m, dbq.GetTeamRow{
 				ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, MemberCount: r.MemberCount, MyRole: r.MyRole,
 			})
@@ -239,6 +196,8 @@ func buildTeamList(m Membership, q search.Query, f TeamFilter) *teamListQuery {
 	return lq
 }
 
+func (lq *teamListQuery) namedArgs() pgx.NamedArgs { return lq.args }
+
 func (lq *teamListQuery) countSQL() string {
 	return "SELECT count(*)\n" + teamListFrom + "\nWHERE " + strings.Join(lq.where, "\n  AND ")
 }
@@ -283,19 +242,6 @@ func (lq *teamListQuery) pageQuery(after *listCursor, limit int) string {
 	return pageSQL(where, tier+" AS tier, lower(t.name) AS sort_name", order)
 }
 
-// page reads pageQuery's Teams.
-func (lq *teamListQuery) page(ctx context.Context, tx pgx.Tx, after *listCursor, limit int) ([]teamListRow, error) {
-	rows, err := tx.Query(ctx, lq.pageQuery(after, limit), lq.args)
-	if err != nil {
-		return nil, fmt.Errorf("list Teams: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[teamListRow])
-	if err != nil {
-		return nil, fmt.Errorf("list Teams: %w", err)
-	}
-	return out, nil
-}
-
 // closeQuery is the SQL of the Teams nearest to q, nearest first: up to
 // search.CloseMatchLimit, of those the filter keeps but for the search. It's
 // to run in tx, whose close-match threshold it pins, and adds its arguments
@@ -310,23 +256,6 @@ func (lq *teamListQuery) closeQuery(ctx context.Context, tx pgx.Tx, q search.Que
 	lq.args["limit"] = search.CloseMatchLimit
 	return pageSQL(where, strconv.Itoa(search.TierOther)+" AS tier, lower(t.name) AS sort_name, "+near+" AS nearness",
 		"nearness DESC, lower(t.name), t.id"), nil
-}
-
-// closeMatches reads closeQuery's Teams, as nothing matches q.
-func (lq *teamListQuery) closeMatches(ctx context.Context, tx pgx.Tx, q search.Query) ([]teamListRow, error) {
-	sql, err := lq.closeQuery(ctx, tx, q)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(ctx, sql, lq.args)
-	if err != nil {
-		return nil, fmt.Errorf("list the Teams close to the search: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[teamListRow])
-	if err != nil {
-		return nil, fmt.Errorf("list the Teams close to the search: %w", err)
-	}
-	return out, nil
 }
 
 // TeamSelection is which of the Organization's Teams a bulk action is of

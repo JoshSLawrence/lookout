@@ -258,7 +258,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
   ).toHaveAccessibleName(/, 1 of them Partially managed$/);
   await orgTab(page, "Teams").click();
   await page.getByRole("link", { name: team }).click();
-  const glance = page.getByRole("region", { name: "At a glance" });
+  const glance = page.getByRole("region", { name: `${team} at a glance` });
   await glance
     .getByRole("link", { name: "1 app registration Partially managed, of 1 claimed" })
     .click();

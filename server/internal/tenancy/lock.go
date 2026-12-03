@@ -84,6 +84,17 @@ func LockTeam(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUI
 	return TeamAccess{a: a}, nil
 }
 
+// LockTeamManager is LockTeam, failing with ErrForbidden unless the acting
+// Account is one of the Team's owners or an Organization admin: for a
+// change only they may make.
+func LockTeamManager(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUID) (TeamAccess, error) {
+	a, err := lockTeamToManage(ctx, q, m, teamID)
+	if err != nil {
+		return TeamAccess{}, err
+	}
+	return TeamAccess{a: a}, nil
+}
+
 // TeamReleaser lets go of everything a Team holds, inside the transaction
 // that deletes it, under the Organization's lock: package claims releases
 // its claimed app registrations and cancels its pending claim requests.

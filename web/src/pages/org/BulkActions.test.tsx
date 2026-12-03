@@ -707,6 +707,41 @@ function showResult(
   return renderApp(`/o/contoso/bulk-actions/${id}`);
 }
 
+describe("the result page's Entra tenants", () => {
+  it("tells apart two rows of one name by their Entra tenant, and says none once it's gone", async () => {
+    const ended = bulk(
+      { status: "finished", startedAt: "2026-11-29T14:05:00Z", endedAt: "2026-11-29T14:07:00Z" },
+      { waiting: 0, done: 3 },
+    );
+    const fabrikam = app("billing-api", 2);
+    const gone = app("billing-api", 3);
+    showResult(
+      bulkId,
+      () => ended,
+      () => ({
+        items: [
+          { ...item(billing, 1, "done"), entraTenantName: "Contoso" },
+          { ...item(fabrikam, 2, "done"), entraTenantName: "Fabrikam" },
+          // Its tenant has since been removed.
+          item(gone, 3, "done"),
+        ],
+      }),
+    );
+    const table = (await screen.findAllByRole("link", { name: "billing-api" }))[0]?.closest(
+      "table",
+    );
+    if (!table) throw new Error("the rows aren't in a table");
+    const rows = within(table).getAllByRole("row", { name: /billing-api/ });
+    expect(rows.map((r) => within(r).getAllByRole("cell")[0]?.textContent)).toEqual([
+      "billing-apiContoso",
+      "billing-apiFabrikam",
+      "billing-api",
+    ]);
+    // In 12px, one line, cut, as the master list has it.
+    expect(within(table).getByText("Fabrikam")).toHaveClass("truncate", "text-xs", "text-fg-3");
+  });
+});
+
 describe("the result page, from one bulk action to another", () => {
   it("keeps nothing of the last one, such as Stop's refusal", async () => {
     const otherId = "b0b0b0b0-0000-4000-8000-000000000004";

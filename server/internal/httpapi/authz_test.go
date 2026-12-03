@@ -13,9 +13,7 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes,
-// MembershipRequestRoutes, BindingRoutes, SubscriptionRoutes,
-// DigestRoutes, ActivityRoutes and TeamEmailRoutes get past the
+// in httpapi.MemberRouteLists (httpapi.MemberReachable) get past the
 // authorization layer, and
 // every other one answers 403 organization_admin_required before its
 // handler runs. (Package tenancy then authorizes each of TeamRoutes, as
@@ -73,9 +71,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",
 		"PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation",
 	} {
-		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
-			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route] || httpapi.BulkActionRoutes[route] {
+		if httpapi.MemberReachable(route) {
 			t.Errorf("members may reach %s", route)
 		}
 	}
@@ -85,9 +81,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 			continue
 		}
 		route := ep.method + " " + ep.path
-		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
-			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] || httpapi.TeamEmailRoutes[route] || httpapi.BulkActionRoutes[route]
+		open := httpapi.MemberReachable(route)
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

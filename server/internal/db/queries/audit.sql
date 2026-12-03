@@ -33,8 +33,10 @@ LIMIT sqlc.arg(page_size)::integer;
 -- Team's members and its requester, a Membership request for its Team's
 -- owners and its requester, as the Requests list shows them; a Team's
 -- settings, its Defaults and its digest, for its members; a Team's extra
--- address for its owners; and a Subscription only for the member whose it
--- is. An Organization admin may open every one but another's Subscription.
+-- address for its owners; a Subscription only for the member whose it is;
+-- and a bulk action's result page, kept 30 days after it ends, for the
+-- member who prepared it, as the result page is (bulk.Service.Get). An
+-- Organization admin may open every one but another's Subscription.
 WITH mine AS (
     SELECT team_id, role
     FROM team_members
@@ -113,4 +115,9 @@ UNION ALL
 SELECT 'subscription', id::text
 FROM subscriptions
 WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@subscription_ids::uuid[])
-  AND account_id = sqlc.arg(reader)::uuid;
+  AND account_id = sqlc.arg(reader)::uuid
+UNION ALL
+SELECT 'bulk_action', id::text
+FROM bulk_actions
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@bulk_action_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR account_id = sqlc.arg(reader)::uuid);

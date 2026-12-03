@@ -2,8 +2,6 @@ package tenancy
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -165,26 +163,11 @@ type requestCursor struct {
 	ID   uuid.UUID `json:"i"`
 }
 
-func (c requestCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-// decodeRequestCursor reads s, a cursor encode gave out for list. It
-// reports false for anything else.
-func decodeRequestCursor(s string, list uint64) (requestCursor, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return requestCursor{}, false
+// requestCursorOf accepts a cursor the request list gave out for list.
+func requestCursorOf(list uint64) func(requestCursor) bool {
+	return func(c requestCursor) bool {
+		return c.ID != uuid.Nil && c.List == list && !c.At.IsZero() && c.Kind >= 0 && c.Kind < len(requestKinds)
 	}
-	var c requestCursor
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list || c.At.IsZero() ||
-		c.Kind < 0 || c.Kind >= len(requestKinds) {
-		return requestCursor{}, false
-	}
-	return c, true
 }
 
 // requestListKey identifies a request list: the tab, its filters and what
@@ -228,60 +211,30 @@ func (s *Service) ListRequests(ctx context.Context, m Membership, f RequestFilte
 	if err != nil {
 		return RequestList{}, err
 	}
-	if f.Limit < 1 || f.Limit > MaxRequestLimit {
-		return RequestList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidRequestFilter, MaxRequestLimit)
-	}
 	list := requestListKey(f, q)
-	var after *requestCursor
-	if f.After != "" {
-		c, ok := decodeRequestCursor(f.After, list)
-		if !ok {
-			return RequestList{}, ErrInvalidRequestCursor
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxRequestLimit, f.After, requestCursorOf(list), ErrInvalidRequestFilter, ErrInvalidRequestCursor)
+	if err != nil {
+		return RequestList{}, err
 	}
 
 	var out RequestList
 	// One snapshot, so the Account's Teams, the total and the page agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		sc, err := readRequestScope(ctx, s.q.WithTx(tx), m)
 		if err != nil {
 			return err
 		}
-		lq := buildRequestList(sc, f.Tab, f.Kind, f.TeamID, q)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count requests: %w", err)
-		}
-		out.Requests = []ListedRequest{}
-		if f.CountOnly {
-			return nil
-		}
-		var sql string
-		if out.Total == 0 && after == nil && q.CloseMatches() {
-			out.CloseMatches = true
-			sql, err = lq.closeQuery(ctx, tx, q)
-			if err != nil {
-				return err
-			}
-		} else {
-			sql = lq.pageQuery(after, f.Limit+1)
-		}
-		rows, err := tx.Query(ctx, sql, lq.args)
+		p, err := readPage(ctx, tx, buildRequestList(sc, f.Tab, f.Kind, f.TeamID, q), keysetRead[requestListRow, requestCursor]{
+			what: "requests", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r requestListRow) requestCursor {
+				return requestCursor{List: list, At: r.SortAt, Kind: r.KindRank, ID: r.ID}
+			},
+		})
 		if err != nil {
-			return fmt.Errorf("list requests: %w", err)
+			return err
 		}
-		found, err := pgx.CollectRows(rows, pgx.RowToStructByName[requestListRow])
-		if err != nil {
-			return fmt.Errorf("list requests: %w", err)
-		}
-		if !out.CloseMatches && len(found) > f.Limit {
-			found = found[:f.Limit]
-			last := found[len(found)-1]
-			out.Next = requestCursor{List: list, At: last.SortAt, Kind: last.KindRank, ID: last.ID}.encode()
-		}
-		out.CloseMatches = out.CloseMatches && len(found) > 0
-		out.Requests = make([]ListedRequest, len(found))
-		for i, r := range found {
+		out = RequestList{Total: p.Total, Next: p.Next, CloseMatches: p.CloseMatches, Requests: make([]ListedRequest, len(p.Rows))}
+		for i, r := range p.Rows {
 			out.Requests[i] = r.listed(sc)
 		}
 		return nil
@@ -303,7 +256,7 @@ func (s *Service) CountRequests(ctx context.Context, m Membership, f RequestFilt
 		return RequestCounts{}, err
 	}
 	var out RequestCounts
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		sc, err := readRequestScope(ctx, s.q.WithTx(tx), m)
 		if err != nil {
 			return err
@@ -560,6 +513,8 @@ func (lq *requestListQuery) union(columns func(k RequestKind) string) string {
 }
 
 // countSQL counts the requests that match.
+func (lq *requestListQuery) namedArgs() pgx.NamedArgs { return lq.args }
+
 func (lq *requestListQuery) countSQL() string {
 	sql := "SELECT count(*) FROM " + lq.union(func(RequestKind) string { return "1 AS one" })
 	if lq.searched {
