@@ -1,9 +1,9 @@
 import { Link, Outlet } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 
 import { TabbedPage } from "../../components/TabbedPage";
 import { tabStyles } from "../../components/ui";
-import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "../../useOrg";
+import { AdminGate, AdminsOnly } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -15,30 +15,43 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function KeyVaultsLayout() {
   const orgSlug = useOrgSlug();
-  const org = useOrg();
-  if (org.role !== "admin") return <KeyVaultsAdminsOnly />;
   return (
-    <TabbedPage
-      title="Key Vaults"
-      description="The Key Vaults that Rotation bindings write to."
-      tabs={
-        <>
-          <Link
-            to="/o/$orgSlug/key-vaults"
-            params={{ orgSlug }}
-            activeOptions={{ exact: true }}
-            className={tabStyles}
-          >
-            Vaults
-          </Link>
-          <Link to="/o/$orgSlug/key-vaults/connections" params={{ orgSlug }} className={tabStyles}>
-            Connections
-          </Link>
-        </>
-      }
-    >
-      <Outlet />
-    </TabbedPage>
+    <KeyVaultsGate>
+      <TabbedPage
+        title="Key Vaults"
+        description="The Key Vaults that Rotation bindings write to."
+        tabs={
+          <>
+            <Link
+              to="/o/$orgSlug/key-vaults"
+              params={{ orgSlug }}
+              activeOptions={{ exact: true }}
+              className={tabStyles}
+            >
+              Vaults
+            </Link>
+            <Link
+              to="/o/$orgSlug/key-vaults/connections"
+              params={{ orgSlug }}
+              className={tabStyles}
+            >
+              Connections
+            </Link>
+          </>
+        }
+      >
+        <Outlet />
+      </TabbedPage>
+    </KeyVaultsGate>
+  );
+}
+
+/** A Key Vaults page, for Organization admins: anyone else is told what the pages are. */
+export function KeyVaultsGate({ children }: { children: ReactNode }) {
+  return (
+    <AdminGate title="Key Vaults" notice={() => <KeyVaultsNotice />}>
+      {children}
+    </AdminGate>
   );
 }
 
@@ -46,10 +59,16 @@ export function KeyVaultsLayout() {
 export function KeyVaultsAdminsOnly() {
   return (
     <AdminsOnly title="Key Vaults">
-      <p>
-        Only Organization admins can see the Organization’s Registered vaults and how Lookout
-        reaches them. Ask an Organization admin to share a vault with your Team.
-      </p>
+      <KeyVaultsNotice />
     </AdminsOnly>
+  );
+}
+
+function KeyVaultsNotice() {
+  return (
+    <p>
+      Only Organization admins can see the Organization’s Registered vaults and how Lookout reaches
+      them. Ask an Organization admin to share a vault with your Team.
+    </p>
   );
 }

@@ -56,7 +56,7 @@ import {
 import { writeModeHelp } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
 import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 

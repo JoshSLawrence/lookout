@@ -40,7 +40,7 @@ import {
 } from "../../components/ui";
 import { MemberSearch } from "../../components/MemberSearch";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
 import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 

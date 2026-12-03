@@ -56,8 +56,7 @@ import { vaultHost } from "../../keyVaults";
 import { plural } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
-import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
-import { useOrg } from "../../useOrg";
+import { KeyVaultsGate } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -75,9 +74,11 @@ export function KeyVaultConnectionPage() {
       "KeyVaultConnectionPage is only for /o/$orgSlug/key-vaults/connections/$connectionId",
     );
   }
-  const org = useOrg();
-  if (org.role !== "admin") return <KeyVaultsAdminsOnly />;
-  return <ConnectionLoader key={connectionId} orgSlug={orgSlug} connectionId={connectionId} />;
+  return (
+    <KeyVaultsGate>
+      <ConnectionLoader key={connectionId} orgSlug={orgSlug} connectionId={connectionId} />
+    </KeyVaultsGate>
+  );
 }
 
 function ConnectionLoader({ orgSlug, connectionId }: { orgSlug: string; connectionId: string }) {

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Ellipsis, MailPlus, SearchX, Send, UserMinus } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import type { Invitation, InvitationList, Member, Role } from "../../api/client";
 import {
@@ -73,7 +73,7 @@ import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useWidth } from "../../useWidth";
 import { validateMembersSearch, type MembersTab } from "./membersSearch";
-import { useOrg } from "../../useOrg";
+import { AdminGate } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -85,9 +85,11 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function MembersPage() {
   const orgSlug = useOrgSlug();
-  const org = useOrg();
-  if (org.role !== "admin") return <AdminsOnly title="Members" />;
-  return <AdminMembersPage orgSlug={orgSlug} />;
+  return (
+    <AdminGate title="Members">
+      <AdminMembersPage orgSlug={orgSlug} />
+    </AdminGate>
+  );
 }
 
 /**
@@ -245,28 +247,6 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
           },
         ]}
       />
-    </main>
-  );
-}
-
-/**
- * What a page for Organization admins shows anyone else, instead of asking
- * for what the API would refuse (ADR-0012): by default, the member
- * directory's explanation, or children's.
- */
-export function AdminsOnly({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader title={title} />
-      <Callout tone="info">
-        {children ?? (
-          <p>
-            Only Organization admins can see the Organization’s members and Invitations. Ask an
-            Organization admin to invite someone. To add someone to a Team you own, use Add a member
-            on the Team’s page, which finds them by name.
-          </p>
-        )}
-      </Callout>
     </main>
   );
 }

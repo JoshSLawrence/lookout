@@ -51,7 +51,7 @@ import {
 import { formatLag } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
 import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
