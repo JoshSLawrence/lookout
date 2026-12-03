@@ -263,35 +263,36 @@ function VaultBlock({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredV
 }
 
 /**
- * How many Rotation bindings are on a vault, a link to them; under it those
- * that still reach it as an unregistered vault; and under both how many of
- * them all are failing, as failing counts every binding at its vault URI.
+ * How many Rotation bindings are on a vault, a link to them, after those
+ * failing, so every row's count ends at the same edge; and under it those
+ * that still reach it as an unregistered vault.
  */
 function BindingCount({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
   return (
     <>
+      <FailingPill vault={v} className="mr-2" />
       <BindingsLink orgSlug={orgSlug} vault={v}>
         {v.bindingCount}
       </BindingsLink>
       <UnregisteredBindings vault={v} />
-      {v.failingBindingCount > 0 && (
-        <div className="mt-1">
-          <FailingPill vault={v} />
-        </div>
-      )}
     </>
   );
 }
 
 /**
- * How many of the Rotation bindings at a vault's URI are failing, on it or
- * reaching it as an unregistered vault, if any are.
+ * How many of the Rotation bindings at a vault's URI are failing, if any
+ * are. It counts those that reach it as an unregistered vault too (#491), so
+ * while there are any it says of how many in all, "8 of 51 failing", as the
+ * count beside it is of those on the vault alone.
  */
 function FailingPill({ vault: v, className }: { vault: RegisteredVault; className?: string }) {
   if (v.failingBindingCount === 0) return null;
+  const all = v.bindingCount + v.unregisteredBindingCount;
   return (
     <Pill tone="danger" dot className={className}>
-      {v.failingBindingCount} failing
+      {v.unregisteredBindingCount > 0
+        ? `${v.failingBindingCount.toLocaleString()} of ${all.toLocaleString()} failing`
+        : `${v.failingBindingCount.toLocaleString()} failing`}
     </Pill>
   );
 }

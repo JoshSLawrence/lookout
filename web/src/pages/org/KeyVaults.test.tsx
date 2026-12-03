@@ -383,11 +383,11 @@ describe("Key Vaults", () => {
     ).toHaveAttribute("href", `/o/contoso/key-vaults/${id(1)}#bindings`);
 
     expect(within(second).getByText("All Teams")).toBeInTheDocument();
-    // The failing Pill goes under the counts, as it counts every binding
-    // at the vault URI, the unregistered ones too (#491).
+    // The Pill about the count goes before it, so every count ends at the
+    // cell's edge (direction.md §3, Tables).
     const bindings = within(second).getAllByRole("cell").at(-1);
-    expect(bindings).toHaveTextContent(/^11 failing$/);
-    expect(bindings?.firstElementChild).toHaveAccessibleName(
+    expect(bindings).toHaveTextContent(/^1 failing1$/);
+    expect(bindings?.lastElementChild).toHaveAccessibleName(
       "1 Rotation binding on Shared platform",
     );
 
@@ -395,9 +395,10 @@ describe("Key Vaults", () => {
     expect(within(third).getByRole("link", { name: "Identity" })).toBeInTheDocument();
     expect(within(third).queryByRole("link", { name: "Payments" })).not.toBeInTheDocument();
     expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
-    // A failing one that reaches it unregistered is counted under both lines.
+    // Failing counts those that reach it unregistered too, so it says of
+    // how many in all, as the count beside it is of those on it (#491).
     expect(within(third).getAllByRole("cell").at(-1)).toHaveTextContent(
-      /^02 more as an unregistered vault1 failing$/,
+      /^1 of 2 failing02 more as an unregistered vault$/,
     );
     expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
     const count = within(third).getByRole("button", {
