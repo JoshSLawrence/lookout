@@ -1010,6 +1010,21 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/**
+ * Who asked, "by Blake Owner", under a decided claim's Request cell: two
+ * lines at most, as every name on Requests is, breaking anywhere so a name
+ * with no spaces can't widen the table. A no-break space after "by", as
+ * after who decided, so "by" isn't a line of its own.
+ */
+function RequestedBy({ item, mark }: { item: RequestItem; mark: string | undefined }) {
+  return (
+    <Name anywhere className="mt-1 text-xs text-fg-2">
+      by{"\u00a0"}
+      <Highlight text={requesterName(item)} query={mark ?? ""} />
+    </Name>
+  );
+}
+
 /** Who asked and when, as one line, for a phone's Request cell. */
 function Submitted({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
@@ -1174,17 +1189,24 @@ function DecidedRow({
       )}
     </>
   );
+  // Who asked for a claim, as a pending row says it, so a search that
+  // matched their name shows it. A Membership request's Request cell names
+  // them already.
+  const requester = item.kind === "claim" && <RequestedBy item={item} mark={mark} />;
   return (
     <tr>
       {narrow ? (
         <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
+          {requester}
           <span className="mt-1.5 block">{outcome}</span>
           {/* Who decided is a Name that breaks anywhere. */}
           <span className="mt-1 block text-xs text-fg-2">{decided}</span>
         </RequestCell>
       ) : (
         <>
-          <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+            {requester}
+          </RequestCell>
           <Cell>{outcome}</Cell>
           <Cell className="text-fg-2 tabular-nums">{decided}</Cell>
         </>

@@ -575,6 +575,7 @@ var memberObjectTypes = []api.AuditObjectType{
 	api.AuditObjectTypeAppRegistration, api.AuditObjectTypeRotationBinding, api.AuditObjectTypeTeam,
 	api.AuditObjectTypeClientSecret, api.AuditObjectTypeClaimRequest, api.AuditObjectTypeMembershipRequest,
 	api.AuditObjectTypeTeamSettings, api.AuditObjectTypeExtraAddress, api.AuditObjectTypeSubscription,
+	api.AuditObjectTypeBulkAction,
 }
 
 // auditObjectsProblem says what's wrong with the objects of a page of audit

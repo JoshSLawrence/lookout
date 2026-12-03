@@ -11,15 +11,16 @@ import (
 // objectRows are rows of every kind of object an audit entry can name that
 // has a place, for one Organization, by ID. members are Accounts that are
 // its members; the first owns its Teams, made its claim and Membership
-// requests, and has its Subscriptions. Its app registrations are in its
-// first Entra tenant, and its Rotation bindings, Registered vaults and
+// requests, has its Subscriptions and prepared its bulk actions. Its app
+// registrations are in its first Entra tenant, and its Rotation bindings,
+// Registered vaults and
 // client secrets (secrets, by key ID) spread over them and it, as its claim
 // requests, Membership requests and Team extra addresses (teamExtras) do
 // over its Teams. orgExtras are the Organization digest's extra addresses.
 type objectRows struct {
 	members, teams, tenants, apps, bindings, kvConnections, vaults   []uuid.UUID
 	secrets, claims, memberships, invitations, teamExtras, orgExtras []uuid.UUID
-	subscriptions                                                    []uuid.UUID
+	subscriptions, bulkActions                                       []uuid.UUID
 	mail                                                             bool
 }
 
@@ -92,6 +93,9 @@ func insertObjectRows(t testing.TB, pool *pgxpool.Pool, org uuid.UUID, r objectR
 			FROM unnest($2::uuid[]) WITH ORDINALITY AS x (id, n)`, []any{org, r.orgExtras}},
 		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds)
 			SELECT id, $1, ($3::uuid[])[1], ARRAY['rotated'] FROM unnest($2::uuid[]) AS id`, []any{org, r.subscriptions, r.members}},
+		{`INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before, status, started_at, ended_at)
+			SELECT id, $1, ($3::uuid[])[1], 'app_registrations.clean_up_expired', '{}', now(), 'finished', now(), now()
+			FROM unnest($2::uuid[]) AS id`, []any{org, r.bulkActions, r.members}},
 	}
 	if r.mail {
 		steps = append(steps, struct {
@@ -127,6 +131,6 @@ func newObjectRows(n int) objectRows {
 	return objectRows{
 		members: ids(n), teams: ids(n), tenants: ids(1), apps: ids(n), bindings: ids(n),
 		kvConnections: ids(n), vaults: ids(n), secrets: ids(n), claims: ids(n), memberships: ids(n),
-		invitations: ids(n), teamExtras: ids(n), orgExtras: ids(n), subscriptions: ids(n), mail: true,
+		invitations: ids(n), teamExtras: ids(n), orgExtras: ids(n), subscriptions: ids(n), bulkActions: ids(n), mail: true,
 	}
 }

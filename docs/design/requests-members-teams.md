@@ -183,7 +183,7 @@ Members see Your Teams first; Organization admins see Organization first (their 
 ### 2.3 Changes
 
 - **Domain:** none.
-- **API:** `GET /orgs/{slug}/teams?mine=true` from §4 feeds the table. Counts from the existing count endpoint with `teamId`, `expiringWithinDays`, `managed`. Membership request counts from `GET membership-requests?status=pending` (§1), grouped client-side by Team.
+- **API:** `GET /orgs/{slug}/teams?mine=true` from §4 feeds the table. Counts from the existing count endpoint with `teamId`, `expiringWithinDays`, `managed`. Each Team row's Membership requests to decide from `GET requests/counts?kind=membership&teamId=…`, one request a Team, and the requests card's from `GET requests/counts` (lists-at-scale slice 7, #393), counted on the server.
 - **UI:** `OrgHomePage.tsx` gains `YourTeams` (table + empty state) and the role-ordered layout; the `Count` card for requests takes the new label/detail/link. Skeleton rows while loading (never a lone "Loading…").
 - **Security:** no new data is exposed; the Organization counts were already visible to members and match what the master list shows them.
 

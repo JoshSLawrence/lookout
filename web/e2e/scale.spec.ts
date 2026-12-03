@@ -68,7 +68,10 @@ const tallestRow = 120;
  * layout). The audit tables' rows may reach 150px, as What's sentence names
  * each object whole: the owner's decision on #496, 2 Dec 2026
  * (ui-review-at-scale.md, Decided after slice 8; direction.md, Lists and
- * search).
+ * search). The Requests tables' rows may reach 150px too, as a decided
+ * claim request's Request names who asked under its Team, two lines at
+ * most (#470): the owner's decision of 2 Dec 2026, one 150px row limit for
+ * every table, which lands for the rest with the Team page's change.
  */
 const tallestRowOn = new Map<string, number>([
   ["App registrations", 130],
@@ -77,6 +80,9 @@ const tallestRowOn = new Map<string, number>([
   ["Audit log", 150],
   ["App registration, Activity", 150],
   ["Team, Activity", 150],
+  ["Requests, To decide", 150],
+  ["Requests, Yours", 150],
+  ["Requests, Decided", 150],
 ]);
 
 /** Words to make a name long with: a name a person might choose. */
@@ -1426,19 +1432,37 @@ test("Requests, the audit log and Notifications cut long names at two lines, and
         expect(violation, `axe on Requests at ${String(width)}px`).toBeUndefined();
       }
 
-      // Requests, Decided: who decided is two lines at most, cut, and
-      // doesn't widen the table.
+      // Requests, Decided: who asked for a claim, under its Request, and who
+      // decided it are each two lines at most, cut where they don't fit,
+      // and don't widen the table. Both say "by", so they're told apart by their place in the
+      // row: who asked comes first, in the Request, then who decided.
       const decided = page.getByRole("table", { name: "Decided requests" });
       const decidedRow = decided.getByRole("row").filter({ hasText: "Not this quarter." });
       await open(pathOf("Requests, Decided"), decidedRow);
       expect(await pageScrolls()).toBe(0);
       expect(await tableScrolls(decided)).toBe(0);
-      const decider = decidedRow.locator("[data-name]").filter({ hasText: /^by\s/ });
+      const byNames = decidedRow.locator("[data-name]").filter({ hasText: /^by\s/ });
+      await expect(byNames).toHaveCount(2);
+      const request = decidedRow.getByRole("cell").first();
+      const requester = byNames.first();
+      const decider = byNames.last();
+      // Who asked is in the Request, under its name; who decided isn't the
+      // Request's, but at 1280px is in a column of its own.
+      expect(await requester.evaluate((n) => n.closest("td")?.cellIndex)).toBe(0);
+      if (wide) expect(await decider.evaluate((n) => n.closest("td")?.cellIndex)).toBe(2);
       expect(await decider.evaluate(nameOf)).toEqual({
         lines: 2,
         cut: true,
         title: `by\u00a0${memberName}`,
       });
+      // The Request column takes the spare width at 1280px, where the
+      // name fits its two lines whole; on a phone it's cut, with its
+      // tooltip.
+      const asked = await requester.evaluate(nameOf);
+      expect(asked.lines, "who asked").toBe(2);
+      expect(asked.title, "who asked").toBe(asked.cut ? `by\u00a0${memberName}` : null);
+      if (!wide) expect(asked.cut, "who asked").toBe(true);
+      expect(await under(request.locator("[data-name]").first(), requester)).toBe(true);
 
       // The audit log: Who is two lines, cut, in a 170px column at 1280px;
       // stacked, the role follows it.
@@ -1553,28 +1577,37 @@ test("Requests don't scroll sideways with a requester's and decider's name that 
         });
         expect(scrolls).toEqual({ table: 0, page: 0 });
         if (label === "Decided requests") {
-          // The name starts on the line "by" is on, and fills both lines.
-          const decider = table.locator("[data-name]").filter({ hasText: /^by\s/ });
-          expect(
-            await decider.evaluate((box) => {
-              const texts: Text[] = [];
-              const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-              for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
-              const name = texts.find((t) => t.data.length > 3);
-              const top = (text: Text | undefined, at: number) => {
-                if (!text) return -1;
-                const range = document.createRange();
-                range.setStart(text, at);
-                range.setEnd(text, at + 1);
-                return Math.round(range.getBoundingClientRect().top);
-              };
-              const style = getComputedStyle(box);
-              return {
-                nameOnByLine: top(texts[0], 0) === top(name, 0),
-                lines: Math.round(box.clientHeight / parseFloat(style.lineHeight)),
-              };
-            }),
-          ).toEqual({ nameOnByLine: true, lines: 2 });
+          // Who asked for the claim and who decided it each start on the
+          // line "by" is on, and fill both lines. Who asked comes first in
+          // the row, in its Request; who decided after.
+          const byNames = table
+            .getByRole("row")
+            .filter({ hasText: "Not this quarter." })
+            .locator("[data-name]")
+            .filter({ hasText: /^by\s/ });
+          await expect(byNames).toHaveCount(2);
+          for (const name of [byNames.first(), byNames.last()]) {
+            expect(
+              await name.evaluate((box) => {
+                const texts: Text[] = [];
+                const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+                for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
+                const name = texts.find((t) => t.data.length > 3);
+                const top = (text: Text | undefined, at: number) => {
+                  if (!text) return -1;
+                  const range = document.createRange();
+                  range.setStart(text, at);
+                  range.setEnd(text, at + 1);
+                  return Math.round(range.getBoundingClientRect().top);
+                };
+                const style = getComputedStyle(box);
+                return {
+                  nameOnByLine: top(texts[0], 0) === top(name, 0),
+                  lines: Math.round(box.clientHeight / parseFloat(style.lineHeight)),
+                };
+              }),
+            ).toEqual({ nameOnByLine: true, lines: 2 });
+          }
         }
       });
     }

@@ -8123,7 +8123,8 @@ components:
         Entra, on its app registration's Client secrets tab. An
         `extra_address` is a Team's or the Organization digest's. A
         `team_settings`' ID is its Team's: the Team's Defaults and Team
-        digest.
+        digest. A `bulk_action` is one whose result page is still kept, 30
+        days after it ends.
       required:
         - type
         - id
@@ -8147,6 +8148,7 @@ components:
             - team_settings
             - organization
             - subscription
+            - bulk_action
         id:
           type: string
           minLength: 1
@@ -12982,6 +12984,12 @@ components:
         name:
           type: string
           description: "The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team."
+        entraTenantName:
+          type: string
+          description: |
+            An app registration's Entra tenant, by name, which tells apart
+            two of one name. Left out for a row of no Entra tenant, and once
+            the Organization no longer has the tenant.
         state:
           $ref: "#/components/schemas/BulkActionItemState"
         reason:
