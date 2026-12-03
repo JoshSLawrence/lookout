@@ -426,6 +426,8 @@ type expiredDeps struct {
 	baseURL  string
 	log      *slog.Logger
 	now      func() time.Time
+	// afterRecordLocks is Service.AfterExpiredRecordLocks.
+	afterRecordLocks func()
 }
 
 // CleanUpExpired deletes from Entra some of an app registration's Expired
@@ -440,7 +442,8 @@ func (s *Service) CleanUpExpired(ctx context.Context, m tenancy.Membership, appR
 	if s.Graph == nil {
 		return ExpiredCleanupResult{}, errors.New("clean up expired client secrets: the API was started without Microsoft Graph")
 	}
-	d := expiredDeps{pool: s.pool, q: s.q, keys: s.keys, graph: s.Graph, recorder: s.recorder, baseURL: s.PublicBaseURL, log: s.log, now: time.Now}
+	d := expiredDeps{pool: s.pool, q: s.q, keys: s.keys, graph: s.Graph, recorder: s.recorder, baseURL: s.PublicBaseURL, log: s.log, now: time.Now,
+		afterRecordLocks: s.AfterExpiredRecordLocks}
 	return d.cleanUp(ctx, m, appRegistrationID, keyIDs, nil, s.ExpiredTimeout)
 }
 
@@ -661,7 +664,14 @@ func (t *expiredTarget) removeExpired(ctx context.Context, tg azure.TenantGraph,
 // It reads the claim again, and holds it, so each entry and event names the
 // Team that claims the app registration as it's written: the checks before
 // the delete aren't held over Graph, and a transfer meanwhile gives it to
-// another Team (#408), whose Activity the entry then belongs in.
+// another Team (#408), whose Activity the entry then belongs in. A release
+// meanwhile leaves it with no Team.
+//
+// It locks the Organization for key share first, as a rotation recording
+// its outcome does (LockOrganizationForKeyShare): a transfer, a release and
+// deleting a Team lock the Organization for update, then the claim, and
+// the events this records need the Organization's key share for their
+// foreign key, so taking the claim first would deadlock with them.
 func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanupAppRow, actor audit.Actor, bulkActionID *uuid.UUID, targets []*expiredTarget) error {
 	if !slices.ContainsFunc(targets, func(t *expiredTarget) bool { return t.deleted }) {
 		return nil
@@ -670,6 +680,9 @@ func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanu
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expiredRecordTimeout)
 	defer cancel()
 	return inTx(ctx, d.pool, d.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := q.LockOrganizationForKeyShare(ctx, app.OrganizationID); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
 		claim, err := q.LockExpiredCleanupClaim(ctx, app.ID)
 		if err != nil {
 			return fmt.Errorf("read the app registration's claim: %w", err)
@@ -677,6 +690,9 @@ func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanu
 		app.TeamID, app.TeamName = nil, nil
 		if len(claim) > 0 {
 			app.TeamID, app.TeamName = &claim[0].TeamID, &claim[0].TeamName
+		}
+		if d.afterRecordLocks != nil {
+			d.afterRecordLocks()
 		}
 		for _, t := range targets {
 			if !t.deleted {

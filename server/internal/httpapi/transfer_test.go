@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -10,6 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // Transfers (#408): a claimed app registration moving from one Team to
@@ -289,5 +293,69 @@ func TestCleanUpExpiredRacingATransfer(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1
 		AND team_id = $2 AND details->>'team' = 'Operations'`, key.String(), o.ops.Id); n != 1 {
 		t.Errorf("%d cleanup entries under Operations, which claims it now, want 1", n)
+	}
+}
+
+// TestCleanUpExpiredRecordWaitsForNoChange covers the locks of a Clean up
+// expired's record against a transfer and a release that another API
+// replica starts while it holds them: each waits for the record to commit,
+// with no deadlock, so the cleanup's entry is under the Team that claimed
+// the app registration as it was recorded, and the change's entry comes
+// after it.
+func TestCleanUpExpiredRecordWaitsForNoChange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		action string
+		change func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, fingerprint string) error
+	}{
+		{"a transfer", "app_registration.transferred", func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, fingerprint string) error {
+			_, err := svc.Transfer(context.Background(), m, o.build.Id, o.ops.Id, fingerprint)
+			return err
+		}},
+		{"a release", "app_registration.released", func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, _ string) error {
+			_, err := svc.Release(context.Background(), m, o.build.Id)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			o.ownsOperations()
+			key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+			h.sync(o.contoso)
+			fingerprint := o.transferPreview(o.blake, o.build.Id, o.ops.Id).Fingerprint
+			// Another replica, with connections of its own.
+			process := dbtest.OtherProcess(t, h.pool)
+			replica := claims.New(process, nil, h.recorder, h.base, nil)
+			m := h.membership("contoso", o.blake)
+			changed := make(chan error, 1)
+			h.hooks.afterExpiredRecordLocks = func() {
+				h.hooks.afterExpiredRecordLocks = nil
+				go func() { changed <- tc.change(replica, m, o, fingerprint) }()
+				if err := waitForWaiter(context.Background(), process); err != nil {
+					t.Errorf("the change never waited for the cleanup's record: %v", err)
+				}
+			}
+			t.Cleanup(func() { h.hooks.afterExpiredRecordLocks = nil })
+			got := h.expiredCleanedUp(o.blake, o.build.Id, key)
+			if !slices.Equal(got.Deleted, []uuid.UUID{key}) {
+				t.Errorf("the cleanup: %+v", got)
+			}
+			if err := <-changed; err != nil {
+				t.Fatalf("the change that waited: %v", err)
+			}
+			var cleaned, change int64
+			if err := h.pool.QueryRow(t.Context(), `SELECT
+				(SELECT id FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1 AND team_id = $2),
+				(SELECT id FROM audit_entries WHERE action = $3 AND target_id = $4)`,
+				key.String(), o.payments.Id, tc.action, o.build.Id.String()).Scan(&cleaned, &change); err != nil {
+				t.Fatalf("the cleanup's entry under Payments, and the change's: %v", err)
+			}
+			if cleaned >= change {
+				t.Errorf("the cleanup's entry, %d, isn't before the change's, %d", cleaned, change)
+			}
+		})
 	}
 }

@@ -210,7 +210,7 @@ Changes to what's there:
 
 ### 4.2 Migration
 
-One migration, `00079_transfers.sql`:
+One migration, `00080_transfers.sql`:
 
 1. `claims.method` check gains `'transfer'`.
 2. `exemptions`' foreign key to `claims (app_registration_id, team_id)` is re-created `ON UPDATE CASCADE ON DELETE CASCADE`. Today an update of `claims.team_id` fails on it. With the cascade, updating the claim moves the exemptions.
@@ -301,7 +301,7 @@ The owner accepted every recommendation in section 7:
 - Until slice 3, someone who can't manage the receiving Team isn't offered it in the dialog, whose Team search lists only the Teams they manage, and the API refuses them, the preview included (403 `receiving_team_forbidden`): it shows the receiving Team's defaults, Locks and vault sharing, which that Team's own page shows only to its members. So `immediate` is always true for now; whether a Transfer request's sender may see the preview is for slice 3.
 - `AppRegistration.canTransfer` isn't added: the page offers `Transfer…` to whoever may release it, as it already works out for `Release`, unless the app registration is deleted in Entra.
 - Each Team's Team owners get their own `app_registration_transferred` email, so a Team owner of both gets two, each saying what it means for that Team.
-- Clean up expired became synchronous (#508) while this was built, with no queue for a transfer to drop. A cleanup that a transfer overtakes while Lookout calls Entra finishes, and records its entries under the Team that claims the app registration when it records them, holding the claim until it commits.
+- Clean up expired became synchronous (#508) while this was built, with no queue for a transfer to drop. A cleanup that a transfer overtakes while Lookout calls Entra finishes, and records its entries under the Team that claims the app registration when it records them, holding the claim until it commits. It locks the Organization for key share first, as a rotation's record does, so a transfer, a release or deleting a Team, which lock the Organization and then the claim, waits for it rather than deadlocking. A claim released while a cleanup calls Entra leaves its entry with no Team: it's in the Organization's audit log and the app registration's Activity only, and its digest event names no Team.
 - The audit log has no expander for a transfer's row; its sentence ends with what changed: "…, with 3 Rotation bindings and 1 exemption: 2 with setting changes, 1 own value cleared, 1 on a vault not shared with Payments".
 - A Team's Activity reads an entry's `team_id` and `other_team_id` as two branches, each from its own index, so it still reads a page from indexes alone (`TestAuditLogPerformance`, whose seed has transfers naming a second Team).
 
