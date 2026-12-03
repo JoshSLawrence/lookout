@@ -87,3 +87,9 @@ SELECT (
           AND lower(email) = lower(sqlc.narg(upn)::text)
     )
 )::boolean;
+
+-- name: CountPendingInvitations :one
+-- The Organization's pending Invitations that haven't expired, by the
+-- partial index of its pending ones.
+SELECT count(*) AS pending FROM invitations
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND status = 'pending' AND expires_at > now();

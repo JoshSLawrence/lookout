@@ -1,13 +1,17 @@
 package tenancy
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
 )
@@ -64,10 +68,10 @@ func TestInvitationListPlansReadOnlyTheOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	explain := func(tx pgx.Tx, sql string, args pgx.NamedArgs) (planNode, string) {
+	explain := func(tx pgx.Tx, sql string, args ...any) (planNode, string) {
 		t.Helper()
 		var raw []byte
-		if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, args).Scan(&raw); err != nil {
+		if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, args...).Scan(&raw); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
 		var plans []struct {
@@ -114,20 +118,24 @@ func TestInvitationListPlansReadOnlyTheOrganization(t *testing.T) {
 				}
 				after = &c
 			}
-			queries := map[string]string{}
+			queries := map[string]capturedQuery{}
 			if tc.close {
 				sql, err := lq.closeQuery(ctx, tx, q)
 				if err != nil {
 					return err
 				}
-				queries["close matches"] = sql
+				queries["close matches"] = capturedQuery{sql, []any{lq.args}}
 			} else {
-				queries["the page"] = lq.pageQuery(after, page)
-				queries["the count"] = lq.countSQL()
-				queries["the pending count"] = invitationsPendingSQL
+				queries["the page"] = capturedQuery{lq.pageQuery(after, page), []any{lq.args}}
+				queries["the count"] = capturedQuery{lq.countSQL(), []any{lq.args}}
+				pending := &capturedQuery{}
+				if _, err := dbq.New(pending).CountPendingInvitations(ctx, org); err != nil {
+					return err
+				}
+				queries["the pending count"] = *pending
 			}
-			for which, sql := range queries {
-				ran, text := explain(tx, sql, lq.args)
+			for which, query := range queries {
+				ran, text := explain(tx, query.sql, query.args...)
 				most := invitations[tc.org]
 				if q.Empty() && which == "the page" {
 					// By the index, from the cursor: a page, not the list.
@@ -148,3 +156,30 @@ func TestInvitationListPlansReadOnlyTheOrganization(t *testing.T) {
 		}
 	}
 }
+
+// capturedQuery is a query and its arguments. As a dbq.DBTX, it keeps the
+// query that a dbq method runs through QueryRow, without running it, so
+// that a test can explain it.
+type capturedQuery struct {
+	sql  string
+	args []any
+}
+
+func (c *capturedQuery) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	c.sql, c.args = sql, args
+	return capturedRow{}
+}
+
+func (c *capturedQuery) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("capturedQuery keeps only QueryRow's query")
+}
+
+func (c *capturedQuery) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("capturedQuery keeps only QueryRow's query")
+}
+
+// capturedRow is the row of a query that capturedQuery kept: it scans
+// nothing.
+type capturedRow struct{}
+
+func (capturedRow) Scan(...any) error { return nil }

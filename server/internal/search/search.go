@@ -27,6 +27,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 const (
@@ -230,8 +232,7 @@ func (q Query) closeMatch(searchText, name string, args pgx.NamedArgs) (cond, ne
 // does, so a server, database or role that sets another can't change which
 // rows are close matches.
 func PinCloseMatchThreshold(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('pg_trgm.word_similarity_threshold', $1, true)",
-		strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
+	err := dbq.New(tx).PinCloseMatchThreshold(ctx, strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
 	if err != nil {
 		return fmt.Errorf("set the close-match threshold: check that the database has the pg_trgm extension (docs/self-hosting.md, \"Upgrading to the search extensions\"): %w", err)
 	}

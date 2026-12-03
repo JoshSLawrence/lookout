@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 // AuditLogExported is an Organization admin downloading the Organization's
@@ -22,18 +24,22 @@ const AuditLogExported Action = "audit_log.exported"
 // Team. The audit log takes any ID, and finds nothing for such a one.
 const UnknownID = "unknown"
 
-// ownedQueries tell, for each ID filter, whether the ID ($2) is one of the
-// Organization's ($1) objects: one it has now, or one its audit log relates
-// to, such as a Team since deleted.
-var ownedQueries = map[string]string{
-	"teamId": `SELECT EXISTS (SELECT 1 FROM teams WHERE organization_id = $1 AND id = $2)
-		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND team_id = $2)`,
-	"appRegistrationId": `SELECT EXISTS (SELECT 1 FROM app_registrations WHERE organization_id = $1 AND id = $2)
-		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND app_registration_id = $2)`,
-	"entraTenantId": `SELECT EXISTS (SELECT 1 FROM entra_tenants WHERE organization_id = $1 AND tenant_id = $2)
-		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND entra_tenant_id = $2)`,
-	"actor": `SELECT EXISTS (SELECT 1 FROM organization_members WHERE organization_id = $1 AND account_id = $2)
-		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND actor_account_id = $2)`,
+// ownedQueries tell, for each ID filter by its name in Filter.Params,
+// whether the ID is one of the Organization's objects: one it has now, or
+// one its audit log relates to, such as a Team since deleted.
+var ownedQueries = map[string]func(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (bool, error){
+	"teamId": func(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (bool, error) {
+		return q.AuditFilterOwnedTeam(ctx, dbq.AuditFilterOwnedTeamParams{OrganizationID: orgID, ID: id})
+	},
+	"appRegistrationId": func(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (bool, error) {
+		return q.AuditFilterOwnedAppRegistration(ctx, dbq.AuditFilterOwnedAppRegistrationParams{OrganizationID: orgID, ID: id})
+	},
+	"entraTenantId": func(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (bool, error) {
+		return q.AuditFilterOwnedEntraTenant(ctx, dbq.AuditFilterOwnedEntraTenantParams{OrganizationID: orgID, ID: id})
+	},
+	"actor": func(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) (bool, error) {
+		return q.AuditFilterOwnedActor(ctx, dbq.AuditFilterOwnedActorParams{OrganizationID: orgID, ID: id})
+	},
 }
 
 // RecordedParams is f.Params for the audit entry of a download of orgID's
@@ -41,13 +47,18 @@ var ownedQueries = map[string]string{
 // objects is UnknownID, so the entry never names another Organization's.
 func (f Filter) RecordedParams(ctx context.Context, db pgx.Tx, orgID uuid.UUID) (map[string]any, error) {
 	params := f.Params()
-	for name, query := range ownedQueries {
+	q := dbq.New(db)
+	for name, owns := range ownedQueries {
 		v, ok := params[name].(string)
 		if !ok || v == SystemActor {
 			continue
 		}
-		var owned bool
-		if err := db.QueryRow(ctx, query, orgID, v).Scan(&owned); err != nil {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return nil, fmt.Errorf("check the %s filter is the Organization's: %w", name, err)
+		}
+		owned, err := owns(ctx, q, orgID, id)
+		if err != nil {
 			return nil, fmt.Errorf("check the %s filter is the Organization's: %w", name, err)
 		}
 		if !owned {
