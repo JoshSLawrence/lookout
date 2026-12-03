@@ -187,7 +187,7 @@ func (s *Service) AddToOrganizationDigest(ctx context.Context, m tenancy.Members
 			data := notify.ExtraAddressAddedData{
 				List: notify.ExtraAddressListOrganizationDigest, OrganizationName: m.Name, Address: address,
 				ByOrganizationAdmin: true, Digest: true, Version: string(version),
-				DigestSchedule: describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), st.TimeZone,
+				DigestSchedule: describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), int(st.MonthDay), st.TimeZone,
 					"Only when an Organization admin sends it: its schedule is off"),
 			}
 			if _, err := s.recorder.Record(ctx, tx, m.OrgID, notify.Event{

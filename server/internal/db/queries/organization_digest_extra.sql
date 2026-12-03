@@ -55,6 +55,7 @@ SELECT o.time_zone,
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(s.enabled_at, now())::timestamptz AS enabled_at,
     (s.organization_id IS NOT NULL)::boolean AS saved
 FROM organizations o
@@ -62,12 +63,13 @@ LEFT JOIN organization_digest_extra_schedule s ON s.organization_id = o.id
 WHERE o.id = @organization_id;
 
 -- name: UpsertOrganizationDigestExtraSchedule :exec
-INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, enabled_at, updated_by)
-VALUES (@organization_id, @cadence, @send_minute, @weekday, @enabled_at, @updated_by)
+INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
+VALUES (@organization_id, @cadence, @send_minute, @weekday, @month_day, @enabled_at, @updated_by)
 ON CONFLICT (organization_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
     weekday = EXCLUDED.weekday,
+    month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now(),
     updated_by = EXCLUDED.updated_by;
@@ -92,7 +94,7 @@ ON CONFLICT (organization_id) DO UPDATE SET enabled_at = EXCLUDED.enabled_at, up
 -- doesn't get a digest covering from before. Listed side by side, so the
 -- Scheduler sends one Organization's versions together, under its lock.
 SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, o.time_zone,
-    s.cadence, s.send_minute, s.weekday, v.version::text AS version,
+    s.cadence, s.send_minute, s.weekday, s.month_day, v.version::text AS version,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.extra_version = v.version))::timestamptz AS period_start
 FROM organization_digest_extra_schedule s
@@ -111,6 +113,7 @@ SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organizat
     coalesce(s.cadence, 'off')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = o.id AND r.extra_version = sqlc.arg(version)::text)), 'epoch')::timestamptz AS period_start
 FROM organizations o

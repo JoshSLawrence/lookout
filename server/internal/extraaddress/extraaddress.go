@@ -387,22 +387,47 @@ func (s *Service) notice(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 	if err != nil {
 		return data, fmt.Errorf("read the Organization's time zone: %w", err)
 	}
-	data.DigestSchedule = describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), tz,
+	data.DigestSchedule = describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), int(st.MonthDay), tz,
 		"Only when a Team owner sends it: its schedule is off")
 	return data, nil
 }
 
 // describeSchedule says when a digest goes out, for the first notice:
-// "Weekly, on Mondays at 08:00 (Europe/London)", or off, if it's off.
-func describeSchedule(cadence string, minute int, weekday time.Weekday, tz, off string) string {
+// "Weekly, on Mondays at 08:00 (Europe/London)", "Monthly, on the 15th at
+// 08:00 (Europe/London)", or off, if it's off. A monthly digest on the
+// 29th to the 31st, which some months don't have, says it goes out on the
+// month's last day then.
+func describeSchedule(cadence string, minute int, weekday time.Weekday, monthDay int, tz, off string) string {
 	at := fmt.Sprintf("%02d:%02d (%s)", minute/60, minute%60, tz)
 	switch cadence {
 	case "daily":
 		return "Daily, at " + at
 	case "weekly":
 		return fmt.Sprintf("Weekly, on %ss at %s", weekday, at)
+	case "monthly":
+		if monthDay > 28 {
+			return fmt.Sprintf("Monthly, on the %s, or the month’s last day, at %s", ordinal(monthDay), at)
+		}
+		return fmt.Sprintf("Monthly, on the %s at %s", ordinal(monthDay), at)
 	}
 	return off
+}
+
+// ordinal is a day of the month as an English ordinal: 1st, 2nd, 11th,
+// 23rd.
+func ordinal(n int) string {
+	suffix := "th"
+	if n%100 < 11 || n%100 > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return fmt.Sprintf("%d%s", n, suffix)
 }
 
 // checkAdditions fails with *RateLimitedError if m's Account has added

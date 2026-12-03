@@ -4,8 +4,10 @@
 //
 //   - A Team digest covers one Team's claimed app registrations and goes to
 //     the Team's members who haven't opted out of it. Team owners, and Organization admins, set it off,
-//     daily or weekly, at a time of day (and weekday) in the Organization's
-//     time zone. The default is weekly, on Monday at 08:00.
+//     daily, weekly or monthly, at a time of day (and weekday, or day of
+//     the month) in the Organization's time zone. The default is weekly, on
+//     Monday at 08:00. A monthly digest whose day a month doesn't have goes
+//     out on that month's last day.
 //   - An Organization digest covers the whole Organization. It's off until
 //     an Organization member opts in, with their own cadence, time and IANA
 //     time zone, and goes to that member alone. Organization admins may add
@@ -286,7 +288,7 @@ func (s *Service) teamDigest(ctx context.Context, q *dbq.Queries, orgID, teamID 
 	if err != nil {
 		return TeamDigest{}, fmt.Errorf("count the Team digest's recipients: %w", err)
 	}
-	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz, counts: n}
+	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay), TimeZone: tz, counts: n}
 	d.NextAt = s.nextAt(d.Settings, tz)
 	return d, nil
 }
@@ -325,7 +327,7 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 		if err != nil {
 			return fmt.Errorf("read the Team digest settings: %w", err)
 		}
-		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday)
+		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay)
 		if old != st || !row.Saved {
 			enabledAt := row.EnabledAt
 			if old.Cadence == CadenceOff && st.Cadence != CadenceOff {
@@ -366,12 +368,12 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 }
 
 func upsertTeam(orgID, teamID uuid.UUID, st Settings, enabledAt time.Time, by uuid.UUID) (dbq.UpsertTeamDigestSettingsParams, error) {
-	minute, weekday, err := settingsRow(st)
+	minute, weekday, monthDay, err := settingsRow(st)
 	if err != nil {
 		return dbq.UpsertTeamDigestSettingsParams{}, err
 	}
 	return dbq.UpsertTeamDigestSettingsParams{
-		TeamID: teamID, OrganizationID: orgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday,
+		TeamID: teamID, OrganizationID: orgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,
 		EnabledAt: enabledAt, UpdatedBy: &by,
 	}, nil
 }
@@ -444,7 +446,7 @@ func (s *Service) ownOrganizationDigest(ctx context.Context, q *dbq.Queries, m t
 	if err != nil {
 		return OrganizationDigest{}, fmt.Errorf("read your Organization digest settings: %w", err)
 	}
-	st := settingsOf(row.Cadence, row.SendMinute, row.Weekday)
+	st := settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay)
 	return OrganizationDigest{Settings: st, TimeZone: row.TimeZone, NextAt: s.nextAt(st, row.TimeZone)}, nil
 }
 
@@ -482,7 +484,7 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 		case err != nil:
 			return fmt.Errorf("read your Organization digest settings: %w", err)
 		default:
-			old := organizationDigestAudit{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: row.TimeZone}
+			old := organizationDigestAudit{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay), TimeZone: row.TimeZone}
 			from = &old
 			if old.Cadence != CadenceOff {
 				enabledAt = row.EnabledAt
@@ -498,12 +500,12 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 			out, err = s.organizationDigest(ctx, q, m)
 			return err
 		}
-		minute, weekday, err := settingsRow(st)
+		minute, weekday, monthDay, err := settingsRow(st)
 		if err != nil {
 			return err
 		}
 		if err := q.UpsertOrganizationDigestSettings(ctx, dbq.UpsertOrganizationDigestSettingsParams{
-			OrganizationID: m.OrgID, AccountID: m.AccountID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday,
+			OrganizationID: m.OrgID, AccountID: m.AccountID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,
 			TimeZone: tz, EnabledAt: enabledAt,
 		}); err != nil {
 			return fmt.Errorf("save your Organization digest settings: %w", err)
@@ -528,17 +530,17 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 }
 
 // settingsOf is a settings row's Settings.
-func settingsOf(cadence string, minute, weekday int32) Settings {
-	return Settings{Cadence: Cadence(cadence), Minute: int(minute), Weekday: time.Weekday(weekday)}
+func settingsOf(cadence string, minute, weekday, monthDay int32) Settings {
+	return Settings{Cadence: Cadence(cadence), Minute: int(minute), Weekday: time.Weekday(weekday), MonthDay: int(monthDay)}
 }
 
-// settingsRow is st's time of day and weekday as the database stores them.
-// Validate keeps them in range; this guards against a caller that skipped
-// it.
-func settingsRow(st Settings) (minute, weekday int32, err error) {
-	m, w := st.Minute, int(st.Weekday)
-	if err := st.Validate(); err != nil || m < 0 || m >= 24*60 || w < 0 || w > 6 {
-		return 0, 0, ErrInvalidSettings
+// settingsRow is st's time of day, weekday and day of the month as the
+// database stores them. Validate keeps them in range; this guards against
+// a caller that skipped it.
+func settingsRow(st Settings) (minute, weekday, monthDay int32, err error) {
+	m, w, md := st.Minute, int(st.Weekday), st.MonthDay
+	if err := st.Validate(); err != nil || m < 0 || m >= 24*60 || w < 0 || w > 6 || md < 1 || md > 31 {
+		return 0, 0, 0, ErrInvalidSettings
 	}
-	return int32(m), int32(w), nil
+	return int32(m), int32(w), int32(md), nil
 }

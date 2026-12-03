@@ -123,7 +123,7 @@ func myTeam(r dbq.ListMyTeamEmailRow) MyTeam {
 	role := tenancy.TeamRole(r.Role)
 	return MyTeam{
 		TeamID: r.TeamID, TeamName: r.TeamName, Role: role,
-		Digest:   digest.Settings{Cadence: digest.Cadence(r.Cadence), Minute: int(r.SendMinute), Weekday: time.Weekday(r.Weekday)},
+		Digest:   digest.Settings{Cadence: digest.Cadence(r.Cadence), Minute: int(r.SendMinute), Weekday: time.Weekday(r.Weekday), MonthDay: int(r.MonthDay)},
 		Receives: effective(r.DigestOff, r.RoutineOff, r.AttentionOff),
 	}
 }

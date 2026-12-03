@@ -259,9 +259,11 @@ registration's page.
 **Digests** are scheduled summary emails, separate from the immediate ones.
 A digest summarises, so it's the same size however busy the period was. A
 **Team digest** covers a Team's claimed app registrations and goes to its
-members; Team owners set it off, daily or weekly (the default is weekly,
-Monday 08:00) on the Team's Notifications tab, in the Organization's time
-zone, which Organization admins set on the Defaults tab. An **Organization
+members; Team owners set it off, daily, weekly or monthly (the default is
+weekly, Monday 08:00) on the Team's Notifications tab, in the Organization's
+time zone, which Organization admins set on the Defaults tab. A monthly
+digest on a day a month doesn't have, such as the 31st, goes out on that
+month's last day. An **Organization
 digest** covers the whole Organization; each member opts in on the
 Organization's **Notifications** page, with their own cadence, time and time
 zone. That page gathers everything Lookout emails them about the

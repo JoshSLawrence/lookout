@@ -23,6 +23,7 @@ import type {
   WriteMode,
 } from "./api/client";
 import { bindingLabel, type NamedBinding } from "./bindingNames";
+import { onMonthDay } from "./digests";
 import { vaultHost } from "./keyVaults";
 
 /** How the UI names each role, in the glossary's words. */
@@ -50,16 +51,27 @@ export const teamEmailGroupKinds: Record<TeamEmailGroup, string> = {
   attention: "Rotation failed, Broken binding, expiring client secrets",
 };
 
-/** When a digest goes out, in a sentence: "Mondays at 08:00, Europe/London." */
+/**
+ * When a digest goes out, in a sentence: "Mondays at 08:00,
+ * Europe/London.", or "Monthly on the 15th at 08:00, Europe/London.", and
+ * for a day some months don't have, "Monthly on the 31st, or the month’s
+ * last day, at 08:00, Europe/London."
+ */
 export function describeDigestSchedule(d: {
   cadence: DigestCadence;
   weekday: DigestWeekday;
+  monthDay: number;
   time: string;
   timeZone: string;
 }): string {
   if (d.cadence === "off") return "It’s off.";
   const day = d.weekday.charAt(0).toUpperCase() + d.weekday.slice(1);
-  const when = d.cadence === "daily" ? "Every day" : `${day}s`;
+  const when =
+    d.cadence === "daily"
+      ? "Every day"
+      : d.cadence === "monthly"
+        ? `Monthly ${onMonthDay(d.monthDay)}`
+        : `${day}s`;
   return `${when} at ${d.time}, ${d.timeZone}.`;
 }
 
@@ -1655,6 +1667,10 @@ export function describeDigest(v: unknown): string {
   const at = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
   const zone = typeof s.timeZone === "string" ? ` ${s.timeZone}` : "";
   if (s.cadence === "daily") return `daily at ${at}${zone}`;
+  if (s.cadence === "monthly") {
+    const on = typeof s.monthDay === "number" ? ` ${onMonthDay(s.monthDay)}` : "";
+    return `monthly${on} at ${at}${zone}`;
+  }
   const day = typeof s.weekday === "number" ? (weekdayNames[s.weekday] ?? "") : "";
   return `weekly on ${day} at ${at}${zone}`;
 }

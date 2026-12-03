@@ -516,15 +516,18 @@ func (e DigestAudience) Valid() bool {
 
 // Defines values for DigestCadence.
 const (
-	Daily  DigestCadence = "daily"
-	Off    DigestCadence = "off"
-	Weekly DigestCadence = "weekly"
+	Daily   DigestCadence = "daily"
+	Monthly DigestCadence = "monthly"
+	Off     DigestCadence = "off"
+	Weekly  DigestCadence = "weekly"
 )
 
 // Valid indicates whether the value is a known member of the DigestCadence enum.
 func (e DigestCadence) Valid() bool {
 	switch e {
 	case Daily:
+		return true
+	case Monthly:
 		return true
 	case Off:
 		return true
@@ -3204,6 +3207,11 @@ type DigestAudience string
 // DigestCadence How often a digest goes out, if at all.
 type DigestCadence string
 
+// DigestMonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+// without that day, such as the 31st in April, it goes out on the
+// month's last day. Other cadences ignore it.
+type DigestMonthDay = int
+
 // DigestSent A digest sent now, on its way.
 type DigestSent struct {
 	// BuiltAt When Lookout built it, which its header says it's as of ("As of …").
@@ -3217,7 +3225,7 @@ type DigestSent struct {
 	To DigestAudience `json:"to"`
 }
 
-// DigestWeekday The day of the week a weekly digest goes out. A daily one ignores it.
+// DigestWeekday The day of the week a weekly digest goes out. Other cadences ignore it.
 type DigestWeekday string
 
 // EffectiveValues A Rotation binding's values once its overrides are resolved against its Team's defaults and the Organization defaults.
@@ -4213,6 +4221,11 @@ type OrganizationDigest struct {
 	// Null for everyone else, who never see extra addresses.
 	ExtraAddresses *int `json:"extraAddresses"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
@@ -4240,7 +4253,7 @@ type OrganizationDigest struct {
 	// Example: Europe/London
 	TimeZone TimeZoneName `json:"timeZone"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 
@@ -4301,6 +4314,11 @@ type OrganizationDigestExtraSchedule struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// NextDigestAt When the next digest to them is due, or null while it's off or there are no extra addresses.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
@@ -4314,7 +4332,7 @@ type OrganizationDigestExtraSchedule struct {
 	// Example: Europe/London
 	TimeZone TimeZoneName `json:"timeZone"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 
@@ -5302,6 +5320,11 @@ type SetOrganizationDigestRequest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// Time A time of day, as 24-hour HH:MM.
 	//
 	// Example: 08:00
@@ -5312,7 +5335,7 @@ type SetOrganizationDigestRequest struct {
 	// Example: Europe/London
 	TimeZone TimeZoneName `json:"timeZone"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 
@@ -5347,12 +5370,17 @@ type SetTeamDigestRequest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// Time A time of day, as 24-hour HH:MM.
 	//
 	// Example: 08:00
 	Time TimeOfDay `json:"time"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 
@@ -5673,6 +5701,11 @@ type TeamDigest struct {
 	// MembersReceiving How many of them haven't turned it off.
 	MembersReceiving int `json:"membersReceiving"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
@@ -5696,7 +5729,7 @@ type TeamDigest struct {
 	// Example: Europe/London
 	TimeZone TimeZoneName `json:"timeZone"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 
@@ -5705,12 +5738,17 @@ type TeamDigestSchedule struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
+	// MonthDay The day of the month a monthly digest goes out, 1 to 31. In a month
+	// without that day, such as the 31st in April, it goes out on the
+	// month's last day. Other cadences ignore it.
+	MonthDay DigestMonthDay `json:"monthDay"`
+
 	// Time A time of day, as 24-hour HH:MM.
 	//
 	// Example: 08:00
 	Time TimeOfDay `json:"time"`
 
-	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	// Weekday The day of the week a weekly digest goes out. Other cadences ignore it.
 	Weekday DigestWeekday `json:"weekday"`
 }
 

@@ -958,7 +958,7 @@ func TestRoleChangesApplyToLiveSessions(t *testing.T) {
 	s := newMatrixScene(t)
 	h, o := s.h, s.alpha
 	teamDigest := o.path("/teams/" + o.team.Id.String() + "/digest")
-	digest := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+	digest := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1}
 
 	t.Run("Organization admin demoted", func(t *testing.T) {
 		id := o.freshMember()

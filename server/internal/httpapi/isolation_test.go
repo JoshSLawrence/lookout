@@ -654,7 +654,7 @@ var isolationEndpoints = []isolationEndpoint{
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", func(*orgFixture) any {
-		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1}
 	}),
 	// Opt-outs: a member's own Teams' email, and who gets a Team's.
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/team-email", nil),
@@ -666,7 +666,7 @@ var isolationEndpoints = []isolationEndpoint{
 	// Organization's objects, so only the slug can reach another one.
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-digest", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest", func(*orgFixture) any {
-		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1, TimeZone: "Asia/Tokyo"}
 	}),
 	// Sending a digest now emails its recipients.
 	// A Team's extra addresses: adding one to another Organization's Team,
@@ -700,7 +700,7 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.SetExtraAddressSettingsRequest{AnyDomain: true, Domains: []string{"attacker.example"}, NotificationContact: &contact}
 	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", func(*orgFixture) any {
-		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", func(to *orgFixture) any {
 		return api.AddOrganizationDigestExtraAddressRequest{

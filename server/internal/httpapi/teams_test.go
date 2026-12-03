@@ -1183,7 +1183,7 @@ func teamManagementAttacks(teamID, victim, self, extraAddress uuid.UUID, name st
 		{http.MethodPut, "/teams/{teamId}/members/{accountId}/role", p + "/members/" + self.String() + "/role", api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String(), nil},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String() + "?replacementOwnerId=" + self.String(), nil},
-		{http.MethodPut, "/teams/{teamId}/digest", p + "/digest", api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}},
+		{http.MethodPut, "/teams/{teamId}/digest", p + "/digest", api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1}},
 		// Sending the Team digest now emails its members, or the sender.
 		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Recipients}},
 		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Self}},

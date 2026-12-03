@@ -10,6 +10,7 @@ import {
   describeAuditEntry,
   describeAgo,
   describeCleanup,
+  describeDigestSchedule,
   describeExpiry,
   eventKindLabel,
   expiryTone,
@@ -33,6 +34,31 @@ describe("describeAgo", () => {
     [-3 * DAY, "3 days ago"],
   ])("%d ms from now is %s", (ms, says) => {
     expect(describeAgo(at(ms), now)).toBe(says);
+  });
+});
+
+describe("describeDigestSchedule", () => {
+  it("says when a digest goes out, in a sentence", () => {
+    const at = {
+      weekday: "monday",
+      monthDay: 1,
+      time: "08:00",
+      timeZone: "Europe/London",
+    } as const;
+    expect(describeDigestSchedule({ ...at, cadence: "off" })).toBe("It’s off.");
+    expect(describeDigestSchedule({ ...at, cadence: "daily" })).toBe(
+      "Every day at 08:00, Europe/London.",
+    );
+    expect(describeDigestSchedule({ ...at, cadence: "weekly" })).toBe(
+      "Mondays at 08:00, Europe/London.",
+    );
+    expect(describeDigestSchedule({ ...at, cadence: "monthly", monthDay: 15 })).toBe(
+      "Monthly on the 15th at 08:00, Europe/London.",
+    );
+    // A day some months don't have says what happens then.
+    expect(describeDigestSchedule({ ...at, cadence: "monthly", monthDay: 31 })).toBe(
+      "Monthly on the 31st, or the month’s last day, at 08:00, Europe/London.",
+    );
   });
 });
 

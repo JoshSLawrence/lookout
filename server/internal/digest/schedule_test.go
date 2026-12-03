@@ -174,6 +174,159 @@ func TestScheduleLastAndNext(t *testing.T) {
 	}
 }
 
+// TestScheduleMonthly steps a clock across months: a monthly digest goes
+// out exactly once a month, on its day of the month, or on the month's
+// last day in a month without that day, February in leap years and others
+// included, and across changes of clocks as a daily one does.
+func TestScheduleMonthly(t *testing.T) {
+	utc := time.UTC
+	london := mustZone(t, "Europe/London")
+	santiago := mustZone(t, "America/Santiago")
+	monthly := func(day, minute int, loc *time.Location) Schedule {
+		return Schedule{Settings: Settings{Cadence: CadenceMonthly, Minute: minute, Weekday: time.Monday, MonthDay: day}, Location: loc}
+	}
+	for _, tc := range []struct {
+		name     string
+		s        Schedule
+		from, to time.Time
+		want     []string
+	}{
+		{
+			name: "on the 1st, across a new year",
+			s:    monthly(1, 8*60, utc),
+			from: time.Date(2026, 10, 15, 0, 0, 0, 0, utc), to: time.Date(2027, 2, 15, 0, 0, 0, 0, utc),
+			want: []string{"2026-11-01 08:00 UTC", "2026-12-01 08:00 UTC", "2027-01-01 08:00 UTC", "2027-02-01 08:00 UTC"},
+		},
+		{
+			name: "on the 15th",
+			s:    monthly(15, 17*60+45, utc),
+			from: time.Date(2026, 1, 1, 0, 0, 0, 0, utc), to: time.Date(2026, 3, 31, 0, 0, 0, 0, utc),
+			want: []string{"2026-01-15 17:45 UTC", "2026-02-15 17:45 UTC", "2026-03-15 17:45 UTC"},
+		},
+		{
+			// Each month without a 31st gets its last day's.
+			name: "on the 31st, through shorter months",
+			s:    monthly(31, 8*60, utc),
+			from: time.Date(2026, 1, 1, 0, 0, 0, 0, utc), to: time.Date(2026, 7, 1, 0, 0, 0, 0, utc),
+			want: []string{
+				"2026-01-31 08:00 UTC", "2026-02-28 08:00 UTC", "2026-03-31 08:00 UTC",
+				"2026-04-30 08:00 UTC", "2026-05-31 08:00 UTC", "2026-06-30 08:00 UTC",
+			},
+		},
+		{
+			name: "on the 29th, February outside a leap year",
+			s:    monthly(29, 8*60, utc),
+			from: time.Date(2027, 1, 1, 0, 0, 0, 0, utc), to: time.Date(2027, 3, 31, 0, 0, 0, 0, utc),
+			want: []string{"2027-01-29 08:00 UTC", "2027-02-28 08:00 UTC", "2027-03-29 08:00 UTC"},
+		},
+		{
+			name: "on the 29th, February in a leap year",
+			s:    monthly(29, 8*60, utc),
+			from: time.Date(2028, 1, 1, 0, 0, 0, 0, utc), to: time.Date(2028, 3, 31, 0, 0, 0, 0, utc),
+			want: []string{"2028-01-29 08:00 UTC", "2028-02-29 08:00 UTC", "2028-03-29 08:00 UTC"},
+		},
+		{
+			name: "on the 30th, February in a leap year",
+			s:    monthly(30, 8*60, utc),
+			from: time.Date(2028, 1, 1, 0, 0, 0, 0, utc), to: time.Date(2028, 3, 31, 0, 0, 0, 0, utc),
+			want: []string{"2028-01-30 08:00 UTC", "2028-02-29 08:00 UTC", "2028-03-30 08:00 UTC"},
+		},
+		{
+			name: "on the 1st at 08:00 as clocks go forward and back",
+			s:    monthly(1, 8*60, london),
+			from: time.Date(2026, 2, 15, 0, 0, 0, 0, london), to: time.Date(2026, 11, 15, 0, 0, 0, 0, london),
+			want: []string{
+				"2026-03-01 08:00 GMT", "2026-04-01 08:00 BST", "2026-05-01 08:00 BST", "2026-06-01 08:00 BST",
+				"2026-07-01 08:00 BST", "2026-08-01 08:00 BST", "2026-09-01 08:00 BST", "2026-10-01 08:00 BST",
+				"2026-11-01 08:00 GMT",
+			},
+		},
+		{
+			// 01:30 doesn't exist in London on 29 March 2026, and February
+			// has no 29th in 2026.
+			name: "on the 29th in the skipped hour",
+			s:    monthly(29, 60+30, london),
+			from: time.Date(2026, 2, 1, 0, 0, 0, 0, london), to: time.Date(2026, 4, 30, 0, 0, 0, 0, london),
+			want: []string{"2026-02-28 01:30 GMT", "2026-03-29 02:30 BST", "2026-04-29 01:30 BST"},
+		},
+		{
+			// 01:30 happens twice in London on 25 October 2026.
+			name: "on the 25th in the repeated hour",
+			s:    monthly(25, 60+30, london),
+			from: time.Date(2026, 9, 1, 0, 0, 0, 0, london), to: time.Date(2026, 11, 30, 0, 0, 0, 0, london),
+			want: []string{"2026-09-25 01:30 BST", "2026-10-25 01:30 BST", "2026-11-25 01:30 GMT"},
+		},
+		{
+			// Chile's clocks go forward at midnight: 00:30 doesn't exist on
+			// 6 September 2026, so that month's digest is at 01:30.
+			name: "on the 6th in a skipped hour at midnight",
+			s:    monthly(6, 30, santiago),
+			from: time.Date(2026, 8, 1, 0, 0, 0, 0, santiago), to: time.Date(2026, 10, 31, 0, 0, 0, 0, santiago),
+			want: []string{"2026-08-06 00:30 -04", "2026-09-06 01:30 -03", "2026-10-06 00:30 -03"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, step := range []time.Duration{time.Minute, 7 * time.Minute, time.Hour} {
+				got := simulate(t, tc.s, tc.from, tc.to, step)
+				if step == time.Minute {
+					wantSends(t, tc.s.Location, got, tc.want...)
+				} else if len(got) != len(tc.want) {
+					t.Errorf("stepping %s: %d digests, want %d", step, len(got), len(tc.want))
+				}
+				// Each send time's Next is the following one.
+				for i := 0; i+1 < len(got); i++ {
+					if next, _ := tc.s.Next(got[i]); !next.Equal(got[i+1]) {
+						t.Errorf("Next(%s) = %s, want %s", got[i], next, got[i+1])
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestScheduleMonthlyLastAndNext covers Last and Next of a monthly digest
+// across the ends of months, from anywhere in a month.
+func TestScheduleMonthlyLastAndNext(t *testing.T) {
+	utc := time.UTC
+	s := Schedule{Settings: Settings{Cadence: CadenceMonthly, Minute: 8 * 60, MonthDay: 31}, Location: utc}
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 8, 0, 0, 0, utc) }
+	for _, tc := range []struct {
+		at         time.Time
+		last, next time.Time
+	}{
+		// At a send time, Last is it and Next the month after's.
+		{day(2026, 2, 28), day(2026, 2, 28), day(2026, 3, 31)},
+		{day(2026, 1, 31), day(2026, 1, 31), day(2026, 2, 28)},
+		// Just before one, Last is the month before's.
+		{day(2026, 1, 31).Add(-time.Second), day(2025, 12, 31), day(2026, 1, 31)},
+		{day(2026, 3, 31).Add(-time.Second), day(2026, 2, 28), day(2026, 3, 31)},
+		// From the start of a month, or its middle.
+		{time.Date(2026, 3, 1, 0, 0, 0, 0, utc), day(2026, 2, 28), day(2026, 3, 31)},
+		{time.Date(2026, 4, 15, 12, 0, 0, 0, utc), day(2026, 3, 31), day(2026, 4, 30)},
+		{time.Date(2028, 2, 1, 0, 0, 0, 0, utc), day(2028, 1, 31), day(2028, 2, 29)},
+		// From just after one, as the scheduler asks for the next.
+		{day(2026, 12, 31).Add(time.Second), day(2026, 12, 31), day(2027, 1, 31)},
+	} {
+		if last, ok := s.Last(tc.at); !ok || !last.Equal(tc.last) {
+			t.Errorf("Last(%s) = %s, want %s", tc.at, last, tc.last)
+		}
+		if next, ok := s.Next(tc.at); !ok || !next.Equal(tc.next) {
+			t.Errorf("Next(%s) = %s, want %s", tc.at, next, tc.next)
+		}
+	}
+	// The 1st, from the last day of a month, whatever its length.
+	first := Schedule{Settings: Settings{Cadence: CadenceMonthly, Minute: 8 * 60, MonthDay: 1}, Location: utc}
+	for _, at := range []time.Time{day(2026, 1, 31), day(2026, 2, 28), day(2026, 4, 30)} {
+		want := time.Date(at.Year(), at.Month()+1, 1, 8, 0, 0, 0, utc)
+		if next, _ := first.Next(at); !next.Equal(want) {
+			t.Errorf("Next(%s) = %s, want %s", at, next, want)
+		}
+		if last, _ := first.Last(at); !last.Equal(time.Date(at.Year(), at.Month(), 1, 8, 0, 0, 0, utc)) {
+			t.Errorf("Last(%s) = %s, want the 1st of its month", at, last)
+		}
+	}
+}
+
 func TestLoadTimeZone(t *testing.T) {
 	for _, ok := range []string{"UTC", "Europe/London", "America/New_York", "Asia/Kolkata", "Pacific/Chatham"} {
 		if _, err := LoadTimeZone(ok); err != nil {
@@ -188,12 +341,19 @@ func TestLoadTimeZone(t *testing.T) {
 }
 
 func TestSettingsValidate(t *testing.T) {
-	for _, ok := range []Settings{DefaultTeamSettings, {Cadence: CadenceOff}, {Cadence: CadenceDaily, Minute: 23*60 + 59, Weekday: time.Saturday}} {
+	for _, ok := range []Settings{
+		DefaultTeamSettings, {Cadence: CadenceOff, MonthDay: 1}, {Cadence: CadenceDaily, Minute: 23*60 + 59, Weekday: time.Saturday, MonthDay: 1},
+		{Cadence: CadenceMonthly, MonthDay: 1}, {Cadence: CadenceMonthly, MonthDay: 31},
+	} {
 		if err := ok.Validate(); err != nil {
 			t.Errorf("%+v: %v", ok, err)
 		}
 	}
-	for _, bad := range []Settings{{Cadence: "hourly"}, {Cadence: CadenceDaily, Minute: 24 * 60}, {Cadence: CadenceDaily, Minute: -1}, {Cadence: CadenceWeekly, Weekday: 7}} {
+	for _, bad := range []Settings{
+		{Cadence: "hourly", MonthDay: 1}, {Cadence: CadenceDaily, Minute: 24 * 60, MonthDay: 1}, {Cadence: CadenceDaily, Minute: -1, MonthDay: 1},
+		{Cadence: CadenceWeekly, Weekday: 7, MonthDay: 1},
+		{Cadence: CadenceMonthly, MonthDay: 0}, {Cadence: CadenceMonthly, MonthDay: 32}, {Cadence: CadenceWeekly, MonthDay: -1},
+	} {
 		if err := bad.Validate(); !errors.Is(err, ErrInvalidSettings) {
 			t.Errorf("%+v: %v, want ErrInvalidSettings", bad, err)
 		}

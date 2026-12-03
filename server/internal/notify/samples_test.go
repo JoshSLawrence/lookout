@@ -564,6 +564,7 @@ func samples() []sample {
 		{"team_digest_exempt", KindTeamDigest, exemptDigest()},
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
+		{"team_digest_monthly", KindTeamDigest, monthlyDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
 		{"organization_digest_vault_checks", KindOrganizationDigest, vaultChecksDigest()},
 		// A Team owner sent the Team digest to its Recipients on demand.
@@ -854,6 +855,17 @@ func sampleDigest() DigestData {
 		},
 		ListURL: sampleTeamListURL + "&expiringWithinDays=17&sort=nextExpiry", ListLabel: "Open the master list",
 	}
+	return d
+}
+
+// monthlyDigest is the sample Team digest, monthly on the 16th at 09:46
+// in Europe/London: its period is the month since 16 October, when the
+// clocks showed summer time, and the next one is due on 16 December.
+func monthlyDigest() DigestData {
+	d := sampleDigest()
+	d.Cadence = "monthly"
+	d.PeriodStart = sampleNow.AddDate(0, -1, 0).Add(-time.Hour)
+	d.NextDigestAt = sampleNow.AddDate(0, 1, 0)
 	return d
 }
 

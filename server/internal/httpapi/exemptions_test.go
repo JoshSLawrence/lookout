@@ -521,7 +521,7 @@ func TestDigestAndSummaryRespectExpiryWarnings(t *testing.T) {
 	// Payments' next digest is hours away, so ci expires before it,
 	// whatever the day and time.
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), api.SetTeamDigestRequest{
-		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday,
+		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 
 	wantStatus(t, h.sendTeamDigest(o.blake, o.payments.Id, api.Self), http.StatusOK)

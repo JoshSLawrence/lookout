@@ -370,7 +370,7 @@ var auditBuilders = map[string]requestBuilder{
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest": func(tg target) opRequest {
 		tg.o.s.n++
 		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/digest",
-			api.SetTeamDigestRequest{Cadence: api.Daily, Time: fmt.Sprintf("06:%02d", tg.o.s.n%60), Weekday: api.Friday})
+			api.SetTeamDigestRequest{Cadence: api.Daily, Time: fmt.Sprintf("06:%02d", tg.o.s.n%60), Weekday: api.Friday, MonthDay: 1})
 	},
 }
 

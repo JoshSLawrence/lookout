@@ -149,7 +149,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 		t := target{
 			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			teamID: &r.TeamID, teamName: r.TeamName,
-			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday), timeZone: r.TimeZone, periodStart: r.PeriodStart,
+			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday, r.MonthDay), timeZone: r.TimeZone, periodStart: r.PeriodStart,
 			describe: "the Team digest of Team " + r.TeamID.String(),
 		}
 		if s.schedule(ctx, &t, now) {
@@ -164,7 +164,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 		t := target{
 			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			accountID: &r.AccountID, address: r.Address, admin: r.Role == "admin",
-			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday), timeZone: r.TimeZone, periodStart: r.PeriodStart,
+			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday, r.MonthDay), timeZone: r.TimeZone, periodStart: r.PeriodStart,
 			describe: "the Organization digest of Account " + r.AccountID.String(),
 		}
 		if s.schedule(ctx, &t, now) {
@@ -177,7 +177,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 	}
 	for _, r := range extras {
 		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, r.Version,
-			r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
+			r.Cadence, r.SendMinute, r.Weekday, r.MonthDay, r.TimeZone, r.PeriodStart)
 		if s.schedule(ctx, &t, now) {
 			out = append(out, t)
 		}
@@ -188,13 +188,13 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 // extraTarget is one version of the Organization digest for its extra
 // addresses, as ListOrganizationDigestExtraTargets lists it. They share
 // one schedule, in the Organization's time zone.
-func extraTarget(orgID uuid.UUID, orgName, orgSlug, version, cadence string, minute, weekday int32, tz string,
+func extraTarget(orgID uuid.UUID, orgName, orgSlug, version, cadence string, minute, weekday, monthDay int32, tz string,
 	periodStart time.Time,
 ) target {
 	return target{
 		orgID: orgID, orgName: orgName, orgSlug: orgSlug,
 		extraVersion: version, admin: version == notify.ExtraAddressAdmin,
-		settings: settingsOf(cadence, minute, weekday), timeZone: tz, periodStart: periodStart,
+		settings: settingsOf(cadence, minute, weekday, monthDay), timeZone: tz, periodStart: periodStart,
 		describe: "the " + version + " version of the Organization digest to extra addresses of Organization " + orgID.String(),
 	}
 }

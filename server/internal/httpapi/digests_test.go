@@ -196,7 +196,7 @@ func TestTeamDigestSettings(t *testing.T) {
 	if d.NextDigestAt.Weekday() != time.Monday || d.NextDigestAt.UTC().Format("15:04") != "08:00" || !d.NextDigestAt.After(nowMicro()) {
 		t.Errorf("the next default Team digest is %s, want a coming Monday at 08:00 UTC", d.NextDigestAt)
 	}
-	daily := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "17:45", Weekday: api.Friday}
+	daily := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "17:45", Weekday: api.Friday, MonthDay: 1}
 	wantError(t, h.call(o.dana, http.MethodPut, teamDigestPath(o.payments.Id), daily), http.StatusForbidden, "forbidden")
 
 	// Blake owns Payments; Avery is an Organization admin.
@@ -208,7 +208,7 @@ func TestTeamDigestSettings(t *testing.T) {
 		t.Errorf("after Blake's change: %+v", d)
 	}
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), daily), http.StatusOK)
-	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}
+	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1}
 	res = h.call(o.avery, http.MethodPut, teamDigestPath(o.ops.Id), off)
 	wantStatus(t, res, http.StatusOK)
 	if d := decode[api.TeamDigest](t, res); d.Cadence != api.Off || d.NextDigestAt != nil {
@@ -279,12 +279,12 @@ func TestOrganizationDigestSettings(t *testing.T) {
 	before := len(h.auditActions(o.orgID))
 	// Opting out without having opted in changes nothing.
 	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetOrganizationDigestRequest{
-		Cadence: api.Off, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC",
+		Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 	}), http.StatusOK)
 	wantError(t, h.call(o.blake, http.MethodPut, path, api.SetOrganizationDigestRequest{
-		Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, TimeZone: "Nowhere/Special",
+		Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, MonthDay: 1, TimeZone: "Nowhere/Special",
 	}), http.StatusBadRequest, "invalid_time_zone")
-	optIn := api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, TimeZone: "America/New_York"}
+	optIn := api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, MonthDay: 1, TimeZone: "America/New_York"}
 	for range 2 {
 		res = h.call(o.blake, http.MethodPut, path, optIn)
 		wantStatus(t, res, http.StatusOK)
@@ -321,6 +321,85 @@ func TestOrganizationDigestSettings(t *testing.T) {
 	}
 }
 
+// TestMonthlyDigestSettings covers a monthly digest: a Team digest, a
+// member's Organization digest and the extra addresses' schedule each go
+// out on their day of the month, or on the month's last day in a month
+// without it; the day is audited with the rest; and a day that isn't
+// 1 to 31 is refused.
+func TestMonthlyDigestSettings(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+
+	// The 15th, then the 31st, which some months don't have.
+	for _, day := range []int{15, 31} {
+		monthly := api.SetTeamDigestRequest{Cadence: api.Monthly, Time: "08:00", Weekday: api.Monday, MonthDay: day}
+		res := h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), monthly)
+		wantStatus(t, res, http.StatusOK)
+		d := decode[api.TeamDigest](t, res)
+		if d.Cadence != api.Monthly || d.MonthDay != day || d.NextDigestAt == nil || !d.NextDigestAt.After(nowMicro()) {
+			t.Fatalf("monthly on day %d: %+v", day, d)
+		}
+		next := d.NextDigestAt.UTC()
+		last := time.Date(next.Year(), next.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		if next.Day() != min(day, last) || next.Format("15:04") != "08:00" {
+			t.Errorf("monthly on day %d: next at %s", day, next)
+		}
+		// Anyone reads it.
+		res = h.call(o.dana, http.MethodGet, teamDigestPath(o.payments.Id), nil)
+		wantStatus(t, res, http.StatusOK)
+		if d := decode[api.TeamDigest](t, res); d.Cadence != api.Monthly || d.MonthDay != day {
+			t.Errorf("Dana reads %+v", d)
+		}
+	}
+	var details string
+	if err := h.pool.QueryRow(t.Context(), `SELECT details::text FROM audit_entries WHERE action = 'team.digest_changed' AND target_id = $1
+		ORDER BY created_at DESC, id DESC LIMIT 1`, o.payments.Id.String()).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(details, `"cadence": "monthly"`) || !strings.Contains(details, `"monthDay": 15`) || !strings.Contains(details, `"monthDay": 31`) {
+		t.Errorf("the audit entry doesn't record the old and new days of the month: %s", details)
+	}
+	// The spec refuses a day that isn't one, so only a harness that allows
+	// invalid requests sends one, and the API refuses it too.
+	loose := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	blake := loose.signedIn("member")
+	for _, bad := range []int{0, 32, -1} {
+		wantError(t, loose.call(blake, http.MethodPut, teamDigestPath(o.payments.Id),
+			api.SetTeamDigestRequest{Cadence: api.Monthly, Time: "08:00", Weekday: api.Monday, MonthDay: bad}),
+			http.StatusBadRequest, "invalid_digest_settings")
+	}
+
+	// A member's own Organization digest.
+	const path = "/api/v1/orgs/contoso/organization-digest"
+	res := h.call(o.dana, http.MethodPut, path, api.SetOrganizationDigestRequest{
+		Cadence: api.Monthly, Time: "07:30", Weekday: api.Monday, MonthDay: 29, TimeZone: "America/New_York",
+	})
+	wantStatus(t, res, http.StatusOK)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := decode[api.OrganizationDigest](t, res); d.Cadence != api.Monthly || d.MonthDay != 29 || d.NextDigestAt == nil ||
+		d.NextDigestAt.In(ny).Format("15:04") != "07:30" {
+		t.Errorf("Dana's monthly Organization digest: %+v", d)
+	} else if next := d.NextDigestAt.In(ny); next.Day() != min(29, time.Date(next.Year(), next.Month()+1, 0, 12, 0, 0, 0, ny).Day()) {
+		t.Errorf("Dana's next Organization digest is %s, want the 29th or its month's last day", next)
+	}
+
+	// The extra addresses' schedule.
+	res = h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{
+		Cadence: api.Monthly, Time: "08:00", Weekday: api.Monday, MonthDay: 1,
+	})
+	wantStatus(t, res, http.StatusOK)
+	if s := decode[api.OrganizationDigestExtraSchedule](t, res); s.Cadence != api.Monthly || s.MonthDay != 1 {
+		t.Errorf("the extra addresses' schedule: %+v", s)
+	}
+	if x := h.orgExtra(o.avery); x.Schedule.Cadence != api.Monthly || x.Schedule.MonthDay != 1 {
+		t.Errorf("the extra addresses' schedule, read back: %+v", x.Schedule)
+	}
+}
+
 // digestScene is a Rotation binding of Payments' HR Portal, rotated, so
 // it has a current and a superseded client secret, and Payments' Build
 // Pipeline with its unmanaged client secret ci, in an Organization whose
@@ -348,11 +427,11 @@ func newDigestScene(t *testing.T) *digestScene {
 	// Daily, at the next whole minute an hour from now.
 	sc.sendAt = nowMicro().Add(time.Hour).Truncate(time.Minute)
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), api.SetTeamDigestRequest{
-		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday,
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 	// Operations' digest is off, so only Payments' is due.
 	wantStatus(t, h.call(o.dana, http.MethodPut, teamDigestPath(o.ops.Id), api.SetTeamDigestRequest{
-		Cadence: api.Off, Time: "08:00", Weekday: api.Monday,
+		Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 	sc.clock = &testClock{now: nowMicro()}
 	h.useDigestClock(sc.clock)
@@ -622,7 +701,7 @@ func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, hrID := o.payments.Id, o.hr.Id
-	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: atMinute(sc.sendAt), Weekday: api.Monday}
+	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1}
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), off), http.StatusOK)
 	// The rotation the scene made happened while it was on; this one
 	// while it's off.
@@ -633,7 +712,7 @@ func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
 	enabled := nowMicro().Add(time.Minute)
 	sc.clock.Set(enabled)
 	h.eventAt(whileOff, enabled.Add(-time.Second))
-	on := api.SetTeamDigestRequest{Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday}
+	on := api.SetTeamDigestRequest{Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1}
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), on), http.StatusOK)
 	after := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: afterKey,
@@ -688,7 +767,7 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			team := h.createTeam(o.blake, "contoso", "Night Shift "+tc.at[:2])
 			wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), api.SetTeamDigestRequest{
-				Cadence: api.Daily, Time: tc.at, Weekday: api.Monday,
+				Cadence: api.Daily, Time: tc.at, Weekday: api.Monday, MonthDay: 1,
 			}), http.StatusOK)
 			// Enabled just before the first day.
 			h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, tc.from.Add(-time.Hour))
@@ -719,6 +798,83 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 				t.Errorf("periods ended\n got %v\nwant %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestMonthlyDigestsAcrossMonths runs the digest scheduler a day at a time
+// from January to April 2027, a year without 29 February, for a monthly
+// Team digest, a member's monthly Organization digest and the extra
+// addresses' monthly schedule, each on the 31st at 08:00: each sends
+// exactly one digest a month, on the 31st or, in February, on the 28th,
+// each period starting where the last ended.
+func TestMonthlyDigestsAcrossMonths(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+	from := time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+	clock := &testClock{now: from}
+	h.useDigestClock(clock)
+
+	monthly := api.SetTeamDigestRequest{Cadence: api.Monthly, Time: "08:00", Weekday: api.Monday, MonthDay: 31}
+	team := h.createTeam(o.blake, "contoso", "Month End")
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), monthly), http.StatusOK)
+	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+		Cadence: monthly.Cadence, Time: monthly.Time, Weekday: monthly.Weekday, MonthDay: monthly.MonthDay, TimeZone: "UTC",
+	}), http.StatusOK)
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "month-end@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, monthly), http.StatusOK)
+	// Each enabled an hour before the clock starts, whenever its row says.
+	enabled := from.Add(-time.Hour)
+	h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, enabled)
+	h.exec(`UPDATE organization_digest_settings SET enabled_at = $2 WHERE organization_id = $1 AND account_id = $3`,
+		o.orgID, enabled, o.dana.accountID)
+	h.exec(`UPDATE organization_digest_extra_schedule SET enabled_at = $2 WHERE organization_id = $1`, o.orgID, enabled)
+
+	for now := from; now.Before(time.Date(2027, 4, 5, 0, 0, 0, 0, time.UTC)); now = now.Add(day) {
+		clock.Set(now)
+		h.sendDigests(h.digests)
+	}
+
+	want := []string{"2027-01-31 08:00", "2027-02-28 08:00", "2027-03-31 08:00"}
+	for _, tc := range []struct {
+		name, where string
+		arg         any
+	}{
+		{"Team digest", "team_id = $1", team.Id},
+		{"Organization digest", "account_id = $1", o.dana.accountID},
+		{"extra addresses' Member version", "organization_id = $1 AND extra_version = 'member'", o.orgID},
+		{"extra addresses' Admin version", "organization_id = $1 AND extra_version = 'admin'", o.orgID},
+	} {
+		rows, err := h.pool.Query(t.Context(), `SELECT period_start, period_end, next_at FROM digest_runs WHERE `+tc.where+` ORDER BY period_end`, tc.arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type period struct{ start, end, next time.Time }
+		periods, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (period, error) {
+			var p period
+			return p, r.Scan(&p.start, &p.end, &p.next)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for i, p := range periods {
+			got = append(got, p.end.UTC().Format("2006-01-02 15:04"))
+			if start := enabled; i > 0 {
+				start = periods[i-1].end
+				if !p.start.Equal(start) {
+					t.Errorf("%s: period %d starts %s, not where the last ended, %s", tc.name, i, p.start, start)
+				}
+			} else if !p.start.Equal(start) {
+				t.Errorf("%s: the first period starts %s, not when it was enabled, %s", tc.name, p.start, start)
+			}
+			if i+1 < len(periods) && !p.next.Equal(periods[i+1].end) {
+				t.Errorf("%s: period %d says the next is due %s, but it was %s", tc.name, i, p.next, periods[i+1].end)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: periods ended\n got %v\nwant %v", tc.name, got, want)
+		}
 	}
 }
 
@@ -764,7 +920,7 @@ func TestOrganizationDigestContents(t *testing.T) {
 	}
 	// Dana's goes out at the same moment as Payments' Team digest.
 	wantStatus(t, h.call(o.dana, http.MethodPut, "/api/v1/orgs/contoso/organization-digest", api.SetOrganizationDigestRequest{
-		Cadence: api.Daily, Time: sc.sendAt.In(tokyo).Format("15:04"), Weekday: api.Monday, TimeZone: "Asia/Tokyo",
+		Cadence: api.Daily, Time: sc.sendAt.In(tokyo).Format("15:04"), Weekday: api.Monday, MonthDay: 1, TimeZone: "Asia/Tokyo",
 	}), http.StatusOK)
 	for _, e := range []struct {
 		org uuid.UUID
@@ -978,7 +1134,7 @@ func TestTeamDigestFollowsClaims(t *testing.T) {
 	o, h := sc.bindingsOrg, sc.h
 	// Operations' digest goes out with Payments'.
 	wantStatus(t, h.call(o.dana, http.MethodPut, teamDigestPath(o.ops.Id), api.SetTeamDigestRequest{
-		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday,
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 
 	// The scene rotated HR Portal for Payments. Payments releases it, and
@@ -1080,7 +1236,7 @@ func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
 	}
 	for _, who := range []*browser{o.avery, o.dana} {
 		wantStatus(t, h.call(who, http.MethodPut, "/api/v1/orgs/contoso/organization-digest", api.SetOrganizationDigestRequest{
-			Cadence: api.Daily, Time: sc.sendAt.UTC().Format("15:04"), Weekday: api.Monday, TimeZone: "UTC",
+			Cadence: api.Daily, Time: sc.sendAt.UTC().Format("15:04"), Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 		}), http.StatusOK)
 	}
 	h.exec(`INSERT INTO notification_events (organization_id, kind, data, app_registration_id, team_id, created_at)
@@ -1194,7 +1350,7 @@ func TestDigestNeedsAttention(t *testing.T) {
 		first_sync_failure_at = now(), sync_failing_since = now() WHERE organization_id = $1`, o.orgID)
 	for _, b := range []*browser{o.avery, o.dana} {
 		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 		}), http.StatusOK)
 	}
 	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Recipients), http.StatusOK)
@@ -1310,7 +1466,7 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.call(o.avery, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 	}), http.StatusOK)
 	// Six unmanaged client secrets of Build Pipeline have expired, as has
 	// Payroll API's payroll-old already.

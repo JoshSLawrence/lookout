@@ -1403,9 +1403,10 @@ paths:
       summary: Get a Team's Team digest settings
       description: |
         Any member. When the Team digest goes out to the Team's members:
-        off, daily or weekly, at a time of day (and, weekly, on a weekday)
-        in the Organization's time zone. A Team that has never changed it
-        has the default, weekly on Monday at 08:00.
+        off, daily, weekly or monthly, at a time of day (and, weekly, on a
+        weekday, or, monthly, on a day of the month) in the Organization's
+        time zone. A Team that has never changed it has the default, weekly
+        on Monday at 08:00.
       tags:
         - digests
       parameters:
@@ -2523,8 +2524,8 @@ paths:
       description: |
         Any member, for themselves. The Organization digest covers the whole
         Organization. It's off until the member opts in, with their own
-        cadence, time of day, weekday and time zone. Until then the time
-        zone shown is the Organization's.
+        cadence, time of day, weekday or day of the month, and time zone.
+        Until then the time zone shown is the Organization's.
       tags:
         - digests
       parameters:
@@ -8575,6 +8576,7 @@ components:
         - "off"
         - daily
         - weekly
+        - monthly
       description: How often a digest goes out, if at all.
     DigestWeekday:
       type: string
@@ -8586,7 +8588,15 @@ components:
         - thursday
         - friday
         - saturday
-      description: The day of the week a weekly digest goes out. A daily one ignores it.
+      description: The day of the week a weekly digest goes out. Other cadences ignore it.
+    DigestMonthDay:
+      type: integer
+      minimum: 1
+      maximum: 31
+      description: |
+        The day of the month a monthly digest goes out, 1 to 31. In a month
+        without that day, such as the 31st in April, it goes out on the
+        month's last day. Other cadences ignore it.
     TimeOfDay:
       type: string
       pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
@@ -8633,6 +8643,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
         - timeZone
         - nextDigestAt
         - canManage
@@ -8649,6 +8660,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
         nextDigestAt:
@@ -8700,6 +8713,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -8707,6 +8721,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
     TeamEmailReceives:
       type: object
       additionalProperties: false
@@ -8736,6 +8752,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -8743,6 +8760,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
     MyTeamEmail:
       type: object
       additionalProperties: false
@@ -9082,6 +9101,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
         - timeZone
         - nextDigestAt
         - recipients
@@ -9094,6 +9114,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
         nextDigestAt:
@@ -9148,6 +9170,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
         - timeZone
         - nextDigestAt
       properties:
@@ -9157,6 +9180,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
         nextDigestAt:
@@ -9301,6 +9326,7 @@ components:
         - cadence
         - time
         - weekday
+        - monthDay
         - timeZone
       properties:
         cadence:
@@ -9309,6 +9335,8 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+        monthDay:
+          $ref: "#/components/schemas/DigestMonthDay"
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
     OrganizationDefaults:

@@ -479,6 +479,7 @@ function EditSchedule({ orgSlug, saved }: { orgSlug: string; saved: Organization
     cadence: x.schedule.cadence,
     time: x.schedule.time,
     weekday: x.schedule.weekday,
+    monthDay: x.schedule.monthDay,
   });
   const [draft, setDraft] = useState<Schedule>(scheduleOf(saved));
   const save = useMutation({

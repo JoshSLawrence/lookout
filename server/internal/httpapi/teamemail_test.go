@@ -87,7 +87,7 @@ func TestMyTeamEmail(t *testing.T) {
 	}
 	for _, team := range list.Teams {
 		if team.Receives != receives(true, true, true) ||
-			team.Digest != (api.TeamDigestSchedule{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday}) {
+			team.Digest != (api.TeamDigestSchedule{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, MonthDay: 1}) {
 			t.Errorf("before any choice, %s: %+v", team.Team.Name, team)
 		}
 	}

@@ -300,7 +300,7 @@ func TestOrganizationDigestExtraAddressesAreForAdmins(t *testing.T) {
 	x := h.orgExtra(o.avery).Addresses[0]
 	// Dana gets the Organization digest herself.
 	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-		Cadence: api.Daily, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC",
+		Cadence: api.Daily, Time: "08:00", Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 	}), http.StatusOK)
 
 	for _, b := range []*browser{o.blake, o.dana} {
@@ -309,7 +309,7 @@ func TestOrganizationDigestExtraAddressesAreForAdmins(t *testing.T) {
 		wantError(t, h.call(b, http.MethodPatch, orgExtraAddressPath(x.Id),
 			api.SetOrganizationDigestExtraAddressRequest{Version: api.OrganizationDigestExtraVersionMember}), http.StatusForbidden, "organization_admin_required")
 		wantError(t, h.call(b, http.MethodDelete, orgExtraAddressPath(x.Id), nil), http.StatusForbidden, "organization_admin_required")
-		wantError(t, h.call(b, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}),
+		wantError(t, h.call(b, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1}),
 			http.StatusForbidden, "organization_admin_required")
 		res := h.call(b, http.MethodGet, organizationDigestPath, nil)
 		wantStatus(t, res, http.StatusOK)
@@ -353,10 +353,10 @@ func newExtraScene(t *testing.T) *extraScene {
 	sc := &extraScene{digestScene: newDigestScene(t)}
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), api.SetTeamDigestRequest{
-		Cadence: api.Off, Time: "08:00", Weekday: api.Monday,
+		Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 	res := h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{
-		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday,
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1,
 	})
 	wantStatus(t, res, http.StatusOK)
 	if s := decode[api.OrganizationDigestExtraSchedule](t, res); s.NextDigestAt != nil || s.Cadence != api.Daily {
@@ -516,13 +516,13 @@ func TestOrganizationDigestExtraSchedule(t *testing.T) {
 	}
 
 	// Turned off, nothing goes; turned on again, the next covers from then.
-	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: atMinute(sc.sendAt), Weekday: api.Monday}),
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1}),
 		http.StatusOK)
 	if n := sc.runAt(5*day + 3*time.Minute); n != 0 {
 		t.Errorf("with the schedule off, sent %d", n)
 	}
 	sc.clock.Set(sc.sendAt.Add(5*day + time.Hour))
-	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday}),
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1}),
 		http.StatusOK)
 	rotated(sc.sendAt.Add(5*day + 2*time.Hour))
 	if n := sc.runAt(6*day + 3*time.Minute); n != 1 {
@@ -833,7 +833,7 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-		Cadence: api.Daily, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC",
+		Cadence: api.Daily, Time: "08:00", Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 	}), http.StatusOK)
 	// Nobody else yet: only Dana.
 	if d := decode[api.OrganizationDigest](t, h.call(o.avery, http.MethodGet, organizationDigestPath, nil)); *d.Recipients != 1 || *d.ExtraAddresses != 0 {
@@ -846,7 +846,7 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	// Their next digest is hours away, so it comes after the connection
 	// problem, whatever the day and time.
 	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{
-		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday,
+		Cadence: api.Daily, Time: inThreeHours(), Weekday: api.Monday, MonthDay: 1,
 	}), http.StatusOK)
 	// A connection problem before the next digest, and a rotation since
 	// the addresses were added, which an admin's digest links to in the
@@ -897,7 +897,7 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	}
 
 	// Their schedule off: they don't receive it.
-	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}),
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday, MonthDay: 1}),
 		http.StatusOK)
 	if d := decode[api.OrganizationDigest](t, h.call(o.avery, http.MethodGet, organizationDigestPath, nil)); *d.Recipients != 1 || *d.ExtraAddresses != 0 {
 		t.Errorf("with their schedule off: recipients %v, extra addresses %v", *d.Recipients, *d.ExtraAddresses)

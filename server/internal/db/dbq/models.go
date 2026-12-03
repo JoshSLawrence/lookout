@@ -583,6 +583,7 @@ type OrganizationDigestExtraSchedule struct {
 	EnabledAt      time.Time
 	UpdatedAt      time.Time
 	UpdatedBy      *uuid.UUID
+	MonthDay       int32
 }
 
 type OrganizationDigestSetting struct {
@@ -594,6 +595,7 @@ type OrganizationDigestSetting struct {
 	TimeZone       string
 	EnabledAt      time.Time
 	UpdatedAt      time.Time
+	MonthDay       int32
 }
 
 type OrganizationMember struct {
@@ -772,6 +774,7 @@ type TeamDigestSetting struct {
 	EnabledAt      time.Time
 	UpdatedAt      time.Time
 	UpdatedBy      *uuid.UUID
+	MonthDay       int32
 }
 
 type TeamEmailOptOut struct {

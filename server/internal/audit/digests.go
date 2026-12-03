@@ -8,7 +8,7 @@ const (
 	OrganizationTimeZoneChanged Action = "organization.time_zone_changed"
 	// TeamDigestChanged is a Team owner, or an Organization admin, changing
 	// the Team's Team digest settings. details.from and details.to are the
-	// old and new settings.
+	// old and new settings, as digest.Settings records them.
 	TeamDigestChanged Action = "team.digest_changed"
 	// OrganizationDigestChanged is an Organization member changing their
 	// own Organization digest settings, opting in or out included. It
@@ -54,7 +54,8 @@ const (
 	OrganizationDigestExtraAddressRemoved Action = "organization.digest_extra_address_removed"
 	// OrganizationDigestExtraScheduleChanged is a change to the schedule
 	// the extra addresses share: details.from and details.to, each
-	// {cadence, minute, weekday}.
+	// {cadence, minute, weekday, monthDay}; entries recorded before
+	// digests could be monthly have no monthDay.
 	OrganizationDigestExtraScheduleChanged Action = "organization.digest_extra_schedule_changed"
 	// OrganizationExtraAddressSettingsChanged is an Organization admin
 	// changing the Organization's Allowed domains or its Notification

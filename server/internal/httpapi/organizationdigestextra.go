@@ -51,7 +51,7 @@ func (s *Server) SetOrganizationDigestExtraSchedule(ctx context.Context, req api
 	if err != nil {
 		return nil, err
 	}
-	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday)
+	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday, req.Body.MonthDay)
 	if err != nil {
 		return digestFailure(err, orgNotFoundMessage)
 	}
@@ -107,7 +107,7 @@ func (s *Server) RemoveOrganizationDigestExtraAddress(ctx context.Context, req a
 
 func extraScheduleJSON(s digest.ExtraSchedule) api.OrganizationDigestExtraSchedule {
 	return api.OrganizationDigestExtraSchedule{
-		Cadence: api.DigestCadence(s.Cadence), Time: timeOfDay(s.Minute), Weekday: weekdayJSON(s.Weekday),
+		Cadence: api.DigestCadence(s.Cadence), Time: timeOfDay(s.Minute), Weekday: weekdayJSON(s.Weekday), MonthDay: s.MonthDay,
 		TimeZone: s.TimeZone, NextDigestAt: s.NextAt,
 	}
 }

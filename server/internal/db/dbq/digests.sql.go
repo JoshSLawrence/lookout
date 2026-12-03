@@ -223,7 +223,7 @@ func (q *Queries) GetAccountAddress(ctx context.Context, id uuid.UUID) (*string,
 }
 
 const getOrganizationDigestSettings = `-- name: GetOrganizationDigestSettings :one
-SELECT organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at, updated_at FROM organization_digest_settings WHERE organization_id = $1 AND account_id = $2
+SELECT organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at, updated_at, month_day FROM organization_digest_settings WHERE organization_id = $1 AND account_id = $2
 `
 
 type GetOrganizationDigestSettingsParams struct {
@@ -245,6 +245,7 @@ func (q *Queries) GetOrganizationDigestSettings(ctx context.Context, arg GetOrga
 		&i.TimeZone,
 		&i.EnabledAt,
 		&i.UpdatedAt,
+		&i.MonthDay,
 	)
 	return i, err
 }
@@ -255,6 +256,7 @@ SELECT m.organization_id, m.account_id, o.name AS organization_name, o.slug AS o
     coalesce(s.cadence, 'off')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(s.time_zone, o.time_zone)::text AS time_zone,
     coalesce(greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = m.organization_id AND r.account_id = m.account_id)), 'epoch')::timestamptz AS period_start
@@ -280,6 +282,7 @@ type GetOrganizationDigestTargetRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	TimeZone         string
 	PeriodStart      time.Time
 }
@@ -302,6 +305,7 @@ func (q *Queries) GetOrganizationDigestTarget(ctx context.Context, arg GetOrgani
 		&i.Cadence,
 		&i.SendMinute,
 		&i.Weekday,
+		&i.MonthDay,
 		&i.TimeZone,
 		&i.PeriodStart,
 	)
@@ -394,6 +398,7 @@ SELECT t.id AS team_id, t.organization_id,
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(s.enabled_at, t.created_at)::timestamptz AS enabled_at,
     (s.team_id IS NOT NULL)::boolean AS saved
 FROM teams t
@@ -412,13 +417,14 @@ type GetTeamDigestSettingsRow struct {
 	Cadence        string
 	SendMinute     int32
 	Weekday        int32
+	MonthDay       int32
 	EnabledAt      time.Time
 	Saved          bool
 }
 
 // A Team's Team digest settings, or the defaults for a Team that has never
-// saved any: weekly, Monday (1) at 08:00 (480), enabled since the Team was
-// created. saved says which.
+// saved any: weekly, Monday (1) at 08:00 (480), with the 1st as its day of
+// the month, enabled since the Team was created. saved says which.
 func (q *Queries) GetTeamDigestSettings(ctx context.Context, arg GetTeamDigestSettingsParams) (GetTeamDigestSettingsRow, error) {
 	row := q.db.QueryRow(ctx, getTeamDigestSettings, arg.OrganizationID, arg.TeamID)
 	var i GetTeamDigestSettingsRow
@@ -428,6 +434,7 @@ func (q *Queries) GetTeamDigestSettings(ctx context.Context, arg GetTeamDigestSe
 		&i.Cadence,
 		&i.SendMinute,
 		&i.Weekday,
+		&i.MonthDay,
 		&i.EnabledAt,
 		&i.Saved,
 	)
@@ -440,6 +447,7 @@ SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organi
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     greatest(coalesce(s.enabled_at, t.created_at),
         (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
 FROM teams t
@@ -463,6 +471,7 @@ type GetTeamDigestTargetRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	PeriodStart      time.Time
 }
 
@@ -481,6 +490,7 @@ func (q *Queries) GetTeamDigestTarget(ctx context.Context, arg GetTeamDigestTarg
 		&i.Cadence,
 		&i.SendMinute,
 		&i.Weekday,
+		&i.MonthDay,
 		&i.PeriodStart,
 	)
 	return i, err
@@ -873,7 +883,7 @@ func (q *Queries) ListDigestEvents(ctx context.Context, arg ListDigestEventsPara
 const listOrganizationDigestRecipients = `-- name: ListOrganizationDigestRecipients :many
 SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
     coalesce(a.email, a.upn)::text AS address, m.role,
-    s.cadence, s.send_minute, s.weekday, s.time_zone,
+    s.cadence, s.send_minute, s.weekday, s.month_day, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
 FROM organization_digest_settings s
@@ -894,6 +904,7 @@ type ListOrganizationDigestRecipientsRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	TimeZone         string
 	PeriodStart      time.Time
 }
@@ -919,6 +930,7 @@ func (q *Queries) ListOrganizationDigestRecipients(ctx context.Context, organiza
 			&i.Cadence,
 			&i.SendMinute,
 			&i.Weekday,
+			&i.MonthDay,
 			&i.TimeZone,
 			&i.PeriodStart,
 		); err != nil {
@@ -935,7 +947,7 @@ func (q *Queries) ListOrganizationDigestRecipients(ctx context.Context, organiza
 const listOrganizationDigestTargets = `-- name: ListOrganizationDigestTargets :many
 SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
     coalesce(a.email, a.upn)::text AS address, m.role,
-    s.cadence, s.send_minute, s.weekday, s.time_zone,
+    s.cadence, s.send_minute, s.weekday, s.month_day, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
 FROM organization_digest_settings s
@@ -956,6 +968,7 @@ type ListOrganizationDigestTargetsRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	TimeZone         string
 	PeriodStart      time.Time
 }
@@ -983,6 +996,7 @@ func (q *Queries) ListOrganizationDigestTargets(ctx context.Context) ([]ListOrga
 			&i.Cadence,
 			&i.SendMinute,
 			&i.Weekday,
+			&i.MonthDay,
 			&i.TimeZone,
 			&i.PeriodStart,
 		); err != nil {
@@ -1002,6 +1016,7 @@ SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organi
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     greatest(coalesce(s.enabled_at, t.created_at),
         (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
 FROM teams t
@@ -1021,6 +1036,7 @@ type ListTeamDigestTargetsRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	PeriodStart      time.Time
 }
 
@@ -1047,6 +1063,7 @@ func (q *Queries) ListTeamDigestTargets(ctx context.Context) ([]ListTeamDigestTa
 			&i.Cadence,
 			&i.SendMinute,
 			&i.Weekday,
+			&i.MonthDay,
 			&i.PeriodStart,
 		); err != nil {
 			return nil, err
@@ -1327,12 +1344,13 @@ func (q *Queries) SetOrganizationTimeZone(ctx context.Context, arg SetOrganizati
 }
 
 const upsertOrganizationDigestSettings = `-- name: UpsertOrganizationDigestSettings :exec
-INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, month_day, time_zone, enabled_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (organization_id, account_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
     weekday = EXCLUDED.weekday,
+    month_day = EXCLUDED.month_day,
     time_zone = EXCLUDED.time_zone,
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now()
@@ -1344,6 +1362,7 @@ type UpsertOrganizationDigestSettingsParams struct {
 	Cadence        string
 	SendMinute     int32
 	Weekday        int32
+	MonthDay       int32
 	TimeZone       string
 	EnabledAt      time.Time
 }
@@ -1355,6 +1374,7 @@ func (q *Queries) UpsertOrganizationDigestSettings(ctx context.Context, arg Upse
 		arg.Cadence,
 		arg.SendMinute,
 		arg.Weekday,
+		arg.MonthDay,
 		arg.TimeZone,
 		arg.EnabledAt,
 	)
@@ -1362,12 +1382,13 @@ func (q *Queries) UpsertOrganizationDigestSettings(ctx context.Context, arg Upse
 }
 
 const upsertTeamDigestSettings = `-- name: UpsertTeamDigestSettings :exec
-INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, enabled_at, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (team_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
     weekday = EXCLUDED.weekday,
+    month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_by = EXCLUDED.updated_by,
     updated_at = now()
@@ -1379,6 +1400,7 @@ type UpsertTeamDigestSettingsParams struct {
 	Cadence        string
 	SendMinute     int32
 	Weekday        int32
+	MonthDay       int32
 	EnabledAt      time.Time
 	UpdatedBy      *uuid.UUID
 }
@@ -1390,6 +1412,7 @@ func (q *Queries) UpsertTeamDigestSettings(ctx context.Context, arg UpsertTeamDi
 		arg.Cadence,
 		arg.SendMinute,
 		arg.Weekday,
+		arg.MonthDay,
 		arg.EnabledAt,
 		arg.UpdatedBy,
 	)

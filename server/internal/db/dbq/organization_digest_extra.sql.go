@@ -134,6 +134,7 @@ SELECT o.time_zone,
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(s.enabled_at, now())::timestamptz AS enabled_at,
     (s.organization_id IS NOT NULL)::boolean AS saved
 FROM organizations o
@@ -146,6 +147,7 @@ type GetOrganizationDigestExtraScheduleRow struct {
 	Cadence    string
 	SendMinute int32
 	Weekday    int32
+	MonthDay   int32
 	EnabledAt  time.Time
 	Saved      bool
 }
@@ -161,6 +163,7 @@ func (q *Queries) GetOrganizationDigestExtraSchedule(ctx context.Context, organi
 		&i.Cadence,
 		&i.SendMinute,
 		&i.Weekday,
+		&i.MonthDay,
 		&i.EnabledAt,
 		&i.Saved,
 	)
@@ -172,6 +175,7 @@ SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organizat
     coalesce(s.cadence, 'off')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     coalesce(greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = o.id AND r.extra_version = $1::text)), 'epoch')::timestamptz AS period_start
 FROM organizations o
@@ -192,6 +196,7 @@ type GetOrganizationDigestExtraTargetRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	PeriodStart      time.Time
 }
 
@@ -210,6 +215,7 @@ func (q *Queries) GetOrganizationDigestExtraTarget(ctx context.Context, arg GetO
 		&i.Cadence,
 		&i.SendMinute,
 		&i.Weekday,
+		&i.MonthDay,
 		&i.PeriodStart,
 	)
 	return i, err
@@ -364,7 +370,7 @@ func (q *Queries) ListOrganizationDigestExtraRecipients(ctx context.Context, arg
 
 const listOrganizationDigestExtraTargets = `-- name: ListOrganizationDigestExtraTargets :many
 SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, o.time_zone,
-    s.cadence, s.send_minute, s.weekday, v.version::text AS version,
+    s.cadence, s.send_minute, s.weekday, s.month_day, v.version::text AS version,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.extra_version = v.version))::timestamptz AS period_start
 FROM organization_digest_extra_schedule s
@@ -383,6 +389,7 @@ type ListOrganizationDigestExtraTargetsRow struct {
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
+	MonthDay         int32
 	Version          string
 	PeriodStart      time.Time
 }
@@ -412,6 +419,7 @@ func (q *Queries) ListOrganizationDigestExtraTargets(ctx context.Context) ([]Lis
 			&i.Cadence,
 			&i.SendMinute,
 			&i.Weekday,
+			&i.MonthDay,
 			&i.Version,
 			&i.PeriodStart,
 		); err != nil {
@@ -474,12 +482,13 @@ func (q *Queries) UpdateOrganizationDigestExtraAddress(ctx context.Context, arg 
 }
 
 const upsertOrganizationDigestExtraSchedule = `-- name: UpsertOrganizationDigestExtraSchedule :exec
-INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, enabled_at, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (organization_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
     weekday = EXCLUDED.weekday,
+    month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now(),
     updated_by = EXCLUDED.updated_by
@@ -490,6 +499,7 @@ type UpsertOrganizationDigestExtraScheduleParams struct {
 	Cadence        string
 	SendMinute     int32
 	Weekday        int32
+	MonthDay       int32
 	EnabledAt      time.Time
 	UpdatedBy      *uuid.UUID
 }
@@ -500,6 +510,7 @@ func (q *Queries) UpsertOrganizationDigestExtraSchedule(ctx context.Context, arg
 		arg.Cadence,
 		arg.SendMinute,
 		arg.Weekday,
+		arg.MonthDay,
 		arg.EnabledAt,
 		arg.UpdatedBy,
 	)

@@ -24,9 +24,10 @@ type DigestData struct {
 	// TeamName is the Team's, for a Team digest, and empty for an
 	// Organization digest.
 	TeamName string `json:"teamName,omitempty"`
-	// Cadence is daily or weekly, or off for a digest whose schedule is
-	// off that someone sent on demand: then no digest is due next, and
-	// NextDigestAt is only where Upcoming stops, OffScheduleHorizon on.
+	// Cadence is daily, weekly or monthly, or off for a digest whose
+	// schedule is off that someone sent on demand: then no digest is due
+	// next, and NextDigestAt is only where Upcoming stops,
+	// OffScheduleHorizon on.
 	Cadence string `json:"cadence"`
 	// TimeZone is the IANA time zone the digest's times are shown in.
 	TimeZone string `json:"timeZone"`
@@ -232,8 +233,8 @@ func DigestCountTone(label string) (string, bool) {
 type digestView struct {
 	// Eyebrow is the cadence's pill and Context.
 	Eyebrow eyebrowView
-	// Cadence is "Weekly digest" or "Daily digest", and Context what the
-	// digest covers and the time zone of its times.
+	// Cadence is "Daily digest", "Weekly digest" or "Monthly digest", and
+	// Context what the digest covers and the time zone of its times.
 	Cadence, Context string
 	Title            string
 	// Subject is the digest's subject: its cadence and title, then how
@@ -363,6 +364,8 @@ func digestSubject(d DigestData, title string) string {
 	switch d.Cadence {
 	case "daily":
 		title = "Daily " + title
+	case "monthly":
+		title = "Monthly " + title
 	case "off":
 	default:
 		title = "Weekly " + title
@@ -404,6 +407,8 @@ func newDigestView(d DigestData) (digestView, error) {
 	switch d.Cadence {
 	case "daily":
 		v.Cadence = "Daily digest"
+	case "monthly":
+		v.Cadence = "Monthly digest"
 	case "off":
 		// No schedule, so no cadence to name.
 		v.Cadence = "Schedule off"
