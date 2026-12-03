@@ -2841,10 +2841,9 @@ export interface paths {
          *     cleared. `fingerprint` is the preview's: if what the transfer does
          *     changed since, it answers 409 `transfer_changed`, and if a binding's
          *     values wouldn't resolve under the receiving Team's defaults, 409
-         *     `transfer_blocked`. While Lookout is cleaning up one of its client
-         *     secrets as an Expired client secret, it answers 409
-         *     `cleanup_in_progress`; one only queued for cleanup is dropped, and
-         *     the receiving Team can ask again. A rotation in progress finishes.
+         *     `transfer_blocked`. A rotation in progress finishes, and so does a
+         *     Clean up expired, whose audit entries go to the Team that claims it
+         *     when they're recorded.
          *     Each Team's Team owners are emailed.
          */
         post: operations["transferAppRegistration"];

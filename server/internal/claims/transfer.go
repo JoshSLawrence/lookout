@@ -15,7 +15,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -53,8 +52,7 @@ import (
 
 // Errors of a transfer, besides tenancy.ErrNotFound, tenancy.ErrForbidden
 // (the giving Team's), tenancy.ErrTeamNotFound (the receiving Team),
-// ErrNotClaimed, ErrConnectionApp, entra.ErrDeletedInEntra and
-// expiredcleanup's RunningError.
+// ErrNotClaimed, ErrConnectionApp and entra.ErrDeletedInEntra.
 var (
 	// ErrSameTeam means the receiving Team is the one that claims the app
 	// registration already.
@@ -223,9 +221,7 @@ type Transferred struct {
 // preview fails with ErrTransferChanged, and one with blocked bindings with
 // *TransferBlockedError.
 //
-// In one transaction it drops the app registration's queued cleanups of
-// Expired client secrets, as a release does, since they were the giving
-// Team's to ask for; clears the bindings' own values of those the
+// In one transaction it clears the bindings' own values of those the
 // receiving Team Locks; moves the claim, and with it the exemptions; and
 // records the audit entry, in both Teams' Activity, and an email to each
 // Team's Team owners.
@@ -283,10 +279,6 @@ func (s *Service) Transfer(ctx context.Context, m tenancy.Membership, appRegistr
 		}
 		if len(p.Blocked) > 0 {
 			return &TransferBlockedError{Team: to.TeamName(), Bindings: p.Blocked}
-		}
-		// The giving Team asked for them; the receiving Team can ask again.
-		if err := expiredcleanup.Yield(ctx, q, app.ID, nil); err != nil {
-			return err
 		}
 		cleared, err := s.clearLockedOwnValues(ctx, q, m.OrgID, app.ID, p)
 		if err != nil {

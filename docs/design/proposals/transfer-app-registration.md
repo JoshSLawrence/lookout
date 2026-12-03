@@ -29,7 +29,6 @@ It's built in two steps, and the first one already meets the owner's use case fo
 | Binding Extra addresses | Stay on their bindings and keep getting those bindings' email. |
 | Team email | From the transfer on, the receiving Team's Recipients get its events and its Team digest covers it. The old Team's stop. Each event's recipients are worked out when the event happens, so nothing needs migrating. |
 | Subscriptions | Unchanged. They belong to Accounts and are matched when an event happens; one filtered by Team follows the claim. |
-| Queued cleanups of Expired client secrets | Dropped (`expiredcleanup.Yield`), as a release drops them: the job checks that the Team that asked still claims the app registration. The receiving Team can ask again. |
 | Activity | The app registration's Activity keeps its whole history. Each Team's Activity keeps what happened while it claimed it, and both get the transfer's entry. |
 
 ### 2.2 Who may do what
@@ -224,7 +223,7 @@ No data is migrated. No existing row changes.
 ### 4.3 Server
 
 - `claims.Service.PreviewTransfer`, `Transfer`, and (slice 3) `AcceptTransfer`, `DeclineTransfer`, `CancelTransfer`.
-- `Transfer` in one transaction: lock the Organization and both Teams (`tenancy.LockTeam`, in ID order), lock the app registration and its claim, check rights again, recompute the preview and compare the fingerprint, then `expiredcleanup.Yield`, clear own values the receiving Team Locks, `UPDATE claims SET team_id…`, cancel a pending Transfer request, record the audit entry and the email events.
+- `Transfer` in one transaction: lock the Organization and both Teams (`tenancy.LockTeam`, in ID order), lock the app registration and its claim, check rights again, recompute the preview and compare the fingerprint, then clear own values the receiving Team Locks, `UPDATE claims SET team_id…`, cancel a pending Transfer request, record the audit entry and the email events.
 - The preview reads each binding's values twice through `rotationpolicy.ResolveTeam`: under the claiming Team and under the receiving Team. No new rule: the one definition in `rotationpolicy` stays the only one.
 - `ReleaseTeam` and `release` cancel pending Transfer requests of the app registration or the Team.
 - `tenancy.ListRequests` and `CountRequests` take the third kind.
@@ -242,7 +241,7 @@ No data is migrated. No existing row changes.
 | `transfer_request.declined` | transfer request | "Declined the transfer request for **payments-api-prod**, from **Platform Engineering** to **Payments**: “We don't run this service.”" |
 | `transfer_request.cancelled` | transfer request | "Cancelled the transfer request for **payments-api-prod**…", with "automatically" and the reason when Lookout did it |
 
-`app_registration.transferred` details: `teamId` and `team` as `{from, to}` pairs (so both link, by `ObjectIDKeys`), `method` (`direct` or `transfer_request`), `transferRequestId`, `bindings` (each `bindingId`, vault, Key Vault secret name, `vaultShared`, and its `changes` with from and to days and sources), `ownValuesCleared`, `exemptions`, `cleanupsDropped`. Its row expands to the list of bindings and changes. The vault's connection stays in admin-only details, as for other binding entries.
+`app_registration.transferred` details: `teamId` and `team` as `{from, to}` pairs (so both link, by `ObjectIDKeys`), `method` (`direct` or `transfer_request`), `transferRequestId`, `bindings` (each `bindingId`, vault, Key Vault secret name, `vaultShared`, and its `changes` with from and to days and sources), `ownValuesCleared`, `exemptions`. Its row expands to the list of bindings and changes. The vault's connection stays in admin-only details, as for other binding entries.
 
 An accepted request writes both `transfer_request.accepted` and `app_registration.transferred`, as an approved claim request writes its decision and its claim.
 
@@ -302,7 +301,7 @@ The owner accepted every recommendation in section 7:
 - Until slice 3, someone who can't manage the receiving Team isn't offered it in the dialog, whose Team search lists only the Teams they manage, and the API refuses them, the preview included (403 `receiving_team_forbidden`): it shows the receiving Team's defaults, Locks and vault sharing, which that Team's own page shows only to its members. So `immediate` is always true for now; whether a Transfer request's sender may see the preview is for slice 3.
 - `AppRegistration.canTransfer` isn't added: the page offers `Transfer…` to whoever may release it, as it already works out for `Release`, unless the app registration is deleted in Entra.
 - Each Team's Team owners get their own `app_registration_transferred` email, so a Team owner of both gets two, each saying what it means for that Team.
-- The audit entry doesn't record `cleanupsDropped`: dropping queued cleanups of Expired client secrets doesn't count them.
+- Clean up expired became synchronous (#508) while this was built, with no queue for a transfer to drop. A cleanup that a transfer overtakes while Lookout calls Entra finishes, and records its entries under the Team that claims the app registration when it records them, holding the claim until it commits.
 - The audit log has no expander for a transfer's row; its sentence ends with what changed: "…, with 3 Rotation bindings and 1 exemption: 2 with setting changes, 1 own value cleared, 1 on a vault not shared with Payments".
 - A Team's Activity reads an entry's `team_id` and `other_team_id` as two branches, each from its own index, so it still reads a page from indexes alone (`TestAuditLogPerformance`, whose seed has transfers naming a second Team).
 
