@@ -16,7 +16,7 @@ import {
   Time,
   type PillTone,
 } from "../../components/ui";
-import { counted, deliveryReasonLabel, deliveryStatusLabel, eventKindLabel } from "../../labels";
+import { deliveryReasonLabel, deliveryStatusLabel, eventKindLabel } from "../../labels";
 import { usePagedList } from "../../usePagedList";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -40,8 +40,6 @@ export function DeliveriesPage() {
   const paged = usePagedList("deliveries", (rows) => deliveriesQuery(orgSlug, rows), {
     items: (p) => p.deliveries,
     total: (p) => p.total,
-    describe: (added, shown, total) =>
-      `${counted(added, "more email")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
     noun: { one: "email", many: "emails" },
     id: (d) => d.id,
   });

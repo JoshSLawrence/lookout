@@ -112,8 +112,6 @@ export function TeamsPage() {
     {
       items: (p) => p.teams,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more Team")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "Team", many: "Teams" },
       id: (t) => t.id,
     },

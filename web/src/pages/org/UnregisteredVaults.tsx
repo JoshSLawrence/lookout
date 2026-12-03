@@ -194,8 +194,6 @@ function VaultsInUse({
     {
       items: (p) => p.vaults,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more unregistered vault")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "unregistered vault", many: "unregistered vaults" },
       id: (v) => v.vaultUri,
     },

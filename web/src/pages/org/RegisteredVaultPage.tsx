@@ -68,7 +68,7 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { clearsTeamDefaultVault, counted, plural } from "../../labels";
+import { clearsTeamDefaultVault, plural } from "../../labels";
 import { usePagedList, type PagedList } from "../../usePagedList";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
@@ -135,8 +135,6 @@ function VaultDetail({
     {
       items: (p) => p.bindings,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more Rotation binding")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "Rotation binding", many: "Rotation bindings" },
       id: (b) => b.id,
     },

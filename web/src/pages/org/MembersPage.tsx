@@ -64,7 +64,7 @@ import {
 } from "../../bulkMembers";
 import { BulkLines } from "../../components/BulkActions";
 import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
-import { counted, invitationStatusLabel, roleLabel } from "../../labels";
+import { invitationStatusLabel, roleLabel } from "../../labels";
 import { cutToMaxLength, matches } from "../../search";
 import { usePagedList, type PagedList } from "../../usePagedList";
 import { useReplaceSearch } from "../../useUrlSearch";
@@ -126,8 +126,6 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
     {
       items: (p) => p.members,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more member")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "member", many: "members" },
       id: (m) => m.account.id,
     },
@@ -150,8 +148,6 @@ function AdminMembersPage({ orgSlug }: { orgSlug: string }) {
     {
       items: (p) => p.invitations,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more Invitation")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "Invitation", many: "Invitations" },
       id: (i) => i.id,
     },

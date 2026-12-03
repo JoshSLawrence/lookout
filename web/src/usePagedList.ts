@@ -178,6 +178,12 @@ function showing(shown: number, total: number | undefined): string {
     : `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}.`;
 }
 
+/** What the hidden status line says once Show more has added some rows, named by noun. */
+function describeFrom(noun: { one: string; many: string } = { one: "row", many: "rows" }) {
+  return (added: number, shown: number, total: number | undefined) =>
+    `${added.toLocaleString()} more ${added === 1 ? noun.one : noun.many} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`;
+}
+
 export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   table: RowsTable,
   options: (
@@ -196,8 +202,11 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     items: (page: TPage) => TItem[];
     /** How many there are in all, from the first page. Without it, the foot counts what's shown. */
     total?: (page: TPage) => number;
-    /** What the hidden status line says once Show more has added some. */
-    describe: (added: number, shown: number, total: number | undefined) => string;
+    /**
+     * What the hidden status line says once Show more has added some: by
+     * default, from noun, "25 more Teams shown. Showing 50 of 60."
+     */
+    describe?: (added: number, shown: number, total: number | undefined) => string;
     /** What one row is, and several, for the notice that the list has changed. */
     noun?: { one: string; many: string };
     /** A row's ID, so a check knows the rows the person's own changes put in place (patchPagedLists). */
@@ -389,7 +398,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     setState((s) => ({ ...s, shown: from + 1 }));
     setResizedTo(undefined);
     setAheadFor(key);
-    setAnnouncement(describe(count, after, totalIn(all)));
+    setAnnouncement((describe ?? describeFrom(noun))(count, after, totalIn(all)));
   };
 
   // Focus goes to the first new row once it's drawn.

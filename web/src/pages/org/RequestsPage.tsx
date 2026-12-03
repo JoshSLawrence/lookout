@@ -65,7 +65,7 @@ import {
   type TableSelection,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
-import { claimRequestStatusLabel, counted } from "../../labels";
+import { claimRequestStatusLabel } from "../../labels";
 import {
   requestItem,
   requestKindLabel,
@@ -336,8 +336,6 @@ function useRequestList(
   return usePagedList("requests", (rows) => requestListQuery(orgSlug, list, filters, rows), {
     items: (p) => p.requests,
     total: (p) => p.total,
-    describe: (added, shown, total) =>
-      `${counted(added, "more request")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
     noun: { one: "request", many: "requests" },
     id: requestKey,
     // Each tab, and Your Teams' section, keeps how many it showed apart.

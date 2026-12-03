@@ -86,7 +86,7 @@ import {
   type Column,
   cx,
 } from "../../components/ui";
-import { counted, teamRoleLabel } from "../../labels";
+import { teamRoleLabel } from "../../labels";
 import { cutToMaxLength, matches } from "../../search";
 import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { usePagedList, type PagedList } from "../../usePagedList";
@@ -191,8 +191,6 @@ export function TeamPage() {
     {
       items: (p) => p.members,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more member")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "member", many: "members" },
       id: (m) => m.account.id,
     },

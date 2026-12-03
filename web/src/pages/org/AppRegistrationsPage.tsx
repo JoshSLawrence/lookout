@@ -323,8 +323,6 @@ export function AppRegistrationList({
     {
       items: (p) => p.appRegistrations,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${added.toLocaleString()} more ${added === 1 ? "app registration" : "app registrations"} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "app registration", many: "app registrations" },
       id: (a) => a.id,
     },

@@ -443,8 +443,6 @@ function Rows({
     {
       items: (p) => p.items,
       total: () => total,
-      describe: (added, shown, all) =>
-        `${added.toLocaleString()} more ${added === 1 ? "row" : "rows"} shown. Showing ${shown.toLocaleString()} of ${(all ?? shown).toLocaleString()}.`,
       id: (i) => i.objectId,
     },
   );
