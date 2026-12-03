@@ -118,7 +118,7 @@ func organizationAdminExtraFailure(err error, m tenancy.Membership) (apiError, e
 	}
 	if e, ok := errors.AsType[*extraaddress.OrganizationMemberError](err); ok {
 		return apiError{status: http.StatusConflict, code: "is_organization_member",
-			message: e.Address + " is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves."}, nil
+			message: e.Address + " is an Organization member. Make them an Organization admin instead."}, nil
 	}
 	switch {
 	case errors.Is(err, extraaddress.ErrLimitReached):
