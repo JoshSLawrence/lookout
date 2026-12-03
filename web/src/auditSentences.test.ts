@@ -1508,8 +1508,8 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
         address: "lookout-admins@contoso.example",
         receives: { routine: false, attention: true, claimRequests: false },
       }),
-      "Added lookout-admins@contoso.example to Organization admin email (Needs attention)",
-      0,
+      "Added [lookout-admins@contoso.example](extra_address x3) to [Organization admin email](organization) (Needs attention)",
+      1,
     ],
     [
       "an extra address of Organization admin email changed",
@@ -1519,8 +1519,8 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
         from: { routine: false, attention: true, claimRequests: false },
         to: { routine: true, attention: true, claimRequests: true },
       }),
-      "Changed what lookout-admins@contoso.example gets of Organization admin email: Routine updates, Needs attention, Claim requests",
-      0,
+      "Changed what [lookout-admins@contoso.example](extra_address x3) gets of [Organization admin email](organization): Routine updates, Needs attention, Claim requests",
+      1,
     ],
     [
       "an extra address of Organization admin email that gets nothing, removed",
@@ -1529,8 +1529,9 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
         address: "lookout-admins@contoso.example",
         receives: { routine: false, attention: false, claimRequests: false },
       }),
-      "Removed lookout-admins@contoso.example from Organization admin email",
-      0,
+      // Gone, so the sentence links the tab it was on, by its words.
+      "Removed lookout-admins@contoso.example from [Organization admin email](organization)",
+      1,
     ],
     // A Team's settings, by the words for them.
     [

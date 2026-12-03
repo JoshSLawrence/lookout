@@ -1,6 +1,6 @@
 # Organization admin email: extra addresses and an Opt-out
 
-**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slice 1 (groups and extra addresses, server) is built**; slices 2 to 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
+**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slices 1 and 2 (groups and extra addresses, server, and the Email page's tab) are built**; slices 3 and 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
 
 **Mockup:** [`admin-email/mock.html`](admin-email/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the Notifications page's new card, the stop link's question, the Email page's new tab with its two tables and its Save, the Add dialog, and the two email footers. Every name in it is a placeholder.
 
@@ -103,7 +103,7 @@ A third card in the page's settings form, after From your Teams: **As an Organiz
 > | | |
 > |---|---|
 > | **Routine updates**: Lookout rotated a connection's client secret | On |
-> | **Needs attention**: A connection, a Registered vault or a Rotation binding has a problem | On |
+> | **Needs attention**: A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret | On |
 > | **Claim requests**: A Team asks to claim an app registration | On |
 >
 > *Footer:* Other Organization admins can see what you turn off. Your Teams and your own Subscriptions still reach you, and you get each email once.
@@ -141,7 +141,7 @@ A third card in the page's settings form, after From your Teams: **As an Organiz
 | No one-click unsubscribe | The same: a `List-Unsubscribe` `mailto:` of the Notification contact, if there is one |
 | A narrowed Allowed domains asks before it blocks addresses | The dry run counts these too, and its question names them: "on Teams, the Organization digest, Organization admin email or Rotation bindings" |
 
-One rule follows the Team's, not the Organization digest's: **an address that's now an Organization admin's email or UPN gets nothing as an extra address**, and is marked Blocked, "Now an Organization admin’s address". The admin path reaches them, under their own choices, so listing an address can't override an Opt-out. An address that's now a plain member's keeps getting the email until it's removed, as the Organization digest's does.
+One rule follows the Team's, not the Organization digest's: **an address that's now an Organization admin's email or UPN gets nothing as an extra address**, and is marked with a neutral Pill, "Now an Organization admin", as a Team's "Now a Team member" is. The admin path reaches them, under their own choices, so listing an address can't override an Opt-out. An address that's now a plain member's keeps getting the email until it's removed, as the Organization digest's does.
 
 **Who.** Only Organization admins see, add, change and remove them. Nobody else learns they exist.
 
@@ -159,12 +159,14 @@ One card, **Who gets Organization admin email**, built as a Team's "Who gets thi
 > Every Organization admin gets it unless they turn it off on their own Notifications page. Extra addresses get what an Organization admin switches on.
 
 1. **Organization admins’ choices**: a table, read-only (D8). Columns: Organization admin, Routine updates, Needs attention, Claim requests. Each cell is On or Off, as in `MemberChoices`; the reader's own row is marked "(you)". Its foot is "Receiving", with "5 of 6" under each group. Under 600px it's a block for each admin, as the Team's is.
-2. **Extra addresses**: a table. Columns: Address, the three groups as switches, Last email, and Remove. A Blocked address has a danger `Pill` and why. The card's footer has `Add an address` (secondary) and "2 of 20".
+2. **Extra addresses**: a table. Columns: Address, the three groups as switches, Last email, and Remove. An address that gets nothing has a `Pill` and why: one outside the Allowed domains is Blocked (danger), and one that's now an Organization admin's own address is "Now an Organization admin" (neutral), as a Team's "Now a Team member" is. The card's footer has `Add an address` (secondary) and "2 of 20".
 
 - **One Save for the tab.** The switches of every address are one `SettingsForm`; the save bar counts them, and Save sends one `PATCH` for each address that changed, then reloads once. This is the Extra addresses tab's pattern (`ExtraAddressesPage.tsx:107`).
 - **Add and Remove are dialogs, at once**, and keep the other changes, as there. Remove asks first: "Remove admins@contoso.example? It stops getting Organization admin email. Lookout doesn’t tell it."
 - **Nothing warns when a group reaches nobody** (D4). The foot says "0 of 6". An info line under the tables says only where the admins' own switches are.
 - The Allowed domains and the Notification contact stay on the Extra addresses tab. The Add dialog names the domains, as a Team's does, and the card's description links there.
+
+**As built in slice 2**, where it follows the code rather than the sketch above. Until slice 4, the card has the extra addresses alone, and says only what's true without an Opt-out: its description is "Every Organization admin gets it. Extra addresses get what an Organization admin switches on, and must be in the Allowed domains.", the footer's line "An address that’s an Organization admin’s own gets nothing here: they get it as an Organization admin.", and the Add dialog's description ends "…should be made an Organization admin instead." (slice 4 adds "so they can choose for themselves"). Blocked reads as the other lists' Pills do: "Blocked: domain not allowed" (danger) with their line on why, and, for an address that's now an Organization admin's own, "Now an Organization admin" (neutral), as a Team's "Now a Team member" is, with a line saying that admin gets the email as one. Last email reads as the Organization digest's Last sent does ("Not emailed yet", a time, "Last email failed"), not as Pills. The field is "Email address" and Remove a ghost `ConfirmDialog`, as the shared dialogs have them. The table is a stacked `Table`, each address a block under 640px. In the audit log, an added or changed address links to the tab while it's listed; once it's removed, those sentences, and the one that removed it, link the words "Organization admin email" to the tab instead.
 
 ### 5.2 The Add dialog
 
@@ -178,7 +180,7 @@ The shared `AddExtraAddress` (`TeamEmail.tsx:999`), with its own words and three
 >
 > **It gets**
 > ☐ Routine updates: Lookout rotated a connection's client secret
-> ☑ Needs attention: A connection, a Registered vault or a Rotation binding has a problem
+> ☑ Needs attention: A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret
 > ☐ Claim requests: A Team asks to claim an app registration
 >
 > ⚠ These emails name connections, Registered vaults, app registrations and Lookout’s errors. Everyone who can read this mailbox will see them.
@@ -323,7 +325,7 @@ All in the Notifications group, with no related object, so only in the Organizat
 | D7 | Where are the addresses managed? | **A new tab on the Email page**, Organization admin email, last | **A second card on the Extra addresses tab.** It keeps every extra address beside the Allowed domains, but that tab would hold three tables, chips and a field, and the admins' choices aren't extra addresses |
 | D8 | Do admins see each other's choices? | **Yes, by name, read-only**, on the new tab, as Team owners see their members'. The owner confirmed it, knowing most people in their Organization are admins | **Counts only** ("5 of 6"): more private, but when a problem reaches nobody, nobody can see who to ask. **Nothing**: then the list's switches are set blind |
 | D9 | What does a new address get? | **Chosen in the Add dialog, starting as Needs attention only.** The owner confirmed it: a list that should get everything has its boxes ticked once, as it's added | **Everything**: the owner's case in one click, but a noisy default for the next Organization. **Needs attention, fixed, changed after in the table**, as it was before a Team's dialog had its checkboxes: then the first notice can be wrong within a minute |
-| D10 | Extra address rules | **The existing ones, exactly**, with the Team's rule that an address that's now an Organization admin's is Blocked | The Organization digest's rule, never blocked: then listing an admin's own address overrides their Opt-out |
+| D10 | Extra address rules | **The existing ones, exactly**, with the Team's rule that an address that's now an Organization admin's gets nothing as an extra address, marked "Now an Organization admin" (neutral), as a Team's "Now a Team member" is | The Organization digest's rule, never blocked: then listing an admin's own address overrides their Opt-out |
 | D11 | A person reached two ways | **The Opt-out removes the Organization admin path only; the paths keep their order.** A Team or a Subscription still reaches them | **The Opt-out stops the event for them altogether**: one switch really means quiet, but it then overrides their own Subscriptions and their Team's choices, which no Opt-out does. **The Team's path first**: a more exact reason, but every admin on a Team sees their footers change for nothing |
 | D12 | The stop link | **In an admin's footer, first; it signs in, asks, and turns off that group.** Its words, as the owner confirmed: "Stop Needs attention emails as an Organization admin", not naming the Organization | No link, only "Manage your notifications": one more click, and the Team's emails would have a link this one lacks |
 | D13 | An admin made a member, then an admin again | **Starts with every group on** | Keep the choices: fewer surprises for someone moved by mistake, but a new admin can then be one who gets nothing, without having chosen it as an admin |

@@ -11,6 +11,7 @@ import type {
   Invitation,
   Management,
   NotificationDelivery,
+  OrganizationAdminEmailGroup,
   OwnershipTransfer,
   Role,
   RotationBinding,
@@ -49,6 +50,28 @@ export const teamEmailGroupKinds: Record<TeamEmailGroup, string> = {
   digest: "The scheduled summary",
   routine: "Heads-up, Rotated, Deletion warning, Deleted",
   attention: "Rotation failed, Broken binding, expiring client secrets",
+};
+
+/** The three groups of Organization admin email, in the order every view shows them. */
+export const adminEmailGroups: OrganizationAdminEmailGroup[] = [
+  "routine",
+  "attention",
+  "claimRequests",
+];
+
+/** How the UI names each group of Organization admin email, in the glossary's words. */
+export const adminEmailGroupLabel: Record<OrganizationAdminEmailGroup, string> = {
+  routine: "Routine updates",
+  attention: "Needs attention",
+  claimRequests: "Claim requests",
+};
+
+/** What each group of Organization admin email holds, in a sentence. */
+export const adminEmailGroupKinds: Record<OrganizationAdminEmailGroup, string> = {
+  routine: "Lookout rotated a connection’s client secret.",
+  attention:
+    "A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret.",
+  claimRequests: "A Team asks to claim an app registration.",
 };
 
 /**
@@ -415,15 +438,7 @@ function describeReceives(receives: unknown): string {
 function describeAdminReceives(receives: unknown): string {
   if (typeof receives !== "object" || receives === null) return "nothing";
   const r = receives as Record<string, unknown>;
-  const on = (
-    [
-      ["routine", "Routine updates"],
-      ["attention", "Needs attention"],
-      ["claimRequests", "Claim requests"],
-    ] as const
-  )
-    .filter(([g]) => r[g] === true)
-    .map(([, label]) => label);
+  const on = adminEmailGroups.filter((g) => r[g] === true).map((g) => adminEmailGroupLabel[g]);
   return on.length === 0 ? "nothing" : on.join(", ");
 }
 
@@ -549,7 +564,13 @@ export interface AuditName {
    * Team's Defaults, or an app registration's Note on its Details tab. It's
    * linked from the page of the object itself.
    */
-  place?: "defaults" | "notifications" | "details" | "extra-addresses" | "key-vaults";
+  place?:
+    | "defaults"
+    | "notifications"
+    | "details"
+    | "extra-addresses"
+    | "organization-admin-email"
+    | "key-vaults";
   /**
    * The app registration of a Rotation binding or a client secret, whose
    * page shows it.
@@ -573,6 +594,13 @@ export interface AuditName {
    * tab, if any one of them may be opened.
    */
   anyOf?: string[];
+  /**
+   * Another name in the sentence these words stand in for, where it isn't
+   * a link: they link only if it doesn't, so the two never link to one
+   * place twice. Such as "Organization admin email", for an extra address
+   * removed since, which its tab no longer shows.
+   */
+  insteadOf?: Pick<AuditName, "type" | "id">;
 }
 
 /** An audit entry's sentence: its words, and the objects it names, in order. */
@@ -741,7 +769,7 @@ function teamSettings(
  */
 function organizationSettings(
   words: string,
-  place: "defaults" | "extra-addresses" | "key-vaults",
+  place: "defaults" | "extra-addresses" | "organization-admin-email" | "key-vaults",
 ): AuditName {
   return { type: "organization", id: "", name: words, words: true, place };
 }
@@ -770,13 +798,30 @@ function request(
 
 /**
  * An extra address an entry names, by its address: a Team's, on the Team's
- * Notifications tab, or the Organization digest's.
+ * Notifications tab, the Organization digest's, or Organization admin
+ * email's, on its tab.
  */
-function extraAddress(e: AuditEntry, of: "team" | "organization"): AuditName | string {
+function extraAddress(
+  e: AuditEntry,
+  of: "team" | "organization" | "organization-admins",
+): AuditName | string {
   const d = e.details;
   // A Team's needs its Team, to say whose tab shows it.
   if (of === "team" && !e.teamId) return text(d, "address");
-  return named("extra_address", text(d, "extraAddressId"), text(d, "address"), e.teamId);
+  const name = named("extra_address", text(d, "extraAddressId"), text(d, "address"), e.teamId);
+  if (of !== "organization-admins" || typeof name === "string") return name;
+  return { ...name, place: "organization-admin-email" };
+}
+
+/**
+ * The words "Organization admin email", for its tab: a link where address,
+ * the extra address the sentence names, isn't one, as once it's removed.
+ */
+function adminEmailWords(address: AuditName | string): AuditName {
+  const words = organizationSettings("Organization admin email", "organization-admin-email");
+  return typeof address === "string"
+    ? words
+    : { ...words, insteadOf: { type: address.type, id: address.id } };
 }
 
 /** Describes an audit entry in a sentence, from its action and details. */
@@ -953,14 +998,20 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Set the ${organizationSettings("Organization digest to extra addresses", "extra-addresses")} to ${describeDigest(d.to)}`;
     case "organization.extra_address_settings_changed":
       return describeExtraAddressSettingsChange(d);
-    // Organization admin email's extra addresses, by address alone until
-    // their tab exists to link to.
-    case "organization.admin_extra_address_added":
-      return `Added ${text(d, "address")} to Organization admin email (${describeAdminReceives(d.receives)})`;
-    case "organization.admin_extra_address_changed":
-      return `Changed what ${text(d, "address")} gets of Organization admin email: ${describeAdminReceives(d.to)}`;
+    // Organization admin email's extra addresses, on the Email page's
+    // Organization admin email tab, which the address links to while it's
+    // there. Once it's removed, the words "Organization admin email" link
+    // the tab instead.
+    case "organization.admin_extra_address_added": {
+      const address = extraAddress(e, "organization-admins");
+      return s`Added ${address} to ${adminEmailWords(address)} (${describeAdminReceives(d.receives)})`;
+    }
+    case "organization.admin_extra_address_changed": {
+      const address = extraAddress(e, "organization-admins");
+      return s`Changed what ${address} gets of ${adminEmailWords(address)}: ${describeAdminReceives(d.to)}`;
+    }
     case "organization.admin_extra_address_removed":
-      return `Removed ${text(d, "address")} from Organization admin email`;
+      return s`Removed ${text(d, "address")} from ${adminEmailWords(text(d, "address"))}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return s`Edited the Note on the Rotation binding ${binding(e, { id: text(d, "bindingId") })} of ${app(e)}`;

@@ -163,7 +163,12 @@ export function auditNamePage(
     }
     case "invitation":
       return { to: "/o/$orgSlug/members", params: { orgSlug }, search: { tab: "invitations" } };
+    // A Team's, on its Notifications tab; Organization admin email's, on
+    // its tab; the Organization digest's, on Extra addresses.
     case "extra_address":
+      if (name.place === "organization-admin-email") {
+        return { to: "/o/$orgSlug/email/organization-admins", params: { orgSlug } };
+      }
       return name.teamId === undefined
         ? { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } }
         : {
@@ -181,6 +186,8 @@ export function auditNamePage(
       switch (name.place) {
         case "extra-addresses":
           return { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } };
+        case "organization-admin-email":
+          return { to: "/o/$orgSlug/email/organization-admins", params: { orgSlug } };
         case "key-vaults":
           return { to: "/o/$orgSlug/key-vaults", params: { orgSlug } };
         default:
@@ -234,7 +241,8 @@ function linkLabel(name: AuditName): string | undefined {
  * undefined for words and for the names that aren't: an object's name after
  * its first link, and any after maxLinks of them. Names link before words
  * for an object (AuditName.words), so where a sentence would have more than
- * maxLinks, words are what's left plain (#294, §12.1).
+ * maxLinks, words are what's left plain (#294, §12.1). Words that stand in
+ * for a name (AuditName.insteadOf) link only where that name doesn't.
  */
 export function sentenceLinks(
   sentence: AuditSentence,
@@ -244,9 +252,13 @@ export function sentenceLinks(
 ): (AuditLink | undefined)[] {
   const out: (AuditLink | undefined)[] = sentence.map(() => undefined);
   const linked = new Set<string>();
+  // The objects linked, whatever their place, for words that stand in for one.
+  const objectsLinked = new Set<string>();
   for (const words of [false, true]) {
     sentence.forEach((part, i) => {
       if (typeof part === "string" || (part.words === true) !== words) return;
+      const standsFor = part.insteadOf;
+      if (standsFor && objectsLinked.has(`${standsFor.type}:${standsFor.id}`)) return;
       // An object's places are each their own link: an app registration,
       // and its Note.
       const key = `${part.type}:${part.id}:${part.place ?? ""}`;
@@ -254,6 +266,7 @@ export function sentenceLinks(
       const link = auditNamePage(orgSlug, part, objects, own);
       if (link === undefined) return;
       linked.add(key);
+      objectsLinked.add(`${part.type}:${part.id}`);
       out[i] = { key, link, label: linkLabel(part) };
     });
   }

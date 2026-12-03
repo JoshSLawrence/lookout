@@ -234,6 +234,27 @@ describe("The Allowed domains and the Notification contact", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("reloads every list whose addresses the domains can block once they save, Organization admin email's too", async () => {
+    useAdmin(settings, 0);
+    const card = await openCard();
+    // Loaded elsewhere earlier, such as on the Organization admin email tab.
+    const adminEmail = ["orgs", "contoso", "organization-admin-email"];
+    client?.setQueryData(adminEmail, {
+      extraAddresses: [],
+      extraAddressLimit: 20,
+      allowedDomains: { anyDomain: false, domains: settings.domains },
+    });
+    expect(client?.getQueryState(adminEmail)?.isInvalidated).toBe(false);
+    await allow(card, "fabrikam.example", "3 members");
+    await save();
+    await waitFor(() => {
+      expect(formStatus()).toHaveTextContent("Saved 1 change.");
+    });
+    await waitFor(() => {
+      expect(client?.getQueryState(adminEmail)?.isInvalidated).toBe(true);
+    });
+  });
+
   it("fails the Save, rather than checking for good, when the dry run gets no answer in 30 seconds", async () => {
     useAdmin(settings);
     server.use(

@@ -62,6 +62,7 @@ import { validateMembersSearch, type MembersSearch } from "./pages/org/membersSe
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { NotificationsPage } from "./pages/org/NotificationsPage";
+import { OrganizationAdminEmailPage } from "./pages/org/OrganizationAdminEmailPage";
 import { RegisteredVaultPage } from "./pages/org/RegisteredVaultPage";
 import { RequestsPage } from "./pages/org/RequestsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
@@ -412,9 +413,9 @@ const defaultsRoute = createRoute({
   component: DefaultsPage,
 });
 
-// The Organization's email, for Organization admins, in three routed tabs:
-// the Mail connection, the Deliveries, and the Organization digest's extra
-// addresses.
+// The Organization's email, for Organization admins, in four routed tabs:
+// the Mail connection, the Deliveries, the Organization digest's extra
+// addresses, and who gets Organization admin email.
 const emailRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/email",
@@ -442,6 +443,14 @@ const extraAddressesRoute = createRoute({
   path: "/extra-addresses",
   staticData: { crumb: "Extra addresses" },
   component: ExtraAddressesPage,
+  errorComponent: ErrorCallout,
+});
+
+const organizationAdminEmailRoute = createRoute({
+  getParentRoute: () => emailRoute,
+  path: "/organization-admins",
+  staticData: { crumb: "Organization admin email" },
+  component: OrganizationAdminEmailPage,
   errorComponent: ErrorCallout,
 });
 
@@ -629,7 +638,12 @@ export const routeTree = rootRoute.addChildren([
       keyVaultConnectionRoute,
       registeredVaultRoute,
       defaultsRoute,
-      emailRoute.addChildren([mailConnectionRoute, deliveriesRoute, extraAddressesRoute]),
+      emailRoute.addChildren([
+        mailConnectionRoute,
+        deliveriesRoute,
+        extraAddressesRoute,
+        organizationAdminEmailRoute,
+      ]),
       oldMailConnectionRoute,
       oldDeliveriesRoute,
       notificationsRoute,

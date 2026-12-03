@@ -250,7 +250,7 @@ legend{padding:0;margin:0 0 8px;font-size:12px;font-weight:500;color:var(--fg-2)
       <p class="lede">What Lookout emails every Organization admin of Contoso, and whether you get it.</p>
       <div class="set first"><div><b data-mark="n-routine">Routine updates</b><small>Lookout rotated a connection’s client secret.</small></div>
         <button type="button" class="switch" role="switch" data-key="n-routine" data-saved="true" aria-label="Routine updates as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
-      <div class="set"><div><b data-mark="n-attention">Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></div>
+      <div class="set"><div><b data-mark="n-attention">Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret.</small></div>
         <button type="button" class="switch" role="switch" data-key="n-attention" data-saved="true" aria-label="Needs attention as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
       <div class="set"><div><b data-mark="n-claims">Claim requests</b><small>A Team asks to claim an app registration, and waits for an Organization admin.</small></div>
         <button type="button" class="switch" role="switch" data-key="n-claims" data-saved="true" aria-label="Claim requests as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
@@ -273,7 +273,7 @@ legend{padding:0;margin:0 0 8px;font-size:12px;font-weight:500;color:var(--fg-2)
       <p class="lede">What Lookout emails every Organization admin of Contoso, and whether you get it.</p>
       <div class="set first"><div><b>Routine updates</b><small>Lookout rotated a connection’s client secret.</small></div>
         <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
-      <div class="set marked"><div><b>Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></div>
+      <div class="set marked"><div><b>Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret.</small></div>
         <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
       <div class="set"><div><b>Claim requests</b><small>A Team asks to claim an app registration, and waits for an Organization admin.</small></div>
         <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
@@ -362,7 +362,7 @@ legend{padding:0;margin:0 0 8px;font-size:12px;font-weight:500;color:var(--fg-2)
             <div class="field"><label for="add-a">Address</label><input class="input" id="add-a" value="lookout-admins@contoso.example"><span class="help">Must be in one of the Allowed domains: contoso.example.</span></div>
             <fieldset><legend>It gets</legend>
               <label class="check"><input type="checkbox"><span>Routine updates<small>Lookout rotated a connection’s client secret.</small></span></label>
-              <label class="check"><input type="checkbox" checked><span>Needs attention<small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></span></label>
+              <label class="check"><input type="checkbox" checked><span>Needs attention<small>A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret.</small></span></label>
               <label class="check"><input type="checkbox"><span>Claim requests<small>A Team asks to claim an app registration.</small></span></label>
             </fieldset>
             <div class="callout warning"><svg class="i"><use href="#i-alert"/></svg><p>These emails name connections, Registered vaults, app registrations and Lookout’s errors. Everyone who can read this mailbox will see them.</p></div>

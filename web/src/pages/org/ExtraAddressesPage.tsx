@@ -273,6 +273,9 @@ export function ExtraAddressesPage() {
         reloads.push(
           queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
           queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["orgs", orgSlug, "organization-admin-email"],
+          }),
         );
       }
       savedNow.clear();

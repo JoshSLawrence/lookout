@@ -158,6 +158,11 @@ export type OrganizationDigestExtra = Schemas["OrganizationDigestExtra"];
 export type OrganizationDigestExtraAddress = Schemas["OrganizationDigestExtraAddress"];
 export type OrganizationDigestExtraVersion = Schemas["OrganizationDigestExtraVersion"];
 export type OrganizationDigestExtraSchedule = Schemas["OrganizationDigestExtraSchedule"];
+export type OrganizationAdminEmail = Schemas["OrganizationAdminEmail"];
+export type OrganizationAdminExtraAddress = Schemas["OrganizationAdminExtraAddress"];
+export type OrganizationAdminEmailReceives = Schemas["OrganizationAdminEmailReceives"];
+/** A group of Organization admin email: Routine updates, Needs attention or Claim requests. */
+export type OrganizationAdminEmailGroup = keyof OrganizationAdminEmailReceives;
 export type ExtraAddressAllowedDomains = Schemas["ExtraAddressAllowedDomains"];
 export type ExtraAddressSettings = Schemas["ExtraAddressSettings"];
 export type ExtraAddressSettingsChange = Schemas["ExtraAddressSettingsChange"];

@@ -3,14 +3,23 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { randomUUID } from "node:crypto";
 
 import { axeInEachTheme, axeViolations } from "./axe";
-import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  createTeam,
+  csrf,
+  inviteMallory,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // One way to save settings (docs/design/direction.md §3, Saving settings): a
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
 // asks first. Each form as its slice moves onto it (#388): Defaults first,
 // then Notifications, a Team's Defaults tab and the Mail connection, a
-// Team's Notifications tab, and Email › Extra addresses.
+// Team's Notifications tab, Email › Extra addresses, and Email ›
+// Organization admin email.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
@@ -1996,6 +2005,257 @@ test.describe("Email › Extra addresses", () => {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await x.leave.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
+// Email › Organization admin email (admin-email.md, slice 2): each extra
+// address's switches are one form, whose Save sends a PATCH for each
+// address that changed; Add and Remove happen in their dialogs.
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Mail
+ * connection at contoso.example, and three extra addresses on Organization
+ * admin email: two at contoso.example, and one at fabrikam.example, which
+ * was allowed when it was added and isn't now, so it's Blocked. Opens the
+ * Email page's Organization admin email tab.
+ */
+async function openAdminEmail(page: Page) {
+  const org = unique("E2E Save Admin");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok(), await mail.text()).toBe(true);
+  const allow = async (domains: string[]) => {
+    const res = await page.request.put(`${api}/extra-address-settings`, {
+      headers,
+      data: { anyDomain: false, domains, version: await settingsVersion(page, api) },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  };
+  await allow(["contoso.example", "fabrikam.example"]);
+  const lists = `admins-${org.suffix}@contoso.example`;
+  const desk = `desk-${org.suffix}@contoso.example`;
+  const vendor = `vendor-${org.suffix}@fabrikam.example`;
+  const ids: string[] = [];
+  for (const address of [lists, desk, vendor]) {
+    // With no groups given, Needs attention only.
+    const res = await page.request.post(`${api}/organization-admin-email/addresses`, {
+      headers,
+      data: { address },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    ids.push(((await res.json()) as { extraAddress: { id: string } }).extraAddress.id);
+  }
+  await allow(["contoso.example"]);
+  const path = `/o/${org.slug}/email/organization-admins`;
+  await page.goto(path);
+  const form = page.getByRole("form", { name: "Organization admin email" });
+  const card = form.getByRole("region", { name: "Who gets Organization admin email" });
+  const switchName = (address: string, group: string) =>
+    new RegExp(`^${group} to ${address.replaceAll(".", "\\.")}( not saved)?$`);
+  const addressSwitch = (address: string, group: string) =>
+    card.getByRole("switch", { name: switchName(address, group) });
+  await expect(addressSwitch(lists, "Needs attention")).toBeChecked();
+  const [idLists = "", idDesk = ""] = ids;
+  return {
+    org,
+    api,
+    path,
+    form,
+    card,
+    lists,
+    desk,
+    vendor,
+    idLists,
+    idDesk,
+    addressSwitch,
+    // An inner locator is queried inside each row, so it starts at the page.
+    row: (address: string) =>
+      card.getByRole("row").filter({
+        has: page.getByRole("switch", { name: switchName(address, "Routine updates") }),
+      }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("Email › Organization admin email", () => {
+  for (const width of [1280, 390]) {
+    test(`nothing is sent until Save, which sends a request for each address changed; Discard sends nothing, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      const a = await openAdminEmail(page);
+      await page.setViewportSize({ width, height: 760 });
+      const writes = recordWrites(page);
+      await expect(a.bar).toHaveCount(0);
+      await expect(a.card.getByRole("status")).toHaveText("3 extra addresses");
+      await expect(a.card).toContainText("3 of 20.");
+
+      // The Blocked address says why, and its switches are off limits.
+      await expect(a.row(a.vendor)).toContainText("Blocked: domain not allowed");
+      for (const group of ["Routine updates", "Needs attention", "Claim requests"]) {
+        await expect(a.addressSwitch(a.vendor, group)).toBeDisabled();
+      }
+
+      await a.addressSwitch(a.lists, "Routine updates").click();
+      await a.addressSwitch(a.lists, "Claim requests").click();
+      await a.addressSwitch(a.desk, "Needs attention").click();
+      await expect(a.bar).toContainText("3 unsaved changes");
+      await expect(a.addressSwitch(a.lists, "Routine updates")).toHaveAccessibleName(
+        `Routine updates to ${a.lists} not saved`,
+      );
+      expect(writes).toEqual([]);
+
+      await a.bar.getByRole("button", { name: "Discard" }).click();
+      await expect(a.status).toHaveText("Discarded 3 changes.");
+      await expect(a.addressSwitch(a.lists, "Routine updates")).not.toBeChecked();
+      await expect(a.addressSwitch(a.desk, "Needs attention")).toBeChecked();
+      expect(writes).toEqual([]);
+
+      await a.addressSwitch(a.lists, "Routine updates").click();
+      await a.addressSwitch(a.lists, "Claim requests").click();
+      await a.addressSwitch(a.desk, "Needs attention").click();
+      if (width === 390) {
+        // Each address is a block, whose switches say what they are, and
+        // the page doesn't scroll sideways.
+        await expect(a.row(a.lists)).toContainText("Claim requests");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+      for (const violation of await axeInEachTheme(page, { include: "main" })) {
+        expect(violation, `axe, with the bar, at ${String(width)}px`).toBeUndefined();
+      }
+      await a.bar.getByRole("button", { name: "Save" }).click();
+      await expect(a.status).toHaveText("Saved 3 changes.");
+      const api = `${a.api}/organization-admin-email/addresses`;
+      expect(writes.toSorted()).toEqual(
+        [`PATCH ${api}/${a.idLists}`, `PATCH ${api}/${a.idDesk}`].toSorted(),
+      );
+      await expect(a.bar).toHaveCount(0, { timeout: 6000 });
+
+      // Saved, a reload asks nothing, and shows the new values.
+      await page.reload();
+      await expect(a.addressSwitch(a.lists, "Routine updates")).toBeChecked();
+      await expect(a.addressSwitch(a.lists, "Needs attention")).toBeChecked();
+      await expect(a.addressSwitch(a.lists, "Claim requests")).toBeChecked();
+      await expect(a.addressSwitch(a.desk, "Needs attention")).not.toBeChecked();
+      await expect(a.bar).toHaveCount(0);
+    });
+  }
+
+  test("Add and Remove happen at once in their dialogs, and keep the other changes unsaved; the audit log links to the tab", async ({
+    page,
+  }) => {
+    const a = await openAdminEmail(page);
+    await a.addressSwitch(a.lists, "Routine updates").click();
+    await a.addressSwitch(a.desk, "Claim requests").click();
+    await expect(a.bar).toContainText("2 unsaved changes");
+    const writes = recordWrites(page);
+
+    // Removing one takes its change with it.
+    await a.card.getByRole("button", { name: `Remove ${a.desk}` }).click();
+    const remove = page.getByRole("dialog", { name: `Remove ${a.desk}?` });
+    await expect(remove).toContainText("It stops getting Organization admin email at once.");
+    await remove.getByRole("button", { name: `Remove ${a.desk}` }).click();
+    await expect(page.getByText(`Removed ${a.desk}.`)).toBeVisible();
+    await expect(a.row(a.desk)).toHaveCount(0);
+    await expect(a.bar).toContainText("1 unsaved change");
+
+    // Adding one saves only itself, with the groups chosen as it's added:
+    // Needs attention only, to start.
+    const added = `oncall-${a.org.suffix}@contoso.example`;
+    await a.card.getByRole("button", { name: "Add an address" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add an address to Organization admin email" });
+    await expect(dialog.getByRole("checkbox", { name: /^Routine updates/ })).not.toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: /^Needs attention/ })).toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: /^Claim requests/ })).not.toBeChecked();
+    await expect(dialog).toContainText("Everyone who can read this mailbox will see them.");
+    const field = dialog.getByRole("textbox", { name: "Email address" });
+    // Avery is an Organization member: the server refuses her own address.
+    await field.fill("avery@contoso.example");
+    await dialog.getByRole("button", { name: "Add address" }).click();
+    await expect(field).toHaveAccessibleDescription(/avery@contoso\.example is an Organization/);
+    await field.fill(added);
+    await dialog.getByRole("checkbox", { name: /^Claim requests/ }).check();
+    for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
+      expect(violation, "axe, in the Add dialog").toBeUndefined();
+    }
+    await dialog.getByRole("button", { name: "Add address" }).click();
+    await expect(page.getByText(`Added ${added}.`)).toBeVisible();
+    await expect(a.addressSwitch(added, "Needs attention")).toBeChecked();
+    await expect(a.addressSwitch(added, "Claim requests")).toBeChecked();
+    await expect(a.addressSwitch(added, "Routine updates")).not.toBeChecked();
+    await expect(a.bar).toContainText("1 unsaved change");
+    await expect(a.addressSwitch(a.lists, "Routine updates")).toBeChecked();
+    await expect(a.card).toContainText("3 of 20.");
+    const api = `${a.api}/organization-admin-email/addresses`;
+    expect(writes).toEqual([`DELETE ${api}/${a.idDesk}`, `POST ${api}`, `POST ${api}`]);
+
+    // The audit log names the address added, which opens this tab, and
+    // the one removed, by the tab's name.
+    await a.bar.getByRole("button", { name: "Discard" }).click();
+    await orgTab(page, "Audit log").click();
+    const addedRow = page.getByRole("row").filter({
+      hasText: `Added ${added} to Organization admin email (Needs attention, Claim requests)`,
+    });
+    await expect(
+      page.getByRole("row").filter({ hasText: `Removed ${a.desk} from Organization admin email` }),
+    ).toBeVisible();
+    await addedRow.getByRole("link", { name: `${added}, extra address` }).click();
+    await expect(page).toHaveURL(new RegExp(`${a.path}$`));
+    await expect(a.addressSwitch(added, "Claim requests")).toBeChecked();
+  });
+
+  test("asks before the Email page's other tab and Back; only Organization admins see it", async ({
+    page,
+    browser,
+  }) => {
+    const a = await openAdminEmail(page);
+    const email = page.getByRole("navigation", { name: "Email" });
+    const deliveries = email.getByRole("link", { name: "Deliveries" });
+    // Back is to Deliveries, an entry of the app's own.
+    await deliveries.click();
+    await email.getByRole("link", { name: "Organization admin email" }).click();
+    await a.addressSwitch(a.lists, "Routine updates").click();
+
+    await deliveries.click();
+    await expect(a.leave).toContainText("You have 1 unsaved change on Organization admin email.");
+    await a.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`${a.path}$`));
+    await expect(a.addressSwitch(a.lists, "Routine updates")).toBeChecked();
+
+    await page.goBack();
+    await expect(a.leave).toBeVisible();
+    await a.leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${a.org.slug}/email/deliveries$`));
+    await page.goForward();
+    await expect(a.addressSwitch(a.lists, "Routine updates")).not.toBeChecked();
+    await expect(a.bar).toHaveCount(0);
+
+    // A member who isn't an Organization admin is told so, and the API
+    // refuses them.
+    const mallory = await inviteMallory(page, browser, a.org);
+    await mallory.goto(a.path);
+    await expect(
+      mallory.getByText(`Only Organization admins can see how ${a.org.name} sends`),
+    ).toBeVisible();
+    await expect(
+      mallory.getByRole("region", { name: "Who gets Organization admin email" }),
+    ).toHaveCount(0);
+    await expect(mallory.getByText(a.lists)).toHaveCount(0);
+    const res = await mallory.request.get(`${a.api}/organization-admin-email`);
+    expect(res.status()).toBe(403);
+    await mallory.context().close();
   });
 });
 

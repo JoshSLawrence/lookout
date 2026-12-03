@@ -518,6 +518,50 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     ]);
   });
 
+  it("opens Organization admin email's extra addresses on its tab, and the tab by its words once one is removed", () => {
+    const organization: AuditObject = { type: "organization", id: "o1" };
+    const address: AuditObject = { type: "extra_address", id: "x3" };
+    const details = {
+      extraAddressId: "x3",
+      address: "lookout-admins@contoso.example",
+      receives: { routine: false, attention: true, claimRequests: false },
+    };
+    const tab = {
+      to: "/o/$orgSlug/email/organization-admins",
+      params: { orgSlug: "contoso" },
+    };
+    const added = at({
+      action: "organization.admin_extra_address_added",
+      target: organization,
+      details,
+    });
+    expect(places(added, [organization, address])).toEqual([
+      { label: "lookout-admins@contoso.example, extra address", ...tab },
+    ]);
+    const changed = at({
+      action: "organization.admin_extra_address_changed",
+      target: organization,
+      details: { ...details, from: details.receives, to: details.receives },
+    });
+    expect(places(changed, [organization, address])).toEqual([
+      { label: "lookout-admins@contoso.example, extra address", ...tab },
+    ]);
+    // Removed since, its address is plain, and the words link the tab instead.
+    expect(places(added, [organization])).toEqual([{ label: undefined, ...tab }]);
+    expect(places(changed, [organization])).toEqual([{ label: undefined, ...tab }]);
+    // A reader who may open neither: nothing links.
+    expect(places(added, [])).toEqual([]);
+    // One removed links the tab it was on, by its words.
+    const removed = at({
+      action: "organization.admin_extra_address_removed",
+      target: organization,
+      details,
+    });
+    expect(places(removed, [organization])).toEqual([{ label: undefined, ...tab }]);
+    // A reader who may not open the Organization's settings: plain.
+    expect(places(removed, [])).toEqual([]);
+  });
+
   it("opens a Team's Defaults and Notifications tabs from its own Activity, where its name is plain", () => {
     const team: AuditObject = { type: "team", id: teamId };
     const settings: AuditObject = { type: "team_settings", id: teamId };
