@@ -15,6 +15,7 @@ import {
   type BulkActionItemState,
   type BulkActionName,
   type BulkSelection,
+  type AuditExportFormat,
   type AuditQuery,
   type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
@@ -973,7 +974,7 @@ export function attachmentName(header: string | null): string | undefined {
 export async function exportOrgAudit(
   orgSlug: string,
   filters: AuditQuery,
-  format: "csv" | "json",
+  format: AuditExportFormat,
 ): Promise<Download> {
   const result = await api.GET("/api/v1/orgs/{orgSlug}/audit/export", {
     params: { path: { orgSlug }, query: { ...filters, format } },

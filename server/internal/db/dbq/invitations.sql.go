@@ -12,6 +12,20 @@ import (
 	"github.com/google/uuid"
 )
 
+const countPendingInvitations = `-- name: CountPendingInvitations :one
+SELECT count(*) AS pending FROM invitations
+WHERE organization_id = $1::uuid AND status = 'pending' AND expires_at > now()
+`
+
+// The Organization's pending Invitations that haven't expired, by the
+// partial index of its pending ones.
+func (q *Queries) CountPendingInvitations(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingInvitations, organizationID)
+	var pending int64
+	err := row.Scan(&pending)
+	return pending, err
+}
+
 const createInvitation = `-- name: CreateInvitation :one
 INSERT INTO invitations (organization_id, email, invited_by, expires_at)
 VALUES ($1, $2, $3, now() + make_interval(secs => $4::integer))

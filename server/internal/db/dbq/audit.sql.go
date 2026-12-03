@@ -12,6 +12,82 @@ import (
 	"github.com/google/uuid"
 )
 
+const auditFilterOwnedActor = `-- name: AuditFilterOwnedActor :one
+SELECT (EXISTS (SELECT 1 FROM organization_members WHERE organization_id = $1::uuid AND account_id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND actor_account_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedActorParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is an Account that's a member of the Organization, or an actor
+// in its audit log, such as a member since removed: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedActor(ctx context.Context, arg AuditFilterOwnedActorParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedActor, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedAppRegistration = `-- name: AuditFilterOwnedAppRegistration :one
+SELECT (EXISTS (SELECT 1 FROM app_registrations WHERE organization_id = $1::uuid AND id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND app_registration_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedAppRegistrationParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is an app registration of the Organization's, now or in its
+// audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedAppRegistration(ctx context.Context, arg AuditFilterOwnedAppRegistrationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedAppRegistration, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedEntraTenant = `-- name: AuditFilterOwnedEntraTenant :one
+SELECT (EXISTS (SELECT 1 FROM entra_tenants WHERE organization_id = $1::uuid AND tenant_id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND entra_tenant_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedEntraTenantParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is the tenant ID of an Entra tenant of the Organization's, now
+// or in its audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedEntraTenant(ctx context.Context, arg AuditFilterOwnedEntraTenantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedEntraTenant, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedTeam = `-- name: AuditFilterOwnedTeam :one
+SELECT (EXISTS (SELECT 1 FROM teams WHERE organization_id = $1::uuid AND id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND team_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedTeamParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is a Team of the Organization's, now or in its audit log, such
+// as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedTeam(ctx context.Context, arg AuditFilterOwnedTeamParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedTeam, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
     app_registration_id, team_id, other_team_id, entra_tenant_id)

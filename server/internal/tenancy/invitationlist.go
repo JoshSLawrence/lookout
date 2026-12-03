@@ -141,8 +141,8 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 	// One snapshot, so the counts and the page agree.
 	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		lq := buildInvitationList(m.OrgID, q)
-		var pending int
-		if err := tx.QueryRow(ctx, invitationsPendingSQL, lq.args).Scan(&pending); err != nil {
+		pending, err := dbq.New(tx).CountPendingInvitations(ctx, m.OrgID)
+		if err != nil {
 			return fmt.Errorf("count pending Invitations: %w", err)
 		}
 		p, err := readPage(ctx, tx, lq, keysetRead[invitationListRow, invitationCursor]{
@@ -155,7 +155,7 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 			return err
 		}
 		out = InvitationList{
-			Total: p.Total, Pending: pending, Next: p.Next, CloseMatches: p.CloseMatches,
+			Total: p.Total, Pending: int(pending), Next: p.Next, CloseMatches: p.CloseMatches,
 			Invitations: make([]dbq.GetInvitationRow, len(p.Rows)),
 		}
 		for i, r := range p.Rows {
@@ -172,11 +172,6 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 	}
 	return out, nil
 }
-
-// invitationsPendingSQL counts the Organization's pending Invitations that
-// haven't expired, by the partial index of its pending ones.
-const invitationsPendingSQL = `SELECT count(*) FROM invitations i
-	WHERE i.organization_id = @org AND i.status = 'pending' AND i.expires_at > now()`
 
 // invitationListColumns are what a page of Invitations has of each, with
 // the Invitation as i and who sent it as inviter.

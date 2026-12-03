@@ -181,43 +181,40 @@ func TestRequestBodiesRejectNestedUnknownFields(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodPut, "/api/v1/orgs/contoso/defaults", body), http.StatusOK)
 }
 
-// A connection, and the fields it must name, are matched whatever the case
-// of their names, as encoding/json matches them: a name in another case is
-// checked as the one in the usual case is, not let through unchecked. One
-// sent more than once, in any case, is refused, since encoding/json would
-// merge the objects field by field.
-func TestDecodingNeedsPresentConnectionsInAnyCase(t *testing.T) {
+// A connection must name its kind and ID, in the case openapi.yaml gives
+// them. A name in another case, which encoding/json would read as the field,
+// is an unknown field, so it can't stand in for one that's left out. A name
+// sent twice is refused, as encoding/json would merge the objects field by
+// field.
+func TestDecodingNeedsPresentConnections(t *testing.T) {
 	t.Parallel()
 	const id = "6f2a4a4e-3c1b-4b8e-9d55-2f0e6c7a1b90"
 	ref := `{"kind": "entra", "id": "` + id + `"}`
 	const (
 		leavesOutBoth = "connection: the body leaves out kind, id: send each of kind, id"
 		leavesOutID   = "connection: the body leaves out id: send each of kind, id"
-		twice         = "the body sends connection more than once, counting names in any case: send it once"
+		unknown       = "the body has an unknown field, whose name isn't repeated in case it holds a secret"
+		twice         = "the body sends connection more than once: send it once"
 	)
-	inAnyCase := []struct{ name, connection, refused string }{
-		{"the usual case", `"connection": ` + ref, ""},
-		{"another case", `"Connection": {"Kind": "entra", "ID": "` + id + `"}`, ""},
+	cases := []struct{ name, connection, refused string }{
+		{"both", `"connection": ` + ref, ""},
+		{"empty", `"connection": {}`, leavesOutBoth},
+		{"no ID", `"connection": {"kind": "entra"}`, leavesOutID},
+		{"a null ID", `"connection": {"kind": "entra", "id": null}`, leavesOutID},
+		{"another case", `"Connection": {"Kind": "entra", "ID": "` + id + `"}`, unknown},
 		// encoding/json folds names as bytes.EqualFold does, so the Kelvin
-		// sign (U+212A), written escaped so that it's seen, is a k.
-		{"a name that folds to it", `"CONNECTION": {"` + "\u212a" + `ind": "entra", "iD": "` + id + `"}`, ""},
-		{"empty, in another case", `"Connection": {}`, leavesOutBoth},
-		{"no ID, in another case", `"CONNECTION": {"kind": "entra"}`, leavesOutID},
-		{"a null ID in another case", `"connection": {"kind": "entra", "Id": null}`, leavesOutID},
-		{"twice, in another case", `"connection": ` + ref + `, "Connection": {}`, twice},
-		{"twice, the last one null", `"connection": ` + ref + `, "Connection": null`, twice},
-		{"twice, in the same case", `"connection": {"kind": "entra"}, "connection": ` + ref, twice},
-		{"its ID twice", `"connection": {"kind": "entra", "id": "` + id + `", "ID": null}`, "connection: the body sends id more than once, counting names in any case: send it once"},
-		{"its kind twice", `"connection": {"kind": "entra", "kind": "key_vault", "id": "` + id + `"}`, "connection: the body sends kind more than once, counting names in any case: send it once"},
+		// sign (U+212A), written escaped so that it's seen, is a k to it.
+		{"a name that folds to it", `"connection": {"` + "\u212a" + `ind": "entra", "id": "` + id + `"}`, unknown},
+		{"its ID in another case", `"connection": {"kind": "entra", "ID": "` + id + `"}`, unknown},
+		{"beside one in another case", `"connection": ` + ref + `, "Connection": {}`, unknown},
+		{"twice", `"connection": {"kind": "entra"}, "connection": ` + ref, twice},
+		{"its ID twice", `"connection": {"kind": "entra", "id": "` + id + `", "id": null}`, "connection: the body sends id more than once: send it once"},
+		{"its kind twice", `"connection": {"kind": "entra", "kind": "key_vault", "id": "` + id + `"}`, "connection: the body sends kind more than once: send it once"},
 	}
-	type decoded = func(body string) error
-	decode := func(v any) decoded {
-		return func(body string) error { return runtime.JSONUnmarshalRead(strings.NewReader(body), v) }
-	}
-	check := func(t *testing.T, what string, body string, into decoded, refused string) {
+	check := func(t *testing.T, what, body string, into any, refused string) {
 		t.Helper()
 		got := ""
-		if err := into(body); err != nil {
+		if err := runtime.JSONUnmarshalRead(strings.NewReader(body), into); err != nil {
 			got = err.Error()
 		}
 		if got != refused {
@@ -226,49 +223,113 @@ func TestDecodingNeedsPresentConnectionsInAnyCase(t *testing.T) {
 	}
 
 	t.Run("registering a vault", func(t *testing.T) {
-		for _, tc := range inAnyCase {
+		for _, tc := range cases {
 			body := `{"name": "Payments", "vaultUri": "https://contoso.vault.azure.net/", "sharing": {"allTeams": true}, ` + tc.connection + `}`
-			check(t, tc.name, body, decode(new(api.RegisterKeyVaultRequest)), tc.refused)
+			check(t, tc.name, body, new(api.RegisterKeyVaultRequest), tc.refused)
 		}
+		check(t, "no connection", `{"name": "Payments", "vaultUri": "https://contoso.vault.azure.net/", "sharing": {"allTeams": true}}`,
+			new(api.RegisterKeyVaultRequest), "the body leaves out connection: send each of name, vaultUri, connection, sharing")
 	})
 	t.Run("changing a vault", func(t *testing.T) {
-		for _, tc := range inAnyCase {
-			check(t, tc.name, `{"version": 1, `+tc.connection+`}`, decode(new(api.UpdateRegisteredVaultRequest)), tc.refused)
+		for _, tc := range cases {
+			check(t, tc.name, `{"version": 1, `+tc.connection+`}`, new(api.UpdateRegisteredVaultRequest), tc.refused)
 		}
-		// Left out, or null, it isn't changed.
-		check(t, "no connection", `{"version": 1}`, decode(new(api.UpdateRegisteredVaultRequest)), "")
-		check(t, "a null connection in another case", `{"version": 1, "Connection": null}`, decode(new(api.UpdateRegisteredVaultRequest)), "")
+		// Left out, it isn't changed. It mayn't be null.
+		check(t, "no connection", `{"version": 1}`, new(api.UpdateRegisteredVaultRequest), "")
+		check(t, "a null connection", `{"version": 1, "connection": null}`, new(api.UpdateRegisteredVaultRequest),
+			"the body sends connection as null, which openapi.yaml doesn't allow: send a value, or leave it out")
 	})
 	t.Run("the setting for unregistered vaults", func(t *testing.T) {
 		const field = "unregisteredVaultConnection"
-		for _, tc := range inAnyCase {
-			// The connection is that field here, so the names of it in
-			// another case are those of the field.
-			connection := strings.NewReplacer(`"connection"`, `"`+field+`"`, `"Connection"`, `"UnregisteredVaultConnection"`, `"CONNECTION"`, `"UNREGISTEREDVAULTCONNECTION"`).Replace(tc.connection)
-			refused := strings.ReplaceAll(strings.ReplaceAll(tc.refused, "connection:", field+":"), "sends connection", "sends "+field)
-			check(t, tc.name, `{"unregisteredVaults": "allowed", "version": 1, `+connection+`}`, decode(new(api.UpdateKeyVaultSettingsRequest)), refused)
+		for _, tc := range cases {
+			// The connection is that field here.
+			connection := strings.NewReplacer(`"connection"`, `"`+field+`"`, `"Connection"`, `"UnregisteredVaultConnection"`).Replace(tc.connection)
+			refused := strings.NewReplacer("connection:", field+":", "sends connection", "sends "+field).Replace(tc.refused)
+			check(t, tc.name, `{"unregisteredVaults": "allowed", "version": 1, `+connection+`}`, new(api.UpdateKeyVaultSettingsRequest), refused)
 		}
 		for _, tc := range []struct{ name, body, refused string }{
 			{"null", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null}`, ""},
-			{"null, in another case", `{"unregisteredVaults": "allowed", "version": 1, "UnregisteredVaultConnection": null}`, ""},
 			{"left out", `{"unregisteredVaults": "allowed", "version": 1}`, "the body leaves out unregisteredVaultConnection: send it, or null"},
+			{"null, in another case", `{"unregisteredVaults": "allowed", "version": 1, "UnregisteredVaultConnection": null}`, unknown},
 			// The long s (U+017F) is an s, to encoding/json too.
-			{"null, in a name that folds to it", `{"unregisteredVaults": "allowed", "version": 1, "unregi` + "\u017f" + `teredVaultConnection": null}`, ""},
-			{"empty, in a name that folds to it", `{"unregisteredVaults": "allowed", "version": 1, "unregi` + "\u017f" + `teredVaultConnection": {}}`,
-				field + ": the body leaves out kind, id: send each of kind, id"},
-			{"null twice", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null, "UnregisteredVaultConnection": null}`, "the body sends unregisteredVaultConnection more than once, counting names in any case: send it once"},
+			{"null, in a name that folds to it", `{"unregisteredVaults": "allowed", "version": 1, "unregi` + "\u017f" + `teredVaultConnection": null}`, unknown},
+			{"null twice", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null, "unregisteredVaultConnection": null}`, "the body sends unregisteredVaultConnection more than once: send it once"},
 		} {
-			check(t, tc.name, tc.body, decode(new(api.UpdateKeyVaultSettingsRequest)), tc.refused)
+			check(t, tc.name, tc.body, new(api.UpdateKeyVaultSettingsRequest), tc.refused)
 		}
 	})
 }
 
-// TestConnectionNamesInAnyCase sends each body that names a connection with
-// its names in another case, as encoding/json matches them: one that leaves
-// out the connection's kind or ID is refused, naming what's missing, as it is
-// in the usual case, and changes nothing. So is one that sends a connection
-// twice.
-func TestConnectionNamesInAnyCase(t *testing.T) {
+// A client secret in a Subscription's rule, two objects down in a saved
+// Subscription and one down in a preview, must name both its IDs, in the
+// case openapi.yaml gives them: left out or null, they'd otherwise read as
+// the nil UUID. A name in another case is an unknown field, and one sent
+// twice is refused, as encoding/json would merge them.
+func TestDecodingNeedsPresentClientSecrets(t *testing.T) {
+	t.Parallel()
+	const id = "6f2a4a4e-3c1b-4b8e-9d55-2f0e6c7a1b90"
+	both := `{"appRegistrationId": "` + id + `", "keyId": "` + id + `"}`
+	const (
+		leavesOutBoth = "clientSecret: the body leaves out appRegistrationId, keyId: send each of appRegistrationId, keyId"
+		leavesOutKey  = "clientSecret: the body leaves out keyId: send each of appRegistrationId, keyId"
+		unknown       = "the body has an unknown field, whose name isn't repeated in case it holds a secret"
+	)
+	check := func(t *testing.T, body string, into any, refused string) {
+		t.Helper()
+		got := ""
+		if err := runtime.JSONUnmarshalRead(strings.NewReader(body), into); err != nil {
+			got = err.Error()
+		}
+		if got != refused {
+			t.Errorf("%s: got %q, want %q", body, got, refused)
+		}
+	}
+	// Each rule is a preview's body, and the rule of a saved Subscription,
+	// whose refusal names the client secret as rule.clientSecret.
+	for _, tc := range []struct{ name, rule, refused string }{
+		{"both", `{"clientSecret": ` + both + `}`, ""},
+		{"no client secret", `{}`, ""},
+		{"a null client secret", `{"clientSecret": null}`, "the body sends clientSecret as null, which openapi.yaml doesn't allow: send a value, or leave it out"},
+		{"empty", `{"clientSecret": {}}`, leavesOutBoth},
+		{"no key ID", `{"clientSecret": {"appRegistrationId": "` + id + `"}}`, leavesOutKey},
+		{"a null key ID", `{"clientSecret": {"appRegistrationId": "` + id + `", "keyId": null}}`, leavesOutKey},
+		{"in another case", `{"CLIENTSECRET": {"AppRegistrationID": "` + id + `", "KeyID": "` + id + `"}}`, unknown},
+		{"empty, in another case", `{"ClientSecret": {}}`, unknown},
+		{"its key ID in another case", `{"clientSecret": {"appRegistrationId": "` + id + `", "KeyId": "` + id + `"}}`, unknown},
+		{"its key ID twice", `{"clientSecret": {"appRegistrationId": "` + id + `", "keyId": "` + id + `", "keyId": null}}`, "clientSecret: the body sends keyId more than once: send it once"},
+		{"the client secret twice", `{"clientSecret": ` + both + `, "clientSecret": {}}`, "the body sends clientSecret more than once: send it once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, tc.rule, new(api.SubscriptionRule), tc.refused)
+			saved := tc.refused
+			switch {
+			case strings.HasPrefix(tc.refused, "clientSecret:"):
+				saved = "rule." + tc.refused
+			case strings.HasPrefix(tc.refused, "the body sends clientSecret more"):
+				saved = "rule: " + tc.refused
+			case strings.HasPrefix(tc.refused, "the body sends clientSecret as null"):
+				saved = strings.Replace(tc.refused, "clientSecret", "rule.clientSecret", 1)
+			}
+			check(t, `{"eventKinds": ["expired"], "rule": `+tc.rule+`}`, new(api.SubscriptionRequest), saved)
+		})
+	}
+	for _, tc := range []struct{ name, body, refused string }{
+		{"the rule in another case", `{"eventKinds": ["expired"], "RULE": {"clientSecret": {}}}`, unknown},
+		{"a null rule", `{"eventKinds": ["expired"], "rule": null}`, "the body leaves out rule: send each of eventKinds, rule"},
+		{"no rule", `{"eventKinds": ["expired"]}`, "the body leaves out rule: send each of eventKinds, rule"},
+		{"the rule twice", `{"eventKinds": ["expired"], "rule": {"clientSecret": ` + both + `}, "rule": {"clientSecret": {}}}`, "the body sends rule more than once: send it once"},
+	} {
+		check(t, tc.body, new(api.SubscriptionRequest), tc.refused)
+	}
+}
+
+// TestConnectionNames sends each body that names a connection with its
+// names in another case, which encoding/json would read as the fields: each
+// is refused as having an unknown field, as openapi.yaml names them in one
+// case only, and changes nothing, even one that says all it must. So is one
+// that leaves out the connection's kind or ID, naming what's missing, and one
+// that sends a connection twice.
+func TestConnectionNames(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrgWith(t, harnessOptions{invalidRequests: true})
 	h := o.h
@@ -291,7 +352,8 @@ func TestConnectionNamesInAnyCase(t *testing.T) {
 	const (
 		leavesOutBoth = "the body leaves out kind, id: send each of kind, id"
 		leavesOutID   = "the body leaves out id: send each of kind, id"
-		twice         = "more than once, counting names in any case: send it once"
+		unknown       = "the body has an unknown field"
+		twice         = "more than once: send it once"
 	)
 	beforeVault, beforeSettings := o.vaultDetail(vault.Id).Vault, h.keyVaultSettings(o.avery, "contoso")
 	for _, tc := range []struct {
@@ -299,17 +361,21 @@ func TestConnectionNamesInAnyCase(t *testing.T) {
 		body                 func(string) string
 		connection, says     string
 	}{
-		{"registering with an empty connection", http.MethodPost, keyVaultsPath, register, `"Connection": {}`, "connection: " + leavesOutBoth},
-		{"registering with no ID", http.MethodPost, keyVaultsPath, register, `"Connection": {"kind": "entra"}`, "connection: " + leavesOutID},
-		{"registering with two connections", http.MethodPost, keyVaultsPath, register, `"connection": ` + contoso + `, "Connection": {}`, "sends connection " + twice},
-		{"changing to an empty connection", http.MethodPatch, keyVaultPath(vault.Id), change, `"Connection": {}`, "connection: " + leavesOutBoth},
-		{"changing to no Entra tenant", http.MethodPatch, keyVaultPath(vault.Id), change, `"CONNECTION": {"kind": "entra"}`, "connection: " + leavesOutID},
-		{"changing to no Key Vault connection", http.MethodPatch, keyVaultPath(vault.Id), change, `"Connection": {"kind": "key_vault"}`, "connection: " + leavesOutID},
-		{"changing to two connections", http.MethodPatch, keyVaultPath(vault.Id), change, `"connection": ` + contoso + `, "Connection": {"kind": "entra"}`, "sends connection " + twice},
-		{"changing to a connection with two IDs", http.MethodPatch, keyVaultPath(vault.Id), change, fmt.Sprintf(`"connection": {"kind": "entra", "id": %q, "ID": null}`, o.contoso), "connection: the body sends id " + twice},
-		{"setting an empty connection", http.MethodPatch, settingsPath, setting, `"UnregisteredVaultConnection": {}`, "unregisteredVaultConnection: " + leavesOutBoth},
-		{"setting no ID", http.MethodPatch, settingsPath, setting, `"UnregisteredVaultConnection": {"kind": "key_vault"}`, "unregisteredVaultConnection: " + leavesOutID},
-		{"setting two connections", http.MethodPatch, settingsPath, setting, `"unregisteredVaultConnection": null, "UnregisteredVaultConnection": ` + contoso, "sends unregisteredVaultConnection " + twice},
+		{"registering with an empty connection", http.MethodPost, keyVaultsPath, register, `"connection": {}`, "connection: " + leavesOutBoth},
+		{"registering with no ID", http.MethodPost, keyVaultsPath, register, `"connection": {"kind": "entra"}`, "connection: " + leavesOutID},
+		{"registering with a connection in another case", http.MethodPost, keyVaultsPath, register, fmt.Sprintf(`"Connection": {"Kind": "entra", "ID": %q}`, o.contoso), unknown},
+		{"registering with two connections", http.MethodPost, keyVaultsPath, register, `"connection": ` + contoso + `, "connection": {}`, "sends connection " + twice},
+		{"changing to an empty connection", http.MethodPatch, keyVaultPath(vault.Id), change, `"connection": {}`, "connection: " + leavesOutBoth},
+		{"changing to no Entra tenant", http.MethodPatch, keyVaultPath(vault.Id), change, `"connection": {"kind": "entra"}`, "connection: " + leavesOutID},
+		{"changing to no Key Vault connection", http.MethodPatch, keyVaultPath(vault.Id), change, `"connection": {"kind": "key_vault"}`, "connection: " + leavesOutID},
+		{"changing to a connection in another case", http.MethodPatch, keyVaultPath(vault.Id), change, fmt.Sprintf(`"Connection": {"KIND": "entra", "Id": %q}`, o.contoso), unknown},
+		{"changing to an ID in another case", http.MethodPatch, keyVaultPath(vault.Id), change, fmt.Sprintf(`"connection": {"kind": "entra", "ID": %q}`, o.contoso), unknown},
+		{"changing to two connections", http.MethodPatch, keyVaultPath(vault.Id), change, `"connection": ` + contoso + `, "connection": {"kind": "entra"}`, "sends connection " + twice},
+		{"changing to a connection with two IDs", http.MethodPatch, keyVaultPath(vault.Id), change, fmt.Sprintf(`"connection": {"kind": "entra", "id": %q, "id": null}`, o.contoso), "connection: the body sends id " + twice},
+		{"setting an empty connection", http.MethodPatch, settingsPath, setting, `"unregisteredVaultConnection": {}`, "unregisteredVaultConnection: " + leavesOutBoth},
+		{"setting no ID", http.MethodPatch, settingsPath, setting, `"unregisteredVaultConnection": {"kind": "key_vault"}`, "unregisteredVaultConnection: " + leavesOutID},
+		{"setting no connection in another case", http.MethodPatch, settingsPath, setting, `"UnregisteredVaultConnection": null`, unknown},
+		{"setting two connections", http.MethodPatch, settingsPath, setting, `"unregisteredVaultConnection": null, "unregisteredVaultConnection": ` + contoso, "sends unregisteredVaultConnection " + twice},
 	} {
 		res := send(tc.method, tc.target, tc.body(tc.connection))
 		if res.StatusCode != http.StatusBadRequest {
@@ -330,9 +396,8 @@ func TestConnectionNamesInAnyCase(t *testing.T) {
 		t.Errorf("a refusal changed the setting from %+v to %+v", beforeSettings, got)
 	}
 
-	// Names in another case that say all they must are taken, as encoding/json
-	// takes them.
-	wantStatus(t, send(http.MethodPatch, keyVaultPath(vault.Id), change(fmt.Sprintf(`"Connection": {"KIND": "entra", "Id": %q}`, o.contoso))), http.StatusOK)
-	wantStatus(t, send(http.MethodPatch, settingsPath, setting(`"UnregisteredVaultConnection": null`)), http.StatusOK)
-	wantStatus(t, send(http.MethodPost, keyVaultsPath, register(fmt.Sprintf(`"Connection": {"Kind": "entra", "ID": %q}`, o.contoso))), http.StatusCreated)
+	// In openapi.yaml's case, they're taken.
+	wantStatus(t, send(http.MethodPatch, keyVaultPath(vault.Id), change(`"connection": `+contoso)), http.StatusOK)
+	wantStatus(t, send(http.MethodPatch, settingsPath, setting(`"unregisteredVaultConnection": null`)), http.StatusOK)
+	wantStatus(t, send(http.MethodPost, keyVaultsPath, register(`"connection": `+contoso)), http.StatusCreated)
 }

@@ -5,7 +5,16 @@ info:
   description: |
     The HTTP API behind the Lookout web app. This file is the source of truth:
     the Go server interfaces and the TypeScript client are generated from it,
-    and tests validate every request and response against it.
+    the server checks each request body against it, and tests validate every
+    request and response against it.
+
+    **Request bodies.** A JSON request body must send what its schema here
+    says: each field it requires, null only where it allows null, no field it
+    doesn't name, with each name in the case given here, and no name twice in
+    one object. One that doesn't is refused with 400 `bad_request`, naming
+    what's missing, or saying it has an unknown field without repeating the
+    name. The values themselves, such as their lengths, patterns and
+    ranges, are checked by each operation, with error codes of its own.
 
     **Sessions.** Signing in sets an HttpOnly, Secure, SameSite=Lax session
     cookie, `__Host-lookout_session`. It's an opaque reference to a row in

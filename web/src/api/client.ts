@@ -25,6 +25,10 @@ export type AuditQuery = Omit<
   NonNullable<paths["/api/v1/orgs/{orgSlug}/audit"]["get"]["parameters"]["query"]>,
   "cursor" | "limit"
 >;
+/** A download's file format, as GET .../audit/export takes it. */
+export type AuditExportFormat = NonNullable<
+  paths["/api/v1/orgs/{orgSlug}/audit/export"]["get"]["parameters"]["query"]
+>["format"];
 export type EntraTenant = Schemas["EntraTenant"];
 export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
@@ -230,11 +234,12 @@ export function setCsrfToken(token: string | undefined) {
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// Through api, so typed: csrfMiddleware, its only middleware, passes a GET
+// straight on, so fetching the token can't call it back.
 async function fetchCsrfToken(): Promise<string | undefined> {
-  const response = await globalThis.fetch(new URL("/api/v1/me", window.location.origin));
-  if (!response.ok) return undefined;
-  const me = (await response.json()) as Me;
-  csrfToken = me.csrfToken;
+  const { data } = await api.GET("/api/v1/me");
+  if (!data) return undefined;
+  csrfToken = data.csrfToken;
   return csrfToken;
 }
 
