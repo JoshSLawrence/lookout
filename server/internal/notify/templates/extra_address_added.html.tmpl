@@ -1,5 +1,6 @@
 {{define "preheader"}}
 {{- if .OrganizationDigest}}An Organization admin of {{.OrganizationName}} added {{.Address}} to the Organization digest in Lookout.
+{{- else if .OrganizationAdmins}}An Organization admin of {{.OrganizationName}} added {{.Address}} to Organization admin email in Lookout.
 {{- else if and .RotationBinding .ByOrganizationAdmin}}An Organization admin of {{.OrganizationName}} added {{.Address}} to a Rotation binding of {{.AppRegistrationName}} in Lookout.
 {{- else if .RotationBinding}}A Team owner of the {{.TeamName}} Team added {{.Address}} to a Rotation binding of {{.AppRegistrationName}} in Lookout.
 {{- else if .ByOrganizationAdmin}}An Organization admin of {{.OrganizationName}} added {{.Address}} to the Team’s email in Lookout.
@@ -17,6 +18,16 @@
   (row "Organization digest" "text" .DigestSchedule)
   (and (not .AdminVersion) (row "Version" "text" "The Member version: what an Organization member’s digest says"))
   (and .AdminVersion (row "Version" "text" "The Admin version: what an Organization member’s digest says, and problems with the Organization’s connections")))}}
+{{- else if .OrganizationAdmins -}}
+{{template "eyebrow" (eyebrow (pill "info" "Extra address") "Organization admin email")}}
+{{template "title" (printf "This address now gets %s’s Organization admin email" .OrganizationName)}}
+{{template "lede" (rich (printf "An Organization admin of %s added " .OrganizationName) (strong .Address) (printf " to the email Lookout sends to every Organization admin of %s. Lookout tracks and rotates %s’s app registration client secrets." .OrganizationName .OrganizationName))}}
+{{template "lede" "It will get:"}}
+{{template "deftable" (deftable "What this address gets"
+  (row "Routine updates" "strong-with-sub" (onOff .Routine) "Lookout rotated a connection’s client secret")
+  (row "Needs attention" "strong-with-sub" (onOff .Attention) "A connection, a Registered vault or a Rotation binding has a problem")
+  (row "Claim requests" "strong-with-sub" (onOff .ClaimRequests) "A Team asks to claim an app registration"))}}
+{{template "lede" "These emails name connections, Registered vaults, app registrations and Lookout’s errors."}}
 {{- else if .RotationBinding -}}
 {{template "eyebrow" (eyebrow (pill "info" "Extra address") (printf "%s Team" .TeamName))}}
 {{template "title" (printf "This address was added to a Rotation binding of %s" .AppRegistrationName)}}

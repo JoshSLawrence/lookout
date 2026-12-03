@@ -232,7 +232,10 @@ type Event struct {
 	// address.
 	Addresses []string
 	// OrganizationAdmins sends it to every Organization admin, as they are
-	// when it's delivered (OrganizationAdmins, the Resolver).
+	// when it's delivered (OrganizationAdmins, the Resolver), and to
+	// Organization admin email's extra addresses that get its group
+	// (OrganizationAdminExtraAddresses). Its kind must be in a group of
+	// Organization admin email (AdminGroupOf), or Record refuses it.
 	OrganizationAdmins bool
 	// TeamOwnersOf, if set, sends it to the Team owners of that Team, as
 	// they are when it's delivered (TeamOwners).
@@ -316,6 +319,9 @@ func insertEventAs(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event
 	}
 	if _, ok := kinds[e.Kind]; !ok && !e.DigestOnly {
 		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q has no templates", e.Kind)
+	}
+	if e.OrganizationAdmins && !e.DigestOnly && AdminGroupOf(e.Kind) == GroupNone {
+		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q goes to Organization admins but is in no group of Organization admin email: add it to adminGroups (groups.go)", e.Kind)
 	}
 	data, err := json.Marshal(e.Data)
 	if err != nil {

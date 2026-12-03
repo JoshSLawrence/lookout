@@ -44,11 +44,14 @@ LIMIT 50;
 
 -- name: ListOrganizationExtraAddresses :many
 -- Every extra address in the Organization: its Teams', its Organization
--- digest's and its Rotation bindings', once for each list it's on, to
--- count how many a change to the Allowed domains would block.
+-- digest's, Organization admin email's and its Rotation bindings', once for
+-- each list it's on, to count how many a change to the Allowed domains
+-- would block.
 SELECT x.address FROM team_extra_addresses x WHERE x.organization_id = @organization_id
 UNION ALL
 SELECT o.address FROM organization_digest_extra_addresses o WHERE o.organization_id = @organization_id
+UNION ALL
+SELECT a.address FROM organization_admin_extra_addresses a WHERE a.organization_id = @organization_id
 UNION ALL
 SELECT r.address::text FROM rotation_bindings b, unnest(b.extra_recipients) AS r (address)
 WHERE b.organization_id = @organization_id;

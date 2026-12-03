@@ -75,6 +75,7 @@ func textTemplateFuncs() map[string]any {
 		"elapsed":         c["elapsed"],
 		"connectionFrame": c["connectionFrame"],
 		"clause":          c["clause"],
+		"onOff":           c["onOff"],
 	}
 	maps.Copy(m, textFuncs())
 	return m

@@ -43,6 +43,11 @@ const (
 	// Organization admin added to the Organization digest, and the first
 	// notice that tells it so.
 	ReasonOrganizationDigestAddress ReasonKind = "organization_digest_address"
+	// ReasonOrganizationAdminAddress is one of the extra addresses an
+	// Organization admin added to Organization admin email
+	// (OrganizationAdminExtraAddresses), and the first notice that tells it
+	// so.
+	ReasonOrganizationAdminAddress ReasonKind = "organization_admin_address"
 	// ReasonInvitee is the address an Invitation invites.
 	ReasonInvitee ReasonKind = "invitee"
 	// ReasonRequester is the Account that made a Membership request.
@@ -55,7 +60,8 @@ const (
 // Reasons are every reason but ReasonNone, as the database allows them.
 var Reasons = []ReasonKind{
 	ReasonTeamMember, ReasonTeamOwner, ReasonTeamRecipient, ReasonTeamAddress, ReasonSubscription, ReasonOrganizationAdmin,
-	ReasonOrganizationDigest, ReasonOrganizationDigestAddress, ReasonInvitee, ReasonRequester, ReasonTest,
+	ReasonOrganizationDigest, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress, ReasonInvitee, ReasonRequester,
+	ReasonTest,
 }
 
 // Reason is why an email went to its recipient, as its footer says.
@@ -93,6 +99,8 @@ func explicitReason(k Kind, raw []byte) ReasonKind {
 			return ReasonOrganizationDigestAddress
 		case ExtraAddressListRotationBinding:
 			return ReasonTeamRecipient
+		case ExtraAddressListOrganizationAdmins:
+			return ReasonOrganizationAdminAddress
 		}
 		return ReasonTeamAddress
 	case KindRotated, KindRotationFailed, KindDeleted, KindBrokenBinding, KindDeletedInEntra,
@@ -144,7 +152,8 @@ type reasonView struct {
 	// under LOOKOUT_PUBLIC_BASE_URL (StopPath).
 	Stop buttonView
 	// ExtraAddress is whether the recipient is an extra address: a Team's,
-	// a Rotation binding's or the Organization digest's. It can't sign in,
+	// a Rotation binding's, the Organization digest's or Organization admin
+	// email's. It can't sign in,
 	// so its footer links only to Open Lookout: no "Manage your
 	// notifications", and no link of the kind's own, such as a digest's
 	// settings.
@@ -241,6 +250,12 @@ func (r Reason) view(c footerContext) reasonView {
 			Advice:       c.stopAdvice(""),
 			ExtraAddress: true,
 		}
+	case ReasonOrganizationAdminAddress:
+		return reasonView{
+			Because:      fmt.Sprintf("because an Organization admin of %s added this address to %s’s Organization admin email", org, org),
+			Advice:       c.stopAdvice(""),
+			ExtraAddress: true,
+		}
 	case ReasonInvitee:
 		return reasonView{Because: fmt.Sprintf("because this address was invited to join %s", org)}
 	case ReasonRequester:
@@ -309,6 +324,8 @@ func (r Reason) listUnsubscribe(c footerContext, to, appRegistration string) str
 		}
 	case ReasonOrganizationDigestAddress:
 		from = fmt.Sprintf("%s's Organization digest", c.Organization)
+	case ReasonOrganizationAdminAddress:
+		from = fmt.Sprintf("%s's Organization admin email", c.Organization)
 	default:
 		return ""
 	}

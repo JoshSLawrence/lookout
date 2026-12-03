@@ -2,26 +2,30 @@
 
 {{- define "body" -}}
 {{if .Count -}}
-{{.RequestedBy}} asked for the {{.TeamName}} Team to claim these {{many .Count "app registration"}}, all at once. An Organization admin approves or denies each one.
+{{if .ToExtraAddress}}A member of the {{.TeamName}} Team asked for the Team{{else}}{{.RequestedBy}} asked for the {{.TeamName}} Team{{end}} to claim these {{many .Count "app registration"}}, all at once. An Organization admin approves or denies each one.
 
 {{deflist
   (row "Team" "text" .TeamName)
-  (row "Requested by" "text" .RequestedBy)
+  (and .RequestedBy (row "Requested by" "text" .RequestedBy))
   (nameRows "App registration" .AppRegistrations)}}
 {{- if .More}}
 …and {{digits .More}} more
 {{- end}}
 {{- else -}}
-{{.RequestedBy}} asked for the {{.TeamName}} Team to claim the app registration {{.AppRegistrationName}}. They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.
+{{if .ToExtraAddress}}A member of the {{.TeamName}} Team asked for the Team{{else}}{{.RequestedBy}} asked for the {{.TeamName}} Team{{end}} to claim the app registration {{.AppRegistrationName}}. They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.
 
 {{deflist
   (row "Team" "text" .TeamName)
   (row "App registration" "text" .AppRegistrationName)
-  (row "Requested by" "text" .RequestedBy)}}
+  (and .RequestedBy (row "Requested by" "text" .RequestedBy))}}
 {{- end}}
 
+{{if .ToExtraAddress -}}
+Who asked, and why, is on the Requests page, which only Organization admins can open.
+{{- else -}}
 Justification:
 {{.Justification}}
+{{- end}}
 
 Open the Requests page:
 {{.RequestsURL}}

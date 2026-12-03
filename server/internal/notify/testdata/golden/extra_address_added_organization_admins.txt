@@ -1,0 +1,34 @@
+Lookout · Contoso
+
+This address now gets Contoso’s Organization admin email
+========================================================
+
+Extra address · Organization admin email
+
+An Organization admin of Contoso added it-admins@contoso.example to the
+email Lookout sends to every Organization admin of Contoso. Lookout
+tracks and rotates Contoso’s app registration client secrets.
+
+It will get:
+
+  Routine updates  Off
+                   Lookout rotated a connection’s client secret
+  Needs attention  On
+                   A connection, a Registered vault or a Rotation
+                   binding has a problem
+  Claim requests   Off
+                   A Team asks to claim an app registration
+
+These emails name connections, Registered vaults, app registrations and
+Lookout’s errors.
+
+Nobody needs to do anything. Links in these emails open Lookout and need
+a sign-in.
+
+-- 
+Lookout sent this to it-admins@contoso.example through Contoso’s Mail
+connection because an Organization admin of Contoso added this address
+to Contoso’s Organization admin email. To stop these emails, ask an
+Organization admin of Contoso to remove it, or write to
+lookout-admins@contoso.example.
+Open Lookout: https://lookout.contoso.example

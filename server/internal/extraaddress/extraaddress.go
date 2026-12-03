@@ -2,7 +2,8 @@
 // addresses added so that a mailbox with no Account, such as a
 // distribution list or a shared mailbox, gets email. A Team's Team owners,
 // or Organization admins, add them to a Team's email; Organization admins
-// add them to the Organization digest (organization.go).
+// add them to the Organization digest (organization.go) and to
+// Organization admin email (organization_admins.go).
 //
 // Each address has the three switches a Team member has, one for each
 // group of the Team's email (notify.GroupOf), set by a Team owner because
@@ -70,8 +71,9 @@ const (
 	// MaxAddressLength is the longest address, in characters.
 	MaxAddressLength = 254
 	// AdditionsPerWindow is how many extra addresses an Account may add in
-	// an Organization per AdditionWindow, across its Teams and its
-	// Organization digest.
+	// an Organization per AdditionWindow, across its Teams, its
+	// Organization digest, Organization admin email and its Rotation
+	// bindings.
 	AdditionsPerWindow = 20
 	AdditionWindow     = time.Hour
 	// NoticeWindow is how long after a first notice to an address the
@@ -80,10 +82,11 @@ const (
 )
 
 // additionActions are the audit actions AdditionsPerWindow counts: an
-// Account's additions to Teams, to the Organization digest and to Rotation
-// bindings, together.
+// Account's additions to Teams, to the Organization digest, to Organization
+// admin email and to Rotation bindings, together.
 var additionActions = []string{
-	string(audit.TeamExtraAddressAdded), string(audit.OrganizationDigestExtraAddressAdded), string(audit.BindingExtraAddressAdded),
+	string(audit.TeamExtraAddressAdded), string(audit.OrganizationDigestExtraAddressAdded),
+	string(audit.OrganizationAdminExtraAddressAdded), string(audit.BindingExtraAddressAdded),
 }
 
 // Errors.
@@ -99,8 +102,9 @@ var (
 	// ErrNonASCIIDomain means the part after the @ has a character other
 	// than printable ASCII: its ASCII form, xn--…, will do.
 	ErrNonASCIIDomain = errors.New("the domain isn't in ASCII")
-	// ErrLimitReached means the Team has MaxPerTeam extra addresses, or
-	// the Organization digest MaxPerOrganizationDigest.
+	// ErrLimitReached means the Team has MaxPerTeam extra addresses, the
+	// Organization digest MaxPerOrganizationDigest, or Organization admin
+	// email MaxPerOrganizationAdmins.
 	ErrLimitReached = errors.New("as many extra addresses as there may be")
 	// ErrNoAllowedDomains means the Organization has no Allowed domains
 	// yet, and doesn't allow any domain, so no extra address may be added.
@@ -155,6 +159,10 @@ const (
 	// BlockedMember is an address that is now one of the Team's members'
 	// email or UPN: the member's own choices apply.
 	BlockedMember Blocked = "member"
+	// BlockedOrganizationAdmin is one of Organization admin email's
+	// addresses that is now an Organization admin's email or UPN: the
+	// admin's own choices apply.
+	BlockedOrganizationAdmin Blocked = "organization_admin"
 )
 
 // Delivery is the last email Lookout sent, or tried to send, to an
@@ -477,7 +485,7 @@ func checkDomainAndMember(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 
 // noticeDue reports whether an address, as key compares it, is due a first
 // notice: whether the Organization sent it none in the last NoticeWindow,
-// from a Team or the Organization digest.
+// from any list.
 func noticeDue(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, key string) (bool, error) {
 	notices, err := q.CountRecentExtraAddressNotices(ctx, dbq.CountRecentExtraAddressNoticesParams{
 		OrganizationID: orgID, AddressKey: key, WindowSecs: int32(NoticeWindow / time.Second),

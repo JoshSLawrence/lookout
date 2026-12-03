@@ -259,9 +259,9 @@ export function ExtraAddressesPage() {
       [settingsKeys.contact]: (a, b) => sameContact(a as string, b as string),
     },
     // Once, after the last request: which extra addresses are blocked
-    // changes with the settings, on Teams, the Organization digest and
-    // Rotation bindings; and the Organization digest's count of recipients
-    // with the versions.
+    // changes with the settings, on Teams, the Organization digest,
+    // Organization admin email and Rotation bindings; and the Organization
+    // digest's count of recipients with the versions.
     onSettled: () => {
       const reloads: Promise<unknown>[] = [];
       if (savedNow.size > 0) {
@@ -418,7 +418,7 @@ export function ExtraAddressesPage() {
       >
         <Callout tone="warning">
           This blocks {question ? extraAddresses(question.wouldBlock) : ""}, on Teams, the
-          Organization digest or Rotation bindings.
+          Organization digest, Organization admin email or Rotation bindings.
         </Callout>
       </Dialog>
     </>

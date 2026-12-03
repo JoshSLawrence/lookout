@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Organization admin email mockup</title>
+<!--
+  A mockup for ../admin-email.md. Self-contained: no network, and one small
+  script for the theme control and the two frames that work. The tokens are
+  copied from web/src/index.css (Tidewater). It follows the system theme until
+  Light or Dark is pressed. Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+svg{flex:none}
+.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.i.s13{width:13px;height:13px}
+
+/* The mockup's own chrome */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:84ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.tag.no{color:var(--neutral-soft-fg);background:var(--neutral-soft)}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;position:relative}
+.cap{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--fg-3);letter-spacing:.02em}
+.cap span{font-weight:400}
+.cols{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.phones{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.phone{width:390px;max-width:100%;border:1px solid var(--border-strong);border-radius:22px;background:var(--bg);padding:16px;position:relative;overflow:hidden}
+.phone.dim{padding:0}
+.states{display:grid;gap:14px}
+.states>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;align-items:center}
+.states .savebar{position:static;margin:0}
+@media (max-width:640px){.states>div{grid-template-columns:1fr}}
+.muted{color:var(--fg-2)} .faint{color:var(--fg-3)} .sm13{font-size:13px;line-height:19px} .small{font-size:12px;line-height:16px}
+.none{border:1px dashed var(--border-strong);border-radius:14px;padding:12px 14px;color:var(--fg-3);font-size:13px}
+
+/* Page header, crumbs, tabs */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph>div:first-child{min-width:0;flex:1 1 240px}
+.ph h1,.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.divider{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+h3.sec{margin:24px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.ptabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto}
+.ptabs span{padding:8px 0;font-size:13.5px;font-weight:500;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.ptabs span[aria-current]{color:var(--fg);border-bottom-color:var(--accent)}
+.fakenav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 16px;padding:6px 8px;border:1px dashed var(--border-strong);border-radius:10px;font-size:13px;color:var(--fg-3)}
+.fakenav button{font:500 13px/1 inherit;font-family:inherit;height:28px;padding:0 10px;border-radius:6px;border:0;background:transparent;color:var(--fg-2);cursor:pointer}
+.fakenav button:hover{background:var(--surface-2);color:var(--fg)}
+.fakenav button.on{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.fakenav output{margin-left:auto;font-size:12px}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.danger-solid{background:var(--danger);border-color:var(--danger);color:var(--danger-fg)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn[disabled],.btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
+.btn.busy{opacity:1;cursor:progress}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* Pills, cards, tables, callouts */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+.card+.card{margin-top:14px}
+.card h3{margin:0 0 2px;font-size:14px;line-height:20px;font-weight:600}
+.card>p.lede{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px}
+.card-foot{margin:14px -18px -16px;padding:10px 18px;border-top:1px solid var(--border);background:var(--surface-2);border-radius:0 0 14px 14px;font-size:12px;color:var(--fg-2);display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:6px 10px 6px 0;vertical-align:bottom}
+th small{display:block;font-weight:400;font-size:11.5px;line-height:15px}
+td{padding:10px 10px 10px 0;border-top:1px solid var(--border);vertical-align:top}
+td .name{font-weight:600}
+td small{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3)}
+tr.rowerr td{border-top:0;padding-top:0}
+.callout{display:flex;gap:10px;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.callout svg{margin-top:2px}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout b{font-weight:600}
+.callout p{margin:0}
+.callout a,.callout .textbtn{color:inherit}
+.textbtn{font:inherit;background:none;border:0;padding:0;color:var(--link);text-decoration:underline 1px;text-underline-offset:2px;cursor:pointer}
+
+/* Fields */
+.fields{display:grid;gap:12px 14px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:start}
+.field{display:block;min-width:0}
+.field>label,.field>.label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--fg);margin:0 0 5px}
+.input,.select{display:block;width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:400 13.5px/20px inherit;font-family:inherit}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--fg-3) 50%),linear-gradient(135deg,var(--fg-3) 50%,transparent 50%);background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+.input.bad{border-color:var(--danger)}
+.input[disabled],.select[disabled]{background:var(--surface-2);color:var(--fg-2);opacity:1;cursor:not-allowed}
+.help{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--fg-3)}
+.err{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--danger)}
+[hidden]{display:none!important}
+.lock{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--fg-3)}
+
+/* Switch */
+.switch{display:inline-flex;align-items:center;gap:8px;font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-3);background:none;border:0;padding:2px;border-radius:999px;cursor:pointer}
+.switch i{display:inline-block;width:36px;height:20px;border-radius:999px;background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--border-strong);position:relative;flex:none}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--fg-3);transition:left .12s}
+.switch[aria-checked="true"]{color:var(--fg-2)}
+.switch[aria-checked="true"] i{background:var(--accent);box-shadow:none}
+.switch[aria-checked="true"] i::after{left:18px;background:var(--accent-fg)}
+.switch[disabled] i,.switch.locked i{opacity:.5}
+.switch[disabled]{cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){.switch i::after{transition:none}}
+
+/* Proposed: the mark on a setting that differs from what's saved. A 6px dot in the
+   text colour, never the accent, with "Not saved" for a screen reader. */
+.chg::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--fg);flex:none}
+.switch.chg::before{margin-right:-2px}
+.switch.chg{color:var(--fg)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* Proposed: the save bar. One per page or tab, there only while something isn't saved. */
+.savebar{position:sticky;bottom:12px;z-index:2;margin-top:18px;background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow-md);padding:10px 12px 10px 16px;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.savebar[hidden]{display:none}
+.savebar .msg{flex:1 1 auto;min-width:0;margin:0;font-size:13.5px;font-weight:500;display:flex;gap:8px;align-items:center}
+.savebar .msg small{font-weight:400;color:var(--fg-2);font-size:13px}
+.savebar .msg.ok{color:var(--success-soft-fg)}
+.savebar .callout{flex:1 1 100%;margin:0 4px 2px -4px}
+.savebar .acts{display:inline-flex;gap:6px;margin-left:auto}
+.phone .savebar{bottom:8px;padding:8px 8px 8px 12px}
+
+/* Dialog, drawn in place over a scrim; the first frame's is a real <dialog>. */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center;grid-template-columns:minmax(0,1fr);border-radius:13px}
+.dialog{width:100%;max-width:460px;background:var(--surface);color:var(--fg);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px;border:0;justify-self:center}
+dialog.dialog::backdrop{background:var(--scrim)}
+.dialog h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+.dialog>p{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
+.dialog-foot .left{margin-right:auto}
+@media (max-width:480px){.dialog-foot{flex-direction:column-reverse}.dialog-foot .left{margin:0}.dialog-foot .btn{width:100%}}
+.phone .dialog-foot{flex-direction:column-reverse}.phone .dialog-foot .left{margin:0}.phone .dialog-foot .btn{width:100%}
+
+/* From your Teams on a phone: a block for each Team */
+.blocks>div{padding:12px 0;border-top:1px solid var(--border)}
+.blocks>div:first-child{border-top:0;padding-top:0}
+.blocks .name{font-weight:600;margin:0 0 6px}
+.blocks .row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:4px 0;font-size:13.5px}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.seg span{padding:6px 12px;font-size:12.5px;font-weight:500;color:var(--fg-2)}
+.seg span+span{border-left:1px solid var(--border-strong)}
+.seg span.on{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.topbar{display:flex;justify-content:space-between;align-items:center;height:40px;padding:0 12px;margin:-20px -20px 0;border-bottom:1px solid var(--border);font-size:12.5px;color:var(--fg-3);border-radius:14px 14px 0 0}
+.ribbon{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 -20px 16px;padding:8px 12px 8px 20px;background:var(--surface);border-bottom:1px solid var(--border-strong);box-shadow:var(--shadow-sm);font-size:13.5px;font-weight:500}
+.ribbon .acts{margin-left:auto;display:inline-flex;gap:6px}
+
+/* This mockup's own: a settings row, the two tables, an email's foot */
+.set{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--border)}
+.set.first{border-top:0;padding-top:4px}
+.set b{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:6px}
+.set small{display:block;color:var(--fg-2);font-size:12.5px;line-height:18px}
+.set.marked{background:var(--surface-2);box-shadow:inset 3px 0 0 var(--accent);margin:0 -18px;padding-left:18px;padding-right:18px}
+.tablebox{border:1px solid var(--border);border-radius:14px;overflow-x:auto;background:var(--surface)}
+.tablebox table{min-width:580px}
+.tablebox th{background:var(--surface-2);padding:8px 12px}
+.tablebox td{padding:10px 12px;vertical-align:middle}
+.tablebox tbody tr:first-child td{border-top:0}
+.tablebox tfoot td{background:var(--surface-2);font-size:12px;color:var(--fg-2)}
+.tablebox td.act{text-align:right;white-space:nowrap}
+.on{font-weight:500;color:var(--success-soft-fg)} .off{color:var(--fg-3)}
+.you{margin-left:6px;font-size:12px;color:var(--fg-3);font-weight:400}
+.liststatus{margin:16px 0 6px;font-size:13px;color:var(--fg-2)}
+.liststatus b{color:var(--fg);font-weight:600}
+.addr{font-weight:600;overflow-wrap:anywhere}
+.check{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;font-size:13.5px}
+.check input{margin:3px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.check small{display:block;color:var(--fg-3);font-size:12px;line-height:16px}
+fieldset{border:0;padding:0;margin:14px 0 4px}
+legend{padding:0;margin:0 0 8px;font-size:12px;font-weight:500;color:var(--fg-2)}
+.mail{background:var(--surface-2);border:1px solid var(--border);border-radius:14px;padding:18px 16px}
+.mail-card{max-width:560px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px}
+.mail-card h4{margin:8px 0 6px;font-size:18px;line-height:24px;font-weight:600}
+.mail-card p{margin:0 0 10px;font-size:14px;line-height:21px;color:var(--fg-2)}
+.mail-card .cut{border-top:1px dashed var(--border-strong);margin:12px 0 0;padding-top:8px;font-size:12px;color:var(--fg-3)}
+.mail-foot{max-width:560px;margin:12px auto 0;font-size:12px;line-height:18px;color:var(--fg-3)}
+.mail-foot p{margin:0 0 6px}
+.mail-foot mark{background:var(--accent-soft);color:var(--accent-soft-fg);border-radius:3px;padding:0 2px}
+.hdr{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;line-height:17px;color:var(--fg-2);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;max-width:560px;margin:10px auto 0;overflow-wrap:anywhere}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+  </defs>
+</svg>
+
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>Organization admin email</h1>
+      <p>Mockup for <a href="../admin-email.md">admin-email.md</a>. An Organization admin turns off the email they get as one, and Organization admins send it to a distribution list or shared mailbox. Frames 1 and 3 work: press their switches.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button>
+      <button type="button" data-set="light">Light</button>
+      <button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <!-- 1. Notifications -->
+  <h2 class="frame-h">1. The Notifications page, for an Organization admin <span class="tag">Try it</span></h2>
+  <p class="frame-p">A third card in the page’s one settings form, after From your Teams. Only an Organization admin sees it. A switch changes nothing until Save; the save bar is the page’s, and counts the digest’s and the Teams’ changes with these (D5).</p>
+  <div class="frame" data-form>
+    <div class="ph"><div><div class="h1">Notifications</div><p>The email Lookout sends you about Contoso, at alex@contoso.example.</p></div></div>
+    <div class="none" style="margin-bottom:14px">Organization digest, and From your Teams: unchanged.</div>
+    <div class="card">
+      <h3>As an Organization admin</h3>
+      <p class="lede">What Lookout emails every Organization admin of Contoso, and whether you get it.</p>
+      <div class="set first"><div><b data-mark="n-routine">Routine updates</b><small>Lookout rotated a connection’s client secret.</small></div>
+        <button type="button" class="switch" role="switch" data-key="n-routine" data-saved="true" aria-label="Routine updates as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
+      <div class="set"><div><b data-mark="n-attention">Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></div>
+        <button type="button" class="switch" role="switch" data-key="n-attention" data-saved="true" aria-label="Needs attention as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
+      <div class="set"><div><b data-mark="n-claims">Claim requests</b><small>A Team asks to claim an app registration, and waits for an Organization admin.</small></div>
+        <button type="button" class="switch" role="switch" data-key="n-claims" data-saved="true" aria-label="Claim requests as an Organization admin"><i></i><span aria-hidden="true"></span></button></div>
+      <div class="card-foot"><span><a href="#f3">Other Organization admins</a> can see what you turn off. Your Teams and your own Subscriptions still reach you, and you get each email once.</span></div>
+    </div>
+    <h3 class="sec">Your Subscriptions</h3>
+    <div class="none">Unchanged.</div>
+    <div class="savebar" role="region" aria-label="Unsaved changes" hidden>
+      <p class="msg" role="status"></p>
+      <div class="acts"><button type="button" class="btn" data-discard>Discard</button><button type="button" class="btn primary" data-save>Save</button></div>
+    </div>
+  </div>
+
+  <!-- 2. The stop link -->
+  <h2 class="frame-h">2. From the stop link in an email’s footer</h2>
+  <p class="frame-p">The link signs the admin in, marks the group’s row, and asks. It turns nothing off by itself, so a forwarded email or a mail scanner can’t. Turn off is the dialog’s action, and saves at once, as a Team member’s does (D12).</p>
+  <div class="frame">
+    <div class="card" style="margin-bottom:14px">
+      <h3>As an Organization admin</h3>
+      <p class="lede">What Lookout emails every Organization admin of Contoso, and whether you get it.</p>
+      <div class="set first"><div><b>Routine updates</b><small>Lookout rotated a connection’s client secret.</small></div>
+        <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
+      <div class="set marked"><div><b>Needs attention</b><small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></div>
+        <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
+      <div class="set"><div><b>Claim requests</b><small>A Team asks to claim an app registration, and waits for an Organization admin.</small></div>
+        <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
+    </div>
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-labelledby="stop-h">
+        <h3 id="stop-h">Turn off Needs attention emails as an Organization admin?</h3>
+        <p>You’ll stop getting the emails that go to every Organization admin of Contoso when a connection, a Registered vault or a Rotation binding has a problem. A Team you’re on, or one of your own Subscriptions, still reaches you. You can turn it back on here.</p>
+        <div class="dialog-foot"><button type="button" class="btn">Keep getting them</button><button type="button" class="btn primary">Turn off</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. The Email page's tab -->
+  <h2 class="frame-h" id="f3">3. Email › Organization admin email <span class="tag">Try it</span></h2>
+  <p class="frame-p">A fourth tab on the Email page, for Organization admins only. One card, built as a Team’s “Who gets this Team’s email” is: each admin’s choices, read-only, then the extra addresses, whose switches save with the tab’s one Save (D7, D8). Nothing warns when a group reaches nobody: the foot counts, and that’s all (D4).</p>
+  <div class="frame" data-form>
+    <p class="crumb">Contoso / Administration / <b>Email</b></p>
+    <div class="ph"><div><div class="h1">Email</div><p>How Contoso sends notification email, what it sent, and who else gets it.</p></div></div>
+    <div class="ptabs"><span>Mail connection</span><span>Deliveries</span><span>Extra addresses</span><span aria-current="page">Organization admin email</span></div>
+    <div class="card">
+      <h3>Who gets Organization admin email</h3>
+      <p class="lede">Every Organization admin gets it unless they turn it off on their own <a href="#">Notifications page</a>. Extra addresses get what an Organization admin switches on, and must be in the <a href="#">Allowed domains</a>.</p>
+
+      <p class="liststatus"><b>6</b> Organization admins</p>
+      <div class="tablebox">
+        <table aria-label="Organization admins’ choices">
+          <thead><tr><th>Organization admin</th><th>Routine updates<small>A connection rotated</small></th><th>Needs attention<small>Something has a problem</small></th><th>Claim requests<small>A Team asks to claim</small></th></tr></thead>
+          <tbody>
+            <tr><td><a class="d name" href="#">Alex Morgan</a><span class="you">(you)</span></td><td><span class="on">On</span></td><td><span class="on">On</span></td><td><span class="on">On</span></td></tr>
+            <tr><td><a class="d name" href="#">Blake Rivera</a></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td></tr>
+            <tr><td><a class="d name" href="#">Casey Liu</a></td><td><span class="off">Off</span></td><td><span class="on">On</span></td><td><span class="off">Off</span></td></tr>
+            <tr><td><a class="d name" href="#">Devon Okafor</a></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td></tr>
+            <tr><td><a class="d name" href="#">Emery Haddad</a></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td><td><span class="on">On</span></td></tr>
+            <tr><td><a class="d name" href="#">Finley Sato</a></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td><td><span class="off">Off</span></td></tr>
+          </tbody>
+          <tfoot><tr><td>Receiving</td><td>1 of 6</td><td>2 of 6</td><td>2 of 6</td></tr></tfoot>
+        </table>
+      </div>
+
+      <p class="liststatus"><b>3</b> extra addresses</p>
+      <div class="tablebox">
+        <table aria-label="Extra addresses">
+          <thead><tr><th>Address</th><th>Routine updates</th><th>Needs attention</th><th>Claim requests</th><th>Last email</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td><span class="addr">lookout-admins@contoso.example</span></td>
+              <td><button type="button" class="switch" role="switch" data-key="a1-routine" data-saved="true" aria-label="Routine updates to lookout-admins@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><button type="button" class="switch" role="switch" data-key="a1-attention" data-saved="true" aria-label="Needs attention to lookout-admins@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><button type="button" class="switch" role="switch" data-key="a1-claims" data-saved="true" aria-label="Claim requests to lookout-admins@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><span class="pill success">Sent</span><small>2 Dec 2026, 09:14</small></td>
+              <td class="act"><button type="button" class="btn danger sm">Remove</button></td></tr>
+            <tr><td><span class="addr">servicedesk@contoso.example</span></td>
+              <td><button type="button" class="switch" role="switch" data-key="a2-routine" data-saved="false" aria-label="Routine updates to servicedesk@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><button type="button" class="switch" role="switch" data-key="a2-attention" data-saved="true" aria-label="Needs attention to servicedesk@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><button type="button" class="switch" role="switch" data-key="a2-claims" data-saved="false" aria-label="Claim requests to servicedesk@contoso.example"><i></i><span aria-hidden="true"></span></button></td>
+              <td><span class="faint sm13">None yet</span></td>
+              <td class="act"><button type="button" class="btn danger sm">Remove</button></td></tr>
+            <tr><td><span class="addr">oncall@fabrikam.example</span><small><span class="pill danger">Blocked</span> fabrikam.example isn’t one of the Allowed domains, so it gets nothing.</small></td>
+              <td><span class="switch" aria-checked="false" aria-disabled="true"><i style="opacity:.5"></i><span>Off</span></span></td>
+              <td><span class="switch" aria-checked="true" aria-disabled="true"><i style="opacity:.5"></i><span>On</span></span></td>
+              <td><span class="switch" aria-checked="false" aria-disabled="true"><i style="opacity:.5"></i><span>Off</span></span></td>
+              <td><span class="pill">Not sent</span><small>28 Nov 2026, 16:02</small></td>
+              <td class="act"><button type="button" class="btn danger sm">Remove</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-foot"><button type="button" class="btn sm"><svg class="i s13"><use href="#i-plus"/></svg>Add an address</button><span>3 of 20. An address that’s an Organization admin’s own gets nothing here: their own choices apply.</span></div>
+    </div>
+    <div class="savebar" role="region" aria-label="Unsaved changes" hidden>
+      <p class="msg" role="status"></p>
+      <div class="acts"><button type="button" class="btn" data-discard>Discard</button><button type="button" class="btn primary" data-save>Save</button></div>
+    </div>
+  </div>
+
+  <!-- 4. Add -->
+  <h2 class="frame-h">4. Add an address</h2>
+  <p class="frame-p">The shared Add dialog, with this list’s words. The groups are chosen here, starting as Needs attention only, so the first notice says what the address will really get (D9). The same refusals as everywhere: outside the Allowed domains, an Organization member’s address, already listed, 20 on the list, 20 additions an hour (D10).</p>
+  <div class="frame">
+    <div class="cols">
+      <div>
+        <p class="cap">As it opens</p>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-labelledby="add-h">
+            <h3 id="add-h">Add an address to Organization admin email</h3>
+            <p>For a distribution list or shared mailbox with no Lookout Account. Someone who signs in should be made an Organization admin instead, so they can choose for themselves.</p>
+            <div class="field"><label for="add-a">Address</label><input class="input" id="add-a" value="lookout-admins@contoso.example"><span class="help">Must be in one of the Allowed domains: contoso.example.</span></div>
+            <fieldset><legend>It gets</legend>
+              <label class="check"><input type="checkbox"><span>Routine updates<small>Lookout rotated a connection’s client secret.</small></span></label>
+              <label class="check"><input type="checkbox" checked><span>Needs attention<small>A connection, a Registered vault or a Rotation binding has a problem, or works again.</small></span></label>
+              <label class="check"><input type="checkbox"><span>Claim requests<small>A Team asks to claim an app registration.</small></span></label>
+            </fieldset>
+            <div class="callout warning"><svg class="i"><use href="#i-alert"/></svg><p>These emails name connections, Registered vaults, app registrations and Lookout’s errors. Everyone who can read this mailbox will see them.</p></div>
+            <p class="small faint" style="margin:0">Lookout emails it once now, to say it was added, what it gets and that an Organization admin can remove it.</p>
+            <div class="dialog-foot"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Add address</button></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="cap">Refused <span>· an Organization member’s address</span></p>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-labelledby="add2-h">
+            <h3 id="add2-h">Add an address to Organization admin email</h3>
+            <div class="field"><label for="add-b">Address</label><input class="input bad" id="add-b" value="blake@contoso.example" aria-invalid="true"><span class="err">blake@contoso.example is an Organization member’s address. Someone who signs in chooses their own email: make them an Organization admin instead.</span></div>
+            <fieldset><legend>It gets</legend>
+              <label class="check"><input type="checkbox"><span>Routine updates</span></label>
+              <label class="check"><input type="checkbox" checked><span>Needs attention</span></label>
+              <label class="check"><input type="checkbox"><span>Claim requests</span></label>
+            </fieldset>
+            <div class="dialog-foot"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Add address</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Email footers -->
+  <h2 class="frame-h">5. The emails’ footers</h2>
+  <p class="frame-p">No email’s body changes. An Organization admin’s footer gains a stop link, first among its links, for the email’s group. An extra address can’t sign in, so its footer names the role that can remove it and the Notification contact, and links only to Open Lookout. What’s new is marked. The real emails use the email tokens (email.md §3.1); this sketch uses the app’s.</p>
+  <div class="frame">
+    <div class="cols">
+      <div>
+        <p class="cap">To an Organization admin <span>· reason organization_admin</span></p>
+        <div class="mail">
+          <div class="mail-card"><span class="pill danger">Failing</span><h4>Key Vault connection Vault writer is failing</h4><p>Lookout’s check of it has failed since 3 Dec 2026, 07:40. 4 Registered vaults are reached with it.</p><p class="cut">The rest of the email, unchanged.</p></div>
+          <div class="mail-foot">
+            <p>Lookout sent this to alex@contoso.example through Contoso’s Mail connection because you’re an Organization admin of Contoso.</p>
+            <p><mark><a href="#">Stop Needs attention emails as an Organization admin</a></mark> · <a href="#">Manage your notifications</a> · <a href="#">Open Lookout</a></p>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="cap">To an extra address <span>· reason organization_admin_address, with a Notification contact</span></p>
+        <div class="mail">
+          <div class="mail-card"><span class="pill danger">Failing</span><h4>Key Vault connection Vault writer is failing</h4><p>Lookout’s check of it has failed since 3 Dec 2026, 07:40. 4 Registered vaults are reached with it.</p><p class="cut">The rest of the email, unchanged.</p></div>
+          <div class="mail-foot">
+            <p>Lookout sent this to lookout-admins@contoso.example through Contoso’s Mail connection <mark>because an Organization admin of Contoso added this address to Contoso’s Organization admin email. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-contact@contoso.example.</mark></p>
+            <p><a href="#">Open Lookout</a></p>
+          </div>
+          <div class="hdr">List-Unsubscribe: &lt;mailto:lookout-contact@contoso.example?subject=Remove%20lookout-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20email&gt;</div>
+        </div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:20px">
+      <div>
+        <p class="cap">An admin who turned it off, reached by their Team <span>· reason team_member</span></p>
+        <div class="mail">
+          <div class="mail-card"><span class="pill danger">Failing</span><h4>Rotation is failing for Payroll API</h4><p class="cut">The rest of the email, unchanged.</p></div>
+          <div class="mail-foot">
+            <p>Lookout sent this to casey@contoso.example through Contoso’s Mail connection because you’re a member of the Payments Team.</p>
+            <p><a href="#">Stop Needs attention emails from the Payments Team</a> · <a href="#">Manage your notifications</a> · <a href="#">Open Lookout</a></p>
+          </div>
+        </div>
+        <p class="small faint" style="margin:8px 0 0">Unchanged words. The Opt-out removed only the Organization admin path, so the Team’s reached them, once (D11).</p>
+      </div>
+      <div>
+        <p class="cap">The first notice to a new address <span>· extra_address_added</span></p>
+        <div class="mail">
+          <div class="mail-card"><span class="pill accent">Added</span><h4>This address now gets Contoso’s Organization admin email</h4>
+            <p>An Organization admin of Contoso added lookout-admins@contoso.example.</p>
+            <table><tbody>
+              <tr><td>Routine updates</td><td><span class="off">Off</span></td></tr>
+              <tr><td>Needs attention</td><td><span class="on">On</span></td></tr>
+              <tr><td>Claim requests</td><td><span class="off">Off</span></td></tr>
+            </tbody></table>
+          </div>
+          <div class="mail-foot">
+            <p>Lookout sent this to lookout-admins@contoso.example through Contoso’s Mail connection because an Organization admin of Contoso added this address to Contoso’s Organization admin email. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-contact@contoso.example.</p>
+            <p><a href="#">Open Lookout</a></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Alternatives -->
+  <h2 class="frame-h">6. The alternatives <span class="tag no">Not recommended</span></h2>
+  <p class="frame-p">D1: one switch for all of it. D6: one list of the Organization’s extra addresses, shared with the Organization digest.</p>
+  <div class="frame">
+    <div class="cols">
+      <div>
+        <p class="cap">D1 · One switch</p>
+        <div class="card">
+          <h3>As an Organization admin</h3>
+          <div class="set first"><div><b>Organization admin email</b><small>Connections, Registered vaults and Rotation bindings with a problem, connections Lookout rotated, and Claim requests.</small></div>
+            <span class="switch" aria-checked="true"><i></i><span>On</span></span></div>
+        </div>
+        <p class="small faint" style="margin:8px 0 0">Simplest. But a list that wants problems also gets every “rotated” email, and an admin can’t keep Claim requests alone.</p>
+      </div>
+      <div>
+        <p class="cap">D6 · One list, with the Organization digest</p>
+        <div class="tablebox">
+          <table aria-label="Extra addresses, merged" style="min-width:680px">
+            <thead><tr><th>Address</th><th>Organization digest</th><th>Routine</th><th>Attention</th><th>Claims</th></tr></thead>
+            <tbody>
+              <tr><td><span class="addr">lookout-admins@contoso.example</span></td><td><span class="seg"><span>Off</span><span>Member</span><span class="on">Admin</span></span></td><td><span class="switch" aria-checked="true"><i></i></span></td><td><span class="switch" aria-checked="true"><i></i></span></td><td><span class="switch" aria-checked="true"><i></i></span></td></tr>
+              <tr><td><span class="addr">all-staff@contoso.example</span></td><td><span class="seg"><span>Off</span><span class="on">Member</span><span>Admin</span></span></td><td><span class="switch" aria-checked="false"><i></i></span></td><td><span class="switch" aria-checked="false"><i></i></span></td><td><span class="switch" aria-checked="false"><i></i></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small faint" style="margin:8px 0 0">One row for one mailbox. But it renames the digest’s table, API and audit actions, and changes a footer that’s sent today, before anything new works.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+
+  // Frames 1 and 3: each is a settings form. A switch that differs from what's
+  // saved is a change; the save bar is there only while there's one.
+  document.querySelectorAll("[data-form]").forEach(function (form) {
+    var switches = form.querySelectorAll("button.switch[data-key]");
+    var bar = form.querySelector(".savebar");
+    var msg = bar.querySelector(".msg");
+    var acts = bar.querySelector(".acts");
+    var timer;
+    function changes() {
+      var n = 0;
+      switches.forEach(function (s) { if (s.getAttribute("aria-checked") !== s.dataset.saved) n++; });
+      return n;
+    }
+    function words(n) { return n === 1 ? "1 change" : n + " changes"; }
+    function draw() {
+      clearTimeout(timer);
+      switches.forEach(function (s) {
+        var on = s.getAttribute("aria-checked") === "true";
+        var changed = s.getAttribute("aria-checked") !== s.dataset.saved;
+        s.lastElementChild.textContent = on ? "On" : "Off";
+        s.classList.toggle("chg", changed);
+        var mark = form.querySelector('[data-mark="' + s.dataset.key + '"]');
+        if (mark) mark.classList.toggle("chg", changed);
+      });
+      var n = changes();
+      bar.hidden = n === 0;
+      acts.hidden = false;
+      msg.className = "msg";
+      msg.textContent = n === 1 ? "1 unsaved change" : n + " unsaved changes";
+    }
+    switches.forEach(function (s) {
+      s.setAttribute("aria-checked", s.dataset.saved);
+      s.addEventListener("click", function () {
+        s.setAttribute("aria-checked", String(s.getAttribute("aria-checked") !== "true"));
+        draw();
+      });
+    });
+    bar.querySelector("[data-discard]").addEventListener("click", function () {
+      switches.forEach(function (s) { s.setAttribute("aria-checked", s.dataset.saved); });
+      draw();
+    });
+    bar.querySelector("[data-save]").addEventListener("click", function () {
+      var n = changes();
+      switches.forEach(function (s) { s.dataset.saved = s.getAttribute("aria-checked"); });
+      draw();
+      bar.hidden = false;
+      acts.hidden = true;
+      msg.className = "msg ok";
+      msg.textContent = "Saved " + words(n) + ".";
+      timer = setTimeout(function () { bar.hidden = true; }, 4000);
+    });
+    draw();
+  });
+</script>
+</body>
+</html>

@@ -879,7 +879,8 @@ export interface paths {
          *     join the Team or set up a Subscription; it's checked after the
          *     domain. 429 `rate_limited`, with `Retry-After`: you added 20 extra
          *     addresses in this Organization in the last hour, to Teams, the
-         *     Organization digest and Rotation bindings together.
+         *     Organization digest, Organization admin email and Rotation bindings
+         *     together.
          */
         post: operations["addTeamExtraAddress"];
         delete?: never;
@@ -1530,7 +1531,8 @@ export interface paths {
          *     It's refused as an extra address on a Team is, in the same order:
          *     400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
          *     20 extra addresses added in this Organization in the last hour, to
-         *     Teams, the Organization digest and Rotation bindings together; 409
+         *     Teams, the Organization digest, Organization admin email and
+         *     Rotation bindings together; 409
          *     `already_listed`; 409 `limit_reached` at 20; 409
          *     `no_allowed_domains`; 400 `domain_not_allowed`; 409
          *     `is_organization_member`.
@@ -1567,6 +1569,99 @@ export interface paths {
          *     saving the same again records nothing.
          */
         patch: operations["setOrganizationDigestExtraAddress"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-admin-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See who gets Organization admin email
+         * @description Organization admins only; anyone else gets 403 `forbidden`, and
+         *     nobody else learns its extra addresses exist. Organization admin
+         *     email is what Lookout emails every Organization admin because
+         *     they're one, in three groups: Routine updates (Lookout rotated a
+         *     connection's client secret), Needs attention (a connection, a
+         *     Registered vault or a Rotation binding has a problem, or an orphaned
+         *     client secret was left on an app registration no Team claims) and
+         *     Claim requests (a Team asks to claim an app registration). Every
+         *     Organization admin gets it, and so do its extra addresses, mailboxes
+         *     with no Lookout Account, each the groups switched on for it.
+         */
+        get: operations["getOrganizationAdminEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an extra address to Organization admin email
+         * @description Organization admins only; anyone else gets 403 `forbidden`. An extra
+         *     address is for a mailbox with no Lookout Account, such as a
+         *     distribution list or a shared mailbox. It gets the groups of
+         *     Organization admin email in `receives`, only Needs attention if it's
+         *     left out. Everyone who can read the mailbox sees what these emails
+         *     say: connections, Registered vaults, app registrations and Lookout's
+         *     errors. Lookout emails it once now, to say it was added, what it gets
+         *     and that an Organization admin can remove it, unless it emailed it
+         *     that in the last 24 hours (`noticeSent`). It's audited.
+         *
+         *     It's refused as an extra address on a Team is, in the same order:
+         *     400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
+         *     20 extra addresses added in this Organization in the last hour, to
+         *     Teams, the Organization digest, Organization admin email and
+         *     Rotation bindings together; 409 `already_listed`; 409
+         *     `limit_reached` at 20; 409 `no_allowed_domains`; 400
+         *     `domain_not_allowed`; 409 `is_organization_member`.
+         */
+        post: operations["addOrganizationAdminExtraAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an extra address from Organization admin email
+         * @description Organization admins only; anyone else gets 403 `forbidden`. It gets
+         *     nothing more at once, and Lookout doesn't tell it. It's audited.
+         */
+        delete: operations["removeOrganizationAdminExtraAddress"];
+        options?: never;
+        head?: never;
+        /**
+         * Choose which of Organization admin email an extra address gets
+         * @description Organization admins only; anyone else gets 403 `forbidden`. Sets all
+         *     three groups at once: a body that leaves any out gets 400. Any of
+         *     them may be off. A change is audited; saving the same again records
+         *     nothing.
+         */
+        patch: operations["setOrganizationAdminExtraAddress"];
         trace?: never;
     };
     "/api/v1/orgs/{orgSlug}/entra-tenants": {
@@ -4426,8 +4521,8 @@ export interface components {
          *     its settings and defaults, are the Organization's, as for their
          *     audit entries' target. A `client_secret`'s ID is its key ID in
          *     Entra, on its app registration's Client secrets tab. An
-         *     `extra_address` is a Team's or the Organization digest's. A
-         *     `team_settings`' ID is its Team's: the Team's Defaults and Team
+         *     `extra_address` is a Team's, the Organization digest's or
+         *     Organization admin email's. A `team_settings`' ID is its Team's: the Team's Defaults and Team
          *     digest. A `bulk_action` is one whose result page is still kept, 30
          *     days after it ends.
          */
@@ -4695,10 +4790,10 @@ export interface components {
             domains: string[];
             notificationContact: string | null;
             /**
-             * @description How many extra addresses, on Teams, the Organization digest and
-             *     Rotation bindings, the change stops emailing: inside the Allowed
-             *     domains before it and outside them after. An address on two
-             *     lists counts twice.
+             * @description How many extra addresses, on Teams, the Organization digest,
+             *     Organization admin email and Rotation bindings, the change stops
+             *     emailing: inside the Allowed domains before it and outside them
+             *     after. An address on two lists counts twice.
              */
             wouldBlock: number;
         };
@@ -4839,7 +4934,60 @@ export interface components {
         };
         OrganizationDigestExtraAddressAdded: {
             extraAddress: components["schemas"]["OrganizationDigestExtraAddress"];
-            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours. */
+            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team, the Organization digest, Organization admin email or a Rotation binding, in the last 24 hours. */
+            noticeSent: boolean;
+        };
+        /**
+         * @description Which groups of Organization admin email an extra address gets.
+         *     `routine` is Routine updates: Lookout rotated a connection's client
+         *     secret. `attention` is Needs attention: a connection, a Registered
+         *     vault or a Rotation binding has a problem, or an orphaned client
+         *     secret was left on an app registration no Team claims.
+         *     `claimRequests` is Claim requests: a Team asks to claim an app
+         *     registration.
+         */
+        OrganizationAdminEmailReceives: {
+            routine: boolean;
+            attention: boolean;
+            claimRequests: boolean;
+        };
+        /** @description Who gets Organization admin email, for Organization admins. */
+        OrganizationAdminEmail: {
+            /** @description Organization admin email's extra addresses, by address. */
+            extraAddresses: components["schemas"]["OrganizationAdminExtraAddress"][];
+            /** @description How many extra addresses Organization admin email may have. */
+            extraAddressLimit: number;
+            allowedDomains: components["schemas"]["ExtraAddressAllowedDomains"];
+        };
+        /** @description An extra address on Organization admin email, for a mailbox with no Lookout Account. */
+        OrganizationAdminExtraAddress: {
+            /** Format: uuid */
+            id: string;
+            /** @description As it was added. Lookout compares it ignoring case. */
+            address: string;
+            receives: components["schemas"]["OrganizationAdminEmailReceives"];
+            /** Format: date-time */
+            addedAt: string;
+            /** @description The last email Lookout sent, or tried to send, to it as one of Organization admin email's extra addresses, or null if none yet. */
+            lastDelivery: components["schemas"]["ExtraAddressDelivery"] | null;
+            /**
+             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+             *     the Organization's Allowed domains. `organization_admin`: it's
+             *     now an Organization admin's email or UPN, so it gets Organization
+             *     admin email as that admin, under their own choices. Left out
+             *     otherwise.
+             * @enum {string}
+             */
+            blocked?: "domain" | "organization_admin";
+        };
+        AddOrganizationAdminExtraAddressRequest: {
+            /** @description One bare email address, such as lookout-admins@contoso.example. */
+            address: string;
+            receives?: components["schemas"]["OrganizationAdminEmailReceives"];
+        };
+        OrganizationAdminExtraAddressAdded: {
+            extraAddress: components["schemas"]["OrganizationAdminExtraAddress"];
+            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from any list, in the last 24 hours. */
             noticeSent: boolean;
         };
         /**
@@ -7492,7 +7640,9 @@ export interface components {
              *     names. `team_recipient`: an extra address in a Rotation
              *     binding's Recipients. `team_address`: one of the Team's own
              *     extra addresses. `organization_digest_address`: one of the
-             *     Organization digest's extra addresses. `subscription`: one of their own
+             *     Organization digest's extra addresses.
+             *     `organization_admin_address`: one of Organization admin email's
+             *     extra addresses. `subscription`: one of their own
              *     Subscriptions, or, for an email sent before Teams stopped having
              *     Subscriptions, perhaps a Team's; which, and what it matches,
              *     isn't said, since a Subscription's rules belong to its owner.
@@ -7505,7 +7655,7 @@ export interface components {
              *     that was still unsent when Teams stopped having them.
              * @enum {string|null}
              */
-            reason: "team_member" | "team_owner" | "team_recipient" | "team_address" | "subscription" | "organization_admin" | "organization_digest" | "organization_digest_address" | "invitee" | "requester" | "test" | null;
+            reason: "team_member" | "team_owner" | "team_recipient" | "team_address" | "subscription" | "organization_admin" | "organization_digest" | "organization_digest_address" | "organization_admin_address" | "invitee" | "requester" | "test" | null;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
             /**
@@ -9834,6 +9984,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizationDigestExtraAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    getOrganizationAdminEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organization admin email's extra addresses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationAdminEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addOrganizationAdminExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddOrganizationAdminExtraAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationAdminExtraAddressAdded"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeOrganizationAdminExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationAdminExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationAdminEmailReceives"];
+            };
+        };
+        responses: {
+            /** @description The extra address, as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationAdminExtraAddress"];
                 };
             };
             400: components["responses"]["BadRequest"];

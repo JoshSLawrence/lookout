@@ -185,17 +185,48 @@ func (r TeamExtraAddresses) Resolve(ctx context.Context, ev dbq.NotificationEven
 	return out, nil
 }
 
+// OrganizationAdminExtraAddresses resolves Organization admin email's extra
+// addresses that receive the event's group of it (AdminGroupOf), if the
+// event goes to Organization admins (Event.OrganizationAdmins), in the
+// event's own Organization only. An address that is now an Organization
+// admin's email or UPN gets nothing this way: the Organization admin path
+// reaches them, under their own choices.
+type OrganizationAdminExtraAddresses struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r OrganizationAdminExtraAddresses) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	group := AdminGroupOf(Kind(ev.Kind))
+	if !ev.ToOrganizationAdmins || group == GroupNone {
+		return nil, nil
+	}
+	rows, err := r.Q.ListOrganizationAdminExtraAddressRecipients(ctx, dbq.ListOrganizationAdminExtraAddressRecipientsParams{
+		OrganizationID: ev.OrganizationID, EmailGroup: string(group),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list Organization admin email's extra addresses: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, address := range rows {
+		out[i] = Recipient{Address: address, Reason: Reason{Kind: ReasonOrganizationAdminAddress}}
+	}
+	return out, nil
+}
+
 // Resolvers returns every recipient path Lookout has: explicit addresses,
-// Organization admins, Team owners, Team members, Subscribers and Team
-// extra addresses. The api and worker commands deliver through them. A
-// person on several paths gets the first one's reason, so a Team's extra
-// address that another path also reaches, such as a Rotation binding's
-// extra address, gets that path's.
+// Organization admins, Team owners, Team members, Subscribers, Team extra
+// addresses and Organization admin email's extra addresses. The api and
+// worker commands deliver through them. A person on several paths gets the
+// first one's reason, so an extra address that another path also reaches,
+// such as a Rotation binding's extra address, gets that path's: a mailbox
+// on a Team's list and Organization admin email's gets one email, with the
+// Team's footer.
 func Resolvers(pool *pgxpool.Pool) []Resolver {
 	q := dbq.New(pool)
 	return []Resolver{
 		ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}, Subscribers{Q: q},
-		TeamExtraAddresses{Q: q},
+		TeamExtraAddresses{Q: q}, OrganizationAdminExtraAddresses{Q: q},
 	}
 }
 
@@ -314,8 +345,9 @@ func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent
 
 // withinAllowedDomains is rs without the extra addresses outside the
 // Organization's Allowed domains (AllowedDomains): a Rotation binding's
-// (ReasonTeamRecipient), a Team's (ReasonTeamAddress) and the Organization
-// digest's (ReasonOrganizationDigestAddress), first notices included.
+// (ReasonTeamRecipient), a Team's (ReasonTeamAddress), the Organization
+// digest's (ReasonOrganizationDigestAddress) and Organization admin
+// email's (ReasonOrganizationAdminAddress), first notices included.
 // Package extraaddress refuses such an address when it's added; this
 // checks again as Lookout sends, so removing a domain stops the email to
 // addresses in it at once. It runs before Dedupe, so a person a blocked
@@ -345,7 +377,7 @@ func (d *Deliverer) withinAllowedDomains(ctx context.Context, log *slog.Logger, 
 // the Allowed domains let Lookout email.
 func isExtraAddress(r Recipient) bool {
 	switch r.Reason.Kind {
-	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress:
+	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress:
 		return true
 	}
 	return false
@@ -354,9 +386,10 @@ func isExtraAddress(r Recipient) bool {
 // mayKnowVault is who, by address, may be told which vault a Rotation
 // binding is on, and so why its rotation failed, which may name its
 // Registered vault (ADR-0013): Organization admins, the members of the Team
-// the event goes to, and the extra addresses that Team chose, of those that
-// resolved found. Anyone else an event reaches, such as by a Subscription,
-// may not.
+// the event goes to, the extra addresses that Team chose, and Organization
+// admin email's extra addresses, which an Organization admin chose to read
+// what Organization admins read, of those that resolved found. Anyone else
+// an event reaches, such as by a Subscription, may not.
 //
 // It goes by who they are, not by the path their email takes: an Opt-out, or
 // the order of the paths, can leave a Team member only their own
@@ -373,7 +406,8 @@ func mayKnowVault(resolved, reached []Recipient) map[string]bool {
 		}
 	}
 	for _, r := range reached {
-		if r.Reason.Kind == ReasonTeamRecipient || r.Reason.Kind == ReasonTeamAddress {
+		switch r.Reason.Kind {
+		case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationAdminAddress:
 			keys[addressKey(r.Address)] = true
 		}
 	}

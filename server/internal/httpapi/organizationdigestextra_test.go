@@ -960,17 +960,22 @@ func TestDigestSentNowNamesTheSendersRole(t *testing.T) {
 	}
 }
 
-// TestExtraAddressRateLimitIsShared: an Account's additions to Teams and to
-// the Organization digest count together towards 20 an hour.
+// TestExtraAddressRateLimitIsShared: an Account's additions to Teams, to
+// the Organization digest and to Organization admin email count together
+// towards 20 an hour.
 func TestExtraAddressRateLimitIsShared(t *testing.T) {
 	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	for i := range extraaddress.AdditionsPerWindow {
 		address := fmt.Sprintf("list-%d@contoso.example", i)
-		if i%2 == 0 {
+		switch {
+		case i == 0:
+			// Organization admin email's count as one of the 20.
+			wantStatus(t, h.addAdminEmailAddress(o.avery, address, nil), http.StatusCreated)
+		case i%2 == 0:
 			wantStatus(t, h.addExtraAddress(o.avery, o.payments.Id, address, nil), http.StatusCreated)
-		} else {
+		default:
 			wantStatus(t, h.addOrgExtraAddress(o.avery, address, api.OrganizationDigestExtraVersionMember), http.StatusCreated)
 		}
 	}
@@ -980,4 +985,14 @@ func TestExtraAddressRateLimitIsShared(t *testing.T) {
 		t.Errorf("Retry-After = %q", ra)
 	}
 	wantError(t, h.addExtraAddress(o.avery, o.payments.Id, "list-22@contoso.example", nil), http.StatusTooManyRequests, "rate_limited")
+	// And once the others reach the limit, Organization admin email's are
+	// refused too.
+	res = h.addAdminEmailAddress(o.avery, "list-23@contoso.example", nil)
+	wantError(t, res, http.StatusTooManyRequests, "rate_limited")
+	if ra := res.Header.Get("Retry-After"); ra == "" || ra == "0" {
+		t.Errorf("Retry-After = %q", ra)
+	}
+	if n := h.count(`SELECT count(*) FROM organization_admin_extra_addresses`); n != 1 {
+		t.Errorf("Organization admin email has %d extra addresses, want the 1 added before the limit", n)
+	}
 }

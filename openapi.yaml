@@ -133,6 +133,12 @@ tags:
       Every group starts on. Each Team member, Team owners included,
       chooses only their own. A Team's Team owners and Organization admins
       see every member's choices, read-only.
+  - name: organization-admin-email
+    description: |
+      Organization admin email: what Lookout emails every Organization
+      admin because they're one, in three groups, Routine updates, Needs
+      attention and Claim requests, and the extra addresses that get it.
+      Only Organization admins see or change any of it.
   - name: bulk-actions
     description: |
       Bulk actions: one action applied to many rows of a list at once, such
@@ -1627,7 +1633,8 @@ paths:
         join the Team or set up a Subscription; it's checked after the
         domain. 429 `rate_limited`, with `Retry-After`: you added 20 extra
         addresses in this Organization in the last hour, to Teams, the
-        Organization digest and Rotation bindings together.
+        Organization digest, Organization admin email and Rotation bindings
+        together.
       tags:
         - team-email
       security:
@@ -2727,7 +2734,8 @@ paths:
         It's refused as an extra address on a Team is, in the same order:
         400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
         20 extra addresses added in this Organization in the last hour, to
-        Teams, the Organization digest and Rotation bindings together; 409
+        Teams, the Organization digest, Organization admin email and
+        Rotation bindings together; 409
         `already_listed`; 409 `limit_reached` at 20; 409
         `no_allowed_domains`; 400 `domain_not_allowed`; 409
         `is_organization_member`.
@@ -2812,6 +2820,161 @@ paths:
         gets nothing more at once. It's audited.
       tags:
         - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ExtraAddressId"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-admin-email:
+    get:
+      operationId: getOrganizationAdminEmail
+      summary: See who gets Organization admin email
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`, and
+        nobody else learns its extra addresses exist. Organization admin
+        email is what Lookout emails every Organization admin because
+        they're one, in three groups: Routine updates (Lookout rotated a
+        connection's client secret), Needs attention (a connection, a
+        Registered vault or a Rotation binding has a problem, or an orphaned
+        client secret was left on an app registration no Team claims) and
+        Claim requests (a Team asks to claim an app registration). Every
+        Organization admin gets it, and so do its extra addresses, mailboxes
+        with no Lookout Account, each the groups switched on for it.
+      tags:
+        - organization-admin-email
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: Organization admin email's extra addresses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationAdminEmail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-admin-email/addresses:
+    post:
+      operationId: addOrganizationAdminExtraAddress
+      summary: Add an extra address to Organization admin email
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. An extra
+        address is for a mailbox with no Lookout Account, such as a
+        distribution list or a shared mailbox. It gets the groups of
+        Organization admin email in `receives`, only Needs attention if it's
+        left out. Everyone who can read the mailbox sees what these emails
+        say: connections, Registered vaults, app registrations and Lookout's
+        errors. Lookout emails it once now, to say it was added, what it gets
+        and that an Organization admin can remove it, unless it emailed it
+        that in the last 24 hours (`noticeSent`). It's audited.
+
+        It's refused as an extra address on a Team is, in the same order:
+        400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
+        20 extra addresses added in this Organization in the last hour, to
+        Teams, the Organization digest, Organization admin email and
+        Rotation bindings together; 409 `already_listed`; 409
+        `limit_reached` at 20; 409 `no_allowed_domains`; 400
+        `domain_not_allowed`; 409 `is_organization_member`.
+      tags:
+        - organization-admin-email
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddOrganizationAdminExtraAddressRequest"
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationAdminExtraAddressAdded"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}:
+    patch:
+      operationId: setOrganizationAdminExtraAddress
+      summary: Choose which of Organization admin email an extra address gets
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. Sets all
+        three groups at once: a body that leaves any out gets 400. Any of
+        them may be off. A change is audited; saving the same again records
+        nothing.
+      tags:
+        - organization-admin-email
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ExtraAddressId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+      responses:
+        "200":
+          description: The extra address, as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationAdminExtraAddress"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      operationId: removeOrganizationAdminExtraAddress
+      summary: Remove an extra address from Organization admin email
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. It gets
+        nothing more at once, and Lookout doesn't tell it. It's audited.
+      tags:
+        - organization-admin-email
       security:
         - session: []
           csrf: []
@@ -8424,8 +8587,8 @@ components:
         its settings and defaults, are the Organization's, as for their
         audit entries' target. A `client_secret`'s ID is its key ID in
         Entra, on its app registration's Client secrets tab. An
-        `extra_address` is a Team's or the Organization digest's. A
-        `team_settings`' ID is its Team's: the Team's Defaults and Team
+        `extra_address` is a Team's, the Organization digest's or
+        Organization admin email's. A `team_settings`' ID is its Team's: the Team's Defaults and Team
         digest. A `bulk_action` is one whose result page is still kept, 30
         days after it ends.
       required:
@@ -9003,10 +9166,10 @@ components:
           type: integer
           minimum: 0
           description: |
-            How many extra addresses, on Teams, the Organization digest and
-            Rotation bindings, the change stops emailing: inside the Allowed
-            domains before it and outside them after. An address on two
-            lists counts twice.
+            How many extra addresses, on Teams, the Organization digest,
+            Organization admin email and Rotation bindings, the change stops
+            emailing: inside the Allowed domains before it and outside them
+            after. An address on two lists counts twice.
     TeamExtraAddress:
       type: object
       additionalProperties: false
@@ -9283,7 +9446,116 @@ components:
           $ref: "#/components/schemas/OrganizationDigestExtraAddress"
         noticeSent:
           type: boolean
-          description: Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours.
+          description: Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team, the Organization digest, Organization admin email or a Rotation binding, in the last 24 hours.
+    OrganizationAdminEmailReceives:
+      type: object
+      additionalProperties: false
+      description: |
+        Which groups of Organization admin email an extra address gets.
+        `routine` is Routine updates: Lookout rotated a connection's client
+        secret. `attention` is Needs attention: a connection, a Registered
+        vault or a Rotation binding has a problem, or an orphaned client
+        secret was left on an app registration no Team claims.
+        `claimRequests` is Claim requests: a Team asks to claim an app
+        registration.
+      required:
+        - routine
+        - attention
+        - claimRequests
+      properties:
+        routine:
+          type: boolean
+        attention:
+          type: boolean
+        claimRequests:
+          type: boolean
+    OrganizationAdminEmail:
+      type: object
+      additionalProperties: false
+      description: Who gets Organization admin email, for Organization admins.
+      required:
+        - extraAddresses
+        - extraAddressLimit
+        - allowedDomains
+      properties:
+        extraAddresses:
+          type: array
+          maxItems: 20
+          description: Organization admin email's extra addresses, by address.
+          items:
+            $ref: "#/components/schemas/OrganizationAdminExtraAddress"
+        extraAddressLimit:
+          type: integer
+          minimum: 0
+          description: How many extra addresses Organization admin email may have.
+        allowedDomains:
+          $ref: "#/components/schemas/ExtraAddressAllowedDomains"
+    OrganizationAdminExtraAddress:
+      type: object
+      additionalProperties: false
+      description: An extra address on Organization admin email, for a mailbox with no Lookout Account.
+      required:
+        - id
+        - address
+        - receives
+        - addedAt
+        - lastDelivery
+      properties:
+        id:
+          type: string
+          format: uuid
+        address:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: As it was added. Lookout compares it ignoring case.
+        receives:
+          $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+        addedAt:
+          type: string
+          format: date-time
+        lastDelivery:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ExtraAddressDelivery"
+          nullable: true
+          description: The last email Lookout sent, or tried to send, to it as one of Organization admin email's extra addresses, or null if none yet.
+        blocked:
+          type: string
+          enum:
+            - domain
+            - organization_admin
+          description: |
+            Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+            the Organization's Allowed domains. `organization_admin`: it's
+            now an Organization admin's email or UPN, so it gets Organization
+            admin email as that admin, under their own choices. Left out
+            otherwise.
+    AddOrganizationAdminExtraAddressRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 320
+          description: One bare email address, such as lookout-admins@contoso.example.
+        receives:
+          $ref: "#/components/schemas/OrganizationAdminEmailReceives"
+    OrganizationAdminExtraAddressAdded:
+      type: object
+      additionalProperties: false
+      required:
+        - extraAddress
+        - noticeSent
+      properties:
+        extraAddress:
+          $ref: "#/components/schemas/OrganizationAdminExtraAddress"
+        noticeSent:
+          type: boolean
+          description: Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from any list, in the last 24 hours.
     DigestAudience:
       type: string
       enum:
@@ -14197,7 +14469,9 @@ components:
             names. `team_recipient`: an extra address in a Rotation
             binding's Recipients. `team_address`: one of the Team's own
             extra addresses. `organization_digest_address`: one of the
-            Organization digest's extra addresses. `subscription`: one of their own
+            Organization digest's extra addresses.
+            `organization_admin_address`: one of Organization admin email's
+            extra addresses. `subscription`: one of their own
             Subscriptions, or, for an email sent before Teams stopped having
             Subscriptions, perhaps a Team's; which, and what it matches,
             isn't said, since a Subscription's rules belong to its owner.
@@ -14217,6 +14491,7 @@ components:
             - organization_admin
             - organization_digest
             - organization_digest_address
+            - organization_admin_address
             - invitee
             - requester
             - test

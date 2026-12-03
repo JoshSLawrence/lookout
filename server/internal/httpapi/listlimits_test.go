@@ -62,6 +62,8 @@ var unpagedLists = map[string]unpaged{
 	"getOrganizationDigestExtra addresses": {capped, extraaddress.MaxPerOrganizationDigest,
 		"a member's extra addresses for their Organization digest"},
 	"getTeamEmail extraAddresses": {capped, extraaddress.MaxPerTeam, "a Team's extra addresses"},
+	"getOrganizationAdminEmail extraAddresses": {capped, extraaddress.MaxPerOrganizationAdmins,
+		"Organization admin email's extra addresses"},
 	"listMySubscriptions subscriptions": {capped, subscriptions.MaxPerSubscriber,
 		"a member's own Subscriptions, of which they may have no more"},
 	"listBulkActions bulkActions": {capped, bulk.MaxListed,

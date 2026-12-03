@@ -127,6 +127,7 @@ export const deliveryReasonLabel: Record<NonNullable<NotificationDelivery["reaso
   organization_admin: "Organization admin",
   organization_digest: "Organization digest",
   organization_digest_address: "Organization digest extra address",
+  organization_admin_address: "Organization admin extra address",
   invitee: "Invitee",
   requester: "Requester",
   test: "Test recipient",
@@ -319,6 +320,9 @@ const auditActionLabels: Record<string, string> = {
   "organization.digest_extra_schedule_changed":
     "Organization digest extra addresses' schedule changed",
   "organization.extra_address_settings_changed": "Allowed domains changed",
+  "organization.admin_extra_address_added": "Organization admin email extra address added",
+  "organization.admin_extra_address_changed": "Organization admin email extra address changed",
+  "organization.admin_extra_address_removed": "Organization admin email extra address removed",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
@@ -401,6 +405,25 @@ function describeReceives(receives: unknown): string {
   const on = (["digest", "routine", "attention"] as const)
     .filter((g) => r[g] === true)
     .map((g) => teamEmailGroupLabel[g]);
+  return on.length === 0 ? "nothing" : on.join(", ");
+}
+
+/**
+ * Which groups of Organization admin email an extra address gets, in the
+ * audit log's words: "Needs attention, Claim requests", or "nothing".
+ */
+function describeAdminReceives(receives: unknown): string {
+  if (typeof receives !== "object" || receives === null) return "nothing";
+  const r = receives as Record<string, unknown>;
+  const on = (
+    [
+      ["routine", "Routine updates"],
+      ["attention", "Needs attention"],
+      ["claimRequests", "Claim requests"],
+    ] as const
+  )
+    .filter(([g]) => r[g] === true)
+    .map(([, label]) => label);
   return on.length === 0 ? "nothing" : on.join(", ");
 }
 
@@ -930,6 +953,14 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Set the ${organizationSettings("Organization digest to extra addresses", "extra-addresses")} to ${describeDigest(d.to)}`;
     case "organization.extra_address_settings_changed":
       return describeExtraAddressSettingsChange(d);
+    // Organization admin email's extra addresses, by address alone until
+    // their tab exists to link to.
+    case "organization.admin_extra_address_added":
+      return `Added ${text(d, "address")} to Organization admin email (${describeAdminReceives(d.receives)})`;
+    case "organization.admin_extra_address_changed":
+      return `Changed what ${text(d, "address")} gets of Organization admin email: ${describeAdminReceives(d.to)}`;
+    case "organization.admin_extra_address_removed":
+      return `Removed ${text(d, "address")} from Organization admin email`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return s`Edited the Note on the Rotation binding ${binding(e, { id: text(d, "bindingId") })} of ${app(e)}`;

@@ -1501,6 +1501,37 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
       "Added [audit@contoso.example](extra_address x2) to the Organization digest (Admin version)",
       1,
     ],
+    [
+      "an extra address of Organization admin email",
+      onOrganization("organization.admin_extra_address_added", {
+        extraAddressId: "x3",
+        address: "lookout-admins@contoso.example",
+        receives: { routine: false, attention: true, claimRequests: false },
+      }),
+      "Added lookout-admins@contoso.example to Organization admin email (Needs attention)",
+      0,
+    ],
+    [
+      "an extra address of Organization admin email changed",
+      onOrganization("organization.admin_extra_address_changed", {
+        extraAddressId: "x3",
+        address: "lookout-admins@contoso.example",
+        from: { routine: false, attention: true, claimRequests: false },
+        to: { routine: true, attention: true, claimRequests: true },
+      }),
+      "Changed what lookout-admins@contoso.example gets of Organization admin email: Routine updates, Needs attention, Claim requests",
+      0,
+    ],
+    [
+      "an extra address of Organization admin email that gets nothing, removed",
+      onOrganization("organization.admin_extra_address_removed", {
+        extraAddressId: "x3",
+        address: "lookout-admins@contoso.example",
+        receives: { routine: false, attention: false, claimRequests: false },
+      }),
+      "Removed lookout-admins@contoso.example from Organization admin email",
+      0,
+    ],
     // A Team's settings, by the words for them.
     [
       "a Team's email group turned on",

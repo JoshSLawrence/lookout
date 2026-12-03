@@ -92,6 +92,11 @@ func TestOrganizationAdminAndTeamOwnerRecipients(t *testing.T) {
 	deliver := func(ev notify.Event) []string {
 		t.Helper()
 		ev.Kind, ev.Data = notify.KindMailConnectionTest, notify.TestData{}
+		if ev.OrganizationAdmins {
+			// Only a kind in a group of Organization admin email may go
+			// to Organization admins.
+			ev.Kind, ev.Data = notify.KindClaimRequestSubmitted, notify.ClaimRequestSubmittedData{OrganizationName: "Contoso"}
+		}
 		id := e.record(ev)
 		if err := d.Deliver(t.Context(), id, false); err != nil {
 			t.Fatal(err)

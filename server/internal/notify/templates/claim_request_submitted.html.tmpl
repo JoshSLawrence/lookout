@@ -1,5 +1,7 @@
 {{define "preheader"}}
-{{- if .Count}}Decide each on the Requests page · {{.TeamName}} Team · {{many .Count "app registration"}}. {{.RequestedBy}}’s justification is inside.
+{{- if and .Count .ToExtraAddress}}Decide each on the Requests page · {{.TeamName}} Team · {{many .Count "app registration"}}.
+{{- else if .ToExtraAddress}}Decide on the Requests page · {{.TeamName}} Team · {{.AppRegistrationName}}.
+{{- else if .Count}}Decide each on the Requests page · {{.TeamName}} Team · {{many .Count "app registration"}}. {{.RequestedBy}}’s justification is inside.
 {{- else}}Decide on the Requests page · {{.TeamName}} Team · {{.AppRegistrationName}}. {{.RequestedBy}}’s justification is inside.
 {{- end}}
 {{- end}}
@@ -8,10 +10,14 @@
 {{- if .Count -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Requests pending") (printf "%s Team · %s" .TeamName (many .Count "app registration")))}}
 {{template "title" (printf "The %s Team wants to claim %s" .TeamName (many .Count "app registration"))}}
+{{- if .ToExtraAddress}}
+{{template "lede" (rich (printf "A member of the %s Team asked for the Team to claim these %s,, all at once. An Organization admin approves or denies each one." .TeamName (many .Count "app registration")))}}
+{{- else}}
 {{template "lede" (rich (printf "%s asked for the %s Team to claim these %s,, all at once. An Organization admin approves or denies each one." .RequestedBy .TeamName (many .Count "app registration")))}}
+{{- end}}
 {{template "deftable" (deftable "Claim requests"
   (row "Team" "text" .TeamName)
-  (row "Requested by" "text" .RequestedBy)
+  (and .RequestedBy (row "Requested by" "text" .RequestedBy))
   (nameRows "App registration" .AppRegistrations))}}
 {{- if .More}}
 {{template "detail" (printf "…and %s more" (digits .More))}}
@@ -19,12 +25,20 @@
 {{- else -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "The %s Team wants to claim %s" .TeamName .AppRegistrationName)}}
+{{- if .ToExtraAddress}}
+{{template "lede" (rich (printf "A member of the %s Team asked for the Team to claim the app registration " .TeamName) (strong .AppRegistrationName) ". They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.")}}
+{{- else}}
 {{template "lede" (rich (printf "%s asked for the %s Team to claim the app registration " .RequestedBy .TeamName) (strong .AppRegistrationName) ". They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.")}}
+{{- end}}
 {{template "deftable" (deftable "Claim request"
   (row "Team" "text" .TeamName)
   (row "App registration" "text" .AppRegistrationName)
-  (row "Requested by" "text" .RequestedBy))}}
+  (and .RequestedBy (row "Requested by" "text" .RequestedBy)))}}
 {{- end}}
+{{- if .ToExtraAddress}}
+{{template "lede" "Who asked, and why, is on the Requests page, which only Organization admins can open."}}
+{{- else}}
 {{template "callout" (callout "neutral" "Justification" .Justification)}}
+{{- end}}
 {{template "button" (button "Open the Requests page" .RequestsURL)}}
 {{- end}}

@@ -344,6 +344,13 @@ func componentFuncs() map[string]any {
 		"clause": func(s string) string { return strings.TrimSuffix(s, ".") },
 		// elapsed is how long something took, roughly: "about an hour".
 		"elapsed": elapsed,
+		// onOff is a switch's state, as a table row's value: "On" or "Off".
+		"onOff": func(on bool) string {
+			if on {
+				return "On"
+			}
+			return "Off"
+		},
 	}
 }
 

@@ -233,6 +233,10 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/organization-admin-email", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/organization-admin-email/addresses", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", expect: adminOnly},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", expect: adminOnly},
 	// The Allowed domains and the Notification contact: only Organization
 	// admins see or change them (TestExtraAddressSettingsAreForAdmins).
 	{op: "GET /api/v1/orgs/{orgSlug}/extra-address-settings", expect: adminOnly},

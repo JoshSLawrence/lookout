@@ -1,4 +1,4 @@
-{{define "title"}}{{if .OrganizationDigest}}This address was added to {{.OrganizationName}}’s Organization digest{{else if .RotationBinding}}This address was added to a Rotation binding of {{.AppRegistrationName}}{{else}}This address was added to the {{.TeamName}} Team’s email{{end}}{{end}}
+{{define "title"}}{{if .OrganizationDigest}}This address was added to {{.OrganizationName}}’s Organization digest{{else if .OrganizationAdmins}}This address now gets {{.OrganizationName}}’s Organization admin email{{else if .RotationBinding}}This address was added to a Rotation binding of {{.AppRegistrationName}}{{else}}This address was added to the {{.TeamName}} Team’s email{{end}}{{end}}
 
 {{- define "body" -}}
 {{if .OrganizationDigest -}}
@@ -10,6 +10,17 @@ It will get:
   (row "Organization digest" "text" .DigestSchedule)
   (and (not .AdminVersion) (row "Version" "text" "The Member version: what an Organization member’s digest says"))
   (and .AdminVersion (row "Version" "text" "The Admin version: what an Organization member’s digest says, and problems with the Organization’s connections"))}}
+{{- else if .OrganizationAdmins -}}
+An Organization admin of {{.OrganizationName}} added {{.Address}} to the email Lookout sends to every Organization admin of {{.OrganizationName}}. Lookout tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+
+It will get:
+
+{{deflist
+  (row "Routine updates" "strong-with-sub" (onOff .Routine) "Lookout rotated a connection’s client secret")
+  (row "Needs attention" "strong-with-sub" (onOff .Attention) "A connection, a Registered vault or a Rotation binding has a problem")
+  (row "Claim requests" "strong-with-sub" (onOff .ClaimRequests) "A Team asks to claim an app registration")}}
+
+These emails name connections, Registered vaults, app registrations and Lookout’s errors.
 {{- else if .RotationBinding -}}
 {{if .ByOrganizationAdmin -}}
 An Organization admin of {{.OrganizationName}} added {{.Address}} to the Rotation binding {{.KeyVaultSecretName}} of {{.AppRegistrationName}} in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.

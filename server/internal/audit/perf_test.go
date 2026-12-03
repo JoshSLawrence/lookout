@@ -56,7 +56,7 @@ type perfObjects struct {
 	// perfClientSecrets of each, so secrets[i] is apps[i % len(apps)]'s. The
 	// rest are what slice 6 of #294 links: requests, Invitations, extra
 	// addresses and the first Account's Subscriptions.
-	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions, transfers []uuid.UUID
+	secrets, claims, memberships, invitations, teamExtras, orgExtras, adminExtras, subscriptions, transfers []uuid.UUID
 }
 
 // perfClientSecrets is how many client secrets each app registration has:
@@ -104,13 +104,13 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	}
 	o.secrets = newIDs(perfClientSecrets * perfAppRegistrations)
 	o.claims, o.memberships, o.invitations, o.transfers = newIDs(2000), newIDs(500), newIDs(300), newIDs(300)
-	o.teamExtras, o.orgExtras, o.subscriptions = newIDs(2*perfTeams), newIDs(20), newIDs(100)
+	o.teamExtras, o.orgExtras, o.adminExtras, o.subscriptions = newIDs(2*perfTeams), newIDs(20), newIDs(20), newIDs(100)
 	insertOrganization(t, pool, org, "perf-"+org.String()[:8])
 	insertObjectRows(t, pool, org, objectRows{
 		members: o.accounts, teams: o.teams, tenants: o.tenants[:], apps: o.apps, bindings: o.bindings,
 		kvConnections: o.kvConnections, vaults: o.vaults, mail: true,
 		secrets: o.secrets, claims: o.claims, memberships: o.memberships, invitations: o.invitations,
-		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions, transfers: o.transfers,
+		teamExtras: o.teamExtras, orgExtras: o.orgExtras, adminExtras: o.adminExtras, subscriptions: o.subscriptions, transfers: o.transfers,
 	})
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
@@ -362,9 +362,10 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 		TransferRequestIds:             page(ours.transfers, theirs.transfers),
 		MembershipRequestIds:           page(ours.memberships, theirs.memberships),
 		InvitationIds:                  page(ours.invitations, theirs.invitations),
-		ExtraAddressIds:                append(page(ours.teamExtras, theirs.teamExtras), page(ours.orgExtras, theirs.orgExtras)...),
-		TeamSettingsIds:                page(ours.teams, theirs.teams),
-		SubscriptionIds:                page(ours.subscriptions, theirs.subscriptions),
+		ExtraAddressIds: slices.Concat(page(ours.teamExtras, theirs.teamExtras), page(ours.orgExtras, theirs.orgExtras),
+			page(ours.adminExtras, theirs.adminExtras)),
+		TeamSettingsIds: page(ours.teams, theirs.teams),
+		SubscriptionIds: page(ours.subscriptions, theirs.subscriptions),
 		// The first Account, whose Subscriptions they are, and who owns
 		// every Team.
 		Reader: ours.accounts[0],

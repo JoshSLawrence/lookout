@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -116,4 +118,81 @@ func declaredKinds(t *testing.T) []notify.Kind {
 		t.Fatalf("found %d Kind constants in notify.go, fewer than the %d this test lists", len(out), len(teamKinds)+len(notTeamEmail))
 	}
 	return out
+}
+
+// adminKinds are the kinds Lookout records for Organization admins
+// (Event.OrganizationAdmins), and the group of Organization admin email
+// each is in (docs/design/proposals/admin-email.md §3, D2): a check that
+// works again is in the group of the check that failed.
+var adminKinds = map[notify.Kind]notify.Group{
+	notify.KindConnectionRotated: notify.GroupRoutine,
+
+	notify.KindCheckFailing:             notify.GroupAttention,
+	notify.KindCheckRecovered:           notify.GroupAttention,
+	notify.KindConnectionRotationFailed: notify.GroupAttention,
+	notify.KindConnectionExpiryWarning:  notify.GroupAttention,
+	notify.KindConnectionExpiryUnknown:  notify.GroupAttention,
+	notify.KindRotationFailed:           notify.GroupAttention,
+	// One no Team claims, or on a connection's app registration.
+	notify.KindOrphanReported: notify.GroupAttention,
+
+	notify.KindClaimRequestSubmitted: notify.GroupClaimRequests,
+}
+
+// notAdminEmail are the kinds Lookout never records for Organization
+// admins because they're one, and who gets them instead.
+var notAdminEmail = map[notify.Kind]string{
+	notify.KindInvitation:                 "the invited address",
+	notify.KindMailConnectionTest:         "the address an Organization admin chose",
+	notify.KindClaimRequestDecided:        "the requesting Team's Team owners",
+	notify.KindMembershipRequestSubmitted: "the Team's Team owners",
+	notify.KindMembershipRequestDecided:   "the requester",
+	notify.KindAppRegistrationTransferred: "both Teams' Team owners",
+	notify.KindTransferRequestSubmitted:   "the receiving Team's Team owners",
+	notify.KindTransferRequestDecided:     "the giving Team's Team owners",
+	notify.KindRotated:                    "the Team's members",
+	notify.KindDeleted:                    "the Team's members",
+	notify.KindBrokenBinding:              "the Team's members",
+	notify.KindDeletedInEntra:             "the Team's members",
+	notify.KindHeadsUp:                    "the Team's members",
+	notify.KindDeletionWarning:            "the Team's members",
+	notify.KindExpiryWarning:              "the Team's members",
+	notify.KindExpired:                    "the Team's members",
+	notify.KindTeamDigest:                 "the Team's members",
+	notify.KindOrganizationDigest:         "each member who opts in, and its own extra addresses",
+	notify.KindOrphanDeleted:              "no one: it's for digests only",
+	notify.KindExpiredCleanedUp:           "no one: it's for digests only",
+	notify.KindExtraAddressAdded:          "the extra address just added",
+}
+
+// TestEveryAdminKindHasAGroup: each kind recorded for Organization admins
+// is in the group of Organization admin email the approved design names,
+// and every other kind is listed, with who gets it instead. A new Kind
+// fails this test until someone decides, and Record refuses to send a kind
+// to Organization admins that's in no group
+// (TestRecordRefusesAdminKindWithoutGroup), so a new Organization admin
+// email can't be one its extra addresses never get.
+func TestEveryAdminKindHasAGroup(t *testing.T) {
+	for k, want := range adminKinds {
+		if got := notify.AdminGroupOf(k); got != want {
+			t.Errorf("AdminGroupOf(%s) = %q, want %q", k, got, want)
+		}
+	}
+	for k, who := range notAdminEmail {
+		if got := notify.AdminGroupOf(k); got != notify.GroupNone {
+			t.Errorf("AdminGroupOf(%s) = %q, want none: it goes to %s", k, got, who)
+		}
+	}
+	for _, k := range declaredKinds(t) {
+		_, admin := adminKinds[k]
+		_, other := notAdminEmail[k]
+		if admin == other {
+			t.Errorf("%s must be in exactly one of adminKinds and notAdminEmail: decide whether it's Organization admin email, and in which group", k)
+		}
+	}
+	for _, g := range notify.AdminGroups {
+		if !slices.Contains(slices.Collect(maps.Values(adminKinds)), g) {
+			t.Errorf("no kind is in the group %q of Organization admin email", g)
+		}
+	}
 }
