@@ -28,6 +28,16 @@ describe("api client CSRF protection", () => {
     expect(sent).toEqual([testMe.csrfToken]);
   });
 
+  it("sends none when it can't fetch the token", async () => {
+    const sent: (string | null)[] = [];
+    server.use(
+      http.get("*/api/v1/me", () => new HttpResponse(null, { status: 401 })),
+      handlers.signOut((request) => sent.push(request.headers.get(CSRF_HEADER))),
+    );
+    await api.POST("/api/v1/auth/logout");
+    expect(sent).toEqual([null]);
+  });
+
   it("doesn't send it on reads", async () => {
     let header: string | null = "unset";
     server.use(

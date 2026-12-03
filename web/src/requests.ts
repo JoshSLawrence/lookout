@@ -7,6 +7,7 @@ import type {
   ClaimRequest,
   MembershipRequest,
   RequestListItem,
+  RequestTab,
   TransferRequest,
 } from "./api/client";
 import { cutToMaxLength } from "./search";
@@ -32,7 +33,11 @@ export const requestKindPlural: Record<RequestKind, string> = {
   transfer: "Transfer requests",
 };
 
-export type RequestsTab = "decide" | "yours" | "decided";
+/**
+ * The Requests view's tabs: the API's lists but teams, your Teams' others,
+ * which Yours shows beside your own.
+ */
+export type RequestsTab = Exclude<RequestTab, "teams">;
 
 /**
  * The Requests view's tab and filters, as they live in the URL. The
