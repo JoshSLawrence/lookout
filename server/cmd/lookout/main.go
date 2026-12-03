@@ -298,6 +298,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 func newBindings(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs *river.Client[pgx.Tx], log *slog.Logger) *bindings.Service {
 	s := bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log)
 	s.PropagationWait = cfg.PropagationWait
+	s.Graph, s.PublicBaseURL = set.Azure.Graph, cfg.PublicBaseURL
 	return s
 }
 

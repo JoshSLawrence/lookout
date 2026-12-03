@@ -141,7 +141,6 @@ function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
         appRegistration: app,
         note: emptyNote,
         clientSecretNotes: [],
-        clientSecretCleanups: [],
         canEditNotes: true,
         claimRequests: [],
         bindings: [b],

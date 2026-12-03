@@ -2021,14 +2021,14 @@ export const handlers = {
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
       "post",
-      202
+      200
     >,
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) =>
     json(
       "post",
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
-      202,
+      200,
       body,
       onRequest,
     ),

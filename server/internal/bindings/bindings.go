@@ -92,7 +92,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -190,6 +189,14 @@ type Service struct {
 	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
 	// by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
+	// Graph is how Clean up expired reads and deletes in Entra, while the
+	// person waits (CleanUpExpired); PublicBaseURL, LOOKOUT_PUBLIC_BASE_URL,
+	// links the digest's line to the app registration.
+	Graph         azure.Graph
+	PublicBaseURL string
+	// ExpiredTimeout bounds Clean up expired's calls to Entra: by default
+	// ExpiredCleanupTimeout. Tests shorten it.
+	ExpiredTimeout time.Duration
 }
 
 // New returns a Service. keys opens Entra connections' client secrets for
@@ -202,7 +209,7 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, j
 	}
 	return &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, recorder: notify.NewRecorder(jobs),
-		suffixes: extraSuffixes, log: log, CheckTimeout: azure.RequestTimeout,
+		suffixes: extraSuffixes, log: log, CheckTimeout: azure.RequestTimeout, ExpiredTimeout: ExpiredCleanupTimeout,
 	}
 }
 
@@ -916,10 +923,6 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		var ended map[string]any
 		if secret != nil {
-			// Managed from now on, it's no Expired client secret to clean up.
-			if err := expiredcleanup.Yield(ctx, q, app.ID, &secret.KeyID); err != nil {
-				return err
-			}
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
 				// Adopted: Lookout never wrote its value.

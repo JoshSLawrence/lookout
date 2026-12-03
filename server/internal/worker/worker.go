@@ -25,10 +25,7 @@
 //   - every bindings.ScheduleCleanupsInterval, a job that queues a cleanup
 //     of each Rotation binding with superseded client secrets that have
 //     expired, and the cleanup jobs themselves, which forced cleanup also
-//     queues, and the jobs that clean up the Expired client secrets a Team
-//     owner or an Organization admin asked for (bindings.CleanUpExpiredWorker),
-//     which the API queues and the same job queues again for any they
-//     missed; with a syncer, the same job queues a re-read of each Entra
+//     queues; with a syncer, the same job queues a re-read of each Entra
 //     tenant's app registrations that have a Rotation binding, which reads
 //     their client secrets live, drops those gone from Entra from the
 //     mirror and reconciles the bindings, so a Broken binding is found
@@ -305,9 +302,6 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		}
 		if err := river.AddWorkerSafely(workers, &bindings.CleanupWorker{Rotator: rotator}); err != nil {
 			return nil, fmt.Errorf("register cleanup worker: %w", err)
-		}
-		if err := river.AddWorkerSafely(workers, &bindings.CleanUpExpiredWorker{Rotator: rotator}); err != nil {
-			return nil, fmt.Errorf("register the cleanup worker for expired client secrets: %w", err)
 		}
 		if err := river.AddWorkerSafely(workers, &bulk.RunWorker{Runner: bulk.NewRunner(pool, rotator, o.claims, o.teams, o.emails, log)}); err != nil {
 			return nil, fmt.Errorf("register the bulk action worker: %w", err)

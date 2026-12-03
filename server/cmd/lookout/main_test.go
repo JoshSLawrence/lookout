@@ -33,10 +33,13 @@ import (
 func TestRequestsOutliveAzure(t *testing.T) {
 	const spare = 5 * time.Second
 	for name, timeout := range map[string]time.Duration{
-		"azure.RequestTimeout":    azure.RequestTimeout,
-		"entra.TestTimeout":       entra.TestTimeout,
-		"entra.RefreshTimeout":    entra.RefreshTimeout,
-		"bindings.CheckTimeout":   bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		"azure.RequestTimeout":  azure.RequestTimeout,
+		"entra.TestTimeout":     entra.TestTimeout,
+		"entra.RefreshTimeout":  entra.RefreshTimeout,
+		"bindings.CheckTimeout": bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		// Clean up expired's calls to Entra, then the read that confirms a
+		// delete whose answer failed.
+		"bindings.ExpiredTimeout": bindings.New(nil, nil, nil, nil, nil, nil).ExpiredTimeout + bindings.ExpiredConfirmTimeout,
 		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
 		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil, nil).CheckTimeout,
 		"notify.TestEmailTimeout": notify.NewService(nil, nil, nil).TestEmailTimeout,
@@ -57,8 +60,13 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	if got := newBindings(cfg, nil, set, nil, log).PropagationWait; got != wait {
+	svc := newBindings(cfg, nil, set, nil, log)
+	if got := svc.PropagationWait; got != wait {
 		t.Errorf("Rotation bindings: %s, want %s", got, wait)
+	}
+	// Clean up expired calls Entra from the api, as the person waits.
+	if svc.Graph == nil {
+		t.Error("Rotation bindings have no Microsoft Graph for Clean up expired")
 	}
 	rotator, err := newRotator(cfg, nil, set, nil, nil, nil, nil, log)
 	if err != nil {

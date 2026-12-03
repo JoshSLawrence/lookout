@@ -192,7 +192,7 @@ export const cleanUpExpired: AppRegistrationBulkAction = {
     app.teamId !== null &&
     can.manage(app.teamId) &&
     app.writeAccess &&
-    cleanableExpired(app, []).length > 0,
+    cleanableExpired(app).length > 0,
 };
 
 /** The bulk actions of the Requests view (§2, slice 6): Approve and Deny on To decide, Cancel on Yours. */
@@ -555,9 +555,8 @@ function skippedAsItRanOf(b: BulkAction): number {
 
 /**
  * What became of the rows skipped as it ran, each kind in a sentence of
- * its own: for a cleanup, those with nothing left to clean up, and those
- * someone asked for again, whose request cleans them up (the server's
- * words, run.go); for a Claim, claimWords'.
+ * its own: for a cleanup, those with nothing left to clean up (the
+ * server's words, run.go); for a Claim, claimWords'.
  */
 function skippedAsItRanWords(b: BulkAction): string[] {
   if (b.action === "app_registrations.claim") return claimSkippedWords(b);
@@ -566,14 +565,7 @@ function skippedAsItRanWords(b: BulkAction): string[] {
   if (onTeams(b.action)) return deleteSkippedWords(b);
   if (onMembers(b.action)) return memberSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
-  const askedAgain = skippedFor(b, "asked_again");
-  return [
-    nothingLeft > 0 && `${nothingLeft.toLocaleString()} had nothing left to clean up.`,
-    askedAgain > 0 &&
-      (askedAgain === 1
-        ? "1 was asked for again, and is cleaned up by that request."
-        : `${askedAgain.toLocaleString()} were asked for again, and are cleaned up by that request.`),
-  ].filter((w): w is string => typeof w === "string");
+  return nothingLeft > 0 ? [`${nothingLeft.toLocaleString()} had nothing left to clean up.`] : [];
 }
 
 /**
@@ -804,18 +796,8 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
     };
   }
   if (b.counts.done === 0) {
-    // Every row was skipped as it ran: had nothing left, was asked for
-    // again, or some of each.
-    const nothingLeft = skippedFor(b, "nothing_to_clean_up");
-    const askedAgain = skippedFor(b, "asked_again");
-    const rest =
-      askedAgain === 0
-        ? "Each one had nothing left to clean up by the time Lookout came to it."
-        : nothingLeft === 0
-          ? askedAgain === 1
-            ? "It was asked for again, and is cleaned up by that request."
-            : "Each one was asked for again, and is cleaned up by that request."
-          : ranSkipped.join(" ");
+    // Every row was skipped as it ran: it had nothing left.
+    const rest = "Each one had nothing left to clean up by the time Lookout came to it.";
     return {
       tone: "info",
       running: false,

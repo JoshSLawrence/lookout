@@ -1109,11 +1109,6 @@ paths:
         claims, deleting their Rotation bindings. While one of those is
         rotating, it answers 409 `rotation_in_progress`: try again in a
         minute.
-
-        While Lookout is cleaning up a client secret of one of the app
-        registrations it claims as an Expired client secret, it answers 409
-        `cleanup_in_progress`: try again in a few minutes, once it's done. One
-        that's only queued for cleanup is dropped from the queue instead.
       tags:
         - teams
       security:
@@ -2985,11 +2980,6 @@ paths:
         bindings on unregistered vaults that recorded it, of app
         registrations in other Entra tenants. Bindings of its own app
         registrations are removed with it.
-
-        While Lookout is cleaning up an Expired client secret of one of its
-        app registrations, or has deleted one and not yet recorded doing so,
-        it answers 409 `cleanup_in_progress`: try again in a few minutes, once
-        it's done. Cleanups only queued go with the tenant.
       tags:
         - entra-tenants
       security:
@@ -4442,11 +4432,6 @@ paths:
         still to come, not those that passed while they were off. Team owners
         of the Team that claims it, and Organization admins, can, whether or
         not Lookout can write to it. Every change is in the audit log.
-
-        While Lookout is cleaning up one of its client secrets as an Expired
-        client secret, it answers 409 `cleanup_in_progress`: try again in a
-        few minutes, once it's done. One that's only queued for cleanup is
-        dropped from the queue instead.
       tags:
         - app-registrations
       security:
@@ -4519,11 +4504,6 @@ paths:
         orphaned one. A client secret's own exemption is the one in force on
         it when its app registration has one too. Who can is as for the app
         registration's.
-
-        While Lookout is cleaning up the client secret as an Expired client
-        secret, it answers 409 `cleanup_in_progress`: try again in a few
-        minutes, once it's done. One that's only queued for cleanup is dropped
-        from the queue instead.
       tags:
         - app-registrations
       security:
@@ -4592,16 +4572,16 @@ paths:
       operationId: cleanUpExpiredClientSecrets
       summary: Clean up expired client secrets
       description: |
-        Queues the deletion from Entra of some of the app registration's
-        Expired client secrets, named by key ID: unmanaged ones that
-        expired at least 5 minutes ago and aren't exempt. The worker reads
-        the app registration live from Entra first, and deletes only those
-        Entra says expired before this request; one Entra no longer has
-        counts as deleted. Each one deleted has an audit entry,
-        `client_secret.cleaned_up`, with the signed-in Account as actor, and
-        is counted in the next digests. Nobody is emailed. Until it's done,
-        `clientSecretCleanups` on the app registration says it's queued,
-        and says why if it fails.
+        Deletes from Entra, now, some of the app registration's Expired
+        client secrets, named by key ID: unmanaged ones that expired at least
+        5 minutes ago and aren't exempt. Lookout reads the app registration
+        live from Entra first, and deletes only those Entra says expired at
+        least 5 minutes ago; one Entra no longer has counts as deleted. Each
+        one deleted has an audit entry, `client_secret.cleaned_up`, with the
+        signed-in Account as actor, and is counted in the next digests.
+        Nobody is emailed. It answers once it's done, with what came of each
+        client secret, and `message`, which says so in sentences. It gives
+        Entra up to 15 seconds: one it had no time for fails, to ask again.
 
         Only on a claimed app registration, by Team owners of the claiming
         Team and Organization admins: an unclaimed one answers 409
@@ -4615,16 +4595,18 @@ paths:
         may delete now is left, and `skipped` says why: one a Rotation
         binding manages, as current, superseded or pending; an orphaned or
         exempt one; one that hasn't expired, has no expiry, or expired less
-        than 5 minutes ago. If that's all of them, it answers 409
-        `nothing_to_clean_up`. Asking again for one already queued queues
-        nothing more: the latest asker's rights are checked when it runs.
+        than 5 minutes ago. If that's all of them, and Lookout deleted and
+        tried none, it answers 409 `nothing_to_clean_up`. One Lookout tried
+        to delete and couldn't is in `failed`, with why.
 
-        While the worker is deleting one, a change that would stop it
-        qualifying answers 409 `cleanup_in_progress`, to try again in a few
-        minutes: adopting it into a Rotation binding, as one is created or
-        repaired, exempting it or its app registration, releasing the app
-        registration or deleting the claiming Team. Such a change while one
-        is only queued drops it from the queue.
+        If Lookout can't read the app registration from Entra, it deletes
+        nothing and answers 502 `graph_failed`, saying what to do; if Graph
+        says the app registration is gone, 409 `deleted_in_entra`.
+
+        The checks aren't held while Lookout calls Entra: a change made
+        meanwhile that would stop one qualifying, such as an exemption, may
+        come too late to stop its delete, which Entra's own date says is of
+        an expired client secret.
       tags:
         - app-registrations
       security:
@@ -4640,12 +4622,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CleanUpExpiredRequest"
       responses:
-        "202":
-          description: The cleanup is queued.
+        "200":
+          description: The cleanup is done.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ExpiredCleanupQueued"
+                $ref: "#/components/schemas/ExpiredCleanupResult"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -4658,6 +4640,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "502":
+          $ref: "#/components/responses/GraphFailed"
   /api/v1/orgs/{orgSlug}/bulk-actions:
     get:
       operationId: listBulkActions
@@ -5118,11 +5102,6 @@ paths:
         Rotation bindings is rotating, it answers 409
         `rotation_in_progress`: try again once it's done, which can take
         several minutes.
-
-        While Lookout is cleaning up one of its client secrets as an Expired
-        client secret, it answers 409 `cleanup_in_progress`: try again in a
-        few minutes, once it's done. One that's only queued for cleanup is
-        dropped from the queue instead.
       tags:
         - claims
       security:
@@ -5302,11 +5281,6 @@ paths:
         across Teams, the Organization digest and Rotation bindings. Each
         gets a first notice, unless Lookout sent it one in the last 24
         hours, and each addition is audited.
-
-        While Lookout is cleaning up the client secret it adopts as an Expired
-        client secret, it answers 409 `cleanup_in_progress`: try again in a
-        few minutes, once it's done. One that's only queued for cleanup is
-        dropped from the queue instead.
       tags:
         - bindings
       security:
@@ -5666,11 +5640,6 @@ paths:
         tracks as current, superseded or pending, 409
         `client_secret_managed`; and while a rotation or cleanup
         of the binding is in progress, 409 `rotation_in_progress`.
-
-        While Lookout is cleaning up the client secret it adopts as an Expired
-        client secret, it answers 409 `cleanup_in_progress`: try again in a
-        few minutes, once it's done. One that's only queued for cleanup is
-        dropped from the queue instead.
       tags:
         - bindings
       security:
@@ -11313,7 +11282,6 @@ components:
         - canExempt
         - rotationPropagationWaitSeconds
         - canSeeActivity
-        - clientSecretCleanups
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -11367,14 +11335,6 @@ components:
           description: |
             Whether the signed-in Account may read its Activity: a Team
             member of the Team that claims it now, or an Organization admin.
-        clientSecretCleanups:
-          type: array
-          description: |
-            The cleanups of its Expired client secrets that are queued, or
-            whose last try failed, by key ID. A superseded client secret's
-            cleanup is its Rotation binding's instead.
-          items:
-            $ref: "#/components/schemas/ClientSecretCleanup"
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -12780,9 +12740,7 @@ components:
             Why, as a code. For a cleanup: `nothing_expired`, `exempt`,
             `not_claimed`, `forbidden`, `no_write_access`, `not_owner`,
             `deleted_in_entra` or `connection_app_registration` as it was
-            prepared, or as it ran, `nothing_to_clean_up`, or `asked_again`
-            when someone asked for each of its client secrets again, whose
-            request does them. For a Claim, as it was prepared or as it ran:
+            prepared, or as it ran, `nothing_to_clean_up`. For a Claim, as it was prepared or as it ran:
             `connection_app_registration`, `already_claimed`,
             `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
             when Lookout's copy of its Entra tenant's owners isn't fresh, or
@@ -13063,17 +13021,18 @@ components:
         nextCursor:
           type: string
           description: The cursor for the next page; absent on the last.
-    ExpiredCleanupQueued:
+    ExpiredCleanupResult:
       type: object
       additionalProperties: false
       required:
-        - queued
+        - deleted
         - skipped
-        - skippedSummary
+        - failed
+        - message
       properties:
-        queued:
+        deleted:
           type: array
-          description: The key IDs queued for deletion, in the order asked.
+          description: The key IDs deleted from Entra, or found gone from it, each audited, in the order asked.
           items:
             type: string
             format: uuid
@@ -13082,14 +13041,33 @@ components:
           description: Those left, and why.
           items:
             $ref: "#/components/schemas/ExpiredCleanupSkipped"
-        skippedSummary:
+        failed:
+          type: array
+          description: Those Lookout tried to delete and couldn't, and why.
+          items:
+            $ref: "#/components/schemas/ExpiredCleanupFailed"
+        message:
           type: string
           description: >-
-            Why those left were left, for the person who asked, to follow what
-            Lookout is deleting: "The other one …" if one was left, or "Of
-            the others, …" with how many for each reason, the most first, each
-            with what to do about it, if anything, as the 409
-            `nothing_to_clean_up` says it. Empty if none were left.
+            What it did, for the person who asked: what it deleted ("Deleted
+            3 expired client secrets from Entra.", or the one by name), then
+            why the others were left, "The other one …" or "Of the others,
+            …" with how many for each reason, the most first, each with what
+            to do about it, if anything, as the 409 `nothing_to_clean_up`
+            says it, then why any failed.
+    ExpiredCleanupFailed:
+      type: object
+      additionalProperties: false
+      required:
+        - keyId
+        - message
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        message:
+          type: string
+          description: Why Lookout couldn't delete it, and what to do, ending with what Microsoft Graph said, if it answered.
     ExpiredCleanupSkipped:
       type: object
       additionalProperties: false
@@ -13112,46 +13090,16 @@ components:
             - orphaned
             - exempt
             - attempted
-            - running
           description: |
             Why it was left: the mirror no longer has it (`not_found`); it
             never expires (`no_expiry`), hasn't expired (`not_expired`), or
             expired less than 5 minutes ago (`expired_recently`); a Rotation
             binding manages it (`managed`); it's orphaned (`orphaned`) or
-            exempt (`exempt`); a rotation that hasn't finished may have
-            created it (`attempted`); or a cleanup of it is already running
-            (`running`).
+            exempt (`exempt`); or a rotation that hasn't finished may have
+            created it (`attempted`).
         message:
           type: string
           description: The same, in a sentence for the person who asked.
-    ClientSecretCleanup:
-      type: object
-      additionalProperties: false
-      description: A cleanup of one of the app registration's Expired client secrets, queued or failed.
-      required:
-        - keyId
-        - cleanupQueued
-        - cleanupError
-        - cleanupUncertain
-      properties:
-        keyId:
-          type: string
-          format: uuid
-        cleanupQueued:
-          type: boolean
-          description: Whether it's queued, and not yet done.
-        cleanupError:
-          type: string
-          nullable: true
-          description: |
-            Why its last try failed, and what to do, if it did; or, while
-            `cleanupUncertain`, why Lookout can't tell yet whether it was
-            deleted.
-        cleanupUncertain:
-          type: boolean
-          description: |
-            Whether Lookout decided to delete it and can't tell yet whether it
-            did: it looks again in a few minutes. Not a failure.
     RepairRotationBindingRequest:
       type: object
       additionalProperties: false

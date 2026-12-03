@@ -1,4 +1,4 @@
-import type { AppRegistration, ClientSecret, ClientSecretCleanup, EntraTenant } from "./api/client";
+import type { AppRegistration, ClientSecret, EntraTenant } from "./api/client";
 import { isConnection, writeModeLabel } from "./labels";
 
 // Which of an app registration's client secrets Clean up expired may delete,
@@ -26,19 +26,11 @@ function expiredUnmanaged(s: ClientSecret, now: number): boolean {
 /**
  * The app registration's Expired client secrets that Clean up expired may
  * delete, as of now (#400, D15-D17): unmanaged, expired at least
- * EXPIRED_CLEANUP_MARGIN_MS ago, and not exempt, nor already queued for
- * cleanup. Whether the person may, and Lookout can write, is the page's to
- * say.
+ * EXPIRED_CLEANUP_MARGIN_MS ago, and not exempt. Whether the person may,
+ * and Lookout can write, is the page's to say.
  */
-export function cleanableExpired(
-  app: AppRegistration,
-  cleanups: ClientSecretCleanup[],
-  now = Date.now(),
-): ClientSecret[] {
-  const queued = new Set(cleanups.filter((c) => c.cleanupQueued).map((c) => c.keyId));
-  return app.clientSecrets.filter(
-    (s) => expiredUnmanaged(s, now) && s.exemption === null && !queued.has(s.keyId),
-  );
+export function cleanableExpired(app: AppRegistration, now = Date.now()): ClientSecret[] {
+  return app.clientSecrets.filter((s) => expiredUnmanaged(s, now) && s.exemption === null);
 }
 
 /** How many of its expired, unmanaged client secrets are exempt, so stay (D16). */

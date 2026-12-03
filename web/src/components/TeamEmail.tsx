@@ -37,6 +37,7 @@ import {
   extraAddressKey,
   extraAddressPartName,
   extraAddressReceivesOf,
+  saveMyTeamEmail,
   teamEmailKey,
   teamEmailPartName,
   teamReceivesOf,
@@ -57,6 +58,7 @@ import {
   Input,
   Name,
   Pill,
+  SAVE_TIMEOUT_MS,
   Skeleton,
   Switch,
   Table,
@@ -65,6 +67,7 @@ import {
   dataLinkStyles,
   linkStyles,
   useToast,
+  withinTime,
   type SettingsFormState,
 } from "./ui";
 
@@ -84,7 +87,9 @@ const rowGrid =
  *
  * An email footer's stop link (stopLink) highlights its Team's row and
  * asks, in a Dialog, before it turns that group off; nothing changes until
- * "Turn off" is pressed, which saves it at once, through the form. A link
+ * "Turn off" is pressed, an action, which saves that group off at once,
+ * after any save of the form under way, leaving the form's changes as
+ * they are. A link
  * it can't act on, for a Team the Account isn't on, a group already off or
  * a Team owner's Needs attention, says why in a Callout instead. Once read,
  * onStopLinkRead takes it out of the URL.
@@ -351,31 +356,44 @@ function TeamEmailRow({
   // Why its last Save didn't save it, under it, as the bar says too.
   const failed = form.errorOf(teamEmailPartName(name));
   /**
-   * Saves a stop link's group off at once, as the dialog was the question,
-   * and only that: any other change on the page stays unsaved, for the
-   * bar. A save already under way ends first, so this one isn't lost. The
-   * person came from an email, so a toast says what stopped, as well as
-   * the bar.
+   * Saves a stop link's group off at once, as the dialog was the question:
+   * an action, not a change of the form's, whose other changes on the page
+   * stay unsaved, for the bar. A save of the form under way ends first, so
+   * the two don't race, and this one is built from what it saved. The
+   * dialog stays open while it's sent, and says why if it fails. The
+   * person came from an email, so a toast says what stopped.
    */
-  const turnOff = async (group: TeamEmailGroup) => {
-    // The switch gets focus back after, as it's disabled while the form saves.
-    const target = switchOf(group);
-    if (target) form.noteFocus(target);
-    // After any save under way, as the save under way from now: a way out
-    // pressed meanwhile waits for it too, and asks if it fails.
-    await form.saveOnlyAfterSave({ [teamEmailKey(teamId, group)]: false });
-    // Said only once what's saved has it off: not if the save failed, or
-    // the Team has gone from the list.
-    const savedNow = queryClient
-      .getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey)
-      ?.teams.find((t) => t.team.id === teamId)?.receives[group];
-    if (savedNow === false) {
+  const turnOff = useMutation({
+    mutationFn: async (group: TeamEmailGroup) => {
+      // Each wait has a save's time limit, so a hang becomes a failure the
+      // dialog says, and it can be closed.
+      const saving = form.afterSave();
+      if (saving)
+        await withinTime(
+          saving.catch(() => false),
+          SAVE_TIMEOUT_MS,
+        );
+      const list = queryClient.getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey);
+      const now = list ? list.teams.find((t) => t.team.id === teamId) : team;
+      // The Team has left the list meanwhile, as the Account has left it:
+      // there's nothing of it to turn off.
+      if (!now) return null;
+      return withinTime(
+        saveMyTeamEmail(queryClient, orgSlug, teamId, { ...now.receives, [group]: false }),
+        SAVE_TIMEOUT_MS,
+      );
+    },
+    onSuccess: (saved, group) => {
+      if (!saved) return;
+      // Its counts of who gets the Team's email, as after the form's save.
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+      onStopClosed?.();
       toast.show({
         title: `${teamEmailGroupLabel[group]} from the ${name} Team turned off.`,
         tone: "success",
       });
-    }
-  };
+    },
+  });
   /** What had focus as the stop dialog opened, such as a dialog under it. */
   const openedFrom = useRef<Element | null>(null);
   /**
@@ -390,10 +408,6 @@ function TeamEmailRow({
     if (target?.closest("[aria-hidden=true], [inert]")) {
       if (from instanceof HTMLElement && from.isConnected) {
         event.preventDefault();
-        // The stop dialog goes in sendOnly's flushSync, before the form is
-        // saving, so what had focus can take it back; then, as the question
-        // turns busy and disables it, LeaveDialog moves focus to Keep
-        // editing.
         from.focus({ preventScroll: true });
       }
       return;
@@ -417,7 +431,8 @@ function TeamEmailRow({
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) onStopClosed?.();
+            // Not while Turn off is sent: the dialog shows how that ends.
+            if (!open && !turnOff.isPending) onStopClosed?.();
           }}
           onOpenAutoFocus={() => {
             openedFrom.current = document.activeElement;
@@ -428,21 +443,26 @@ function TeamEmailRow({
           footer={
             <>
               <DialogClose>
-                <Button>Keep getting them</Button>
+                <Button disabled={turnOff.isPending}>Keep getting them</Button>
               </DialogClose>
               <Button
                 variant="primary"
+                loading={turnOff.isPending}
+                loadingLabel="Turning off…"
+                // Focus stays on it while it's sent, and after a failure.
+                keepFocus
                 onClick={() => {
-                  const group = confirmStop;
-                  onStopClosed?.();
-                  void turnOff(group);
+                  if (!turnOff.isPending) turnOff.mutate(confirmStop);
                 }}
               >
                 Turn off
               </Button>
             </>
           }
-        />
+        >
+          {/* Nothing until a try fails, so the dialog has no empty body. */}
+          {turnOff.error ? <ErrorAlert error={turnOff.error} /> : undefined}
+        </Dialog>
       )}
       <div className={rowGrid}>
         {/* The Team's name, two lines at most, as its page has it whole

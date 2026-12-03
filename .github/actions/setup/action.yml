@@ -8,7 +8,7 @@ inputs:
     description: Space-separated tools from mise.toml to install. Other tools are left out to save time.
     required: true
   go:
-    description: Restore and save the Go module and build caches.
+    description: Restore the Go module and build caches, and on main save them.
     default: "false"
   go-part:
     description: Which part of a job that runs in parts this is, so that each keeps Go caches of what it builds.
@@ -17,23 +17,44 @@ inputs:
     description: Install the web dependencies, with a cached pnpm store.
     default: "false"
 
+# Caches are saved only by runs on main, the nightly run and runs started by
+# hand, and restored by every run. A pull request's runs only restore them:
+# a cache saved for a pull request's ref serves no other, and they filled the
+# repository's cache storage until GitHub evicted main's.
 runs:
   using: composite
   steps:
     - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
       with:
         install_args: ${{ inputs.tools }}
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
 
-    - if: inputs.go == 'true'
+    # A cache's key can't be saved again, so each run on main saves its own,
+    # by its run's ID, and every run restores the newest for the same
+    # go.sum and mise.lock, or else any of this part's, or else another's.
+    # Go trims what it hasn't used in days from its build cache itself.
+    - if: inputs.go == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/go/pkg/mod
           ~/.cache/go-build
           ~/.cache/golangci-lint
-        key: go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}
-        # This part's, or else another's.
+        key: go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}-${{ github.run_id }}
         restore-keys: |
+          go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}-
+          go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}
+          go-${{ runner.os }}-${{ github.job }}-
+    - if: inputs.go == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+          ~/.cache/golangci-lint
+        key: go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}-
           go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}
           go-${{ runner.os }}-${{ github.job }}-
 
@@ -42,8 +63,16 @@ runs:
       shell: bash
       run: echo "store=$(pnpm --dir web store path)" >> "$GITHUB_OUTPUT"
 
-    - if: inputs.web == 'true'
+    # The store holds only what the lockfile names, so its key is enough.
+    - if: inputs.web == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm.outputs.store }}
+        key: pnpm-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-${{ runner.os }}-
+    - if: inputs.web == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm.outputs.store }}
         key: pnpm-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
