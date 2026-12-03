@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ApiError, type AccountSummary, type AuditActionGroup } from "../api/client";
 import {
@@ -13,6 +13,7 @@ import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilte
 import { isComposing } from "../composing";
 import { auditActionLabel, auditGroupLabel } from "../labels";
 import { matches } from "../search";
+import { useDebounced } from "../useDebounced";
 import { MemberSearch } from "./MemberSearch";
 import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Highlight, Input, cx, linkStyles } from "./ui";
@@ -503,20 +504,6 @@ function OptionSelect({
       )}
     </ChipSelect>
   );
-}
-
-/** Waits for value to stop changing for ms before returning it. */
-function useDebounced<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSettled(value);
-    }, ms);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [value, ms]);
-  return settled;
 }
 
 /**
