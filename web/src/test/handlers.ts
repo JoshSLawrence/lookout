@@ -1424,6 +1424,21 @@ export const handlers = {
     onRequest?: (r: Request, params: Record<string, string>) => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/organization-admin-email", 200, body, onRequest),
 
+  organizationAdminEmailChoices: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email/choices", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/organization-admin-email/choices", 200, body, onRequest),
+
+  myOrganizationAdminEmail: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email/me", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/organization-admin-email/me", 200, body, onRequest),
+
+  setMyOrganizationAdminEmail: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email/me", "put", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("put", "/api/v1/orgs/{orgSlug}/organization-admin-email/me", 200, body, onRequest),
+
   addOrganizationAdminExtraAddress: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", "post", 201>,
     onRequest?: (r: Request, params: Record<string, string>) => void,

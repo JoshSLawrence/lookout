@@ -1348,6 +1348,106 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       }
     });
 
+    // admin-email.md slice 4: Notifications' As an Organization admin, a
+    // group off; and the Email page's table of each admin's choices, a
+    // block for each at 390px, with the counts a line under it.
+    test("As an Organization admin, and the Organization admins' choices", async ({ page }) => {
+      const base = sample.defaults.replace(/\/defaults$/, "");
+      const slug = base.split("/").at(-1) ?? "";
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/organization-admin-email/me`,
+        (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({
+                json: { receives: { routine: true, attention: false, claimRequests: true } },
+              })
+            : route.fallback(),
+      );
+      const me = { id: "", displayName: "Avery Operator" };
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/organization-admin-email/choices`,
+        async (route) => {
+          const response = await route.fetch();
+          // An error answer goes to the page as it is.
+          if (!response.ok()) return route.fulfill({ response });
+          const body = (await response.json()) as {
+            choices: { account: { id: string; displayName: string } }[];
+          };
+          me.id = body.choices[0]?.account.id ?? "";
+          await route.fulfill({
+            response,
+            json: {
+              choices: [
+                {
+                  account: me,
+                  receives: { routine: true, attention: false, claimRequests: true },
+                },
+                {
+                  account: {
+                    id: "b1b1b1b1-0000-4000-8000-000000000001",
+                    displayName: "Blake Rivera",
+                  },
+                  receives: { routine: false, attention: false, claimRequests: false },
+                },
+                {
+                  account: { id: "b1b1b1b1-0000-4000-8000-000000000002", displayName: "Casey Liu" },
+                  receives: { routine: false, attention: true, claimRequests: false },
+                },
+              ],
+              total: 3,
+              nextCursor: null,
+            },
+          });
+        },
+      );
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/organization-admin-email`,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          if (!response.ok()) return route.fulfill({ response });
+          const body = (await response.json()) as Record<string, unknown>;
+          await route.fulfill({
+            response,
+            json: { ...body, admins: 3, receiving: { routine: 1, attention: 1, claimRequests: 1 } },
+          });
+        },
+      );
+      const card = page.getByRole("region", { name: "As an Organization admin" });
+      const choices = page
+        .getByRole("region", { name: "Who gets Organization admin email" })
+        .locator("div.\\@container", {
+          has: page.getByRole("table", { name: "Organization admins’ choices" }),
+        });
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(`${base}/notifications`);
+          await expect(card.getByRole("switch", { name: /^Claim requests/ })).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(card)
+            .toHaveScreenshot(
+              `as-an-organization-admin-${String(viewport.width)}-${colorScheme}.png`,
+            );
+
+          await page.goto(`${base}/email/organization-admins`);
+          await expect(choices.getByText("Casey Liu")).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(choices.first())
+            .toHaveScreenshot(
+              `organization-admins-choices-${String(viewport.width)}-${colorScheme}.png`,
+            );
+        }
+      }
+    });
+
     // Stacked at 390px; three columns at 1280px (#365).
     test("the audit log", async ({ page }) => {
       const teamId = sample.team.split("/").at(-1) ?? "";

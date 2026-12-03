@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   OrganizationAdminEmail,
+  OrganizationAdminEmailChoice,
   OrganizationAdminEmailReceives,
   OrganizationAdminExtraAddress,
 } from "../../api/client";
@@ -59,12 +60,39 @@ function email(extraAddresses: OrganizationAdminExtraAddress[]): OrganizationAdm
   };
 }
 
-function useAdmin(body: OrganizationAdminEmail) {
+/** Avery, the signed-in Organization admin, who gets everything. */
+const avery: OrganizationAdminEmailChoice = {
+  account: { id: testMeWithOrgs.account.id, displayName: testMeWithOrgs.account.displayName },
+  receives: { routine: true, attention: true, claimRequests: true },
+};
+
+/** Blake, another Organization admin, who turned off everything. */
+const blakeChoice: OrganizationAdminEmailChoice = {
+  account: { id: "b1b1b1b1-0000-4000-8000-000000000001", displayName: "Blake Rivera" },
+  receives: { routine: false, attention: false, claimRequests: false },
+};
+
+/** Casey, who gets only Needs attention. */
+const casey: OrganizationAdminEmailChoice = {
+  account: { id: "b1b1b1b1-0000-4000-8000-000000000002", displayName: "Casey Liu" },
+  receives: { routine: false, attention: true, claimRequests: false },
+};
+
+function useAdmin(
+  body: OrganizationAdminEmail,
+  choices: OrganizationAdminEmailChoice[] = [avery, blakeChoice],
+) {
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
     handlers.organizationAdminEmail(body),
+    handlers.organizationAdminEmailChoices({ choices, total: choices.length, nextCursor: null }),
   );
+}
+
+/** The extra addresses' table, and their count over it. */
+function addressesTable(card: HTMLElement) {
+  return within(card).getByRole("table", { name: "Extra addresses" });
 }
 
 async function openTab() {
@@ -117,7 +145,7 @@ describe("The Email page's Organization admin email tab", () => {
     expect(tab).toHaveAttribute("aria-current", "page");
     expect(
       await within(card).findByText(
-        "No extra addresses yet. Every Organization admin gets it without one.",
+        "No extra addresses yet. Organization admins get what they choose without one.",
       ),
     ).toBeInTheDocument();
     expect(card).toHaveTextContent("0 of 20.");
@@ -127,14 +155,146 @@ describe("The Email page's Organization admin email tab", () => {
     );
   });
 
+  // admin-email.md slice 4: what slice 2 left out until admins could opt out.
+  it("says each Organization admin can turn it off, and that an admin's own address follows their choices", async () => {
+    useAdmin(email([admins]));
+    const card = await openTab();
+    await within(card).findByRole("table", { name: "Extra addresses" });
+    expect(card).toHaveTextContent(
+      "Every Organization admin gets it unless they turn it off on their own Notifications page. Extra addresses get what an Organization admin switches on, and must be in the Allowed domains.",
+    );
+    expect(within(card).getByRole("link", { name: "Notifications page" })).toHaveAttribute(
+      "href",
+      "/o/contoso/notifications",
+    );
+    expect(card).toHaveTextContent(
+      "1 of 20. An address that’s an Organization admin’s own gets nothing here: their own choices apply.",
+    );
+    expect(card).not.toHaveTextContent("Every Organization admin gets it.");
+  });
+
+  describe("the Organization admins' choices", () => {
+    it("lists each admin by name, read-only, with the reader marked, and counts who gets each group", async () => {
+      useAdmin(
+        { ...email([desk]), admins: 3, receiving: { routine: 1, attention: 2, claimRequests: 1 } },
+        [avery, blakeChoice, casey],
+      );
+      const card = await openTab();
+      const table = await within(card).findByRole("table", {
+        name: "Organization admins’ choices",
+      });
+      // Above the extra addresses.
+      expect(
+        table.compareDocumentPosition(addressesTable(card)) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["Organization admin", "Routine updates", "Needs attention", "Claim requests"]);
+      const rows = within(table).getAllByRole("row");
+      // The heading, three admins and the foot.
+      expect(rows.map((r) => r.textContent)).toEqual([
+        "Organization adminRoutine updatesNeeds attentionClaim requests",
+        "Avery Operator(you)Routine updatesOnNeeds attentionOnClaim requestsOn",
+        "Blake RiveraRoutine updatesOffNeeds attentionOffClaim requestsOff",
+        "Casey LiuRoutine updatesOffNeeds attentionOnClaim requestsOff",
+        "Receiving1 of 32 of 31 of 3",
+      ]);
+      // Read-only: only the reader's own Notifications page changes them.
+      expect(within(table).queryByRole("switch")).toBeNull();
+      expect(within(table).queryByRole("checkbox")).toBeNull();
+      // Each name opens the member's page.
+      expect(within(table).getByRole("link", { name: "Blake Rivera" })).toHaveAttribute(
+        "href",
+        `/o/contoso/members/${blakeChoice.account.id}`,
+      );
+      // On a phone, the counts are a line of their own under the table.
+      expect(card).toHaveTextContent(
+        "Receiving: Routine updates 1 of 3 · Needs attention 2 of 3 · Claim requests 1 of 3",
+      );
+      // A list of 25 or fewer has no foot.
+      expect(within(card).queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+    });
+
+    it("counts 0 of them for a group nobody gets, and warns of nothing", async () => {
+      useAdmin(
+        { ...email([]), admins: 2, receiving: { routine: 0, attention: 0, claimRequests: 0 } },
+        [
+          { ...avery, receives: { routine: false, attention: false, claimRequests: false } },
+          blakeChoice,
+        ],
+      );
+      const card = await openTab();
+      const table = await within(card).findByRole("table", {
+        name: "Organization admins’ choices",
+      });
+      await within(table).findByText("Blake Rivera");
+      expect(within(table).getAllByRole("row").at(-1)).toHaveTextContent(
+        "Receiving0 of 20 of 20 of 2",
+      );
+      expect(within(card).queryByRole("alert")).toBeNull();
+    });
+
+    it("pages them, 25 at a time, with the list's foot, and asks for the next page by its cursor", async () => {
+      const many: OrganizationAdminEmailChoice[] = Array.from({ length: 30 }, (_, i) => ({
+        account: {
+          id: `c2c2c2c2-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          displayName: `Admin ${String(i + 1).padStart(2, "0")}`,
+        },
+        receives: { routine: i % 2 === 0, attention: true, claimRequests: false },
+      }));
+      useAdmin({
+        ...email([]),
+        admins: 30,
+        receiving: { routine: 15, attention: 30, claimRequests: 0 },
+      });
+      const asked: (string | null)[] = [];
+      server.use(
+        http.get(`${api}/choices`, ({ request }) => {
+          const url = new URL(request.url);
+          const cursor = url.searchParams.get("cursor");
+          asked.push(cursor);
+          expect(url.searchParams.get("limit")).toBe("25");
+          return HttpResponse.json(
+            cursor === null
+              ? { choices: many.slice(0, 25), total: 30, nextCursor: "page-2" }
+              : { choices: many.slice(25), total: 30, nextCursor: null },
+          );
+        }),
+      );
+      const card = await openTab();
+      const table = await within(card).findByRole("table", {
+        name: "Organization admins’ choices",
+      });
+      await within(table).findByText("Admin 25");
+      expect(within(table).queryByText("Admin 26")).toBeNull();
+      expect(within(card).getAllByRole("status")[0]).toHaveTextContent("30 Organization admins");
+      // The counts are the server's, of every admin, not of the rows shown.
+      expect(within(table).getAllByRole("row").at(-1)).toHaveTextContent(
+        "Receiving15 of 3030 of 300 of 30",
+      );
+      const more = await within(card).findByRole("button", { name: "Show 5 more" });
+      await userEvent.click(more);
+      expect(await within(table).findByText("Admin 30")).toBeInTheDocument();
+      expect(asked).toEqual([null, "page-2"]);
+      expect(card).toHaveTextContent("Showing all 30");
+    });
+  });
+
   it("lists each address with a switch for each group and its last email, or why it gets nothing", async () => {
     useAdmin(email([admins, blake, vendor, desk]));
     const card = await openTab();
     await within(card).findByRole("table", { name: "Extra addresses" });
-    expect(within(card).getByRole("status")).toHaveTextContent("4 extra addresses");
-    expect(card).toHaveTextContent("4 of 20.");
+    // Each list has its status line: the Organization admins', then the addresses'.
     expect(
       within(card)
+        .getAllByRole("status")
+        .map((s) => s.textContent),
+    ).toEqual(["2 Organization admins", "4 extra addresses"]);
+    expect(card).toHaveTextContent("4 of 20.");
+    expect(
+      within(addressesTable(card))
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
     ).toEqual([
@@ -307,7 +467,7 @@ describe("The Email page's Organization admin email tab", () => {
       name: "Add an address to Organization admin email",
     });
     expect(dialog).toHaveTextContent(
-      "For a distribution list or shared mailbox with no Lookout Account. Someone who signs in should be made an Organization admin instead.",
+      "For a distribution list or shared mailbox with no Lookout Account. Someone who signs in should be made an Organization admin instead, so they can choose for themselves.",
     );
     const group = within(dialog).getByRole("group", { name: "It gets" });
     expect(within(group).getByRole("checkbox", { name: /Routine updates/ })).not.toBeChecked();

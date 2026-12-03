@@ -42,6 +42,7 @@ import {
   type RequestTab,
   type OrganizationDefaults,
   type OrphanHandling,
+  type OrganizationAdminEmailChoiceList,
   type OrganizationAdminEmailReceives,
   type OrganizationDigestExtraVersion,
   type Role,
@@ -2542,8 +2543,9 @@ export async function removeOrganizationDigestExtraAddress(orgSlug: string, addr
 }
 
 /**
- * Who gets Organization admin email: its extra addresses, with the Allowed
- * domains they must be in. Organization admins only.
+ * Who gets Organization admin email: how many Organization admins get each
+ * group, and its extra addresses, with the Allowed domains they must be
+ * in. Organization admins only.
  */
 export const organizationAdminEmailQuery = (orgSlug: string) =>
   queryOptions({
@@ -2557,9 +2559,70 @@ export const organizationAdminEmailQuery = (orgSlug: string) =>
       ),
   });
 
+/** Where every page size of the Organization admins' choices is kept, to reload them all. */
+export const organizationAdminEmailChoicesKey = (orgSlug: string) =>
+  ["orgs", orgSlug, "organization-admin-email-choices"] as const;
+
+/**
+ * Each Organization admin's choices of Organization admin email, by name, a
+ * page at a time. Organization admins only. Its key isn't under
+ * organizationAdminEmailQuery's, so adding or removing an extra address,
+ * which reloads that, doesn't mark these rows out of date.
+ */
+export const organizationAdminEmailChoicesQuery = (orgSlug: string, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: [...organizationAdminEmailChoicesKey(orgSlug), limit],
+    queryFn: async ({ pageParam }): Promise<OrganizationAdminEmailChoiceList> =>
+      unwrap(
+        "Loading the Organization admins’ choices",
+        await api.GET("/api/v1/orgs/{orgSlug}/organization-admin-email/choices", {
+          params: {
+            path: { orgSlug },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/**
+ * Which groups of Organization admin email the signed-in Organization
+ * admin gets. Organization admins only: anyone else is refused.
+ */
+export const myOrganizationAdminEmailQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "my-organization-admin-email"],
+    queryFn: async () =>
+      unwrap(
+        "Loading what you get as an Organization admin",
+        await api.GET("/api/v1/orgs/{orgSlug}/organization-admin-email/me", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+  });
+
 /** The three groups, and nothing else: the API refuses a property it doesn't know. */
 function adminReceivesBody(r: OrganizationAdminEmailReceives): OrganizationAdminEmailReceives {
   return { routine: r.routine, attention: r.attention, claimRequests: r.claimRequests };
+}
+
+/**
+ * Chooses which groups of Organization admin email the signed-in
+ * Organization admin gets. It always sends all three, so what's saved is
+ * exactly what they see.
+ */
+export async function setMyOrganizationAdminEmail(
+  orgSlug: string,
+  receives: OrganizationAdminEmailReceives,
+) {
+  return unwrap(
+    "Saving what you get as an Organization admin",
+    await api.PUT("/api/v1/orgs/{orgSlug}/organization-admin-email/me", {
+      params: { path: { orgSlug } },
+      body: adminReceivesBody(receives),
+    }),
+  );
 }
 
 /** Adds an extra address to Organization admin email, getting the groups in receives. */

@@ -95,6 +95,10 @@ function useOrg() {
     }),
     handlers.myTeams(),
     handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),
+    // What an Organization admin gets as one, for the page's As an Organization admin.
+    handlers.myOrganizationAdminEmail({
+      receives: { routine: true, attention: true, claimRequests: true },
+    }),
   );
 }
 
