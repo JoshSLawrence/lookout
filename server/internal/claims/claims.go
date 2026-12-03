@@ -1,5 +1,5 @@
 // Package claims manages which Team each app registration belongs to
-// (ADR-0004): claims, claim requests and releases.
+// (ADR-0004): claims, claim requests, releases and transfers.
 //
 //   - A Team owner claims an unclaimed app registration directly if their
 //     Account's home Entra identity, tenant ID and object ID, is one of its
@@ -15,6 +15,8 @@
 //   - Releasing ends the claim, deletes the app registration's Rotation
 //     bindings (releaseBindings) and ends its exemptions
 //     (exemptions.EndAll). Notes stay with the app registration.
+//   - Transferring moves the claim to another Team, keeping its Rotation
+//     bindings, exemptions and Notes (transfer.go).
 //
 // Connection app registrations, an Entra tenant's Entra connection, the
 // Organization's Mail connection or one of its Key Vault connections, are never

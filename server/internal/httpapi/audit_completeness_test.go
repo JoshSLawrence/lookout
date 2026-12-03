@@ -224,6 +224,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":           writes(actsAsTeamManager, audit.MembershipRequestDenied),
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)":         writes(actsAsMember, audit.MembershipRequestCancelled),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer":                                            writes(actsAsTeamManager, audit.AppRegistrationTransferred),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                            writes(actsAsTeamManager, audit.ExemptionSet),
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                         writes(actsAsTeamManager, audit.ExemptionRemoved),

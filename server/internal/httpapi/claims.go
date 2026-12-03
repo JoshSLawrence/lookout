@@ -290,3 +290,97 @@ func (e apiError) VisitListClaimRequestsResponse(w http.ResponseWriter) error   
 func (e apiError) VisitApproveClaimRequestResponse(w http.ResponseWriter) error    { return e.visit(w) }
 func (e apiError) VisitDenyClaimRequestResponse(w http.ResponseWriter) error       { return e.visit(w) }
 func (e apiError) VisitCancelClaimRequestResponse(w http.ResponseWriter) error     { return e.visit(w) }
+
+// PreviewAppRegistrationTransfer implements GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview.
+func (s *Server) PreviewAppRegistrationTransfer(ctx context.Context, req api.PreviewAppRegistrationTransferRequestObject) (api.PreviewAppRegistrationTransferResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.Claims.PreviewTransfer(ctx, m, req.AppRegistrationId, req.Params.TeamId)
+	if err != nil {
+		return transferFailure(err)
+	}
+	return api.PreviewAppRegistrationTransfer200JSONResponse(transferPreviewJSON(p)), nil
+}
+
+// TransferAppRegistration implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer.
+func (s *Server) TransferAppRegistration(ctx context.Context, req api.TransferAppRegistrationRequestObject) (api.TransferAppRegistrationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.Claims.Transfer(ctx, m, req.AppRegistrationId, req.Body.TeamId, req.Body.Fingerprint)
+	if err != nil {
+		return transferFailure(err)
+	}
+	d, err := s.appRegistrationDetail(ctx, m, req.AppRegistrationId)
+	if err != nil {
+		return failure(err, appRegistrationNotFound)
+	}
+	return api.TransferAppRegistration200JSONResponse(api.TransferResult{
+		Outcome: api.TransferOutcomeTransferred, AppRegistration: d, Bindings: len(done.Bindings),
+	}), nil
+}
+
+// transferFailure turns an error from a transfer into its error response.
+func transferFailure(err error) (apiError, error) {
+	if blocked, ok := errors.AsType[*claims.TransferBlockedError](err); ok {
+		n := len(blocked.Bindings)
+		which := "A Rotation binding"
+		if n > 1 {
+			which = fmt.Sprintf("%d Rotation bindings", n)
+		}
+		return apiError{status: http.StatusConflict, code: "transfer_blocked", message: fmt.Sprintf(
+			"%s wouldn't be able to rotate under the %s Team's defaults, so nothing changed. Give each its own values, or ask a Team owner of the %s Team to change its defaults, then transfer it.",
+			which, blocked.Team, blocked.Team)}, nil
+	}
+	switch {
+	case errors.Is(err, claims.ErrSameTeam):
+		return badRequest("That Team claims this app registration already. Choose another Team to transfer it to."), nil
+	case errors.Is(err, claims.ErrReceivingTeamForbidden):
+		return apiError{status: http.StatusForbidden, code: "receiving_team_forbidden", message: "You aren't a Team owner of the Team you chose, so you can't transfer this app registration to it. Ask one of its Team owners, or an Organization admin, to transfer it."}, nil
+	case errors.Is(err, claims.ErrTransferChanged):
+		return apiError{status: http.StatusConflict, code: "transfer_changed", message: "What this transfer does changed since you opened it, so nothing changed. Read it again, then transfer it."}, nil
+	case errors.Is(err, entra.ErrDeletedInEntra):
+		return apiError{status: http.StatusConflict, code: "deleted_in_entra", message: "This app registration was deleted in Entra, so it can't be transferred. Release it instead, or restore it in Entra within 30 days of its deletion."}, nil
+	case errors.Is(err, tenancy.ErrTeamNotFound):
+		return apiError{status: http.StatusNotFound, code: "team_not_found", message: "This Organization has no Team with that ID. Reload the list of Teams and choose another."}, nil
+	}
+	return claimFailure(err, appRegistrationNotFound)
+}
+
+// transferPreviewJSON is a transfer's preview as the API answers it.
+func transferPreviewJSON(p claims.TransferPreview) api.TransferPreview {
+	out := api.TransferPreview{
+		FromTeam: api.TeamName{Id: p.FromTeam.ID, Name: p.FromTeam.Name}, ToTeam: api.TeamName{Id: p.ToTeam.ID, Name: p.ToTeam.Name},
+		Immediate: p.Immediate, Fingerprint: p.Fingerprint, Exemptions: p.Exemptions,
+		Bindings: make([]api.TransferBinding, len(p.Bindings)), Blocked: make([]api.TransferBlockedBinding, len(p.Blocked)),
+	}
+	for i, b := range p.Bindings {
+		tb := api.TransferBinding{
+			Id: b.ID, VaultUri: b.VaultURI, KeyVaultSecretName: b.KeyVaultSecretName, State: api.BindingState(b.State),
+			VaultShared: b.VaultShared, Changes: make([]api.TransferValueChange, len(b.Changes)),
+		}
+		if v := b.RegisteredVault; v != nil {
+			tb.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
+		}
+		for j, c := range b.Changes {
+			tb.Changes[j] = api.TransferValueChange{
+				Value: api.TransferValueChangeValue(c.Value), From: rotationValueJSON(c.From), To: rotationValueJSON(c.To), OwnValueCleared: c.OwnValueCleared,
+			}
+		}
+		out.Bindings[i] = tb
+	}
+	for i, b := range p.Blocked {
+		out.Blocked[i] = api.TransferBlockedBinding{BindingId: b.BindingID, Message: b.Message}
+	}
+	return out
+}
+
+func (e apiError) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}

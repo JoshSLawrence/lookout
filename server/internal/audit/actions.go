@@ -153,6 +153,7 @@ var specs = []spec{
 
 	{AppRegistrationClaimed, GroupClaims, relApp | RelTeam},
 	{AppRegistrationReleased, GroupClaims, relApp | RelTeam},
+	{AppRegistrationTransferred, GroupClaims, relApp | RelTeam},
 	// A claim request's Team may since have been deleted.
 	{ClaimRequestSubmitted, GroupClaims, relApp | RelTeam},
 	{ClaimRequestApproved, GroupClaims, relApp},

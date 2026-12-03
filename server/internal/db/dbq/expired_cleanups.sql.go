@@ -145,3 +145,41 @@ func (q *Queries) ListExpiredCleanupCandidates(ctx context.Context, arg ListExpi
 	}
 	return items, nil
 }
+
+const lockExpiredCleanupClaim = `-- name: LockExpiredCleanupClaim :many
+SELECT c.team_id, t.name AS team_name
+FROM claims c
+JOIN teams t ON t.id = c.team_id
+WHERE c.app_registration_id = $1
+FOR SHARE OF c
+`
+
+type LockExpiredCleanupClaimRow struct {
+	TeamID   uuid.UUID
+	TeamName string
+}
+
+// The Team that claims the app registration as a cleanup records what it
+// deleted, with the claim locked until it commits, so a transfer, which
+// moves the claim, can't commit in between: the cleanup's entries go to
+// the Team that claims it as they're written. No row means it's unclaimed
+// now.
+func (q *Queries) LockExpiredCleanupClaim(ctx context.Context, appRegistrationID uuid.UUID) ([]LockExpiredCleanupClaimRow, error) {
+	rows, err := q.db.Query(ctx, lockExpiredCleanupClaim, appRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockExpiredCleanupClaimRow
+	for rows.Next() {
+		var i LockExpiredCleanupClaimRow
+		if err := rows.Scan(&i.TeamID, &i.TeamName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -14,9 +14,9 @@ import (
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
-    app_registration_id, team_id, entra_tenant_id)
+    app_registration_id, team_id, other_team_id, entra_tenant_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10)
+    $8, $9, $10, $11)
 `
 
 type InsertAuditEntryParams struct {
@@ -29,6 +29,7 @@ type InsertAuditEntryParams struct {
 	Details           []byte
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
+	OtherTeamID       *uuid.UUID
 	EntraTenantID     *uuid.UUID
 }
 
@@ -44,6 +45,7 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.Details,
 		arg.AppRegistrationID,
 		arg.TeamID,
+		arg.OtherTeamID,
 		arg.EntraTenantID,
 	)
 	return err
@@ -224,7 +226,7 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 }
 
 const listPlatformAuditEntries = `-- name: ListPlatformAuditEntries :many
-SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, actor.display_name AS actor_name
+SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, audit_entries.other_team_id, actor.display_name AS actor_name
 FROM audit_entries
 LEFT JOIN accounts actor ON actor.id = audit_entries.actor_account_id
 WHERE audit_entries.action = ANY ($1::text[])
@@ -252,6 +254,7 @@ type ListPlatformAuditEntriesRow struct {
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
 	EntraTenantID     *uuid.UUID
+	OtherTeamID       *uuid.UUID
 	ActorName         *string
 }
 
@@ -281,6 +284,7 @@ func (q *Queries) ListPlatformAuditEntries(ctx context.Context, arg ListPlatform
 			&i.AppRegistrationID,
 			&i.TeamID,
 			&i.EntraTenantID,
+			&i.OtherTeamID,
 			&i.ActorName,
 		); err != nil {
 			return nil, err

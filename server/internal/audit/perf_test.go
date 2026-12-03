@@ -127,13 +127,16 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	}
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
-			created_at, app_registration_id, entra_tenant_id, team_id, details)
+			created_at, app_registration_id, entra_tenant_id, team_id, other_team_id, details)
 		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action,
 			CASE WHEN i % 200 = 7 THEN @kv_target::text ELSE 'perf' END,
 			CASE WHEN i % 200 = 7 THEN ((@kv_connections::uuid[])[1 + (i / 200) % @kv_count::integer])::text ELSE i::text END,
 			@end::timestamptz - interval '1 year' + (i * interval '1 year' / @n::integer),
 			app, CASE WHEN app IS NOT NULL THEN (@tenants::uuid[])[1 + app_n % 2] END,
 			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END,
+			-- A transfer's entry is its giving Team's too (Related.OtherTeam).
+			CASE WHEN action = @transferred AND app IS NOT NULL AND app_n % 3 <> 0
+				THEN (@teams::uuid[])[1 + (app_n + 1) % @team_count::integer] END,
 			CASE WHEN app IS NOT NULL THEN jsonb_build_object('bindingId', (@bindings::uuid[])[1 + app_n]) ELSE '{}' END
 		FROM generate_series(1, @n::integer) AS i
 		CROSS JOIN LATERAL (SELECT
@@ -145,7 +148,7 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 			"org": org, "end": end, "n": n, "tenants": o.tenants[:], "teams": o.teams, "team_count": len(o.teams),
 			"accounts": o.accounts, "account_count": len(o.accounts), "actions": actions, "action_count": len(actions),
 			"apps": o.apps, "app_count": len(o.apps), "bindings": o.bindings,
-			"kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
+			"transferred": string(audit.AppRegistrationTransferred), "kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
 		})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
@@ -200,6 +203,7 @@ func TestAuditLogPerformance(t *testing.T) {
 		{"an Entra tenant", audit.Filter{EntraTenant: &o.tenants[0]}},
 		{"a Team's rotations", audit.Filter{Team: team, Group: audit.GroupRotation}},
 		{"a Team's claims last month", audit.Filter{Team: team, Group: audit.GroupClaims, From: &lastMonth}},
+		{"a Team's transfers", audit.Filter{Team: team, Action: audit.AppRegistrationTransferred}},
 		{"an Account's rare actions", audit.Filter{Actor: account, Group: audit.GroupMembership}},
 		{"the system on an app registration", audit.Filter{System: true, AppRegistration: app}},
 		{"an Entra tenant until a month ago", audit.Filter{EntraTenant: &o.tenants[1], To: &monthAgo}},
@@ -224,6 +228,17 @@ func TestAuditLogPerformance(t *testing.T) {
 		} {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
 				checkPagePerformance(t, pool, org, scope.f)
+				// A Team's entries as the other Team, a transfer's giving Team,
+				// come from their own index too, where no other object's index,
+				// such as a Key Vault connection's, narrows the page more.
+				narrower := scope.f.KeyVaultConnection != nil || scope.f.AppRegistration != nil || scope.f.EntraTenant != nil ||
+					scope.f.Actor != nil || scope.f.System
+				if scope.f.Team != nil && !narrower {
+					query, args := audit.ListSQL(org, scope.f, 0, audit.DefaultPageSize+1)
+					if plan := explain(t, pool, query, args); !strings.Contains(plan, "audit_entries_other_team_idx") {
+						t.Errorf("the page query doesn't read the other Team's index:\n%s", plan)
+					}
+				}
 				// A Key Vault connection's own entries are few, so its page is
 				// found from its index, not by reading the Organization's.
 				if scope.name == "audit log" && tc.f.KeyVaultConnection != nil {
