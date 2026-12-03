@@ -5967,7 +5967,7 @@ type TransferPreview struct {
 	Fingerprint string   `json:"fingerprint"`
 	FromTeam    TeamName `json:"fromTeam"`
 
-	// Immediate Whether you may transfer it at once, as you can manage both Teams.
+	// Immediate Whether you may transfer it at once, as you can manage both Teams. Always true until Transfer requests come.
 	Immediate bool     `json:"immediate"`
 	ToTeam    TeamName `json:"toTeam"`
 }

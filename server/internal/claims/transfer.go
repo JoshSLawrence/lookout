@@ -169,10 +169,13 @@ func (p TransferPreview) ChangedBindings() int {
 }
 
 // PreviewTransfer works out what transferring an app registration to the
-// Team toTeamID would do. A Team owner of the Team that claims it, or an
-// Organization admin, may ask (tenancy.ErrForbidden otherwise), for any
-// Team of the Organization but that one; Immediate says whether they may
-// transfer to it at once.
+// Team toTeamID would do. Only someone who can manage both Teams may ask: a
+// Team owner of each, or an Organization admin. The preview shows the
+// receiving Team's defaults, Locks and vault sharing, which a Team's own
+// page shows only to its members, so the giving Team's refusal is
+// tenancy.ErrForbidden and the receiving Team's ErrReceivingTeamForbidden.
+// Immediate is then always true; a Transfer request, for someone who can't
+// manage the receiving Team, is slice 3's.
 func (s *Service) PreviewTransfer(ctx context.Context, m tenancy.Membership, appRegistrationID, toTeamID uuid.UUID) (TransferPreview, error) {
 	var out TransferPreview
 	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
@@ -197,8 +200,11 @@ func (s *Service) PreviewTransfer(ctx context.Context, m tenancy.Membership, app
 		if err != nil {
 			return err
 		}
+		if !canManage(m, to) {
+			return ErrReceivingTeamForbidden
+		}
 		out, err = previewTransfer(ctx, q, m.OrgID, app, TeamRef{from.ID, from.Name}, TeamRef{to.ID, to.Name})
-		out.Immediate = canManage(m, to)
+		out.Immediate = true
 		return err
 	})
 	return out, err

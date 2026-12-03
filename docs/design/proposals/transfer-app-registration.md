@@ -299,10 +299,10 @@ The owner accepted every recommendation in section 7:
 
 ## As built: slices 1 and 2
 
-- Until slice 3, someone who can't manage the receiving Team isn't offered it in the dialog, whose Team search lists only the Teams they manage, and the API refuses them (403 `receiving_team_forbidden`). The preview says so too (`immediate`).
+- Until slice 3, someone who can't manage the receiving Team isn't offered it in the dialog, whose Team search lists only the Teams they manage, and the API refuses them, the preview included (403 `receiving_team_forbidden`): it shows the receiving Team's defaults, Locks and vault sharing, which that Team's own page shows only to its members. So `immediate` is always true for now; whether a Transfer request's sender may see the preview is for slice 3.
 - `AppRegistration.canTransfer` isn't added: the page offers `Transfer…` to whoever may release it, as it already works out for `Release`, unless the app registration is deleted in Entra.
 - Each Team's Team owners get their own `app_registration_transferred` email, so a Team owner of both gets two, each saying what it means for that Team.
 - The audit entry doesn't record `cleanupsDropped`: dropping queued cleanups of Expired client secrets doesn't count them.
 - The audit log has no expander for a transfer's row; its sentence ends with what changed: "…, with 3 Rotation bindings and 1 exemption: 2 with setting changes, 1 own value cleared, 1 on a vault not shared with Payments".
-- A Team's Activity reads an entry's `team_id` and `other_team_id` as two branches, each from its own index, so it still reads a page from indexes alone (`TestAuditLogPerformance`).
+- A Team's Activity reads an entry's `team_id` and `other_team_id` as two branches, each from its own index, so it still reads a page from indexes alone (`TestAuditLogPerformance`, whose seed has transfers naming a second Team).
 

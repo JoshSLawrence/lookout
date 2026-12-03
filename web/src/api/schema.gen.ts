@@ -2797,10 +2797,12 @@ export interface paths {
          *     of theirs that changes under the receiving Team's defaults, the
          *     exemptions that move, and the bindings that stop the transfer
          *     because their values wouldn't resolve under the receiving Team's
-         *     defaults (`blocked`). Team owners of the claiming Team, and
-         *     Organization admins, can ask, for any other Team. `immediate` says
-         *     whether you may transfer it at once: you can manage the receiving
-         *     Team too. Confirm with `fingerprint`.
+         *     defaults (`blocked`). Someone who can manage both Teams, a Team
+         *     owner of each or an Organization admin, can ask, as it shows the
+         *     receiving Team's defaults, Locks and vault sharing. Anyone else
+         *     answers 403, `receiving_team_forbidden` if it's the receiving Team
+         *     they can't manage. `immediate` says whether you may transfer it at
+         *     once, which is always so for now. Confirm with `fingerprint`.
          *
          *     An app registration that isn't claimed, or is deleted in Entra,
          *     answers 409; the Team that claims it already, 400.
@@ -6148,7 +6150,7 @@ export interface components {
         TransferPreview: {
             fromTeam: components["schemas"]["TeamName"];
             toTeam: components["schemas"]["TeamName"];
-            /** @description Whether you may transfer it at once, as you can manage both Teams. */
+            /** @description Whether you may transfer it at once, as you can manage both Teams. Always true until Transfer requests come. */
             immediate: boolean;
             /** @description What the transfer is confirmed with, so it does what this preview says. */
             fingerprint: string;

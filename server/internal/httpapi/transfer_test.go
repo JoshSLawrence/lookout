@@ -180,11 +180,10 @@ func TestTransferAuthorization(t *testing.T) {
 	// Dana owns only Operations: not the claiming Team.
 	wantError(t, h.get(o.dana.Client, transferPreviewPath(o.hr.Id, o.ops.Id)), http.StatusForbidden, "forbidden")
 	wantError(t, o.transfer(o.dana, o.hr.Id, o.ops.Id, "x"), http.StatusForbidden, "forbidden")
-	// Blake owns only Payments: not the receiving Team.
-	p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if p.Immediate {
-		t.Error("the preview says Blake may transfer to a Team he can't manage")
-	}
+	// Blake owns only Payments: not the receiving Team, whose defaults,
+	// Locks and vault sharing the preview would show him.
+	wantError(t, h.get(o.blake.Client, transferPreviewPath(o.hr.Id, o.ops.Id)), http.StatusForbidden, "receiving_team_forbidden")
+	p := o.transferPreview(o.avery, o.hr.Id, o.ops.Id)
 	wantError(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusForbidden, "receiving_team_forbidden")
 	// Not to its own Team, nor one that doesn't exist; nor an app
 	// registration nobody claims.
