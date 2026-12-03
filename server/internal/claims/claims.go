@@ -48,7 +48,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -825,10 +824,6 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView,
 	teamID uuid.UUID, teamName string, actor audit.Actor, why string, bulkActionID *uuid.UUID,
 ) (Released, error) {
-	// Unclaimed, none of its client secrets is Lookout's to clean up (D18).
-	if err := expiredcleanup.Yield(ctx, q, app.ID, nil); err != nil {
-		return Released{}, err
-	}
 	bindings, err := releaseBindings(ctx, q, orgID, app.ID)
 	if err != nil {
 		return Released{}, err

@@ -9,10 +9,9 @@
 // calls or is, does any of these:
 // - calls or passes on a mutation's mutate or mutateAsync, also once
 //   destructured (const { mutate: send } = useMutation(…));
-// - calls or passes on a settings form's save, saveOnly or
-//   saveOnlyAfterSave, also once destructured, or submits a form
-//   (requestSubmit); reading from one, as in editing.save.reset(), isn't
-//   saving;
+// - calls or passes on a settings form's save, also once destructured, or
+//   submits a form (requestSubmit); reading from one, as in
+//   editing.save.reset(), isn't saving;
 // - calls fetch;
 // - calls something from src/api/ that returns a promise, such as
 //   api.PUT(…) or setDefaultOrganization(…). With no type information it
@@ -35,14 +34,7 @@ const changeHandler = /^on(?:[A-Z][A-Za-z]*)?(?:Change|Input)$/;
 const notASettingChange = new Set(["onOpenChange"]);
 
 /** Members that send a request or save a form, called or passed on. */
-const savingMembers = new Set([
-  "mutate",
-  "mutateAsync",
-  "save",
-  "saveOnly",
-  "saveOnlyAfterSave",
-  "requestSubmit",
-]);
+const savingMembers = new Set(["mutate", "mutateAsync", "save", "requestSubmit"]);
 
 function isFunction(node) {
   return node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";

@@ -255,7 +255,7 @@ export function SavingSettings() {
         >
           Leave without saving, after a save failed?…
         </Button>
-        {/* As over a stop link's Turn off that failed while it was open. */}
+        {/* As over a Save from the bar that failed while it was open. */}
         <LeaveDialog
           open={leavingAfterFailure}
           count={2}
@@ -281,7 +281,7 @@ export function SavingSettings() {
         >
           Leave without saving, while a save runs?…
         </Button>
-        {/* As over a stop link's Turn off, while it saves. */}
+        {/* As over a Save from the bar, while it saves. */}
         <LeaveDialog
           open={leavingWhileSaving}
           count={2}

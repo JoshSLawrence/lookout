@@ -1,10 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ExtraAddressSettings, OrganizationDigestExtra } from "../../api/client";
+import { SAVE_TIMEOUT_MS, tooSlow } from "../../components/ui/useSettingsForm";
 import { contoso, handlers, testMe, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -224,6 +225,31 @@ describe("The Allowed domains and the Notification contact", () => {
       expect(formStatus()).toHaveTextContent(/^Saved 1 change\.$/);
     });
     expect(sent.map((b) => b.dryRun)).toEqual([true, false]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("fails the Save, rather than checking for good, when the dry run gets no answer in 30 seconds", async () => {
+    useAdmin(settings);
+    server.use(
+      http.put(
+        "*/api/v1/orgs/:orgSlug/extra-address-settings",
+        () => new Promise<never>(() => undefined),
+      ),
+    );
+    const card = await openCard();
+    await userEvent.click(within(card).getByRole("button", { name: "Remove contoso.example" }));
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(within(theBar()).getByRole("button", { name: "Save" }));
+      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1);
+      expect(theBar()).toHaveTextContent("Checking 1 change…");
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await within(theBar()).findByRole("alert")).toHaveTextContent(
+      `Nothing was saved.The Allowed domains and the Notification contact didn’t save: ${tooSlow}`,
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

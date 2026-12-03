@@ -133,7 +133,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: app,
     note: emptyNote,
     clientSecretNotes: [],
-    clientSecretCleanups: [],
     canEditNotes: true,
     claimRequests: [],
     bindings: [],
@@ -218,11 +217,16 @@ describe("cleaning up expired client secrets", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists them in a dialog, counts the exempt one, and queues them", async () => {
+  it("lists them in a dialog, counts the exempt one, and says at once what it deleted", async () => {
     const sent: unknown[] = [];
     server.use(
       handlers.cleanUpExpiredClientSecrets(
-        { queued: [legacy.keyId, ciRunner.keyId, unnamed.keyId], skipped: [], skippedSummary: "" },
+        {
+          deleted: [legacy.keyId, ciRunner.keyId, unnamed.keyId],
+          skipped: [],
+          failed: [],
+          message: "Deleted 3 expired client secrets from Entra.",
+        },
         (req) => {
           void req
             .clone()
@@ -253,9 +257,10 @@ describe("cleaning up expired client secrets", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete 3 client secrets" }));
     await waitFor(() => {
       expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
-        "Lookout is deleting 3 expired client secrets from Entra. Reload the app registration in a minute to see how it went.",
+        "Deleted 3 expired client secrets from Entra.",
       );
     });
+    expect(within(panel()).getAllByRole("status")[0]).not.toHaveTextContent(/reload/i);
     expect(sent).toEqual([{ keyIds: [legacy.keyId, ciRunner.keyId, unnamed.keyId] }]);
   });
 
@@ -263,7 +268,12 @@ describe("cleaning up expired client secrets", () => {
     const sent: unknown[] = [];
     server.use(
       handlers.cleanUpExpiredClientSecrets(
-        { queued: [ciRunner.keyId], skipped: [], skippedSummary: "" },
+        {
+          deleted: [ciRunner.keyId],
+          skipped: [],
+          failed: [],
+          message: "Deleted ci-runner from Entra.",
+        },
         (req) => {
           void req
             .clone()
@@ -287,21 +297,24 @@ describe("cleaning up expired client secrets", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete from Entra" }));
     await waitFor(() => {
       expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
-        "Lookout is deleting ci-runner from Entra. Reload the app registration in a minute to see how it went.",
+        "Deleted ci-runner from Entra.",
       );
     });
     expect(sent).toEqual([{ keyIds: [ciRunner.keyId] }]);
   });
 
   it("says why the others were left, in the server's words", async () => {
+    const message =
+      "Deleted ci-runner from Entra. Of the others, 2 are exempt: remove their exemptions, then ask again.";
     server.use(
       handlers.cleanUpExpiredClientSecrets({
-        queued: [ciRunner.keyId],
+        deleted: [ciRunner.keyId],
         skipped: [
           { keyId: legacy.keyId, reason: "exempt", message: "It's exempt, so it stays." },
           { keyId: unnamed.keyId, reason: "exempt", message: "It's exempt, so it stays." },
         ],
-        skippedSummary: "Of the others, 2 are exempt: remove their exemptions, then ask again.",
+        failed: [],
+        message,
       }),
     );
     const table = await show();
@@ -312,11 +325,31 @@ describe("cleaning up expired client secrets", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Delete from Entra" }));
     await waitFor(() => {
-      expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(
-        "Lookout is deleting ci-runner from Entra. Reload the app registration in a minute to see how it went. " +
-          "Of the others, 2 are exempt: remove their exemptions, then ask again.",
-      );
+      expect(within(panel()).getAllByRole("status")[0]).toHaveTextContent(message);
     });
+  });
+
+  it("says, as a warning, why one it tried failed", async () => {
+    const message =
+      "Deleted 2 expired client secrets from Entra. Microsoft Graph didn't delete the client secret. Ask again in a few minutes.";
+    server.use(
+      handlers.cleanUpExpiredClientSecrets({
+        deleted: [legacy.keyId, ciRunner.keyId],
+        skipped: [],
+        failed: [
+          {
+            keyId: unnamed.keyId,
+            message: "Microsoft Graph didn't delete the client secret. Ask again in a few minutes.",
+          },
+        ],
+        message,
+      }),
+    );
+    await show();
+    await userEvent.click(header().getByRole("button", { name: "Clean up expired…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete 3 client secrets" }));
+    const status = await within(panel()).findByText(message);
+    expect(status.closest("[role=status]")).toHaveClass("bg-warning-soft");
   });
 
   it("says why, in the dialog, when the server refuses", async () => {
@@ -336,59 +369,6 @@ describe("cleaning up expired client secrets", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Remove the exemption, then ask again.",
     );
-  });
-
-  it("says a cleanup is queued, and why the last one failed", async () => {
-    const table = await show({
-      clientSecretCleanups: [
-        { keyId: legacy.keyId, cleanupQueued: true, cleanupError: null, cleanupUncertain: false },
-        {
-          keyId: ciRunner.keyId,
-          cleanupQueued: false,
-          cleanupError:
-            "Microsoft Graph didn't delete the client secret. If it keeps failing, check Lookout's logs.",
-          cleanupUncertain: false,
-        },
-      ],
-    });
-    const queued = rowOf(table, legacy);
-    expect(queued).toHaveTextContent("Cleanup queued");
-    expect(within(queued).queryByRole("button", { name: /^Clean up/ })).toBeNull();
-    const failed = rowOf(table, ciRunner);
-    expect(failed).toHaveTextContent(
-      "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
-    );
-    // Two lines at most, and the whole of it in its title.
-    const why = within(failed).getByText(/^Last cleanup failed/);
-    expect(why).toHaveClass("line-clamp-2");
-    expect(why).toHaveAttribute(
-      "title",
-      "Last cleanup failed: Microsoft Graph didn't delete the client secret. If it keeps failing, check Lookout's logs.",
-    );
-    expect(
-      within(failed).getByRole("button", { name: /^Clean up the expired/ }),
-    ).toBeInTheDocument();
-    // The queued one isn't counted again.
-    await userEvent.click(header().getByRole("button", { name: "Clean up expired…" }));
-    expect(screen.getByRole("button", { name: "Delete 2 client secrets" })).toBeInTheDocument();
-  });
-
-  it("says Lookout can't tell yet, not that it failed, while a decision stays", async () => {
-    const unsure =
-      "Lookout couldn't tell whether this was deleted: Microsoft Graph didn't answer when Lookout read the app registration. Lookout will look again in a few minutes and finish the cleanup if it can.";
-    const table = await show({
-      clientSecretCleanups: [
-        { keyId: legacy.keyId, cleanupQueued: true, cleanupError: unsure, cleanupUncertain: true },
-      ],
-    });
-    const row = rowOf(table, legacy);
-    const line = within(row).getByText(unsure);
-    expect(line).toHaveClass("text-warning-soft-fg");
-    expect(line).not.toHaveClass("text-danger");
-    expect(line).toHaveClass("line-clamp-2");
-    expect(line).toHaveAttribute("title", unsure);
-    expect(row).not.toHaveTextContent("Last cleanup failed");
-    expect(row).toHaveTextContent("Cleanup queued");
   });
 
   const readOnly: EntraTenant = {

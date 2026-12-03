@@ -28,17 +28,21 @@ const (
 // ExpiredCleanedUp is a Team owner of the claiming Team, or an Organization
 // admin, having Lookout delete an Expired client secret from Entra: an
 // unmanaged one, not exempt, that has expired (#400). The person who asked
-// is its actor, though the worker deletes it moments later. It targets the
+// is its actor, as Lookout deletes it while they wait, or a bulk action's
+// row does as them. It targets the
 // app registration and names the client secret in details.keyId,
 // details.clientSecret and details.hint, with details.expiresAt;
 // details.alreadyGone says Entra no longer had it, and details.bulkActionId,
-// if set, is the bulk action it was part of. Asking, and a try that fails,
-// change nothing, so they have no entry of their own.
+// if set, is the bulk action it was part of; details.answerLost says
+// removePassword failed and a read then showed it gone. A try that fails
+// changes nothing, so it has no entry of its own.
 const ExpiredCleanedUp Action = "client_secret.cleaned_up"
 
-// ExpiredCleanupUnconfirmed is a cleanup of an Expired client secret
+// ExpiredCleanupUnconfirmed was a cleanup of an Expired client secret
 // (ExpiredCleanedUp) that Lookout gave up on without knowing what came of
 // it: it may have deleted it from Entra, but couldn't confirm it (#400).
 // As ExpiredCleanedUp, as the person who asked, with details.error saying
-// why Lookout couldn't tell, or stopped.
+// why Lookout couldn't tell, or stopped. Nothing writes it since Clean up
+// expired became synchronous; older entries keep it, so it still lists and
+// filters.
 const ExpiredCleanupUnconfirmed Action = "client_secret.cleanup_unconfirmed"

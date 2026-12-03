@@ -231,8 +231,7 @@ describe("a bulk action's line", () => {
       {
         skipped: [
           ...action().skipped,
-          { reason: "asked_again", asItRan: true, message: "Asked for again.", count: 2 },
-          { reason: "nothing_to_clean_up", asItRan: true, message: "Nothing left.", count: 1 },
+          { reason: "nothing_to_clean_up", asItRan: true, message: "Nothing left.", count: 3 },
         ],
       },
       { skipped: 293, waiting: 181 },
@@ -360,13 +359,7 @@ describe("a bulk action's line", () => {
     );
   });
 
-  it("says a row asked for again is cleaned up by that request, not that it had nothing left", () => {
-    const asked = (count: number) => ({
-      reason: "asked_again",
-      asItRan: true,
-      message: "Asked for again.",
-      count,
-    });
+  it("says the rows skipped as it ran had nothing left", () => {
     const nothing = (count: number) => ({
       reason: "nothing_to_clean_up",
       asItRan: true,
@@ -374,41 +367,6 @@ describe("a bulk action's line", () => {
       count,
     });
     const said = (l: ReturnType<typeof bulkLine>) => `${l.lead} ${l.rest}`;
-    // Ended, none done, none failed: each kind as it was.
-    expect(
-      said(
-        bulkLine(
-          action(
-            { status: "finished", skipped: [asked(3)] },
-            { total: 3, skipped: 3, waiting: 0, done: 0 },
-          ),
-        ),
-      ),
-    ).toBe(
-      "Nothing was cleaned up. Each one was asked for again, and is cleaned up by that request.",
-    );
-    expect(
-      said(
-        bulkLine(
-          action(
-            { status: "finished", skipped: [asked(1)] },
-            { total: 1, skipped: 1, waiting: 0, done: 0 },
-          ),
-        ),
-      ),
-    ).toBe("Nothing was cleaned up. It was asked for again, and is cleaned up by that request.");
-    expect(
-      said(
-        bulkLine(
-          action(
-            { status: "finished", skipped: [nothing(2), asked(1)] },
-            { total: 3, skipped: 3, waiting: 0, done: 0 },
-          ),
-        ),
-      ),
-    ).toBe(
-      "Nothing was cleaned up. 2 had nothing left to clean up. 1 was asked for again, and is cleaned up by that request.",
-    );
     expect(
       said(
         bulkLine(
@@ -421,32 +379,17 @@ describe("a bulk action's line", () => {
     ).toBe(
       "Nothing was cleaned up. Each one had nothing left to clean up by the time Lookout came to it.",
     );
-    // Some failed, and others were asked for again.
+    // Stopped, and none left not started: no "0 weren’t started".
     expect(
       said(
         bulkLine(
           action(
-            { status: "finished", skipped: [asked(2)] },
-            { total: 5, skipped: 2, waiting: 0, done: 0, failed: 3 },
+            { status: "stopped", skipped: [nothing(1)] },
+            { total: 10, skipped: 1, waiting: 0, done: 7, failed: 2, notStarted: 0 },
           ),
         ),
       ),
-    ).toBe(
-      "Nothing was cleaned up. 3 failed. 2 were asked for again, and are cleaned up by that request.",
-    );
-    // Stopped, with both kinds, and none left not started: no "0 weren’t started".
-    expect(
-      said(
-        bulkLine(
-          action(
-            { status: "stopped", skipped: [nothing(1), asked(2)] },
-            { total: 10, skipped: 3, waiting: 0, done: 7, notStarted: 0 },
-          ),
-        ),
-      ),
-    ).toBe(
-      "Stopped. 7 of 10 were done, and stay done. 1 had nothing left to clean up. 2 were asked for again, and are cleaned up by that request.",
-    );
+    ).toMatch(/^Stopped\. 7 of 10 were done, and stay done\..* 1 had nothing left to clean up\./);
   });
 
   it("says a stopped one again whenever its words change, as when its last rows fail", () => {

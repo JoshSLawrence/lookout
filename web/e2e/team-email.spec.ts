@@ -273,11 +273,10 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     );
     expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
     await dialog.getByRole("button", { name: "Turn off" }).click();
-    // Saved at once: the dialog was the question. A toast says what stopped.
-    await expect(dana.getByRole("region", { name: "Unsaved changes" })).toContainText(
-      "Saved 1 change.",
-    );
+    // Saved at once, an action: the dialog was the question. A toast says
+    // what stopped, and the form has nothing to save.
     await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
+    await expect(dana.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
     await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
     await expect(teamSwitch(dana, team, "Team digest")).toHaveAccessibleName(
       `Team digest from ${team}`,
