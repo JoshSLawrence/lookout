@@ -536,7 +536,8 @@ function RequestsPanel({
       </ListBody>
       {!shown.narrowed && <ListFoot foot={paged.foot} />}
       {/* Beside your own, your Teams' other pending requests, which only
-          their submitters can cancel. */}
+          their submitters can cancel, but a Transfer request, which the
+          giving Team's owners can too. */}
       {tab === "yours" && (
         <TeamsRequests
           orgSlug={orgSlug}
@@ -552,8 +553,9 @@ function RequestsPanel({
 
 /**
  * Under Yours, your Teams' other pending requests, which you may see but
- * neither decide nor cancel: a list of their own, paged the same way, and
- * only there when it has any.
+ * neither decide nor cancel, but a Transfer request from a Team you own,
+ * which you may cancel: a list of their own, paged the same way, and only
+ * there when it has any.
  */
 function TeamsRequests({
   orgSlug,
@@ -574,7 +576,7 @@ function TeamsRequests({
   return (
     <Section
       title="Your Teams’ pending requests"
-      description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
+      description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it, or, for a Transfer request, a Team owner of the Team it’s from."
     >
       <ErrorAlert error={paged.query.error} />
       <CloseMatchesNote list={shown} />
@@ -731,7 +733,11 @@ function RequestsTable({
   const width = useWidth(root);
   // Unmeasured, such as in a hidden tab, assume room for every column.
   const narrow = width > 0 && width < NARROW_WIDTH;
-  const head = (narrow ? narrowColumns : wideColumns)[variant];
+  // Your Teams' others have no actions, but for a Transfer request from a
+  // Team you own, which its Team owners may cancel (#408).
+  const teamsCancel = variant === "teams" && requests.some((r) => requestItem(r).request.canCancel);
+  const columns = (narrow ? narrowColumns : wideColumns)[variant];
+  const head = teamsCancel && !narrow ? [...columns, actionsColumn] : columns;
   const cancel = useMutation({
     mutationFn: (item: RequestItem): Promise<unknown> =>
       item.kind === "claim"
@@ -805,7 +811,7 @@ function RequestsTable({
         </ActionGroup>
       );
     }
-    if (variant === "yours" && item.request.canCancel) {
+    if ((variant === "yours" || variant === "teams") && item.request.canCancel) {
       return (
         <ConfirmDialog
           size="sm"
@@ -865,6 +871,7 @@ function RequestsTable({
               narrow={narrow}
               mark={mark}
               columns={head.length + (selection ? 1 : 0)}
+              actionsCell={variant !== "teams" || teamsCancel}
               actions={actions(item)}
               selected={selection?.isSelected(requestKey(listed))}
               onSelect={
@@ -1007,6 +1014,7 @@ function PendingRow({
   mark,
   columns,
   actions,
+  actionsCell,
   selected = false,
   onSelect,
 }: {
@@ -1018,6 +1026,8 @@ function PendingRow({
   /** How many columns the table has, for the expanded row to span. */
   columns: number;
   actions: ReactNode;
+  /** Whether the table has an actions column. */
+  actionsCell: boolean;
   /** Whether it's ticked, in a table with selection. */
   selected?: boolean;
   /** Ticks or unticks it, in a table with selection; shift, with Shift held, the rows between. */
@@ -1075,7 +1085,7 @@ function PendingRow({
             <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
               <Time at={item.request.createdAt} />
             </Cell>
-            {variant !== "teams" && (
+            {actionsCell && (
               <Cell actions className={stickyActions}>
                 {actions}
               </Cell>

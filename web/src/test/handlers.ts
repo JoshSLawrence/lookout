@@ -1748,8 +1748,13 @@ export const handlers = {
       if (tab === "decided") return r.status !== "pending";
       if (r.status !== "pending") return false;
       if (tab === "decide") return r.canDecide;
-      if (tab === "yours") return r.canCancel;
-      return !r.canDecide && !r.canCancel;
+      // Yours is what the Account sent; a Transfer request's giving Team's
+      // owners may cancel one they didn't send, under its Teams' others.
+      const mine = item.transferRequest
+        ? r.canCancel && r.requestedBy?.id === testMeWithOrgs.account.id
+        : r.canCancel;
+      if (tab === "yours") return mine;
+      return !r.canDecide && !mine;
     };
     const time = (at: string | null | undefined) => (at ? Date.parse(at) : 0);
     const found = (tab: string, search: URLSearchParams) => {

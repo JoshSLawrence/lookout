@@ -294,6 +294,44 @@ describe("the Requests view", () => {
     expect(sent).toEqual([{ reason: "Not ours" }]);
   });
 
+  it("offers a Team owner of the giving Team Cancel on a Transfer request another of its owners sent", async () => {
+    useOrg(fabrikam);
+    const lists = {
+      transfers: [{ ...transferRequest, canDecide: false, canCancel: true }],
+      claimPending: [{ ...claimRequest, requestedBy: alex, canDecide: false, canCancel: false }],
+    };
+    serveRequests(lists);
+    const sent = recordPosts(`/transfer-requests/${transferRequest.id}/cancel`, {
+      ...transferRequest,
+      status: "cancelled",
+    });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    await within(panel).findByRole("heading", { name: "Your Teams’ pending requests" });
+    const table = within(panel).getByRole("table", { name: "Your Teams’ pending requests" });
+    expect(within(table).getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+    // The claim request, which only Alex may cancel, has none.
+    const claimRow = within(table).getByRole("row", {
+      name: /Payments runs the nightly|Data Export.*Claim/,
+    });
+    expect(within(claimRow).queryByRole("button", { name: /Cancel/ })).toBeNull();
+    await userEvent.click(
+      within(table).getByRole("button", {
+        name: "Cancel the transfer of Data Export to the Payments Team",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Cancel the transfer of Data Export to the Payments Team?",
+    });
+    expect(dialog).toHaveTextContent("the Billing Team keeps the app registration");
+    lists.transfers = [];
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel request" }));
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled the transfer of Data Export to the Payments Team.",
+    );
+    expect(sent).toEqual([null]);
+  });
+
   it("keeps the dialog open with the reason when deciding fails", async () => {
     useOrg();
     serveRequests({ membershipPending: [membershipRequest] });
