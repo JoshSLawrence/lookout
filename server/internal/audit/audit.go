@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -160,6 +161,9 @@ type Entry struct {
 	Related Related
 	// Details must never hold secrets.
 	Details map[string]any
+	// BulkAction is the bulk action the entry is one row of, if any:
+	// Record adds it to Details as bulkActionId.
+	BulkAction *uuid.UUID
 }
 
 // Record appends e to the audit log, through q, which is normally the
@@ -176,6 +180,14 @@ func Record(ctx context.Context, q *dbq.Queries, e Entry) error {
 	details := e.Details
 	if details == nil {
 		details = map[string]any{}
+	}
+	if e.BulkAction != nil {
+		if _, ok := details["bulkActionId"]; ok {
+			return fmt.Errorf("audit %s: the details name a bulk action as well as BulkAction: set only BulkAction", e.Action)
+		}
+		// A copy: the caller may record the same details again.
+		details = maps.Clone(details)
+		details["bulkActionId"] = e.BulkAction.String()
 	}
 	raw, err := json.Marshal(details)
 	if err != nil {

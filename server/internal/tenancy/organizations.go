@@ -191,9 +191,6 @@ func (s *Service) removeMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 		return fmt.Errorf("clear the removed member's Default Organization: %w", err)
 	}
 	details := map[string]any{"displayName": target.DisplayName, "role": target.Role, "teams": teams}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
 		Actor:        m.actor(),
@@ -201,6 +198,7 @@ func (s *Service) removeMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 		TargetType:   audit.TargetAccount,
 		TargetID:     accountID.String(),
 		Details:      details,
+		BulkAction:   bulkActionID,
 	}); err != nil {
 		return err
 	}
