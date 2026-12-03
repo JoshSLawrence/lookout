@@ -80,6 +80,45 @@ func (s Settings) sameSendTimes(o Settings) bool {
 	return s.Minute == o.Minute
 }
 
+// scheduleChangedAt is what a change, at now, from settings from in the
+// time zone fromTZ to settings to in toTZ records as when the digest's
+// send times last moved (schedule_changed_at), or nil if it doesn't move
+// them. The Scheduler sends a digest only at a send time after it, so a
+// change never sends one straight away for a send time that had already
+// passed (Scheduler.schedule).
+//
+// A change can move a digest's send times but keep the latest one, such
+// as weekly on Monday at 08:00 made daily at 08:00, or UTC made
+// Europe/London in winter, at 08:03 on a Monday. Then it's just before
+// that send time: the digest due at it, which the worker may not have sent
+// yet, still goes out, and its period keeps it from going out twice.
+func scheduleChangedAt(from Settings, fromTZ string, to Settings, toTZ string, now time.Time) *time.Time {
+	if from.sameSendTimes(to) && fromTZ == toTZ {
+		return nil
+	}
+	if last, ok := latestOfBoth(from, fromTZ, to, toTZ, now); ok {
+		before := last.Add(-time.Microsecond)
+		return &before
+	}
+	return &now
+}
+
+// latestOfBoth is the latest send time at or before now of both schedules,
+// each in its own time zone, if it's the same instant.
+func latestOfBoth(from Settings, fromTZ string, to Settings, toTZ string, now time.Time) (time.Time, bool) {
+	fromLoc, err := LoadTimeZone(fromTZ)
+	if err != nil {
+		return time.Time{}, false
+	}
+	toLoc, err := LoadTimeZone(toTZ)
+	if err != nil {
+		return time.Time{}, false
+	}
+	a, okA := Schedule{Settings: from, Location: fromLoc}.Last(now)
+	b, okB := Schedule{Settings: to, Location: toLoc}.Last(now)
+	return b, okA && okB && a.Equal(b)
+}
+
 // ErrInvalidSettings means a cadence, time of day, weekday or day of the
 // month that isn't one.
 var ErrInvalidSettings = errors.New("invalid digest settings")

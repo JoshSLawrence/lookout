@@ -745,9 +745,10 @@ export interface paths {
          *     digest on from off starts its next period now, so the first digest
          *     covers what happens from then on. A change to when it goes out
          *     takes effect from the first send time after the change: one that
-         *     has already passed doesn't send a digest now, and the next still
-         *     covers everything since the last. A change is audited; saving the
-         *     same settings again records nothing.
+         *     has already passed doesn't send a digest now, unless the old and new
+         *     settings share it, such as weekly made daily at the same time, and
+         *     the next still covers everything since the last. A change is
+         *     audited; saving the same settings again records nothing.
          */
         put: operations["setTeamDigest"];
         post?: never;

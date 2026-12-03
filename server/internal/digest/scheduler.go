@@ -247,10 +247,16 @@ func (t target) event(data notify.DigestData, addresses []string) notify.Event {
 // 1st of this month for a weekly digest made monthly on the 3rd, or 08:00
 // for one sent at 08:00 and moved to 09:00 at 10:00. Its next digest goes
 // out at the first send time after the change, and its period still
-// starts where the last one ended, so nothing is left out. A change made
-// in the SettleDelay and Interval after a send time, before the worker
-// sent its digest, skips that one too, for the same reason; Send now
-// (sendnow.go) sends one sooner.
+// starts where the last one ended, so nothing is left out; Send now
+// (sendnow.go) sends one sooner. A change that keeps the latest send time,
+// such as weekly made daily at the same time, made after it but before the
+// worker sent its digest (in the SettleDelay and Interval after it),
+// records a scheduleChangedAt just before it, so that digest still goes
+// out (scheduleChangedAt in schedule.go). One that moves the latest send
+// time skips the pending digest, as it does any that had passed. A change
+// to the Organization's time zone always counts from when it's made, so
+// it skips a pending Team digest or extra addresses' digest even when the
+// new time zone keeps the send time.
 func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool {
 	loc, err := LoadTimeZone(t.timeZone)
 	if err != nil {

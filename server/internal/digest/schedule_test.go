@@ -397,3 +397,46 @@ func TestSettingsSameSendTimes(t *testing.T) {
 		}
 	}
 }
+
+// TestScheduleChangedAt: a change that moves a digest's send times counts
+// from when it's made, unless it keeps the latest send time, in which case
+// it counts from just before that, and one that doesn't move them doesn't
+// count.
+func TestScheduleChangedAt(t *testing.T) {
+	weekly := DefaultTeamSettings
+	daily := weekly
+	daily.Cadence = CadenceDaily
+	nine := weekly
+	nine.Minute = 9 * 60
+	off := weekly
+	off.Cadence = CadenceOff
+	// Monday 14 December 2026.
+	at := func(hour, minute int) time.Time { return time.Date(2026, 12, 14, hour, minute, 0, 0, time.UTC) }
+	justBefore := func(t time.Time) *time.Time { t = t.Add(-time.Microsecond); return &t }
+	ptr := func(t time.Time) *time.Time { return &t }
+	for _, tc := range []struct {
+		name   string
+		from   Settings
+		fromTZ string
+		to     Settings
+		toTZ   string
+		now    time.Time
+		want   *time.Time
+	}{
+		{"the same", weekly, "UTC", weekly, "UTC", at(8, 3), nil},
+		{"a field its cadence doesn't use", weekly, "UTC", func() Settings { s := weekly; s.MonthDay = 9; return s }(), "UTC", at(8, 3), nil},
+		{"weekly made daily at the same time", weekly, "UTC", daily, "UTC", at(8, 3), justBefore(at(8, 0))},
+		{"UTC made Europe/London in winter", daily, "UTC", daily, "Europe/London", at(8, 3), justBefore(at(8, 0))},
+		{"a later time of day", weekly, "UTC", nine, "UTC", at(10, 0), ptr(at(10, 0))},
+		{"a time zone an hour behind", daily, "UTC", daily, "Atlantic/Cape_Verde", at(10, 0), ptr(at(10, 0))},
+		{"made weekly from daily on another day", daily, "UTC", func() Settings { s := weekly; s.Weekday = time.Tuesday; return s }(),
+			"UTC", at(8, 3), ptr(at(8, 3))},
+		{"turned on", off, "UTC", weekly, "UTC", at(8, 3), ptr(at(8, 3))},
+		{"turned off", weekly, "UTC", off, "UTC", at(8, 3), ptr(at(8, 3))},
+	} {
+		got := scheduleChangedAt(tc.from, tc.fromTZ, tc.to, tc.toTZ, tc.now)
+		if (got == nil) != (tc.want == nil) || (got != nil && !got.Equal(*tc.want)) {
+			t.Errorf("%s: scheduleChangedAt = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

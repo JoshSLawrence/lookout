@@ -46,13 +46,16 @@
 // that's later, to the send time, so the first digest after a digest is
 // turned on covers from then, not all history, and a worker that was down
 // over several send times sends one digest covering them all rather than
-// skipping any events. A change to when a digest goes out (its cadence,
-// time of day, weekday, day of the month or time zone, the Organization's
-// for a Team digest and the extra addresses) moves its send times only
-// from then: it's next due at its first send time after the change, never
-// straight away for one that had already passed, and that period still
-// starts where the last one ended, so it covers the time in between
-// (Scheduler.schedule). The Scheduler records each period in digest_runs,
+// skipping any events, unless the digest's schedule changed meanwhile:
+// then that digest waits for the next send time. A change to when a digest
+// goes out (its cadence, time of day, weekday, day of the month or time
+// zone, the Organization's for a Team digest and the extra addresses)
+// moves its send times only from then: it's next due at its first send
+// time after the change, never straight away for one that had already
+// passed, and that period still starts where the last one ended, so it
+// covers the time in between (Scheduler.schedule). A send time the old and
+// new schedules share still sends its digest, once (scheduleChangedAt),
+// but not after a change to the Organization's time zone. The Scheduler records each period in digest_runs,
 // in the same transaction as the notification event that delivers it, and
 // the table's unique key on target and period refuses a second, from a
 // later run, a restarted worker or a concurrent one alike. Changes of
@@ -323,9 +326,10 @@ func (s *Service) nextAt(st Settings, tz string) *time.Time {
 // with ErrInvalidSettings. Turning the digest on, from off, starts its next
 // period now, so its first digest doesn't cover what happened while it was
 // off. A change that moves its send times takes effect from the first send
-// time after it: one that has passed already doesn't send a digest now
-// (Scheduler.schedule). A change is audited, with the old and new
-// settings; saving the same ones again records nothing.
+// time after it: one that has passed already doesn't send a digest now,
+// unless the old and new settings share it (scheduleChangedAt). A change
+// is audited, with the old and new settings; saving the same ones again
+// records nothing.
 func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, st Settings) (TeamDigest, error) {
 	if err := st.Validate(); err != nil {
 		return TeamDigest{}, err
@@ -351,9 +355,11 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 			if err != nil {
 				return err
 			}
-			if !old.sameSendTimes(st) {
-				params.ScheduleChangedAt = &now
+			tz, err := q.GetOrganizationTimeZone(ctx, m.OrgID)
+			if err != nil {
+				return fmt.Errorf("read the Organization's time zone: %w", err)
 			}
+			params.ScheduleChangedAt = scheduleChangedAt(old, tz, st, tz, now)
 			if err := q.UpsertTeamDigestSettings(ctx, params); err != nil {
 				return fmt.Errorf("save the Team digest settings: %w", err)
 			}
@@ -524,9 +530,9 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 		if err != nil {
 			return err
 		}
-		var changedAt *time.Time
-		if from == nil || !from.sameSendTimes(st) || from.TimeZone != tz {
-			changedAt = &now
+		changedAt := &now
+		if from != nil {
+			changedAt = scheduleChangedAt(from.Settings, from.TimeZone, st, tz, now)
 		}
 		if err := q.UpsertOrganizationDigestSettings(ctx, dbq.UpsertOrganizationDigestSettingsParams{
 			OrganizationID: m.OrgID, AccountID: m.AccountID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,

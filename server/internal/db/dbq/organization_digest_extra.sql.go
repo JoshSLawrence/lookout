@@ -500,7 +500,7 @@ ON CONFLICT (organization_id) DO UPDATE SET
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now(),
     updated_by = EXCLUDED.updated_by,
-    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, organization_digest_extra_schedule.schedule_changed_at)
+    schedule_changed_at = greatest(EXCLUDED.schedule_changed_at, organization_digest_extra_schedule.schedule_changed_at)
 `
 
 type UpsertOrganizationDigestExtraScheduleParams struct {

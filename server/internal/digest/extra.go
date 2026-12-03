@@ -103,10 +103,7 @@ func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st
 			if !row.Saved || (old.Cadence == CadenceOff && st.Cadence != CadenceOff) {
 				enabledAt = now
 			}
-			var changedAt *time.Time
-			if !old.sameSendTimes(st) {
-				changedAt = &now
-			}
+			changedAt := scheduleChangedAt(old, row.TimeZone, st, row.TimeZone, now)
 			minute, weekday, monthDay, err := settingsRow(st)
 			if err != nil {
 				return err

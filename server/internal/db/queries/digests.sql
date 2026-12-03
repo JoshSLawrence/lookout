@@ -27,8 +27,10 @@ LEFT JOIN team_digest_settings s ON s.team_id = t.id
 WHERE t.organization_id = @organization_id AND t.id = @team_id;
 
 -- name: UpsertTeamDigestSettings :exec
--- schedule_changed_at is when the change moved the digest's send times,
--- or NULL if it didn't, which keeps the last time they moved.
+-- schedule_changed_at is when the change moved the digest's send times
+-- (digest.scheduleChangedAt), or NULL if it didn't. It never moves back:
+-- greatest keeps the later of it and the last time they moved, and
+-- ignores a NULL.
 INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by,
     schedule_changed_at)
 VALUES (@team_id, @organization_id, @cadence, @send_minute, @weekday, @month_day, @enabled_at, @updated_by,
@@ -41,7 +43,7 @@ ON CONFLICT (team_id) DO UPDATE SET
     enabled_at = EXCLUDED.enabled_at,
     updated_by = EXCLUDED.updated_by,
     updated_at = now(),
-    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, team_digest_settings.schedule_changed_at);
+    schedule_changed_at = greatest(EXCLUDED.schedule_changed_at, team_digest_settings.schedule_changed_at);
 
 -- name: GetOrganizationDigestSettings :one
 -- An Organization member's Organization digest settings. No row means the
@@ -62,7 +64,7 @@ ON CONFLICT (organization_id, account_id) DO UPDATE SET
     time_zone = EXCLUDED.time_zone,
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now(),
-    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, organization_digest_settings.schedule_changed_at);
+    schedule_changed_at = greatest(EXCLUDED.schedule_changed_at, organization_digest_settings.schedule_changed_at);
 
 -- name: ListTeamDigestTargets :many
 -- Every Team whose Team digest is on, with its settings, its Organization's
