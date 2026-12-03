@@ -15,3 +15,11 @@ func (l *AuditExportLimiter) Hold() (release func()) {
 
 // ListQueryOf is listQueryOf, for TestListQueryCoversTheListsParameters.
 var ListQueryOf = listQueryOf
+
+// PresenceRequiredOrNull and PresenceRequiredIfSent are
+// presenceRequiredOrNull and presenceRequiredIfSent, for
+// TestPresenceListsMatchTheSpec.
+var (
+	PresenceRequiredOrNull = presenceRequiredOrNull
+	PresenceRequiredIfSent = presenceRequiredIfSent
+)

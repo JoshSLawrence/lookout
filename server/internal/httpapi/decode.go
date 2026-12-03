@@ -79,7 +79,8 @@ var connectionRef = []string{"kind", "id"}
 // presenceRequiredOrNull are the request bodies with a required field that
 // may be null, by the field. The generated types hold a pointer for it, which
 // is nil if a body leaves it out too: {"unregisteredVaults": "allowed"} would
-// otherwise clear the connection.
+// otherwise clear the connection. TestPresenceListsMatchTheSpec checks it
+// against openapi.yaml.
 var presenceRequiredOrNull = map[reflect.Type][]string{
 	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection"},
 }
@@ -87,6 +88,8 @@ var presenceRequiredOrNull = map[reflect.Type][]string{
 // presenceRequiredIfSent are the request bodies with an object that, once
 // sent, must name each of its fields: by the object's field, and the fields it
 // must name. Left out, a connection's ID would otherwise read as the nil UUID.
+// TestPresenceListsMatchTheSpec checks it covers each VaultConnectionRef in
+// openapi.yaml.
 var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[api.RegisterKeyVaultRequest]():       {"connection": connectionRef},
 	reflect.TypeFor[api.UpdateRegisteredVaultRequest]():  {"connection": connectionRef},
