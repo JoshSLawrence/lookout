@@ -44,20 +44,18 @@ const choices: NonNullable<TeamEmail["choices"]> = [
   {
     account: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
     role: "owner",
-    receives: { digest: true, routine: true, attention: true },
-    locked: ["attention"],
+    // A Team owner may turn Needs attention off, as any Team member may.
+    receives: { digest: true, routine: true, attention: false },
   },
   {
     account: { id: "a1a1a1a1-0000-4000-8000-000000000002", displayName: "Dana Kim" },
     role: "member",
     receives: { digest: false, routine: false, attention: true },
-    locked: [],
   },
   {
     account: { id: "a1a1a1a1-0000-4000-8000-000000000003", displayName: "Priya Nair" },
     role: "member",
-    receives: { digest: true, routine: false, attention: false },
-    locked: [],
+    receives: { digest: true, routine: false, attention: true },
   },
 ];
 
@@ -93,9 +91,9 @@ describe("Who gets this Team’s email", () => {
     const rows = within(table).getAllByRole("row");
     expect(rows.map((r) => r.textContent)).toEqual([
       "MemberTeam roleTeam digestRoutine updatesNeeds attention",
-      "Avery Operator(you)Team ownerOnOnAlways on",
+      "Avery Operator(you)Team ownerOnOnOff",
       "Dana KimTeam memberOffOffOn",
-      "Priya NairTeam memberOnOffOff",
+      "Priya NairTeam memberOnOffOn",
       "Receiving2 of 31 of 32 of 3",
     ]);
     // Read-only: only each member changes their own, on their own page.

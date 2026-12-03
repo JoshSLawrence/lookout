@@ -8,7 +8,6 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -71,7 +70,6 @@ func (s *Server) GetTeamEmail(ctx context.Context, req api.GetTeamEmailRequestOb
 				Account:  api.AccountName{Id: c.AccountID, DisplayName: c.DisplayName},
 				Role:     api.TeamRole(c.Role),
 				Receives: receivesJSON(c.Receives),
-				Locked:   groupsJSON(c.Locked),
 			}
 		}
 		out.Choices = &choices
@@ -209,20 +207,11 @@ func myTeamEmailJSON(t optout.MyTeam) api.MyTeamEmail {
 			Cadence: api.DigestCadence(t.Digest.Cadence), Time: timeOfDay(t.Digest.Minute), Weekday: weekdayJSON(t.Digest.Weekday),
 		},
 		Receives: receivesJSON(t.Receives),
-		Locked:   groupsJSON(t.Locked),
 	}
 }
 
 func receivesJSON(r optout.Receives) api.TeamEmailReceives {
 	return api.TeamEmailReceives{Digest: r.Digest, Routine: r.Routine, Attention: r.Attention}
-}
-
-func groupsJSON(gs []notify.Group) []api.TeamEmailGroup {
-	out := make([]api.TeamEmailGroup, len(gs))
-	for i, g := range gs {
-		out[i] = api.TeamEmailGroup(g)
-	}
-	return out
 }
 
 // optOutFailure is failure, knowing package optout's errors too.
@@ -231,9 +220,6 @@ func optOutFailure(err error, notFound string) (apiError, error) {
 	case errors.Is(err, optout.ErrNotOnTeam):
 		return apiError{status: http.StatusForbidden, code: "not_team_member",
 			message: "Only the Team's own members choose which of its email they get. Ask one of its Team owners to add you to the Team first."}, nil
-	case errors.Is(err, optout.ErrTeamOwnerAlwaysReceives):
-		return apiError{status: http.StatusConflict, code: "team_owner_always_receives",
-			message: "Team owners always get Needs attention emails. To stop them, ask another Team owner to make you a Team member."}, nil
 	case errors.Is(err, tenancy.ErrTeamMemberRequired):
 		return apiError{status: http.StatusForbidden, code: "team_member_required",
 			message: "Only this Team's members and Organization admins can see who gets its email. Its Team owners are listed on the Team: ask one of them to add you."}, nil

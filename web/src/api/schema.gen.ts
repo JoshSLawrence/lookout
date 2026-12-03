@@ -830,19 +830,15 @@ export interface paths {
          * @description The Team's own Team members, each for themselves; anyone else,
          *     Organization admins included, gets 403 `not_team_member`. `false`
          *     turns a group off (an Opt-out), and `true` turns it on again. A
-         *     Team owner always gets Needs attention: sending `attention: false`
-         *     as one gets 409 `team_owner_always_receives` and changes nothing,
-         *     and `attention: true` leaves a choice they made as a Team member
-         *     in place, to apply again if they become one. A body that leaves out
-         *     any of the three gets 400.
+         *     body that leaves out any of the three gets 400.
          *     An Opt-out stops only the Team's own paths to you: its members, and
          *     a Rotation binding's extra address that is your own. It never stops
          *     your own Subscriptions, email to you as an Organization admin,
          *     Membership requests and claim request decisions to Team owners, or a
          *     Team digest you send yourself. Each group that changes is audited,
          *     in the Team's Activity; saving the same choices again records
-         *     nothing. Leaving the Team clears them, so rejoining starts with
-         *     every group on.
+         *     nothing. A change of role keeps them. Leaving the Team clears them,
+         *     so rejoining starts with every group on.
          */
         put: operations["setMyTeamEmail"];
         post?: never;
@@ -914,9 +910,9 @@ export interface paths {
          * Choose which of a Team's email an extra address gets
          * @description Team owners, and Organization admins for any Team; anyone else gets
          *     403 `forbidden`. Sets all three groups at once: a body that leaves
-         *     any out gets 400. Any of them may be off, Needs attention included,
-         *     since the Team's Team owners always get it. A change is audited, in
-         *     the Team's Activity; saving the same again records nothing.
+         *     any out gets 400. Any of them may be off, Needs attention included.
+         *     A change is audited, in the Team's Activity; saving the same again
+         *     records nothing.
          */
         patch: operations["setTeamExtraAddress"];
         trace?: never;
@@ -4570,16 +4566,13 @@ export interface components {
             weekday: components["schemas"]["DigestWeekday"];
         };
         /**
-         * @description A group of a Team's email. `digest` is the Team digest. `routine`
-         *     is Routine updates, what Lookout did or is about to do itself:
-         *     Heads-up, Rotated, Deletion warning and Deleted. `attention` is
-         *     Needs attention, what someone has to act on: Rotation failed,
-         *     Broken binding, Deleted in Entra, an orphaned client secret left in
-         *     Entra, Expiry warning and Expired.
-         * @enum {string}
+         * @description Which groups of a Team's email a Team member gets. `digest` is the
+         *     Team digest. `routine` is Routine updates, what Lookout did or is
+         *     about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+         *     `attention` is Needs attention, what someone has to act on: Rotation
+         *     failed, Broken binding, Deleted in Entra, an orphaned client secret
+         *     left in Entra, Expiry warning and Expired.
          */
-        TeamEmailGroup: "digest" | "routine" | "attention";
-        /** @description Which groups of a Team's email a Team member gets. */
         TeamEmailReceives: {
             digest: boolean;
             routine: boolean;
@@ -4597,8 +4590,6 @@ export interface components {
             role: components["schemas"]["TeamRole"];
             digest: components["schemas"]["TeamDigestSchedule"];
             receives: components["schemas"]["TeamEmailReceives"];
-            /** @description The groups they can't turn off, which they always get. A Team owner always gets `attention`. */
-            locked: components["schemas"]["TeamEmailGroup"][];
         };
         MyTeamEmailList: {
             timeZone: components["schemas"]["TimeZoneName"];
@@ -4615,8 +4606,6 @@ export interface components {
             account: components["schemas"]["AccountName"];
             role: components["schemas"]["TeamRole"];
             receives: components["schemas"]["TeamEmailReceives"];
-            /** @description The groups they can't turn off. */
-            locked: components["schemas"]["TeamEmailGroup"][];
         };
         /** @description Who gets a Team's email. */
         TeamEmail: {
@@ -8909,7 +8898,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
         };
     };

@@ -39,9 +39,10 @@ type teamData struct {
 }
 
 // TestOptOutGroups: a Team member who opted out of a group doesn't get the
-// Team's email of the kinds in it, and gets every other kind. A Team owner
-// always gets Needs attention, even with a row from when they were a Team
-// member. Membership requests and claim request decisions to Team owners,
+// Team's email of the kinds in it, and gets every other kind. A Team owner's
+// Opt-outs apply as a Team member's do, Needs attention included, and so
+// does a row from when they were a Team member. Membership requests and
+// claim request decisions to Team owners,
 // and kinds in no group, go whatever anyone opted out of.
 func TestOptOutGroups(t *testing.T) {
 	e := newEnv(t)
@@ -87,18 +88,31 @@ func TestOptOutGroups(t *testing.T) {
 		}
 	}
 
-	// Blake, a Team owner, and Dana have rows for every group; Blake's
-	// Needs attention row is from when he was a Team member.
+	// Blake, a Team owner, opts out of one group at a time, Needs
+	// attention included.
+	withoutBlake := []string{"dana@contoso.example", "erin@contoso.example"}
+	for _, g := range notify.Groups {
+		e.clearOptOuts()
+		e.optOut(payments, blake, g)
+		for k, kg := range teamKinds {
+			want := everyone
+			if kg == g {
+				want = withoutBlake
+			}
+			if got := deliver(notify.Event{Kind: k, TeamMembersOf: &payments, Data: teamData{"Contoso", name}}); !slices.Equal(got, want) {
+				t.Errorf("Blake, a Team owner, opted out of %s: %s went to %v, want %v", g, k, got, want)
+			}
+		}
+	}
+
+	// Blake and Dana have rows for every group: neither gets any of the
+	// Team's email.
 	e.clearOptOuts()
 	e.optOut(payments, blake, notify.Groups...)
 	e.optOut(payments, dana, notify.Groups...)
-	for k, g := range teamKinds {
-		want := []string{"erin@contoso.example"}
-		if g == notify.GroupAttention {
-			want = withoutDana
-		}
-		if got := deliver(notify.Event{Kind: k, TeamMembersOf: &payments, Data: teamData{"Contoso", name}}); !slices.Equal(got, want) {
-			t.Errorf("Blake and Dana opted out of everything: %s went to %v, want %v", k, got, want)
+	for k := range teamKinds {
+		if got := deliver(notify.Event{Kind: k, TeamMembersOf: &payments, Data: teamData{"Contoso", name}}); !slices.Equal(got, []string{"erin@contoso.example"}) {
+			t.Errorf("Blake and Dana opted out of everything: %s went to %v, want only Erin", k, got)
 		}
 	}
 

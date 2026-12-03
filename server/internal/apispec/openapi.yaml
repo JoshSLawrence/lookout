@@ -130,9 +130,9 @@ tags:
     description: |
       Opt-outs: which groups of each Team's email, its Team digest, its
       Routine updates and its Needs attention emails, a Team member gets.
-      Every group starts on. Each Team member chooses only their own, and a
-      Team owner always gets Needs attention. A Team's Team owners and
-      Organization admins see every member's choices, read-only.
+      Every group starts on. Each Team member, Team owners included,
+      chooses only their own. A Team's Team owners and Organization admins
+      see every member's choices, read-only.
   - name: bulk-actions
     description: |
       Bulk actions: one action applied to many rows of a list at once, such
@@ -1562,19 +1562,15 @@ paths:
         The Team's own Team members, each for themselves; anyone else,
         Organization admins included, gets 403 `not_team_member`. `false`
         turns a group off (an Opt-out), and `true` turns it on again. A
-        Team owner always gets Needs attention: sending `attention: false`
-        as one gets 409 `team_owner_always_receives` and changes nothing,
-        and `attention: true` leaves a choice they made as a Team member
-        in place, to apply again if they become one. A body that leaves out
-        any of the three gets 400.
+        body that leaves out any of the three gets 400.
         An Opt-out stops only the Team's own paths to you: its members, and
         a Rotation binding's extra address that is your own. It never stops
         your own Subscriptions, email to you as an Organization admin,
         Membership requests and claim request decisions to Team owners, or a
         Team digest you send yourself. Each group that changes is audited,
         in the Team's Activity; saving the same choices again records
-        nothing. Leaving the Team clears them, so rejoining starts with
-        every group on.
+        nothing. A change of role keeps them. Leaving the Team clears them,
+        so rejoining starts with every group on.
       tags:
         - team-email
       security:
@@ -1604,8 +1600,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses:
@@ -1675,9 +1669,9 @@ paths:
       description: |
         Team owners, and Organization admins for any Team; anyone else gets
         403 `forbidden`. Sets all three groups at once: a body that leaves
-        any out gets 400. Any of them may be off, Needs attention included,
-        since the Team's Team owners always get it. A change is audited, in
-        the Team's Activity; saving the same again records nothing.
+        any out gets 400. Any of them may be off, Needs attention included.
+        A change is audited, in the Team's Activity; saving the same again
+        records nothing.
       tags:
         - team-email
       security:
@@ -8713,23 +8707,16 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
-    TeamEmailGroup:
-      type: string
-      enum:
-        - digest
-        - routine
-        - attention
-      description: |
-        A group of a Team's email. `digest` is the Team digest. `routine`
-        is Routine updates, what Lookout did or is about to do itself:
-        Heads-up, Rotated, Deletion warning and Deleted. `attention` is
-        Needs attention, what someone has to act on: Rotation failed,
-        Broken binding, Deleted in Entra, an orphaned client secret left in
-        Entra, Expiry warning and Expired.
     TeamEmailReceives:
       type: object
       additionalProperties: false
-      description: Which groups of a Team's email a Team member gets.
+      description: |
+        Which groups of a Team's email a Team member gets. `digest` is the
+        Team digest. `routine` is Routine updates, what Lookout did or is
+        about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+        `attention` is Needs attention, what someone has to act on: Rotation
+        failed, Broken binding, Deleted in Entra, an orphaned client secret
+        left in Entra, Expiry warning and Expired.
       required:
         - digest
         - routine
@@ -8765,7 +8752,6 @@ components:
         - role
         - digest
         - receives
-        - locked
       properties:
         team:
           $ref: "#/components/schemas/TeamName"
@@ -8775,11 +8761,6 @@ components:
           $ref: "#/components/schemas/TeamDigestSchedule"
         receives:
           $ref: "#/components/schemas/TeamEmailReceives"
-        locked:
-          type: array
-          description: The groups they can't turn off, which they always get. A Team owner always gets `attention`.
-          items:
-            $ref: "#/components/schemas/TeamEmailGroup"
     MyTeamEmailList:
       type: object
       additionalProperties: false
@@ -8819,7 +8800,6 @@ components:
         - account
         - role
         - receives
-        - locked
       properties:
         account:
           $ref: "#/components/schemas/AccountName"
@@ -8827,11 +8807,6 @@ components:
           $ref: "#/components/schemas/TeamRole"
         receives:
           $ref: "#/components/schemas/TeamEmailReceives"
-        locked:
-          type: array
-          description: The groups they can't turn off.
-          items:
-            $ref: "#/components/schemas/TeamEmailGroup"
     TeamEmail:
       type: object
       additionalProperties: false

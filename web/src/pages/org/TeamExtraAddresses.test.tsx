@@ -55,7 +55,6 @@ function managed(extraAddresses: TeamExtraAddress[]): TeamEmail {
         account: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
         role: "owner",
         receives: { digest: true, routine: true, attention: true },
-        locked: ["attention"],
       },
     ],
     extraAddresses,
@@ -296,7 +295,7 @@ describe("A Team's extra addresses", () => {
     await waitFor(() => {
       expect(formStatus()).toHaveTextContent("Saved 2 changes.");
     });
-    // Needs attention off is allowed, as its Team owners always get it.
+    // Needs attention off is allowed.
     expect(sent).toEqual([
       { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
       { id: oncall.id, body: { digest: true, routine: false, attention: false } },

@@ -151,7 +151,7 @@ func TestTeamExtraAddresses(t *testing.T) {
 			wantError(t, h.addExtraAddress(o.blake, payments, tc.address, tc.receives), tc.status, tc.code)
 		})
 	}
-	// Switches: Needs attention may be off, unlike a Team owner's.
+	// Switches: Needs attention may be off.
 	res = h.call(o.blake, http.MethodPatch, extraAddressOf(payments, x.Id), receives(false, true, false))
 	wantStatus(t, res, http.StatusOK)
 	if got := decode[api.TeamExtraAddress](t, res); got.Receives != receives(false, true, false) || got.Id != x.Id {

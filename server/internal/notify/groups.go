@@ -17,8 +17,7 @@ const (
 	// GroupRoutine is Routine updates: what Lookout did, or is about to
 	// do, itself, which nobody needs to act on.
 	GroupRoutine Group = "routine"
-	// GroupAttention is Needs attention: what someone has to act on. A
-	// Team owner always gets it.
+	// GroupAttention is Needs attention: what someone has to act on.
 	GroupAttention Group = "attention"
 )
 

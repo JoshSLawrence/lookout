@@ -6,11 +6,10 @@
 // Every group starts on, and on is the absence of a row, so a new Team or
 // Team member needs no setup. Leaving the Team, or the Organization,
 // deletes the member's choices (the table's foreign key), so rejoining
-// starts with every group on. A Team owner can't turn Needs attention off:
-// only Team owners configure rotation, so a problem always reaches someone
-// who can act on it. A Team member who turned it off and is then made a
-// Team owner gets it while they're one; their row is kept, and applies
-// again if they go back to Team member.
+// starts with every group on. A Team owner chooses as any Team member
+// does, Needs attention included: one whose Team's extra addresses already
+// reach them can turn it off rather than get each email twice. Changing a
+// member's role keeps their choices.
 //
 // An Opt-out removes the member from the Team's paths only: its members,
 // and any extra address on one of its Rotation bindings that is the
@@ -48,9 +47,6 @@ var (
 	// email it tried to choose: only a Team's own members choose what of
 	// its email they get.
 	ErrNotOnTeam = errors.New("not a member of the Team")
-	// ErrTeamOwnerAlwaysReceives means a Team owner tried to turn Needs
-	// attention off.
-	ErrTeamOwnerAlwaysReceives = errors.New("Team owners always receive Needs attention emails")
 )
 
 // Receives is which groups of a Team's email a member gets.
@@ -71,22 +67,9 @@ func (r Receives) Of(g notify.Group) bool {
 	return false
 }
 
-// effective is what a member in role gets, given the groups they have
-// Opt-outs of: a Team owner always gets Needs attention.
-func effective(role tenancy.TeamRole, digestOff, routineOff, attentionOff bool) Receives {
-	return Receives{
-		Digest:    !digestOff,
-		Routine:   !routineOff,
-		Attention: !attentionOff || role == tenancy.TeamRoleOwner,
-	}
-}
-
-// locked are the groups a member in role can't turn off.
-func locked(role tenancy.TeamRole) []notify.Group {
-	if role == tenancy.TeamRoleOwner {
-		return []notify.Group{notify.GroupAttention}
-	}
-	return []notify.Group{}
+// effective is what a member gets, given the groups they have Opt-outs of.
+func effective(digestOff, routineOff, attentionOff bool) Receives {
+	return Receives{Digest: !digestOff, Routine: !routineOff, Attention: !attentionOff}
 }
 
 // Service reads and changes Opt-outs for the HTTP API.
@@ -109,8 +92,6 @@ type MyTeam struct {
 	// zone.
 	Digest   digest.Settings
 	Receives Receives
-	// Locked are the groups they can't turn off.
-	Locked []notify.Group
 }
 
 // MyTeams are the member's Teams, by name, and the Organization's time
@@ -143,17 +124,14 @@ func myTeam(r dbq.ListMyTeamEmailRow) MyTeam {
 	return MyTeam{
 		TeamID: r.TeamID, TeamName: r.TeamName, Role: role,
 		Digest:   digest.Settings{Cadence: digest.Cadence(r.Cadence), Minute: int(r.SendMinute), Weekday: time.Weekday(r.Weekday)},
-		Receives: effective(role, r.DigestOff, r.RoutineOff, r.AttentionOff),
-		Locked:   locked(role),
+		Receives: effective(r.DigestOff, r.RoutineOff, r.AttentionOff),
 	}
 }
 
 // SetMine changes which groups of a Team's email the member in m gets. Only
 // the Team's own members can, each for themselves: anyone else gets
-// ErrNotOnTeam. A Team owner who turns Needs attention off gets
-// ErrTeamOwnerAlwaysReceives, and nothing changes; their attention: true
-// leaves Needs attention alone. Each group that changes is audited; saving
-// the same choices again records nothing.
+// ErrNotOnTeam. Each group that changes is audited; saving the same
+// choices again records nothing.
 func (s *Service) SetMine(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, want Receives) (MyTeam, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -170,9 +148,6 @@ func (s *Service) SetMine(ctx context.Context, m tenancy.Membership, teamID uuid
 	if role == "" {
 		return MyTeam{}, ErrNotOnTeam
 	}
-	if role == tenancy.TeamRoleOwner && !want.Attention {
-		return MyTeam{}, ErrTeamOwnerAlwaysReceives
-	}
 	before, err := s.mineIn(ctx, q, m, teamID)
 	if err != nil {
 		return MyTeam{}, err
@@ -183,12 +158,6 @@ func (s *Service) SetMine(ctx context.Context, m tenancy.Membership, teamID uuid
 		actor = audit.Account(m.AccountID, audit.RoleTeamOwner)
 	}
 	for _, g := range notify.Groups {
-		// A Team owner's Needs attention is locked on, so their
-		// attention: true changes nothing: a row from when they were a
-		// Team member stays, and applies again if they go back to one.
-		if g == notify.GroupAttention && role == tenancy.TeamRoleOwner {
-			continue
-		}
 		receiving := want.Of(g)
 		if stored.Of(g) == receiving {
 			continue
@@ -248,7 +217,6 @@ type Choice struct {
 	DisplayName string
 	Role        tenancy.TeamRole
 	Receives    Receives
-	Locked      []notify.Group
 }
 
 // Team is who gets a Team's email.
@@ -294,7 +262,7 @@ func (s *Service) Team(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 	out := Team{CanManage: role == tenancy.TeamRoleOwner || m.IsAdmin()}
 	for _, r := range rows {
 		memberRole := tenancy.TeamRole(r.Role)
-		receives := effective(memberRole, r.DigestOff, r.RoutineOff, r.AttentionOff)
+		receives := effective(r.DigestOff, r.RoutineOff, r.AttentionOff)
 		if r.HasAddress {
 			out.Members++
 			out.Receiving.Digest += count(receives.Digest)
@@ -303,7 +271,7 @@ func (s *Service) Team(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 		}
 		if out.CanManage {
 			out.Choices = append(out.Choices, Choice{
-				AccountID: r.ID, DisplayName: r.DisplayName, Role: memberRole, Receives: receives, Locked: locked(memberRole),
+				AccountID: r.ID, DisplayName: r.DisplayName, Role: memberRole, Receives: receives,
 			})
 		}
 	}

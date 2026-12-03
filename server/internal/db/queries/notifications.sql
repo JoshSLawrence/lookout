@@ -63,8 +63,7 @@ SELECT slug, notification_contact FROM organizations WHERE id = $1;
 -- name: IsTeamOwnerAddress :one
 -- Whether a delivery's address, by its recipient_key, is one of a Team's
 -- Team owners' email or UPN, as ListTeamMemberRecipients finds them: a Team
--- owner always gets the Team's Needs attention emails, and their footer says
--- so rather than linking to stop them.
+-- owner's Needs attention email says they're one.
 SELECT EXISTS (
     SELECT 1 FROM team_members
     JOIN accounts ON accounts.id = team_members.account_id

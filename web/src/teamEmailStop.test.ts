@@ -8,7 +8,6 @@ const payments: MyTeamEmail = {
   role: "owner",
   digest: { cadence: "weekly", time: "08:00", weekday: "monday" },
   receives: { digest: true, routine: false, attention: true },
-  locked: ["attention"],
 };
 
 describe("validateStopSearch", () => {
@@ -43,11 +42,18 @@ describe("stopOutcome", () => {
     );
   });
 
-  it("says a group is off already, or locked for a Team owner", () => {
+  it("says a group is off already", () => {
     expect(stopOutcome({ team: payments.team.id, stop: "routine" }, teams)?.kind).toBe(
       "already-off",
     );
-    expect(stopOutcome({ team: payments.team.id, stop: "attention" }, teams)?.kind).toBe("locked");
+  });
+
+  it("confirms a Team owner's Needs attention, as any Team member's", () => {
+    expect(stopOutcome({ team: payments.team.id, stop: "attention" }, teams)).toEqual({
+      kind: "confirm",
+      team: payments,
+      group: "attention",
+    });
   });
 
   it("says a Team isn't the Account's", () => {

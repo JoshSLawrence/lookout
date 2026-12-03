@@ -128,7 +128,7 @@ func TestFootersSayWhy(t *testing.T) {
 // email, for every reason, for a Team member and a Team owner, for each
 // group of a Team's email and none, with and without a Notification
 // contact. A Team member reached through the Team gets a link to stop that
-// group, but a Team owner's Needs attention says they always get it; an
+// group, a Team owner too, whose Needs attention says they're one; an
 // extra address is told which role can remove it, and to write to the
 // contact when there is one, and links nowhere it would have to sign in.
 func TestFooterChoice(t *testing.T) {
@@ -143,7 +143,7 @@ func TestFooterChoice(t *testing.T) {
 					if v.ExtraAddress != isExtra {
 						t.Errorf("%s: ExtraAddress = %v, want %v", kind, v.ExtraAddress, isExtra)
 					}
-					wantStop := kind == ReasonTeamMember && g != GroupNone && (!owner || g != GroupAttention)
+					wantStop := kind == ReasonTeamMember && g != GroupNone
 					if (v.Stop.URL != "") != wantStop {
 						t.Errorf("%s, %q, owner %v: stop link %+v, want one: %v", kind, g, owner, v.Stop, wantStop)
 					}
@@ -156,8 +156,8 @@ func TestFooterChoice(t *testing.T) {
 					if isExtra && !strings.HasPrefix(v.Advice, "To stop these emails, ask ") {
 						t.Errorf("%s: an extra address isn't told whom to ask: %q", kind, v.Advice)
 					}
-					if kind == ReasonTeamMember && owner && g == GroupAttention && v.Advice != "Team owners always get these." {
-						t.Errorf("a Team owner's Needs attention says %q", v.Advice)
+					if kind == ReasonTeamMember && v.Advice != "" {
+						t.Errorf("a Team member's footer, owner %v, %q, advises %q", owner, g, v.Advice)
 					}
 				}
 			}
@@ -186,7 +186,7 @@ func TestFooterChoice(t *testing.T) {
 			"because you’re a member of the Payments Team", "", "Stop Routine updates from the Payments Team"},
 		{"Team owner, Needs attention", Reason{Kind: ReasonTeamMember, TeamName: "Payments"},
 			footerContext{Organization: "Contoso", OrgSlug: "contoso", Group: GroupAttention, TeamID: sampleTeamID, TeamOwner: true},
-			"because you’re a Team owner of the Payments Team", "Team owners always get these.", ""},
+			"because you’re a Team owner of the Payments Team", "", "Stop Needs attention emails from the Payments Team"},
 		{"Team member, without the Team's ID", Reason{Kind: ReasonTeamMember, TeamName: "Payments"},
 			footerContext{Organization: "Contoso", OrgSlug: "contoso", Group: GroupRoutine},
 			"because you’re a member of the Payments Team", "", ""},
@@ -237,7 +237,7 @@ func TestStopPath(t *testing.T) {
 
 // TestFooterLinks: both footers link, in order, to a Team member's stop
 // link, the kind's own link, "Manage your notifications" and "Open
-// Lookout"; a Team owner's Needs attention has no stop link; an extra
+// Lookout"; a Team owner's Needs attention has its stop link too; an extra
 // address gets only "Open Lookout", not even a digest's settings; and
 // without LOOKOUT_PUBLIC_BASE_URL only the kind's own link is left.
 func TestFooterLinks(t *testing.T) {
@@ -266,8 +266,10 @@ func TestFooterLinks(t *testing.T) {
 			[]string{stop, manage, open}},
 		{"Team owner, Routine updates", KindRotated, RotatedData{OrganizationName: "Contoso", TeamName: "Payments"}, member, owner,
 			[]string{stop, manage, open}},
-		{"Team owner, Needs attention", KindRotationFailed, RotationFailedData{OrganizationName: "Contoso", TeamName: "Payments"}, member, owner,
-			[]string{manage, open}},
+		{"Team owner, Needs attention", KindRotationFailed, RotationFailedData{OrganizationName: "Contoso", TeamName: "Payments"}, member, owner, []string{
+			"Stop Needs attention emails from the Payments Team <" + sampleBaseURL + "/o/contoso/notifications?team=" + sampleTeamID + "&stop=attention>",
+			manage, open,
+		}},
 		{"Team member, Team digest", KindTeamDigest, digest, member, withTeam, []string{
 			"Stop the Team digest from the Payments Team <" + sampleBaseURL + "/o/contoso/notifications?team=" + sampleTeamID + "&stop=digest>",
 			settings, manage, open,

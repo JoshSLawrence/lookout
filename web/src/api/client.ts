@@ -145,8 +145,9 @@ export type OrganizationDigest = Schemas["OrganizationDigest"];
 export type SetOrganizationDigestRequest = Schemas["SetOrganizationDigestRequest"];
 export type DigestAudience = Schemas["DigestAudience"];
 export type DigestSent = Schemas["DigestSent"];
-export type TeamEmailGroup = Schemas["TeamEmailGroup"];
 export type TeamEmailReceives = Schemas["TeamEmailReceives"];
+/** A group of a Team's email: the Team digest, Routine updates or Needs attention. */
+export type TeamEmailGroup = keyof TeamEmailReceives;
 export type MyTeamEmail = Schemas["MyTeamEmail"];
 export type MyTeamEmailList = Schemas["MyTeamEmailList"];
 export type TeamEmail = Schemas["TeamEmail"];

@@ -242,7 +242,7 @@ _Avoid_: Watch, follow, alert rule, Team Subscription
 An Account that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Opt-out**:
-A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner can't opt out of Needs attention. The member sets it on their Notifications page, or from the link in the footer of the Team's email, which signs them in and asks them to confirm.
+A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner opts out as any Team member does, Needs attention included. The member sets it on their Notifications page, or from the link in the footer of the Team's email, which signs them in and asks them to confirm.
 _Avoid_: Mute, unsubscribe, snooze
 
 **Digest**:

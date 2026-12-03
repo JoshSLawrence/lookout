@@ -39,8 +39,6 @@ export type StopOutcome =
   | { kind: "confirm"; team: MyTeamEmail; group: TeamEmailGroup }
   /** It's off already. */
   | { kind: "already-off"; team: MyTeamEmail; group: TeamEmailGroup }
-  /** A Team owner's Needs attention, which they always get. */
-  | { kind: "locked"; team: MyTeamEmail; group: TeamEmailGroup }
   /** The member isn't on the Team, or there's no such Team here. */
   | { kind: "not-member" }
   /** The link's group or Team isn't one Lookout makes. */
@@ -61,7 +59,6 @@ export function stopOutcome(search: StopSearch, teams: MyTeamEmail[]): StopOutco
   const id = search.team.toLowerCase();
   const team = teams.find((t) => t.team.id.toLowerCase() === id);
   if (!team) return { kind: "not-member" };
-  if (team.locked.includes(group)) return { kind: "locked", team, group };
   if (!team.receives[group]) return { kind: "already-off", team, group };
   return { kind: "confirm", team, group };
 }

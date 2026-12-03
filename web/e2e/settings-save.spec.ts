@@ -2434,7 +2434,7 @@ test.describe("Notifications", () => {
     const [a, b] = n.teams.map((t) => t.name);
     if (!a || !b) throw new Error("two Teams");
     await n.teamSwitch(a, "Routine updates").click();
-    // The last setting: the last Team's last switch, locked on but focusable.
+    // The last setting: the last Team's last switch.
     await n.teamSwitch(b, "Needs attention").focus();
     await page.keyboard.press("Tab");
     await expect(n.bar.getByRole("button", { name: "Discard" })).toBeFocused();

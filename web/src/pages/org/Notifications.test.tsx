@@ -81,14 +81,12 @@ const yourTeamsEmail: MyTeamEmailList = {
       role: "owner",
       digest: { cadence: "weekly", time: "08:00", weekday: "monday" },
       receives: { digest: true, routine: true, attention: true },
-      locked: ["attention"],
     },
     {
       team: { id: identity, name: "Identity" },
       role: "member",
       digest: { cadence: "off", time: "08:00", weekday: "monday" },
       receives: { digest: false, routine: false, attention: true },
-      locked: [],
     },
   ],
 };
@@ -374,10 +372,11 @@ function held() {
   return { gate, release };
 }
 
-const refused = (message: string, status = 409) =>
-  HttpResponse.json({ code: "team_owner_always_receives", message }, { status });
-const ownerMessage =
-  "A Team owner always gets the Team’s Needs attention emails. Ask another Team owner to make you a Team member first.";
+const refused = (message: string, status = 403) =>
+  HttpResponse.json({ code: "not_team_member", message }, { status });
+/** What the server says to someone no longer on the Team, such as one removed meanwhile. */
+const notMemberMessage =
+  "Only the Team's own members choose which of its email they get. Ask one of its Team owners to add you to the Team first.";
 
 describe("From your Teams", () => {
   it("shows a switch for each group of each Team’s email, with its state", async () => {
@@ -417,7 +416,7 @@ describe("From your Teams", () => {
     expect(pill.closest("p")).toHaveTextContent(/^Team (owner|member)Team digest:/);
   });
 
-  it("locks a Team owner’s Needs attention on, saying why", async () => {
+  it("lets a Team owner turn Needs attention off, as any Team member", async () => {
     usePage();
     const sent = useServerTeamEmail();
     renderApp("/o/contoso/notifications");
@@ -426,17 +425,24 @@ describe("From your Teams", () => {
       name: "Needs attention from Payments",
     });
     expect(attention).toBeChecked();
-    expect(attention).toHaveAttribute("aria-disabled", "true");
-    expect(attention).toHaveAccessibleDescription("Always on for Team owners");
+    expect(attention).not.toHaveAttribute("aria-disabled");
+    expect(attention).not.toHaveAccessibleDescription();
+    expect(paymentsRow).not.toHaveTextContent("Always on");
     await userEvent.click(attention);
-    expect(attention).toBeChecked();
-    // Not even a change to save.
-    expect(bar()).toBeNull();
+    expect(attention).not.toBeChecked();
+    expect(attention).toHaveAccessibleName("Needs attention from Payments not saved");
+    expect(theBar()).toHaveTextContent("1 unsaved change");
     expect(sent).toEqual([]);
-    // A Team owner can still turn the others off.
-    expect(
-      within(paymentsRow).getByRole("switch", { name: "Routine updates from Payments" }),
-    ).not.toHaveAttribute("aria-disabled");
+
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(formStatus()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(sent).toEqual([
+      { teamId: payments, body: { digest: true, routine: true, attention: false } },
+    ]);
+    expect(attention).not.toBeChecked();
+    expect(attention).toHaveAccessibleName("Needs attention from Payments");
   });
 
   it("changes nothing until Save, which sends each Team changed, all three groups, and the digest", async () => {
@@ -606,7 +612,7 @@ describe("From your Teams", () => {
   it("still says why a Team didn't save once it's renamed", async () => {
     usePage();
     useServerTeamEmail((_body, teamId) =>
-      Promise.resolve(teamId === identity ? refused(ownerMessage) : undefined),
+      Promise.resolve(teamId === identity ? refused(notMemberMessage) : undefined),
     );
     const { queryClient } = renderApp("/o/contoso/notifications");
     await userEvent.click(switchFrom(await row("Identity"), "Needs attention", "Identity"));
@@ -627,11 +633,11 @@ describe("From your Teams", () => {
     });
     const renamed = await row("Identity Access");
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(within(renamed).getByText(ownerMessage)).toBeInTheDocument();
+    expect(within(renamed).getByText(notMemberMessage)).toBeInTheDocument();
     expect(switchFrom(renamed, "Needs attention", "Identity Access")).toHaveAccessibleName(
       "Needs attention from Identity Access not saved",
     );
-    expect(within(theBar()).getByRole("alert")).toHaveTextContent(ownerMessage);
+    expect(within(theBar()).getByRole("alert")).toHaveTextContent(notMemberMessage);
     expect(theBar()).toHaveTextContent("1 unsaved change");
   });
 
@@ -639,7 +645,7 @@ describe("From your Teams", () => {
     let refuse = true;
     usePage();
     const sent = useServerTeamEmail((_body, teamId) =>
-      Promise.resolve(refuse && teamId === identity ? refused(ownerMessage) : undefined),
+      Promise.resolve(refuse && teamId === identity ? refused(notMemberMessage) : undefined),
     );
     renderApp("/o/contoso/notifications");
     const paymentsRow = await row("Payments");
@@ -650,7 +656,7 @@ describe("From your Teams", () => {
 
     const alert = await within(theBar()).findByRole("alert");
     expect(alert).toHaveTextContent(
-      `Saved 1 of 2 changes.Your email from the Identity Team didn’t save: ${ownerMessage}`,
+      `Saved 1 of 2 changes.Your email from the Identity Team didn’t save: ${notMemberMessage}`,
     );
     // What saved is saved; what didn't keeps its change and its mark, and
     // says why under its row.
@@ -661,8 +667,8 @@ describe("From your Teams", () => {
     const attention = switchFrom(identityRow, "Needs attention", "Identity");
     expect(attention).toHaveAccessibleName("Needs attention from Identity not saved");
     expect(attention).not.toBeChecked();
-    expect(within(identityRow).getByText(ownerMessage)).toBeInTheDocument();
-    expect(within(paymentsRow).queryByText(ownerMessage)).toBeNull();
+    expect(within(identityRow).getByText(notMemberMessage)).toBeInTheDocument();
+    expect(within(paymentsRow).queryByText(notMemberMessage)).toBeNull();
     expect(theBar()).toHaveTextContent("1 unsaved change");
 
     // The next Save sends only what's left.
@@ -674,7 +680,7 @@ describe("From your Teams", () => {
     expect(sent.slice(2)).toEqual([
       { teamId: identity, body: { digest: false, routine: false, attention: false } },
     ]);
-    expect(within(identityRow).queryByText(ownerMessage)).toBeNull();
+    expect(within(identityRow).queryByText(notMemberMessage)).toBeNull();
     expect(switchFrom(identityRow, "Needs attention", "Identity")).toHaveAccessibleName(
       "Needs attention from Identity",
     );
@@ -800,7 +806,7 @@ describe("From your Teams", () => {
   it("reloads, after a save, only the Teams whose choices saved, and the list", async () => {
     usePage();
     const sent = useServerTeamEmail((_body, teamId) =>
-      Promise.resolve(teamId === identity ? refused(ownerMessage) : undefined),
+      Promise.resolve(teamId === identity ? refused(notMemberMessage) : undefined),
     );
     const { queryClient } = renderApp("/o/contoso/notifications");
     const teamKey = (teamId: string) => ["orgs", "contoso", "teams", teamId, "email"];
@@ -1062,7 +1068,7 @@ describe("From your Teams", () => {
     it("stays, and the bar says why, when Save and leave can't save a Team", async () => {
       usePage();
       useOverview();
-      useServerTeamEmail(() => Promise.resolve(refused(ownerMessage)));
+      useServerTeamEmail(() => Promise.resolve(refused(notMemberMessage)));
       renderApp("/o/contoso/notifications");
       const identityRow = await row("Identity");
       await userEvent.click(switchFrom(identityRow, "Needs attention", "Identity"));
@@ -1073,7 +1079,7 @@ describe("From your Teams", () => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
       expect(within(theBar()).getByRole("alert")).toHaveTextContent(
-        `Nothing was saved.Your email from the Identity Team didn’t save: ${ownerMessage}`,
+        `Nothing was saved.Your email from the Identity Team didn’t save: ${notMemberMessage}`,
       );
       expect(window.location.pathname).toBe("/o/contoso/notifications");
       expect(switchFrom(identityRow, "Needs attention", "Identity")).not.toBeChecked();
@@ -1213,14 +1219,14 @@ describe("From your Teams", () => {
 
     it("stays open, and says why, when Turn off can't save it, and changes nothing", async () => {
       usePage();
-      const sent = useServerTeamEmail(() => Promise.resolve(refused(ownerMessage)));
+      const sent = useServerTeamEmail(() => Promise.resolve(refused(notMemberMessage)));
       renderApp(stopLink(identity, "attention"));
       const dialog = await screen.findByRole("dialog", {
         name: "Turn off Needs attention emails from the Identity Team?",
       });
       const turnOff = within(dialog).getByRole("button", { name: "Turn off" });
       await userEvent.click(turnOff);
-      expect(await within(dialog).findByRole("alert")).toHaveTextContent(ownerMessage);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(notMemberMessage);
       expect(sent).toHaveLength(1);
       // Focus stays on Turn off, to try again.
       expect(turnOff).toHaveFocus();
@@ -1488,6 +1494,30 @@ describe("From your Teams", () => {
       expect(screen.queryByText(/from the Identity Team turned off/)).toBeNull();
     });
 
+    it("asks a Team owner to turn off Needs attention, as any Team member", async () => {
+      usePage();
+      const sent = useServerTeamEmail();
+      renderApp(stopLink(payments, "attention"));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from the Payments Team?",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        "You’ll stop getting Rotation failed, Broken binding, Deleted in Entra, orphaned client secret, Expiry warning and Expired emails from the Payments Team. You keep its Team digest and Routine updates. You can turn it back on here.",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      expect(
+        await screen.findByText("Needs attention from the Payments Team turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([
+        { teamId: payments, body: { digest: true, routine: true, attention: false } },
+      ]);
+      expect(
+        within(await row("Payments")).getByRole("switch", {
+          name: "Needs attention from Payments",
+        }),
+      ).not.toBeChecked();
+    });
+
     it("changes nothing on Keep getting them", async () => {
       usePage();
       const sent = useServerTeamEmail();
@@ -1528,11 +1558,6 @@ describe("From your Teams", () => {
         "a group already off",
         stopLink(identity, "routine"),
         "You’ve already turned off Routine updates from the Identity Team",
-      ],
-      [
-        "a Team owner's Needs attention",
-        stopLink(payments, "attention"),
-        "Team owners always get these",
       ],
     ])("says why it changes nothing for %s", async (_, path, title) => {
       usePage();

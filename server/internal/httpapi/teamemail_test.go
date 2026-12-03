@@ -70,9 +70,9 @@ func (h *harness) optOutEntries(team, account uuid.UUID) []string {
 
 // TestMyTeamEmail: each Team member lists their Teams with every group on
 // until they turn one off, and changes only their own choices, each change
-// audited in the Team's Activity. A Team owner can't turn off Needs
-// attention, and gets it again while a Team owner even if they turned it
-// off as a Team member. Leaving the Team clears the choices.
+// audited in the Team's Activity. A Team owner chooses as a Team member
+// does, Needs attention included, and a change of role keeps the choices.
+// Leaving the Team clears them.
 func TestMyTeamEmail(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -86,11 +86,7 @@ func TestMyTeamEmail(t *testing.T) {
 		t.Fatalf("Dana's Teams: %+v", list)
 	}
 	for _, team := range list.Teams {
-		wantLocked := []api.TeamEmailGroup{}
-		if team.Role == api.TeamRoleOwner {
-			wantLocked = []api.TeamEmailGroup{api.Attention}
-		}
-		if team.Receives != receives(true, true, true) || !slices.Equal(team.Locked, wantLocked) ||
+		if team.Receives != receives(true, true, true) ||
 			team.Digest != (api.TeamDigestSchedule{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday}) {
 			t.Errorf("before any choice, %s: %+v", team.Team.Name, team)
 		}
@@ -127,47 +123,55 @@ func TestMyTeamEmail(t *testing.T) {
 		t.Errorf("Dana's Operations email changed with Payments': %+v", got)
 	}
 
-	// A Team owner can't turn Needs attention off, and nothing changes.
-	wantError(t, h.setMyTeamEmail(o.blake, payments, false, false, false), http.StatusConflict, "team_owner_always_receives")
-	wantError(t, h.setMyTeamEmail(o.dana, ops, true, true, false), http.StatusConflict, "team_owner_always_receives")
-	if n := h.count(`SELECT count(*) FROM team_email_opt_outs WHERE account_id = $1 OR team_id = $2`, o.blake.accountID, ops); n != 0 {
-		t.Errorf("a refused change wrote %d Opt-outs", n)
-	}
-	// They may turn the others off.
-	res = h.setMyTeamEmail(o.blake, payments, false, true, true)
+	// A Team owner turns Needs attention off as a Team member does: it's
+	// saved, and audited as a Team owner.
+	res = h.setMyTeamEmail(o.blake, payments, true, true, false)
 	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.MyTeamEmail](t, res); got.Receives != receives(false, true, true) ||
-		!slices.Equal(got.Locked, []api.TeamEmailGroup{api.Attention}) {
+	if got := decode[api.MyTeamEmail](t, res); got.Receives != receives(true, true, false) || got.Role != api.TeamRoleOwner {
+		t.Errorf("Blake, a Team owner, after turning Needs attention off: %+v", got)
+	}
+	if n := h.count(`SELECT count(*) FROM team_email_opt_outs WHERE account_id = $1 AND team_id = $2 AND email_group = 'attention'`,
+		o.blake.accountID, payments); n != 1 {
+		t.Errorf("Blake's Needs attention Opt-out: %d rows, want 1", n)
+	}
+	// And the others, and back on.
+	wantStatus(t, h.setMyTeamEmail(o.blake, payments, false, true, false), http.StatusOK)
+	wantStatus(t, h.setMyTeamEmail(o.blake, payments, false, true, true), http.StatusOK)
+	if got := h.myTeamEmail(o.blake, payments).Receives; got != receives(false, true, true) {
 		t.Errorf("Blake, a Team owner: %+v", got)
 	}
-	if got := h.optOutEntries(payments, o.blake.accountID); !slices.Equal(got, []string{"digest false team_owner"}) {
-		t.Errorf("Blake's audit: %v", got)
+	if got, want := h.optOutEntries(payments, o.blake.accountID),
+		[]string{"attention false team_owner", "digest false team_owner", "attention true team_owner"}; !slices.Equal(got, want) {
+		t.Errorf("Blake's audit: %v, want %v", got, want)
 	}
+	// Dana, the Team owner of Operations, too.
+	wantStatus(t, h.setMyTeamEmail(o.dana, ops, true, true, false), http.StatusOK)
+	if got := h.myTeamEmail(o.dana, ops).Receives; got != receives(true, true, false) {
+		t.Errorf("Dana, Operations' Team owner: %+v", got)
+	}
+	wantStatus(t, h.setMyTeamEmail(o.dana, ops, true, true, true), http.StatusOK)
 
 	// Only a Team's own members choose: not an Organization admin who
 	// isn't on it, nor another Organization's Team.
 	wantError(t, h.setMyTeamEmail(o.avery, payments, false, true, true), http.StatusForbidden, "not_team_member")
 	wantError(t, h.setMyTeamEmail(o.dana, uuid.New(), false, true, true), http.StatusNotFound, "team_not_found")
 
-	// Made a Team owner, Dana gets Needs attention again; her row stays,
-	// and applies again when she's a Team member once more.
+	// Made a Team owner, Dana keeps her choices, Needs attention off
+	// included: the row from when she was a Team member applies.
 	wantStatus(t, h.setTeamRole(o.blake, "contoso", payments, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusOK)
-	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, true) || !slices.Equal(got.Locked, []api.TeamEmailGroup{api.Attention}) {
+	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, false) || got.Role != api.TeamRoleOwner {
 		t.Errorf("Dana as Team owner: %+v", got)
 	}
-	// As a Team owner she saves her choices with Needs attention on, as
-	// it's locked: that changes nothing, and records nothing.
+	// As a Team owner she turns Needs attention on again, audited as one.
 	entries := len(h.optOutEntries(payments, o.dana.accountID))
 	wantStatus(t, h.setMyTeamEmail(o.dana, payments, false, true, true), http.StatusOK)
-	if got := h.optOutEntries(payments, o.dana.accountID); len(got) != entries {
-		t.Errorf("a Team owner's locked Needs attention was audited: %v", got[entries:])
+	if got := h.optOutEntries(payments, o.dana.accountID); !slices.Equal(got[entries:], []string{"attention true team_owner"}) {
+		t.Errorf("Dana's audit as a Team owner: %v", got[entries:])
 	}
-	if n := h.count(`SELECT count(*) FROM team_email_opt_outs WHERE account_id = $1 AND team_id = $2 AND email_group = 'attention'`,
-		o.dana.accountID, payments); n != 1 {
-		t.Errorf("Dana's Needs attention row is gone after she saved as a Team owner")
-	}
+	// And off, which stays off when she's a Team member again.
+	wantStatus(t, h.setMyTeamEmail(o.dana, payments, false, true, false), http.StatusOK)
 	wantStatus(t, h.setTeamRole(o.blake, "contoso", payments, o.dana.accountID, api.TeamRoleMember, nil), http.StatusOK)
-	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, false) || len(got.Locked) != 0 {
+	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, false) {
 		t.Errorf("Dana as Team member again: %+v", got)
 	}
 
@@ -231,8 +235,10 @@ func TestTeamEmailChoicesAreForManagers(t *testing.T) {
 	payments := o.payments.Id
 	erin := h.join(o.avery, "contoso", "spoofer")
 	wantStatus(t, h.setMyTeamEmail(o.dana, payments, false, true, false), http.StatusOK)
-	wantStatus(t, h.setMyTeamEmail(o.blake, payments, true, false, true), http.StatusOK)
-	counts := api.TeamEmailCounts{Digest: 1, Routine: 1, Attention: 1}
+	// Blake, its Team owner, has Needs attention off, which the counts
+	// and his choices show as a Team member's would.
+	wantStatus(t, h.setMyTeamEmail(o.blake, payments, true, false, false), http.StatusOK)
+	counts := api.TeamEmailCounts{Digest: 1, Routine: 1, Attention: 0}
 
 	// Dana, a Team member: counts, and no names.
 	res := h.call(o.dana, http.MethodGet, teamEmailOf(payments), nil)
@@ -262,11 +268,10 @@ func TestTeamEmailChoicesAreForManagers(t *testing.T) {
 			byName[c.Account.DisplayName] = c
 		}
 		if c := byName[danaName]; c.Account.Id != o.dana.accountID || c.Role != api.TeamRoleMember ||
-			c.Receives != receives(false, true, false) || len(c.Locked) != 0 {
+			c.Receives != receives(false, true, false) {
 			t.Errorf("as %s, Dana's choices: %+v", who, c)
 		}
-		if c := byName[blakeName]; c.Role != api.TeamRoleOwner || c.Receives != receives(true, false, true) ||
-			!slices.Equal(c.Locked, []api.TeamEmailGroup{api.Attention}) {
+		if c := byName[blakeName]; c.Role != api.TeamRoleOwner || c.Receives != receives(true, false, false) {
 			t.Errorf("as %s, Blake's choices: %+v", who, c)
 		}
 	}

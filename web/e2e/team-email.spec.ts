@@ -78,17 +78,22 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     await expect(card.getByRole("table")).toHaveCount(0);
   });
 
-  await test.step("Avery, a Team owner, can't turn off Needs attention", async () => {
+  await test.step("Avery, a Team owner, turns off Needs attention, saves, and it stays off", async () => {
     await page.goto(`/o/${org.slug}/notifications`);
     const attention = teamSwitch(page, team, "Needs attention");
     await expect(attention).toBeChecked();
-    await expect(attention).toHaveAttribute("aria-disabled", "true");
-    await expect(attention).toHaveAccessibleDescription("Always on for Team owners");
-    // Locked, not disabled: it stays focusable, and pressing it does nothing.
-    await attention.focus();
-    await expect(attention).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(attention).toBeChecked();
+    await expect(attention).not.toHaveAttribute("aria-disabled");
+    await attention.click();
+    await expect(attention).not.toBeChecked();
+    const bar = page.getByRole("region", { name: "Unsaved changes" });
+    await expect(bar).toContainText("1 unsaved change");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saved 1 change.");
+
+    await page.reload();
+    await expect(teamSwitch(page, team, "Needs attention")).not.toBeChecked();
+    await expect(teamSwitch(page, team, "Team digest")).toBeChecked();
+    await expect(teamSwitch(page, team, "Routine updates")).toBeChecked();
   });
 
   await test.step("Avery sees Dana's choices on the Team, read-only", async () => {
@@ -98,9 +103,11 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     await expect(table.getByRole("row", { name: /Dana Invitee/ })).toHaveText(
       "Dana InviteeTeam memberOffOffOn",
     );
-    await expect(table.getByRole("row", { name: /Avery Operator/ })).toContainText("Always on");
+    await expect(table.getByRole("row", { name: /Avery Operator/ })).toHaveText(
+      "Avery Operator(you)Team ownerOnOnOff",
+    );
     await expect(table.getByRole("row", { name: /Receiving/ })).toHaveText(
-      "Receiving1 of 21 of 22 of 2",
+      "Receiving1 of 21 of 21 of 2",
     );
     await expect(card.getByRole("switch")).toHaveCount(0);
     expect(await axeViolations(page, '[role="tabpanel"]:not([hidden])')).toEqual([]);
@@ -112,7 +119,7 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     const list = card.getByRole("list", { name: "Team members’ choices" });
     for (const [who, values] of [
       ["Dana Invitee", ["Off", "Off", "On"]],
-      ["Avery Operator", ["On", "On", "Always on"]],
+      ["Avery Operator", ["On", "On", "Off"]],
     ] as const) {
       const member = list.getByRole("listitem", { name: who });
       await expect(member.getByRole("term")).toHaveText([
@@ -160,6 +167,11 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
         .getByRole("row")
         .filter({ hasText: new RegExp(`Turned off the Team digest from ${team}`) }),
     ).toBeVisible();
+    await expect(
+      activity
+        .getByRole("row")
+        .filter({ hasText: new RegExp(`Turned off Needs attention emails from ${team}`) }),
+    ).toContainText("Avery Operator");
   });
 });
 
