@@ -281,7 +281,7 @@ export function RequestsPage() {
             </Pill>
           )
         }
-        description="Claim requests for app registrations a Team isn’t an Entra owner of, and Membership requests from people who want to join a Team. You see what you can decide, what you submitted, and what’s been decided."
+        description="Requests to claim an app registration or join a Team."
       />
       <SearchBox
         box={box}

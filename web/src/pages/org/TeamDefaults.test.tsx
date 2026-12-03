@@ -435,6 +435,33 @@ describe("A Team's Defaults tab", () => {
     expect(bar()).toBeNull();
   });
 
+  it("forgets what a Lock filled in when a reload brings a new version, so the value saved since stays (#430)", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    const lockOf = () =>
+      within(form).getByRole("checkbox", { name: /^Lock the rotation threshold/ });
+    // The blank threshold, Locked, is filled with the Organization's 30.
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    expect(bar()).toHaveTextContent("2 unsaved changes");
+    // Meanwhile, someone saves 30 as the Team's own, unlocked, and a reload
+    // brings their version.
+    server.use(
+      handlers.teamRotationDefaults(nothingSet({ own: { rotationThresholdDays: 30 }, version: 1 })),
+    );
+    await lastQueryClient?.refetchQueries({
+      queryKey: teamRotationDefaultsQuery("contoso", payments.id).queryKey,
+    });
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("1 unsaved change");
+    });
+    // Unticked, the Lock leaves their 30, with nothing unsaved.
+    await userEvent.click(lockOf());
+    expect(within(theForm()).getByLabelText("Rotation threshold (days)")).toHaveValue("30");
+    expect(bar()).toBeNull();
+  });
+
   it("chooses and Locks the Team's default Key Vault, counting the bindings a Lock leaves elsewhere", async () => {
     const sent: Record<string, unknown>[] = [];
     const production = {

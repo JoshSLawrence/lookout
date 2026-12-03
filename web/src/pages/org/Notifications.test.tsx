@@ -177,7 +177,7 @@ describe("the Notifications page", () => {
     expect(identityLine).toHaveTextContent("Team digest: It’s off. 2 turned off.");
     expect(teams).not.toHaveTextContent("Operations");
     expect(teams).toHaveTextContent(
-      "Always sent: Membership requests and Claim request decisions for Payments, because you’re a Team owner there.",
+      "Always sent: Membership requests and Claim request decisions for the Teams you own. A Team digest you send yourself with Send now always arrives too.",
     );
 
     // Your Subscriptions, which have their own form, outside it.

@@ -11,7 +11,6 @@ import {
   meQuery,
   memberCountQuery,
   memberListQuery,
-  orgQuery,
   patchListedInvitation,
   patchListedMember,
   removeListedMember,
@@ -38,7 +37,6 @@ import {
   Input,
   ListFoot,
   ListStatus,
-  Loading,
   Name,
   PageHeader,
   Pill,
@@ -75,6 +73,7 @@ import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useWidth } from "../../useWidth";
 import { validateMembersSearch, type MembersTab } from "./membersSearch";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -86,18 +85,8 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function MembersPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Members" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") return <AdminsOnly title="Members" />;
+  const org = useOrg();
+  if (org.role !== "admin") return <AdminsOnly title="Members" />;
   return <AdminMembersPage orgSlug={orgSlug} />;
 }
 

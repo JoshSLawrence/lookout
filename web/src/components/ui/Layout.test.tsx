@@ -35,19 +35,6 @@ describe("Time", () => {
 });
 
 describe("PageHeader", () => {
-  // jsdom applies no media queries: the sizes themselves are checked in
-  // e2e/scale.spec.ts, at 1280px and 390px.
-  it("makes a title that's an identifier 18px on a phone, breaking anywhere", () => {
-    render(<PageHeader title="contoso-payroll-api-client-secret" identifier />);
-    const title = screen.getByRole("heading", { level: 1 });
-    expect(title).toHaveClass("text-title", "max-[640px]:text-lg/6", "[overflow-wrap:anywhere]");
-  });
-
-  it("leaves any other title 22px on a phone too", () => {
-    render(<PageHeader title="Payments Platform" />);
-    expect(screen.getByRole("heading", { level: 1 })).not.toHaveClass("max-[640px]:text-lg/6");
-  });
-
   it("puts what's above the title inside its heading, first, and the pills outside it", () => {
     render(
       <PageHeader

@@ -1,10 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
-import { orgQuery } from "../../api/queries";
 import { TabbedPage } from "../../components/TabbedPage";
-import { ErrorAlert, Loading, PageHeader, pageWidth, tabStyles } from "../../components/ui";
+import { tabStyles } from "../../components/ui";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -16,18 +15,8 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function KeyVaultsLayout() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Key Vaults" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") return <KeyVaultsAdminsOnly />;
+  const org = useOrg();
+  if (org.role !== "admin") return <KeyVaultsAdminsOnly />;
   return (
     <TabbedPage
       title="Key Vaults"

@@ -87,7 +87,21 @@ test("filter the master list, open an app registration, edit its Note and refres
   const status = page.getByRole("status");
 
   // Filter: only the payroll API has an expired client secret.
-  await page.getByRole("button", { name: "More filters" }).click();
+  const moreFilters = page.getByRole("button", { name: "More filters" });
+  await moreFilters.click();
+  // Its controls line up in each row, however their labels wrap (#405).
+  const more = page.locator(`[id="${(await moreFilters.getAttribute("aria-controls")) ?? ""}"]`);
+  const boxes = await more
+    .locator("input, select")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  expect(boxes.length).toBeGreaterThan(1);
+  for (const a of boxes) {
+    for (const b of boxes) {
+      if (a.top < b.bottom && b.top < a.bottom) {
+        expect(Math.abs(a.bottom - b.bottom), "controls in a row end at one line").toBeLessThan(1);
+      }
+    }
+  }
   await page.getByRole("combobox", { name: "Expired client secrets" }).selectOption("yes");
   await expect(status).toHaveText("1 app registration · matching these filters");
   await expect(page).toHaveURL(/hasExpiredClientSecrets=true/);

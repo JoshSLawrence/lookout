@@ -1159,12 +1159,12 @@ function Filters({
       <div
         id={moreId}
         hidden={!moreOpen}
-        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
+        // Each row's controls line up at its foot, however their labels wrap.
+        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] items-end gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
       >
         <TeamSearch
           orgSlug={orgSlug}
           label="Claimed by"
-          className="self-start"
           clearOnPick
           onChange={(t) => {
             set({ teamId: t.id, claimed: undefined });
