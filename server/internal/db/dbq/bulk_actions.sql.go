@@ -465,13 +465,15 @@ func (q *Queries) InsertBulkAction(ctx context.Context, arg InsertBulkActionPara
 }
 
 const listBulkActionItems = `-- name: ListBulkActionItems :many
-SELECT position, object_id, object_kind, name, entra_tenant_id, state, reason, message, writes, attempts, not_before,
-    outcomes, finished_at, takes
-FROM bulk_action_items
-WHERE bulk_action_id = $1 AND position > $2
-  AND ($3::text IS NULL OR state = $3::text)
-  AND ($4::text IS NULL OR reason = $4::text)
-ORDER BY position
+SELECT i.position, i.object_id, i.object_kind, i.name, i.entra_tenant_id, i.state, i.reason, i.message, i.writes,
+    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name
+FROM bulk_action_items i
+JOIN bulk_actions b ON b.id = i.bulk_action_id
+LEFT JOIN entra_tenants t ON t.tenant_id = i.entra_tenant_id AND t.organization_id = b.organization_id
+WHERE i.bulk_action_id = $1 AND i.position > $2
+  AND ($3::text IS NULL OR i.state = $3::text)
+  AND ($4::text IS NULL OR i.reason = $4::text)
+ORDER BY i.position
 LIMIT $5
 `
 
@@ -484,25 +486,27 @@ type ListBulkActionItemsParams struct {
 }
 
 type ListBulkActionItemsRow struct {
-	Position      int32
-	ObjectID      uuid.UUID
-	ObjectKind    *string
-	Name          string
-	EntraTenantID *uuid.UUID
-	State         string
-	Reason        *string
-	Message       *string
-	Writes        int32
-	Attempts      int32
-	NotBefore     *time.Time
-	Outcomes      []byte
-	FinishedAt    *time.Time
-	Takes         []byte
+	Position        int32
+	ObjectID        uuid.UUID
+	ObjectKind      *string
+	Name            string
+	EntraTenantID   *uuid.UUID
+	State           string
+	Reason          *string
+	Message         *string
+	Writes          int32
+	Attempts        int32
+	NotBefore       *time.Time
+	Outcomes        []byte
+	FinishedAt      *time.Time
+	Takes           []byte
+	EntraTenantName *string
 }
 
 // A page of a bulk action's rows, in the list's order, after position
 // after: those in state, unless it's NULL, and with reason, unless it's
-// NULL.
+// NULL. Each has its Entra tenant's name, while the Organization still
+// has the tenant.
 func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionItemsParams) ([]ListBulkActionItemsRow, error) {
 	rows, err := q.db.Query(ctx, listBulkActionItems,
 		arg.BulkActionID,
@@ -533,6 +537,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 			&i.Outcomes,
 			&i.FinishedAt,
 			&i.Takes,
+			&i.EntraTenantName,
 		); err != nil {
 			return nil, err
 		}
@@ -657,7 +662,7 @@ func (q *Queries) ListRunningBulkActionIDs(ctx context.Context) ([]uuid.UUID, er
 }
 
 const lockBulkAction = `-- name: LockBulkAction :one
-SELECT id, account_id, action, status, prepared_at
+SELECT id, account_id, action, status, prepared_at, now()::timestamptz AS now
 FROM bulk_actions
 WHERE organization_id = $1 AND id = $2
 FOR UPDATE
@@ -674,9 +679,11 @@ type LockBulkActionRow struct {
 	Action     string
 	Status     string
 	PreparedAt time.Time
+	Now        time.Time
 }
 
 // Locks one of the Organization's bulk actions until the transaction ends.
+// now is the database's clock, which set prepared_at, to compare it with.
 func (q *Queries) LockBulkAction(ctx context.Context, arg LockBulkActionParams) (LockBulkActionRow, error) {
 	row := q.db.QueryRow(ctx, lockBulkAction, arg.OrganizationID, arg.ID)
 	var i LockBulkActionRow
@@ -686,6 +693,7 @@ func (q *Queries) LockBulkAction(ctx context.Context, arg LockBulkActionParams) 
 		&i.Action,
 		&i.Status,
 		&i.PreparedAt,
+		&i.Now,
 	)
 	return i, err
 }

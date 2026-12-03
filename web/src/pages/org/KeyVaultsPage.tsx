@@ -279,12 +279,20 @@ function BindingCount({ orgSlug, vault: v }: { orgSlug: string; vault: Registere
   );
 }
 
-/** How many of a vault's Rotation bindings are failing, if any are. */
+/**
+ * How many of the Rotation bindings at a vault's URI are failing, if any
+ * are. It counts those that reach it as an unregistered vault too (#491), so
+ * while there are any it says of how many in all, "8 of 51 failing", as the
+ * count beside it is of those on the vault alone.
+ */
 function FailingPill({ vault: v, className }: { vault: RegisteredVault; className?: string }) {
   if (v.failingBindingCount === 0) return null;
+  const all = v.bindingCount + v.unregisteredBindingCount;
   return (
     <Pill tone="danger" dot className={className}>
-      {v.failingBindingCount} failing
+      {v.unregisteredBindingCount > 0
+        ? `${v.failingBindingCount.toLocaleString()} of ${all.toLocaleString()} failing`
+        : `${v.failingBindingCount.toLocaleString()} failing`}
     </Pill>
   );
 }

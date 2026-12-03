@@ -946,7 +946,10 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 				return fmt.Errorf("save the binding's Note: %w", err)
 			}
 		}
-		d := bindingDetails(app, created)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, created)
+		if err != nil {
+			return err
+		}
 		d["startedFrom"] = n.startedFrom()
 		if secret != nil {
 			d["clientSecretKeyId"] = secret.KeyID.String()
@@ -957,9 +960,6 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		d["adopted"] = n.AdoptCurrentValue
 		if ended != nil {
 			d["exemptionEnded"] = ended
-		}
-		if vault.registered != nil {
-			d["registeredVaultId"], d["registeredVault"] = vault.registered.ID.String(), vault.registered.Name
 		}
 		if err := connectionDetails(ctx, q, created, d); err != nil {
 			return err
@@ -1095,7 +1095,10 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("update the Rotation binding: %w", err)
 		}
-		d := bindingDetails(app, updated)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, updated)
+		if err != nil {
+			return err
+		}
 		d["from"] = from
 		if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
 			return err
@@ -1176,8 +1179,8 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if err != nil {
 			return fmt.Errorf("ask for a rotation: %w", err)
 		}
-		d := bindingDetails(app, b)
-		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
@@ -1266,11 +1269,11 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 	if n == 0 {
 		return nil
 	}
-	d := bindingDetails(app, b)
-	d["waiting"] = waiting
-	if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+	d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+	if err != nil {
 		return err
 	}
+	d["waiting"] = waiting
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.WriteNowRequested,
 		TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
@@ -1288,7 +1291,7 @@ func extraBinding(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.
 	return extraaddress.Binding{
 		ID: b.ID, AppRegistrationID: app.ID, EntraTenantID: app.EntraTenantID,
 		AppRegistrationName: app.DisplayName, KeyVaultSecretName: b.KeyVaultSecretName,
-		VaultURI: b.VaultUri, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault,
+		VaultURI: b.VaultUri, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault, Team: app.TeamName,
 	}, nil
 }
 
@@ -1591,32 +1594,17 @@ func appRegistration(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 	return app, nil
 }
 
-// bindingDetails is a binding in an audit entry's details.
-func bindingDetails(app dbq.AppRegistrationView, b dbq.RotationBinding) map[string]any {
-	d := map[string]any{
-		"appRegistrationId":  app.ID.String(),
-		"appRegistration":    app.DisplayName,
-		"vaultUri":           b.VaultUri,
-		"keyVaultSecretName": b.KeyVaultSecretName,
+// bindingDetails is binding b, of app, as it's stored, in an audit entry's
+// details (audit.BindingDetails), with the Registered vault it reads.
+func bindingDetails(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView, b dbq.RotationBinding) (map[string]any, error) {
+	vault, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
+	if err != nil {
+		return nil, err
 	}
-	if app.TeamName != nil {
-		d["team"] = *app.TeamName
-	}
-	return d
-}
-
-// vaultDetails adds to d, the details of an audit entry that names a
-// Rotation binding, the Registered vault it's on, with id and name:
-// registeredVaultId and registeredVault, or nil for both on an unregistered
-// vault. A Key Vault secret's name is unique only within its vault, so its
-// sentence names the binding vault first (#398), by this name or else by
-// its vaultUri's host. Only the binding's Team and Organization admins see
-// them (audit.TeamDetails); entries written before #398 have neither.
-func vaultDetails(d map[string]any, id *uuid.UUID, name *string) {
-	d["registeredVaultId"], d["registeredVault"] = nil, nil
-	if id != nil && name != nil {
-		d["registeredVaultId"], d["registeredVault"] = id.String(), *name
-	}
+	return audit.BindingDetails(audit.BindingRef{
+		AppRegistrationID: app.ID, AppRegistration: app.DisplayName, VaultURI: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName,
+		Team: app.TeamName, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault,
+	}), nil
 }
 
 // registeredVaultName is the name of the Registered vault id, a binding's,
@@ -1630,17 +1618,6 @@ func registeredVaultName(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, i
 		return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
 	}
 	return &v.Name, nil
-}
-
-// boundVaultDetails is vaultDetails for binding b as it's stored, whose
-// Registered vault it reads.
-func boundVaultDetails(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, b dbq.RotationBinding, d map[string]any) error {
-	name, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
-	if err != nil {
-		return err
-	}
-	vaultDetails(d, b.RegisteredVaultID, name)
-	return nil
 }
 
 // connectionDetails adds the connection that reaches a binding's vault to d,
@@ -1672,9 +1649,11 @@ func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
 		"extraRecipients":    b.ExtraRecipients,
 	}
-	if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+	vault, err := registeredVaultName(ctx, q, m.OrgID, b.RegisteredVaultID)
+	if err != nil {
 		return nil, err
 	}
+	audit.BindingVaultDetails(d, b.RegisteredVaultID, vault)
 	return d, connectionDetails(ctx, q, b, d)
 }
 

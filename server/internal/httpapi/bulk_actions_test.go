@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -1313,4 +1314,41 @@ func TestBulkRowWaitsOnlyAsCleanupAllows(t *testing.T) {
 		h.due(a.Id)
 	}
 	t.Fatal("the row never ended")
+}
+
+// TestBulkRowsSayTheirEntraTenant: two app registrations of one name in two
+// Entra tenants are told apart on a bulk action's rows by their tenant's
+// name, which a row no longer has once its tenant is removed (#468).
+func TestBulkRowsSayTheirEntraTenant(t *testing.T) {
+	parallel(t)
+	o := newBulkOrg(t)
+	h := o.h
+	h.exec(`UPDATE app_registrations SET display_name = $2 WHERE id = $1`, o.fabrOrders.Id, o.hr.DisplayName)
+	a := h.mustPrepareBulk(o.avery, everything())
+
+	tenants := func() map[uuid.UUID]string {
+		t.Helper()
+		out := map[uuid.UUID]string{}
+		for _, it := range h.bulkItems(o.avery, a.Id, "", 25) {
+			if it.Name != o.hr.DisplayName {
+				continue
+			}
+			name := ""
+			if it.EntraTenantName != nil {
+				name = *it.EntraTenantName
+			}
+			out[it.ObjectId] = name
+		}
+		return out
+	}
+	want := map[uuid.UUID]string{o.hr.Id: o.tenantName(o.contoso), o.fabrOrders.Id: o.tenantName(o.fabr)}
+	if got := tenants(); !maps.Equal(got, want) || want[o.hr.Id] == want[o.fabrOrders.Id] {
+		t.Errorf("the two rows named %q say tenants %v, want %v", o.hr.DisplayName, got, want)
+	}
+
+	wantStatus(t, o.removeTenant(o.fabr), http.StatusNoContent)
+	want[o.fabrOrders.Id] = ""
+	if got := tenants(); !maps.Equal(got, want) {
+		t.Errorf("once Fabrikam is removed, the rows say tenants %v, want %v", got, want)
+	}
 }

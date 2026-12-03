@@ -243,12 +243,9 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 					return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
 				}
 				res.Removed++
-				d := map[string]any{
-					"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
-					"bindingId": row.ID.String(), "vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
-					"keyId": t.KeyID.String(), "forced": t.forced, "expiresAt": t.EndAt, "alreadyGone": t.alreadyGone,
-					"bindingGone": true,
-				}
+				d := rowDetails(row)
+				d["bindingId"], d["keyId"], d["forced"], d["expiresAt"] = row.ID.String(), t.KeyID.String(), t.forced, t.EndAt
+				d["alreadyGone"], d["bindingGone"] = t.alreadyGone, true
 				if t.DisplayName != nil {
 					d["clientSecret"] = *t.DisplayName
 				}
@@ -263,16 +260,10 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 			return nil
 		}
 		for _, t := range targets {
-			d := map[string]any{
-				"appRegistrationId": cur.AppRegistrationID.String(), "appRegistration": cur.AppRegistrationName,
-				"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
-				"keyId": t.KeyID.String(), "forced": t.forced, "expiresAt": t.EndAt,
-			}
+			d := rowDetails(cur)
+			d["keyId"], d["forced"], d["expiresAt"] = t.KeyID.String(), t.forced, t.EndAt
 			if t.DisplayName != nil {
 				d["clientSecret"] = *t.DisplayName
-			}
-			if cur.TeamName != nil {
-				d["team"] = *cur.TeamName
 			}
 			if t.err != nil {
 				res.Failed++

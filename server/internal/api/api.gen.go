@@ -137,6 +137,7 @@ func (e AuditEntryActingRole) Valid() bool {
 const (
 	AuditObjectTypeAccount            AuditObjectType = "account"
 	AuditObjectTypeAppRegistration    AuditObjectType = "app_registration"
+	AuditObjectTypeBulkAction         AuditObjectType = "bulk_action"
 	AuditObjectTypeClaimRequest       AuditObjectType = "claim_request"
 	AuditObjectTypeClientSecret       AuditObjectType = "client_secret"
 	AuditObjectTypeEntraTenant        AuditObjectType = "entra_tenant"
@@ -159,6 +160,8 @@ func (e AuditObjectType) Valid() bool {
 	case AuditObjectTypeAccount:
 		return true
 	case AuditObjectTypeAppRegistration:
+		return true
+	case AuditObjectTypeBulkAction:
 		return true
 	case AuditObjectTypeClaimRequest:
 		return true
@@ -2152,7 +2155,8 @@ type AuditEntryActingRole string
 // Entra, on its app registration's Client secrets tab. An
 // `extra_address` is a Team's or the Organization digest's. A
 // `team_settings`' ID is its Team's: the Team's Defaults and Team
-// digest.
+// digest. A `bulk_action` is one whose result page is still kept, 30
+// days after it ends.
 type AuditObject struct {
 	// Id Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID.
 	Id   string          `json:"id"`
@@ -2357,7 +2361,12 @@ type BulkActionItem struct {
 
 	// DeletedKeyIds The client secrets it deleted, by key ID.
 	DeletedKeyIds []openapi_types.UUID `json:"deletedKeyIds"`
-	FinishedAt    *time.Time           `json:"finishedAt,omitempty"`
+
+	// EntraTenantName An app registration's Entra tenant, by name, which tells apart
+	// two of one name. Left out for a row of no Entra tenant, and once
+	// the Organization no longer has the tenant.
+	EntraTenantName *string    `json:"entraTenantName,omitempty"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 
 	// Message What was done, or why not, in one line.
 	Message *string `json:"message,omitempty"`
@@ -4457,7 +4466,7 @@ type RegisteredVault struct {
 	Connection RegisteredVaultConnection `json:"connection"`
 	CreatedAt  time.Time                 `json:"createdAt"`
 
-	// FailingBindingCount How many of those are failing.
+	// FailingBindingCount How many Rotation bindings at its vault URI are failing, whether they're on it or reach it as an unregistered vault.
 	FailingBindingCount int `json:"failingBindingCount"`
 
 	// FailingSince Since when it's `failing`. Null if it isn't.

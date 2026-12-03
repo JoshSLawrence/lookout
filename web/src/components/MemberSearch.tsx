@@ -111,6 +111,7 @@ export function MemberSearch({
       ? answer.filter(({ account: a }) => matches([a.displayName, a.email, a.username], typed))
       : answer
   ).filter(kept);
+  const listedOthers = others.some(kept);
   const found = [...others.filter(kept), ...members];
   // The member already picked stays listed while the search changes.
   const options: Found[] =
@@ -192,7 +193,8 @@ export function MemberSearch({
         : members.length === 0
           ? `No members match “${settled}”.`
           : matchCount === 0
-            ? `Nothing matches “${settled}” exactly. These are close.`
+            ? // Who else is listed, such as Lookout, may match exactly.
+              `${listedOthers ? "No members match" : "Nothing matches"} “${settled}” exactly. These are close.`
             : `${String(matchCount)} ${matchCount === 1 ? "member matches" : "members match"}${
                 closeCount === 0
                   ? "."

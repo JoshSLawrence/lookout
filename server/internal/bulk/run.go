@@ -645,6 +645,17 @@ var claimSkips = map[string]string{
 // format with one %s, for Go's fmt and Postgres's format alike.
 const claimedBy = "Already claimed by %s."
 
+// alreadyClaimed is a row skipped as a Team already claims its app
+// registration, named when err says which (claims.ClaimedByError). A plain
+// claims.ErrAlreadyClaimed doesn't, as when two claims race.
+func alreadyClaimed(err error) outcome {
+	team := "another Team"
+	if by := (*claims.ClaimedByError)(nil); errors.As(err, &by) {
+		team = by.Team
+	}
+	return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, team)}
+}
+
 // claim claims one app registration for the Claim's Team, as the person, now
 // (claims.Service.ClaimForBulk): the same checks as one Claim, but a Team
 // owner's Entra ownership is checked against Lookout's mirror, while it's
@@ -684,13 +695,13 @@ func (r *Runner) claim(ctx context.Context, log *slog.Logger, action dbq.GetBulk
 	skipped := func(reason string) outcome {
 		return outcome{state: StateSkipped, reason: reason, message: claimSkips[reason]}
 	}
-	switch claimedByOther := (*claims.ClaimedByError)(nil); {
+	switch {
 	case err == nil:
 		return claimed
 	case errors.Is(err, claims.ErrBulkActionStopped):
 		return notStarted
-	case errors.As(err, &claimedByOther):
-		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
+	case errors.Is(err, claims.ErrAlreadyClaimed):
+		return alreadyClaimed(err)
 	case errors.Is(err, claims.ErrConnectionApp):
 		return skipped("connection_app_registration")
 	case errors.Is(err, entra.ErrDeletedInEntra):
@@ -753,13 +764,13 @@ func (r *Runner) request(ctx context.Context, log *slog.Logger, action dbq.GetBu
 	skipped := func(reason string) outcome {
 		return outcome{state: StateSkipped, reason: reason, message: claimSkips[reason]}
 	}
-	switch claimedByOther := (*claims.ClaimedByError)(nil); {
+	switch {
 	case err == nil:
 		return requested
 	case errors.Is(err, claims.ErrBulkActionStopped):
 		return notStarted
-	case errors.As(err, &claimedByOther):
-		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
+	case errors.Is(err, claims.ErrAlreadyClaimed):
+		return alreadyClaimed(err)
 	case errors.Is(err, claims.ErrConnectionApp):
 		return skipped("connection_app_registration")
 	case errors.Is(err, entra.ErrDeletedInEntra):
@@ -842,7 +853,7 @@ func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBul
 	skipped := func(reason string) outcome {
 		return outcome{state: StateSkipped, reason: reason, message: requestSkips[reason]}
 	}
-	decidedAlready, gone, claimedByOther := (*tenancy.RequestDecidedError)(nil), (*tenancy.RequestGoneError)(nil), (*claims.ClaimedByError)(nil)
+	decidedAlready, gone := (*tenancy.RequestDecidedError)(nil), (*tenancy.RequestGoneError)(nil)
 	switch {
 	case err == nil:
 		return done
@@ -853,8 +864,8 @@ func (r *Runner) decide(ctx context.Context, log *slog.Logger, action dbq.GetBul
 	case errors.As(err, &gone):
 		// Pending, but its Team, or who asked to join, is gone.
 		return outcome{state: StateSkipped, reason: "request_gone", message: gone.Message()}
-	case errors.As(err, &claimedByOther):
-		return outcome{state: StateSkipped, reason: "already_claimed", message: fmt.Sprintf(claimedBy, claimedByOther.Team)}
+	case errors.Is(err, claims.ErrAlreadyClaimed):
+		return alreadyClaimed(err)
 	case errors.Is(err, claims.ErrConnectionApp):
 		return skipped("connection_app_registration")
 	case errors.Is(err, entra.ErrDeletedInEntra):

@@ -361,6 +361,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// details. It runs before the server and the database go.
 	t.Cleanup(func() { checkAuditDetailIDsArePlaced(t, out) })
 	t.Cleanup(func() { checkRegisteredVaultsAreTeamDetails(t, out) })
+	t.Cleanup(func() { checkBindingEntriesNameTeamAndVault(t, out) })
 	return out
 }
 

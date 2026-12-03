@@ -25,9 +25,9 @@ import {
 import {
   aboutHowLong,
   announcementMoment,
-  bulkActionPath,
   bulkActionTitles,
   bulkLine,
+  bulkResultPage,
   cancelConsequence,
   claimConsequence,
   decideConsequence,
@@ -1039,12 +1039,7 @@ export function BulkLineView({
   );
 }
 
-/**
- * A link to a bulk action's result page, where its list is: under the Team
- * for a Team's members, so its crumb is the Team; under Members for the
- * Organization's members and its Invitations; under Requests for requests;
- * under Teams for Teams; and under App registrations otherwise (§9.3).
- */
+/** A link to a bulk action's result page, where its list is (bulkResultPage). */
 export function BulkResultLink({
   orgSlug,
   b,
@@ -1059,38 +1054,8 @@ export function BulkResultLink({
   className?: string;
   children: ReactNode;
 }) {
-  const search = outcome === undefined ? {} : { outcome };
-  if (b.action === "team_members.remove" && b.teamId !== undefined) {
-    return (
-      <Link
-        to="/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId"
-        params={{ orgSlug, teamId: b.teamId, bulkActionId: b.id }}
-        search={search}
-        className={className}
-      >
-        {children}
-      </Link>
-    );
-  }
-  if (onMembers(b.action)) {
-    return (
-      <Link
-        to="/o/$orgSlug/members/bulk-actions/$bulkActionId"
-        params={{ orgSlug, bulkActionId: b.id }}
-        search={search}
-        className={className}
-      >
-        {children}
-      </Link>
-    );
-  }
   return (
-    <Link
-      to={bulkActionPath(b.action)}
-      params={{ orgSlug, bulkActionId: b.id }}
-      search={search}
-      className={className}
-    >
+    <Link {...bulkResultPage(orgSlug, b, outcome)} className={className}>
       {children}
     </Link>
   );
