@@ -22,5 +22,8 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.ts", "eslint/**/*.test.ts"],
     setupFiles: ["src/test/setup.ts"],
     restoreMocks: true,
+    // Vitest's default is one fewer worker than there are CPUs, so on CI's
+    // 2-CPU runners the files ran one at a time. Elsewhere, the default.
+    maxWorkers: process.env.CI ? 2 : undefined,
   },
 });
