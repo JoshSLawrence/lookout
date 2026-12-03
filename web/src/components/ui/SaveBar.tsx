@@ -18,7 +18,10 @@ export interface SaveBarProblem {
  * last child. It's on the page only while something isn't saved, and for a
  * few seconds after a save, so no Save is ever greyed out. It sticks to the
  * bottom of the window while the form is on screen, at every width, and
- * rests at the form's end once that's reached.
+ * rests at the form's end once that's reached. The 20px above it is its
+ * form's, not a margin of its own: a sticky box can't take its margin past
+ * its form's top, so with one it couldn't show whole until the form had
+ * shown its height and the margin.
  *
  * Changed, it has the count, Discard and Save, which is the form's submit
  * button. Saving, Save keeps focus and Discard is disabled. Saved, it says
@@ -70,7 +73,7 @@ export function SaveBar({
       aria-label="Unsaved changes"
       data-save-bar=""
       className={cx(
-        "sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 mt-5 flex animate-bar-in flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg border border-border-strong bg-surface py-2 pr-2 pl-3 shadow-md sm:bottom-[calc(12px+env(safe-area-inset-bottom))] sm:py-2.5 sm:pr-3 sm:pl-4",
+        "sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 flex animate-bar-in flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg border border-border-strong bg-surface py-2 pr-2 pl-3 shadow-md sm:bottom-[calc(12px+env(safe-area-inset-bottom))] sm:py-2.5 sm:pr-3 sm:pl-4",
         className,
       )}
     >

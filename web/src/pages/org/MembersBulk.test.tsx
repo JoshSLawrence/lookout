@@ -138,22 +138,6 @@ function showMembers(path = "/o/contoso/members") {
   return renderApp(path);
 }
 
-/** The Team digest the Team page's rail shows. */
-const digest = {
-  cadence: "weekly",
-  time: "08:00",
-  weekday: "monday",
-  timeZone: "Europe/London",
-  nextDigestAt: "2026-11-23T08:00:00Z",
-  canManage: true,
-  canSendToSelf: true,
-  recipients: 3,
-  members: 3,
-  membersReceiving: 3,
-  extraAddresses: 0,
-  sendsToRecipientsLeft: 3,
-} as const;
-
 /** The table a row's box is in, once its rows are there. */
 async function tableOf(box: string): Promise<HTMLElement> {
   const found = await screen.findByRole("checkbox", { name: box });
@@ -373,7 +357,6 @@ describe("removing a Team's members in bulk", () => {
       handlers.myBulkActions(bulks),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       handlers.appRegistrationSummary(summary()),
-      handlers.teamDigest(digest),
     );
     return renderApp(`/o/${team.canManage ? "contoso" : "fabrikam"}/teams/${team.id}`);
   }

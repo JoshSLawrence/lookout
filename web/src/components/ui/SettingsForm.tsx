@@ -19,7 +19,7 @@ import {
   type SettingToFix,
   type useSettingsForm,
 } from "./useSettingsForm";
-import { linkStyles } from "./styles";
+import { cx, linkStyles } from "./styles";
 
 /** What a SettingsForm needs of useSettingsForm's state, whatever its settings. */
 type SettingsFormControl = Pick<
@@ -470,7 +470,13 @@ export function SettingsForm({
           }
         }}
       >
-        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+        <fieldset
+          disabled={saving}
+          // The 20px above the bar, while it shows, which is the form's:
+          // a margin of the bar's own would keep it from showing whole
+          // as soon as the form has shown its height (SaveBar).
+          className={cx("mx-0 mt-0 min-w-0 border-0 p-0", showBar ? "mb-5" : "mb-0")}
+        >
           {children}
         </fieldset>
         {/* In the page while there's nothing to say, so the first change is heard. */}

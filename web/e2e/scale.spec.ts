@@ -14,8 +14,10 @@ import { fakeContoso, pageReady, signIn, unique } from "./helpers";
 //
 // - at 1280px and at 390px, the page doesn't scroll sideways;
 // - at 1280px, no table scrolls sideways, and no table row is taller than
-//   120px, or on the App registration lists 130px and the audit tables
-//   150px (tallestRowOn).
+//   150px (tallestRow). A table shown as blocks, a stacked Table under
+//   640px of its own width, is exempt from the height while it's blocks: a
+//   block is as tall as its lines, and each line is held to its own rule,
+//   such as a name two lines at most. It's still checked for scrolling.
 //
 // The pages that don't pass yet are in knownFailures, which only shrinks:
 // the test fails on a problem that isn't in it, and on one in it that has
@@ -37,53 +39,20 @@ import { fakeContoso, pageReady, signIn, unique } from "./helpers";
 // macOS and on CI's Linux.
 
 /** The pages that don't pass yet, each with the finding and the slice or issue that fixes it. */
-const knownFailures = new Map<string, string>([
-  // A Team's members are #391's (ui-review-at-scale.md §10).
-  ["Team, Members at 1280px: Members has a row taller than 120px", "F30, #391"],
-  // Found by this test, #414: a member's name in Team members' choices.
-  ["Team, Notifications at 1280px: Team members’ choices scrolls sideways", "#414"],
-  ["Team, Notifications at 1280px: Team members’ choices has a row taller than 120px", "#414"],
-  // An audit table's rows may reach 150px (tallestRowOn), but a Team's
-  // Activity is a stacked table at 1280px, 580px wide beside the Team
-  // page's rail: When, then Who's two-line name and its role under it, then
-  // What's sentence, whose whole names take five lines, 231px: #496.
-  [
-    "Team, Activity at 1280px: Activity has a row taller than 150px",
-    "Stacked beside the rail, #496",
-  ],
-  // Found by this test, #414: a delivery's subject names the Team in full.
-  ["Email, Deliveries at 1280px: Email deliveries has a row taller than 120px", "#414"],
-]);
+const knownFailures = new Map<string, string>([]);
 
 const widths = [1280, 390] as const;
 // Each page gets pageReady to show its heading and finish loading. It loads
 // 66 pages in one test, and in CI each is about twice as slow as here, in a
 // browser in the container, over a websocket, on two cores the stack shares.
-const tallestRow = 120;
+
 /**
- * Pages whose tables may have taller rows, and how tall. The App
- * registration lists' rows may reach 130px, as the name, its Pills and the
- * line under them take up to five lines: the owner's decision D1, 2 Dec
- * 2026 (ui-review-at-scale.md, As built: slice 3; direction.md, Detail page
- * layout). The audit tables' rows may reach 150px, as What's sentence names
- * each object whole: the owner's decision on #496, 2 Dec 2026
- * (ui-review-at-scale.md, Decided after slice 8; direction.md, Lists and
- * search). The Requests tables' rows may reach 150px too, as a decided
- * claim request's Request names who asked under its Team, two lines at
- * most (#470): the owner's decision of 2 Dec 2026, one 150px row limit for
- * every table, which lands for the rest with the Team page's change.
+ * How tall a table row may be: one ceiling for every table, the owner's
+ * decision of 2 Dec 2026 (docs/design/proposals/team-page-without-rail.md;
+ * direction.md, Tables). It was 120px, with 130px for the App registration
+ * lists and 150px for the audit tables.
  */
-const tallestRowOn = new Map<string, number>([
-  ["App registrations", 130],
-  ["Team, App registrations", 130],
-  ["Entra tenant, App registrations", 130],
-  ["Audit log", 150],
-  ["App registration, Activity", 150],
-  ["Team, Activity", 150],
-  ["Requests, To decide", 150],
-  ["Requests, Yours", 150],
-  ["Requests, Decided", 150],
-]);
+const tallestRow = 150;
 
 /** Words to make a name long with: a name a person might choose. */
 const filler =
@@ -344,13 +313,18 @@ test.beforeAll(async ({ browser }, testInfo) => {
 /**
  * The app registration whose row says the most: HR Portal, which the Team
  * with the long name claims, has 6 Rotation bindings, 3 needing attention,
- * in every answer that counts them, so its rows have "3 need attention" and
- * "6 Rotation bindings · 1 rotating" beside its Entra tenant. Its one real
+ * in every answer that counts them, and is Partially managed, with 2
+ * unmanaged client secrets, so its rows have its 180-character name, the
+ * Pills "Partially managed" and "3 need attention", and "6 Rotation
+ * bindings · 1 rotating · 2 unmanaged" beside its Entra tenant: the row
+ * #488 found 163px tall on a Team's App registrations tab. Its one real
  * binding couldn't fail on cue.
  */
 const busy = {
   name: "Contoso HR Portal",
   rotationBindings: { total: 6, needingAttention: 3, rotating: 1 },
+  management: "partially_managed",
+  unmanagedClientSecrets: 2,
 };
 
 /**
@@ -364,8 +338,12 @@ async function lengthenNames(page: Page, names: [string, string][] = scale.names
     if (Array.isArray(value)) return value.map(swap);
     if (value && typeof value === "object") {
       const swapped = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v)]));
-      if ("rotationBindings" in swapped && "displayName" in value) {
-        if (value.displayName === busy.name) swapped.rotationBindings = busy.rotationBindings;
+      if ("displayName" in value && value.displayName === busy.name) {
+        if ("rotationBindings" in swapped) swapped.rotationBindings = busy.rotationBindings;
+        if ("management" in swapped) {
+          swapped.management = busy.management;
+          swapped.unmanagedClientSecrets = busy.unmanagedClientSecrets;
+        }
       }
       return swapped;
     }
@@ -385,11 +363,7 @@ async function lengthenNames(page: Page, names: [string, string][] = scale.names
  * What's wrong with the page as it is, at width: each problem, keyed by what
  * it is and the table it's in, and what shows it.
  */
-async function problems(
-  page: Page,
-  width: number,
-  tallest = tallestRow,
-): Promise<[string, string][]> {
+async function problems(page: Page, width: number): Promise<[string, string][]> {
   const measured = await page.evaluate(() => {
     const shown = (el: Element) => el.getClientRects().length > 0;
     const doc = document.documentElement;
@@ -398,6 +372,9 @@ async function problems(
       let box = table.parentElement;
       while (box && !/auto|scroll/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
       const rows = [...table.tBodies].flatMap((b) => [...b.rows]).filter(shown);
+      // A table whose rows aren't laid out as table rows is shown as
+      // blocks, as a stacked Table is under 640px of its own width.
+      const blocks = rows.some((r) => getComputedStyle(r).display !== "table-row");
       const tallest = rows.reduce<HTMLTableRowElement | undefined>(
         (t, r) =>
           !t || r.getBoundingClientRect().height > t.getBoundingClientRect().height ? r : t,
@@ -411,6 +388,7 @@ async function problems(
         // "Members of Payments", so the key stays put; or which table it is.
         name: label?.replace(/ (?:of|on) .*$/, "") ?? `table ${String(i + 1)}`,
         scrolls: box && box !== doc ? box.scrollWidth - box.clientWidth : 0,
+        blocks,
         tallest: Math.round(tallest?.getBoundingClientRect().height ?? 0),
         tallestText: (tallest?.textContent ?? "").slice(0, 60),
       };
@@ -426,9 +404,9 @@ async function problems(
     if (t.scrolls > 1) {
       found.push([`${t.name} scrolls sideways`, `by ${String(t.scrolls)}px`]);
     }
-    if (t.tallest > tallest) {
+    if (!t.blocks && t.tallest > tallestRow) {
       found.push([
-        `${t.name} has a row taller than ${String(tallest)}px`,
+        `${t.name} has a row taller than ${String(tallestRow)}px`,
         `${String(t.tallest)}px: “${t.tallestText}…”`,
       ]);
     }
@@ -456,7 +434,7 @@ test("no page scrolls sideways, and no table is too wide or too tall, with long 
         await page.waitForLoadState("networkidle");
         await expect(page.locator(".animate-pulse")).toHaveCount(0, pageReady);
         await page.evaluate(() => document.fonts.ready);
-        for (const [problem, where] of await problems(page, width, tallestRowOn.get(name))) {
+        for (const [problem, where] of await problems(page, width)) {
           found.set(`${name} at ${String(width)}px: ${problem}`, where);
         }
       });
@@ -972,10 +950,17 @@ test("the app registration lists put the Pills and the Entra tenant under a name
         .click();
       const details = table.locator("tbody > tr").filter({ has: page.locator("td[colspan]") });
       await expect(details).toHaveCount(1);
-      // What the row has no column for, but not the Team.
-      await expect(details.locator("dt")).toHaveText(
-        width === 1280 ? ["Client secrets"] : ["Client secrets", "Write access"],
-      );
+      // What the row has no column for, but not the Team: on a phone,
+      // Client secrets and Write access. At 1280px the tab has the page's
+      // full width, with no rail, so each has its column and nothing moves.
+      if (width === 1280) {
+        expect(await table.getByRole("columnheader").allTextContents()).toEqual(
+          expect.arrayContaining(["Client secrets", "Write access"]),
+        );
+        await expect(details.locator("dt")).toHaveCount(0);
+      } else {
+        await expect(details.locator("dt")).toHaveText(["Client secrets", "Write access"]);
+      }
       await expect(details.getByRole("link", { name: teamName })).toHaveCount(0);
     });
   }

@@ -320,7 +320,7 @@ describe("Team digest", () => {
       }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     let dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
@@ -378,7 +378,7 @@ describe("Team digest", () => {
       receiving: { ...fourMembers.receiving, digest: 0 },
     });
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
@@ -394,7 +394,7 @@ describe("Team digest", () => {
       receiving: { ...fourMembers.receiving, digest: 4 },
     });
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
@@ -418,10 +418,8 @@ describe("Team digest", () => {
     useTeam(extra);
     server.use(handlers.sendTeamDigest({ to: "recipients", recipients: 7, builtAt }));
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
-    expect(
-      await within(card).findByText(/hasn’t turned it off, and 2 extra addresses\./),
-    ).toBeInTheDocument();
+    const card = await openDigestTab();
+    expect(within(card).getByText("It also goes to 2 extra addresses.")).toBeInTheDocument();
     await userEvent.click(within(card).getByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
@@ -442,7 +440,7 @@ describe("Team digest", () => {
       recipients: 1,
     });
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
@@ -455,16 +453,13 @@ describe("Team digest", () => {
   it("says when the next one is due in its own time zone, as its schedule is", async () => {
     useTeam(weeklyDefault);
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
-    await within(card).findByText(/Mondays at 08:00, Europe\/London\./);
+    const card = await openDigestTab();
     const next = new Intl.DateTimeFormat(undefined, {
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: "Europe/London",
     }).format(new Date(weeklyDefault.nextDigestAt ?? ""));
-    expect(card).toHaveTextContent(`Next: ${next} GMT`);
-    const digest = await openDigestTab();
-    expect(digest).toHaveTextContent(`The next one is due ${next} GMT`);
+    expect(card).toHaveTextContent(`The next one is due ${next} GMT`);
   });
 
   it("can't be sent now by those who aren't on the Team", async () => {
@@ -473,8 +468,7 @@ describe("Team digest", () => {
       { ...payments, myRole: null, canManage: false },
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
-    await within(card).findByText(/Mondays at 08:00/);
+    const card = await openDigestTab();
     expect(within(card).queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
   });
 
@@ -490,7 +484,7 @@ describe("Team digest", () => {
       }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     const sendNow = await within(card).findByRole("button", { name: "Send now" });
     // A Team member doesn't edit it. (Checked before the dialog opens,
     // which hides the card from role queries.)
@@ -519,7 +513,7 @@ describe("Team digest", () => {
   it("says when one more send to everyone is allowed this hour", async () => {
     useTeam({ ...weeklyDefault, sendsToRecipientsLeft: 1 });
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     await userEvent.click(within(dialog).getByRole("radio", { name: "Everyone who receives it" }));
@@ -538,7 +532,7 @@ describe("Team digest", () => {
       }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
+    const card = await openDigestTab();
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     await userEvent.click(within(dialog).getByRole("radio", { name: "Everyone who receives it" }));
@@ -568,23 +562,32 @@ describe("Team digest", () => {
     expect(screen.queryByRole("tab", { name: "Digest" })).not.toBeInTheDocument();
   });
 
-  it("is edited from its card, on the Notifications tab", async () => {
+  it("is one card, on the Notifications tab, with its cadence beside its title and Send now under it", async () => {
     useTeam(weeklyDefault);
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const card = await screen.findByRole("region", { name: "Team digest" });
-    await userEvent.click(
-      await within(card).findByRole("button", { name: "Edit the Team digest" }),
-    );
-    expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(
-      within(await screen.findByRole("form", { name: "Team notifications of Payments" })).getByRole(
-        "region",
-        { name: "Team digest" },
-      ),
-    ).toBeInTheDocument();
+    // Not on the tab the page opens on: the page has no rail.
+    await screen.findByRole("tab", { name: /^Members/ });
+    expect(screen.queryByRole("region", { name: "Team digest" })).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    const card = await openDigestTab();
+    const title = within(card).getByRole("heading", { name: "Team digest" });
+    // How often it goes out, as saved, beside its title.
+    expect(title.nextElementSibling).toHaveTextContent("Weekly");
+    await userEvent.selectOptions(digestField(card, "How often"), "daily");
+    expect(title.nextElementSibling).toHaveTextContent("Weekly");
+    // Its settings are here, so there's no Edit. Send now is its footer's:
+    // after the fields and when the next one is due, the card's last button.
+    expect(within(card).queryByRole("button", { name: "Edit the Team digest" })).toBeNull();
+    const sendNow = within(card).getByRole("button", { name: "Send now" });
+    for (const before of [
+      digestField(card, "How often"),
+      within(card).getByText(/^The next one is due/),
+    ]) {
+      expect(before.compareDocumentPosition(sendNow) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }
+    expect(within(card).getAllByRole("button").at(-1)).toBe(sendNow);
   });
 
   it("says when it's off", async () => {
