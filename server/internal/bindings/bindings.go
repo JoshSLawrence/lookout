@@ -197,6 +197,10 @@ type Service struct {
 	// ExpiredTimeout bounds Clean up expired's calls to Entra: by default
 	// ExpiredCleanupTimeout. Tests shorten it.
 	ExpiredTimeout time.Duration
+	// AfterExpiredRecordLocks, if set, runs inside the transaction that
+	// records what Clean up expired deleted, once it holds its locks. Tests
+	// start a change that races it there.
+	AfterExpiredRecordLocks func()
 }
 
 // New returns a Service. keys opens Entra connections' client secrets for
@@ -1382,16 +1386,13 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 // registration's, that the Account manages the Team that claims it, and
 // that the same Team still does.
 func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
-	access, err := tenancy.LockTeam(ctx, q, m, teamID)
+	access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 	if errors.Is(err, tenancy.ErrTeamNotFound) {
 		// Deleted meanwhile, releasing its claims.
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, ErrNotClaimed
 	}
 	if err != nil {
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, err
-	}
-	if !access.CanManage() {
-		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, tenancy.ErrForbidden
 	}
 	if _, err := q.LockAppRegistrationForClaim(ctx, dbq.LockAppRegistrationForClaimParams{OrganizationID: m.OrgID, ID: appRegistrationID}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -10,6 +10,16 @@ const (
 	// AppRegistrationReleased is a Team's claim on an app registration
 	// ending, and its Rotation bindings being deleted.
 	AppRegistrationReleased Action = "app_registration.released"
+	// AppRegistrationTransferred is a claim moving from one Team to
+	// another, with the app registration's Rotation bindings, exemptions
+	// and Notes (#408). Its Team is the receiving Team and its other Team
+	// the giving one (Related.OtherTeam), so it's in both Teams' Activity;
+	// details.teamId and details.team are from and to pairs.
+	// details.bindings lists each binding that moved, with the settings that
+	// changed under the receiving Team's defaults (changes), and
+	// details.ownValuesCleared how many of the bindings' own values the
+	// receiving Team's Locks cleared.
+	AppRegistrationTransferred Action = "app_registration.transferred"
 	// ClaimRequestSubmitted is a Team asking to claim an app registration.
 	ClaimRequestSubmitted Action = "claim_request.submitted"
 	// ClaimRequestApproved is an Organization admin approving one.

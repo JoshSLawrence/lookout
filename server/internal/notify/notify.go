@@ -31,9 +31,7 @@
 package notify
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +45,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -76,6 +75,11 @@ const (
 	// or Lookout itself approving or denying a Membership request. It goes
 	// to the requester.
 	KindMembershipRequestDecided Kind = "membership_request_decided"
+	// KindAppRegistrationTransferred is a claimed app registration moving
+	// from one Team to another (#408). It goes to the Team owners of each
+	// Team, one event each: it's a change of who's responsible, not a
+	// client secret's event, so it's in no Opt-out group.
+	KindAppRegistrationTransferred Kind = "app_registration_transferred"
 	// KindRotated is a Rotation binding's client secret being rotated. It
 	// goes to the owning Team's members and the binding's extra
 	// recipients.
@@ -432,25 +436,12 @@ type deliveryCursor struct {
 	ID uuid.UUID `json:"i"`
 }
 
-func (c deliveryCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
+func (c deliveryCursor) encode() string { return cursor.Encode(c) }
 
 // decodeDeliveryCursor reads s, a cursor encode gave out. It reports false
 // for anything else.
 func decodeDeliveryCursor(s string) (deliveryCursor, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return deliveryCursor{}, false
-	}
-	var c deliveryCursor
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.At.IsZero() {
-		return deliveryCursor{}, false
-	}
-	return c, true
+	return cursor.Decode(s, func(c deliveryCursor) bool { return c.ID != uuid.Nil && !c.At.IsZero() })
 }
 
 // ListDeliveries returns a page of the Organization's deliveries, newest

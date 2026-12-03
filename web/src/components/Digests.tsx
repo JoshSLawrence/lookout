@@ -18,7 +18,6 @@ import {
   teamDigestQuery,
 } from "../api/queries";
 import { scheduleToSave, type Schedule } from "../digests";
-import { describeDigestSchedule } from "../labels";
 import {
   organizationDigestKeys,
   organizationDigestTimeError,
@@ -40,7 +39,6 @@ import {
   Pill,
   Radio,
   Select,
-  Skeleton,
   Time,
   linkStyles,
   useToast,
@@ -392,9 +390,12 @@ function sendsLeftText(left: number | null): string {
 }
 
 /**
- * A Team's Team digest settings: on the Team page's Notifications tab, in
- * its settings form, which saves them with the tab's one Save. Team owners
- * and Organization admins change them; everyone else sees them.
+ * A Team's Team digest: on the Team page's Notifications tab, how often it
+ * goes out, beside its title, and its settings, in the tab's settings form,
+ * which saves them with the tab's one Save, with Send now in its footer, as
+ * the Organization digest's card has it. Team owners and Organization
+ * admins change them; everyone else sees them, and anyone on the Team can
+ * send it to themselves.
  */
 export function TeamDigestPanel({
   orgSlug,
@@ -406,13 +407,34 @@ export function TeamDigestPanel({
   /** The Notifications tab's settings form, which saves the digest's settings. */
   form: SettingsFormState;
 }) {
-  const digest = useQuery(teamDigestQuery(orgSlug, teamId));
+  const queryClient = useQueryClient();
+  const query = teamDigestQuery(orgSlug, teamId);
+  const digest = useQuery(query);
   const d = digest.data;
   return (
     <Card
       region
       title="Team digest"
+      // What's saved: a change waits for the tab's Save.
+      pills={d && <CadencePill cadence={d.cadence} />}
       description="A summary of this Team’s app registrations, emailed to every Team member who hasn’t turned it off."
+      footer={
+        d?.canSendToSelf ? (
+          <SendDigestNow
+            digestName="Team digest"
+            // A Team member sends it only to themselves.
+            recipients={d.canManage ? d.recipients : null}
+            audience={<TeamDigestAudience digest={d} />}
+            count={recipientsOf}
+            sendsLeft={d.sendsToRecipientsLeft}
+            othersSend="Team owners and Organization admins"
+            send={(to) => sendTeamDigest(orgSlug, teamId, to)}
+            onSent={() => {
+              void queryClient.invalidateQueries({ queryKey: query.queryKey });
+            }}
+          />
+        ) : undefined
+      }
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
@@ -441,82 +463,12 @@ export function TeamDigestPanel({
               <NextDigest at={d.nextDigestAt} timeZone={d.timeZone} />
             </>
           )}
-        </>
-      )}
-    </Card>
-  );
-}
-
-/**
- * The Team digest in brief, for the Team page's rail: how often it goes out
- * and when it's next due. onEdit opens the Notifications tab.
- */
-export function TeamDigestCard({
-  orgSlug,
-  teamId,
-  onEdit,
-}: {
-  orgSlug: string;
-  teamId: string;
-  onEdit: () => void;
-}) {
-  const queryClient = useQueryClient();
-  const query = teamDigestQuery(orgSlug, teamId);
-  const digest = useQuery(query);
-  const d = digest.data;
-  return (
-    <Card
-      region
-      title="Team digest"
-      pills={d && <CadencePill cadence={d.cadence} />}
-      footer={
-        d?.canSendToSelf ? (
-          <>
-            <SendDigestNow
-              digestName="Team digest"
-              // A Team member sends it only to themselves.
-              recipients={d.canManage ? d.recipients : null}
-              audience={<TeamDigestAudience digest={d} />}
-              count={recipientsOf}
-              sendsLeft={d.sendsToRecipientsLeft}
-              othersSend="Team owners and Organization admins"
-              send={(to) => sendTeamDigest(orgSlug, teamId, to)}
-              onSent={() => {
-                void queryClient.invalidateQueries({ queryKey: query.queryKey });
-              }}
-            />
-            {d.canManage && (
-              <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
-                Edit
-              </Button>
-            )}
-          </>
-        ) : undefined
-      }
-    >
-      {digest.isError ? (
-        <p className="text-sm text-fg-2">Couldn’t load the Team digest.</p>
-      ) : d === undefined ? (
-        <>
-          <span className="sr-only">Loading…</span>
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="mt-2 h-3 w-2/5" />
-        </>
-      ) : (
-        <div className="text-sm">
-          <p className="text-fg-2">
-            {describeDigestSchedule(d)}
-            {d.cadence !== "off" &&
-              (d.extraAddresses === 0
-                ? " It goes to every Team member who hasn’t turned it off."
-                : ` It goes to every Team member who hasn’t turned it off, and ${extraAddressesOf(d.extraAddresses)}.`)}
-          </p>
-          {d.nextDigestAt !== null && (
-            <p className="mt-1.5 text-xs text-fg-3">
-              Next: <Time at={d.nextDigestAt} timeZone={d.timeZone} />
+          {d.cadence !== "off" && d.extraAddresses > 0 && (
+            <p className="mt-3 text-sm text-fg-2">
+              It also goes to {extraAddressesOf(d.extraAddresses)}.
             </p>
           )}
-        </div>
+        </>
       )}
     </Card>
   );

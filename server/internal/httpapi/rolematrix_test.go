@@ -299,6 +299,10 @@ var roleMatrix = []matrixRow{
 		},
 		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
+	// A transfer to another Team the Team owner owns: it needs both Teams'
+	// Team owner, or an Organization admin.
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
 	// Exemptions, set and removed by the claiming Team's owners (D4).
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},
@@ -736,18 +740,12 @@ func TestRoleMatrixCoversEveryOperation(t *testing.T) {
 }
 
 // memberRouteLists are the route lists in authz.go that open routes to
-// plain members. It reads authz.go for every package-level map whose name
-// ends in Routes, and fails the test if one isn't here, so a new list
-// can't escape the guard.
+// plain members: httpapi.MemberRouteLists, which authorize reads. It reads
+// authz.go for every package-level map whose name ends in Routes, and fails
+// the test if one isn't there, so a new list can't escape the guard.
 func memberRouteLists(t *testing.T) map[string]map[string]bool {
 	t.Helper()
-	lists := map[string]map[string]bool{
-		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"BulkActionRoutes": httpapi.BulkActionRoutes,
-		"ActivityRoutes":   httpapi.ActivityRoutes, "TeamEmailRoutes": httpapi.TeamEmailRoutes,
-	}
+	lists := httpapi.MemberRouteLists
 	file, err := parser.ParseFile(token.NewFileSet(), "authz.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -763,7 +761,7 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 				if strings.HasSuffix(name.Name, "Routes") {
 					found[name.Name] = true
 					if lists[name.Name] == nil {
-						t.Errorf("authz.go declares %s, which memberRouteLists doesn't check: add it", name.Name)
+						t.Errorf("authz.go declares %s, which MemberRouteLists doesn't have: add it there, or authorize won't open its routes", name.Name)
 					}
 				}
 			}
@@ -771,7 +769,7 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 	}
 	for name := range lists {
 		if !found[name] {
-			t.Errorf("memberRouteLists checks %s, which authz.go no longer declares: remove it", name)
+			t.Errorf("MemberRouteLists has %s, which authz.go no longer declares: remove it", name)
 		}
 	}
 	return lists

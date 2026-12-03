@@ -164,7 +164,7 @@ var BindingRoutes = map[string]bool{
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that claim and release app registrations, submit and cancel claim
+// that claim, release and transfer app registrations, submit and cancel claim
 // requests, and set and remove exemptions. Any Organization member may
 // reach them, because Team owners needn't be Organization admins: package
 // claims, or package exemptions, authorizes each one,
@@ -172,10 +172,12 @@ var BindingRoutes = map[string]bool{
 // transaction that makes the change, under the Organization's lock.
 // Approving and denying claim requests stay with Organization admins.
 var ClaimRoutes = map[string]bool{
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim":          true,
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":        true,
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": true,
-	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim":           true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":         true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/transfer":        true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":  true,
+	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":                true,
 	// Exemptions are made under a claim, by the claiming Team's owners
 	// (package exemptions).
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                    true,
@@ -264,6 +266,29 @@ var ActivityRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/activity": true,
 }
 
+// MemberRouteLists are the route lists above, by name: every route any
+// Organization member may reach, each of which the package its list names
+// authorizes past here. A list opens its routes only once it's here, and
+// the role matrix test fails while a list is missing (memberRouteLists).
+var MemberRouteLists = map[string]map[string]bool{
+	"OrgMemberRoutes": OrgMemberRoutes, "TeamRoutes": TeamRoutes, "NoteRoutes": NoteRoutes,
+	"BindingRoutes": BindingRoutes, "ClaimRoutes": ClaimRoutes, "MembershipRequestRoutes": MembershipRequestRoutes,
+	"DigestRoutes": DigestRoutes, "SubscriptionRoutes": SubscriptionRoutes, "TeamEmailRoutes": TeamEmailRoutes,
+	"BulkActionRoutes": BulkActionRoutes, "ActivityRoutes": ActivityRoutes,
+}
+
+// MemberReachable reports whether any Organization member may reach route,
+// a ServeMux pattern: whether one of MemberRouteLists has it. Every other
+// route under OrgPrefix needs an Organization admin.
+func MemberReachable(route string) bool {
+	for _, routes := range MemberRouteLists {
+		if routes[route] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.Pattern
@@ -303,10 +328,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
-			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !BulkActionRoutes[r.Pattern] &&
-			!m.IsAdmin() {
+		if !MemberReachable(r.Pattern) && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

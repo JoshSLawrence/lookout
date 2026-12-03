@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -118,56 +117,26 @@ func (s *Service) ListTeamMembers(ctx context.Context, m Membership, teamID uuid
 	if err != nil {
 		return TeamMemberList{}, fmt.Errorf("%w: %w", ErrInvalidTeamMemberFilter, err)
 	}
-	if f.Limit < 1 || f.Limit > MaxTeamMemberLimit {
-		return TeamMemberList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamMemberFilter, MaxTeamMemberLimit)
-	}
 	list := teamMemberListKey(teamID, q)
-	var after *listCursor
-	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, search.TierOther, roleRankMember, maxMemberCursorName)
-		if !ok {
-			return TeamMemberList{}, ErrInvalidTeamMemberCursor
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxTeamMemberLimit, f.After, listCursorOf(list, roleRankMember, maxMemberCursorName),
+		ErrInvalidTeamMemberFilter, ErrInvalidTeamMemberCursor)
+	if err != nil {
+		return TeamMemberList{}, err
 	}
 
 	var out TeamMemberList
-	// One snapshot, so the total and the page agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		lq := buildTeamMemberList(m.OrgID, teamID, q)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count Team members: %w", err)
-		}
-		out.Members = []dbq.GetTeamMemberRow{}
-		if f.CountOnly {
-			return nil
-		}
-		var sql string
-		if out.Total == 0 && after == nil && q.CloseMatches() {
-			out.CloseMatches = true
-			sql, err = lq.closeQuery(ctx, tx, q)
-			if err != nil {
-				return err
-			}
-		} else {
-			sql = lq.pageQuery(after, f.Limit+1)
-		}
-		rows, err := tx.Query(ctx, sql, lq.args)
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
+		p, err := readPage(ctx, tx, buildTeamMemberList(m.OrgID, teamID, q), keysetRead[teamMemberListRow, listCursor]{
+			what: "Team members", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r teamMemberListRow) listCursor {
+				return listCursor{List: list, Tier: r.Tier, Role: r.RoleRank, Name: r.SortName, ID: r.ID}
+			},
+		})
 		if err != nil {
-			return fmt.Errorf("list Team members: %w", err)
+			return err
 		}
-		found, err := pgx.CollectRows(rows, pgx.RowToStructByName[teamMemberListRow])
-		if err != nil {
-			return fmt.Errorf("list Team members: %w", err)
-		}
-		if !out.CloseMatches && len(found) > f.Limit {
-			found = found[:f.Limit]
-			last := found[len(found)-1]
-			out.Next = listCursor{List: list, Tier: last.Tier, Role: last.RoleRank, Name: last.SortName, ID: last.ID}.encode()
-		}
-		out.CloseMatches = out.CloseMatches && len(found) > 0
-		out.Members = make([]dbq.GetTeamMemberRow, len(found))
-		for i, r := range found {
+		out = TeamMemberList{Total: p.Total, Next: p.Next, CloseMatches: p.CloseMatches, Members: make([]dbq.GetTeamMemberRow, len(p.Rows))}
+		for i, r := range p.Rows {
 			out.Members[i] = dbq.GetTeamMemberRow{
 				ID: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username,
 				LastSignInAt: r.LastSignInAt, Role: r.Role, AddedAt: r.AddedAt,
@@ -234,12 +203,7 @@ func buildTeamMemberList(org, team uuid.UUID, q search.Query) *teamMemberListQue
 	return lq
 }
 
-func (lq *teamMemberListQuery) whereSQL(where []string) string {
-	if len(where) == 0 {
-		return ""
-	}
-	return "\n\t  AND " + strings.Join(where, "\n\t  AND ")
-}
+func (lq *teamMemberListQuery) namedArgs() pgx.NamedArgs { return lq.args }
 
 // countSQL counts the Team members that match. With no search, it's the
 // Team's memberships alone.
@@ -247,7 +211,7 @@ func (lq *teamMemberListQuery) countSQL() string {
 	if !lq.ranked {
 		return "SELECT count(*) FROM team_members tm WHERE tm.team_id = @team AND tm.organization_id = @org"
 	}
-	return "SELECT count(*)\n\t" + teamMemberListFrom + lq.whereSQL(lq.where)
+	return "SELECT count(*)\n\t" + teamMemberListFrom + andWhere(lq.where)
 }
 
 // pageQuery is the SQL of up to limit Team members after the cursor, in
@@ -275,7 +239,7 @@ func (lq *teamMemberListQuery) pageQuery(after *listCursor, limit int) string {
 	}
 	lq.args["limit"] = limit
 	return `SELECT ` + teamMemberListColumns + `, ` + tier + ` AS tier, ` + teamMemberRoleRank + ` AS role_rank, a.search_name AS sort_name
-	` + teamMemberListFrom + lq.whereSQL(where) + `
+	` + teamMemberListFrom + andWhere(where) + `
 	ORDER BY ` + order + `
 	LIMIT @limit`
 }

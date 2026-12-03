@@ -126,6 +126,7 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   claim_request_decided: "Claim request decided",
   membership_request_submitted: "Membership request",
   membership_request_decided: "Membership request decided",
+  app_registration_transferred: "App registration transferred",
   rotated: "Rotated",
   rotation_failed: "Rotation failed",
   deleted: "Deleted",
@@ -307,6 +308,7 @@ const auditActionLabels: Record<string, string> = {
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
   "app_registration.released": "Released",
+  "app_registration.transferred": "Transferred",
   "claim_request.submitted": "Claim request submitted",
   "claim_request.approved": "Claim request approved",
   "claim_request.denied": "Claim request denied",
@@ -922,6 +924,13 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return d.reason
         ? s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}: ${text(d, "reason")}`
         : s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}`;
+    case "app_registration.transferred": {
+      const ids = record(d.teamId);
+      const names = record(d.team);
+      const from = named("team", text(ids, "from"), text(names, "from"));
+      const to = named("team", text(ids, "to"), text(names, "to"));
+      return s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d)}`;
+    }
     case "claim_request.submitted":
       return s`Requested ${app(e)} for ${team(e)}`;
     case "claim_request.approved":
@@ -1220,6 +1229,31 @@ function capitalized(sentence: AuditSentence): AuditSentence {
 function endedExemptions(d: Record<string, unknown>): string {
   const n = Array.isArray(d.exemptionsEnded) ? d.exemptionsEnded.length : 0;
   return n === 0 ? "" : `, ending ${plural(n, "exemption")}`;
+}
+
+/**
+ * What a transfer's entry says moved with the app registration, and what
+ * changed of it: "with 3 Rotation bindings and 1 exemption: 2 with setting
+ * changes, 1 own value cleared, 1 on a vault not shared with Payments".
+ */
+function transferredWith(d: Record<string, unknown>): string {
+  const bindings = Array.isArray(d.bindings) ? d.bindings.map(record) : [];
+  const exemptions = typeof d.exemptions === "number" ? d.exemptions : 0;
+  const cleared = typeof d.ownValuesCleared === "number" ? d.ownValuesCleared : 0;
+  const what =
+    bindings.length === 0 ? "no Rotation bindings" : plural(bindings.length, "Rotation binding");
+  const out =
+    exemptions > 0 ? `with ${what} and ${plural(exemptions, "exemption")}` : `with ${what}`;
+  const changed = bindings.filter((b) => Array.isArray(b.changes) && b.changes.length > 0).length;
+  const unshared = bindings.filter((b) => b.vaultShared === false).length;
+  const parts = [
+    changed > 0 ? `${String(changed)} with setting changes` : "",
+    cleared > 0 ? `${plural(cleared, "own value")} cleared` : "",
+    unshared > 0
+      ? `${String(unshared)} on a vault not shared with ${text(record(d.team), "to")}`
+      : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `${out}: ${parts.join(", ")}` : out;
 }
 
 /**

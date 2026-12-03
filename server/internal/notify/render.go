@@ -81,6 +81,65 @@ type ClaimRequestDecidedData struct {
 	appRegistrations
 }
 
+// AppRegistrationTransferredData is what the email to one Team's Team
+// owners about an app registration moving from the Team FromTeam to the
+// Team ToTeam says (#408): each Team gets its own, Receiving saying which.
+type AppRegistrationTransferredData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	// Receiving is whether it's the email to the receiving Team's Team
+	// owners.
+	Receiving bool `json:"receiving"`
+	// TransferredBy is who transferred it.
+	TransferredBy string `json:"transferredBy"`
+	// Bindings and Exemptions are how many Rotation bindings and
+	// exemptions moved with it.
+	Bindings   int `json:"bindings"`
+	Exemptions int `json:"exemptions"`
+	// ChangedBindings is how many of the bindings now rotate with other
+	// settings, under the receiving Team's defaults, which only its email
+	// says.
+	ChangedBindings int `json:"changedBindings,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// Moved says what moved with the app registration: "with 3 Rotation
+// bindings and 1 exemption", or "with no Rotation bindings".
+func (d AppRegistrationTransferredData) Moved() string {
+	bindings := "no Rotation bindings"
+	if d.Bindings > 0 {
+		bindings = many(d.Bindings, "Rotation binding")
+	}
+	if d.Exemptions == 0 {
+		return "with " + bindings
+	}
+	return "with " + bindings + " and " + many(d.Exemptions, "exemption")
+}
+
+// Manages says who manages it now, as each Team's email puts it.
+func (d AppRegistrationTransferredData) Manages() string {
+	if d.Receiving {
+		return "The " + d.ToTeam + " Team manages it from now on, and gets its email."
+	}
+	return "The " + d.FromTeam + " Team no longer manages it or gets its email."
+}
+
+// Changed says how many bindings now use the receiving Team's defaults:
+// "2 Rotation bindings now use the Payments Team’s defaults", or "" if
+// none does.
+func (d AppRegistrationTransferredData) Changed() string {
+	switch {
+	case !d.Receiving || d.ChangedBindings == 0:
+		return ""
+	case d.ChangedBindings == 1:
+		return "1 Rotation binding now uses the " + d.ToTeam + " Team’s defaults."
+	}
+	return many(d.ChangedBindings, "Rotation binding") + " now use the " + d.ToTeam + " Team’s defaults."
+}
+
 // MaxListedAppRegistrations is the most app registrations an email about
 // several lists by name; it counts the rest (bulk-actions.md §8.7).
 const MaxListedAppRegistrations = 20
@@ -818,9 +877,12 @@ var kinds = map[Kind]kind{
 		return &MembershipRequestSubmittedData{}
 	}),
 	KindMembershipRequestDecided: parse("membership_request_decided", func() any { return &MembershipRequestDecidedData{} }),
-	KindRotated:                  parse("rotated", func() any { return &RotatedData{} }),
-	KindRotationFailed:           parse("rotation_failed", func() any { return &RotationFailedData{} }),
-	KindConnectionRotated:        parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
+	KindAppRegistrationTransferred: parse("app_registration_transferred", func() any {
+		return &AppRegistrationTransferredData{}
+	}),
+	KindRotated:           parse("rotated", func() any { return &RotatedData{} }),
+	KindRotationFailed:    parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindConnectionRotated: parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
 	KindConnectionRotationFailed: parse("connection_rotation_failed", func() any {
 		return &ConnectionRotationFailedData{}
 	}),

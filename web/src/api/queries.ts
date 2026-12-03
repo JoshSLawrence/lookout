@@ -1855,6 +1855,44 @@ export async function removeExemption(
   );
 }
 
+/**
+ * What transferring an app registration to the Team teamId would do, as of
+ * now: the bindings that move, each value of theirs that changes, and those
+ * that stop it.
+ */
+export const transferPreviewQuery = (orgSlug: string, appRegistrationId: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId, "transfer-preview", teamId],
+    queryFn: async () =>
+      unwrap(
+        "Working out the transfer",
+        await api.GET(
+          "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview",
+          {
+            params: { path: { orgSlug, appRegistrationId }, query: { teamId } },
+          },
+        ),
+      ),
+    // What it does depends on settings that change elsewhere.
+    staleTime: 0,
+  });
+
+/** Transfers an app registration as the preview whose fingerprint it names. */
+export async function transferAppRegistration(
+  orgSlug: string,
+  appRegistrationId: string,
+  teamId: string,
+  fingerprint: string,
+) {
+  return unwrap(
+    "Transferring the app registration",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { teamId, fingerprint },
+    }),
+  );
+}
+
 export async function releaseAppRegistration(orgSlug: string, appRegistrationId: string) {
   return unwrap(
     "Releasing the app registration",

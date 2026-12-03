@@ -1326,8 +1326,8 @@ describe("a Team's app registrations", () => {
 
   it.each([
     ["wide", 0],
-    // As the Team's tab is at 1280px, beside the page's rail: no Team
-    // column, so a master list's row would show the Team when expanded.
+    // As the Team's tab is at 1024px, 712px wide: no Team column, so a
+    // master list's row would show the Team when expanded.
     ["at 700px", 700],
     ["on a phone", 358],
   ])("don't name the Team on each row, %s", async (_, width) => {
@@ -1338,20 +1338,6 @@ describe("a Team's app registrations", () => {
         handlers.team(payments),
         handlers.teamMembers({ members: [] }),
         handlers.appRegistrationSummary(summary()),
-        handlers.teamDigest({
-          cadence: "weekly",
-          time: "08:00",
-          weekday: "monday",
-          timeZone: "Europe/London",
-          nextDigestAt: "2026-11-23T08:00:00Z",
-          canManage: true,
-          canSendToSelf: true,
-          recipients: 1,
-          members: 1,
-          membersReceiving: 1,
-          extraAddresses: 0,
-          sendsToRecipientsLeft: 1,
-        }),
         handlers.appRegistrations({
           appRegistrations: [claimedWith({ total: 0, needingAttention: 0, rotating: 0 })],
           nextCursor: null,

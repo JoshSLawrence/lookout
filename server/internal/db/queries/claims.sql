@@ -170,3 +170,53 @@ SELECT EXISTS (
     WHERE organization_id = @organization_id AND team_id = @team_id AND app_registration_id = @app_registration_id
       AND created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
 )::boolean;
+
+-- Transfers (#408): a claimed app registration moving to another Team,
+-- with its Rotation bindings, exemptions and Notes.
+
+-- name: ListTransferBindings :many
+-- An app registration's Rotation bindings as a transfer to the Team
+-- to_team_id lists them, oldest first: each one's own values, its state,
+-- the Registered vault it's on, if it's on one, and whether that vault is
+-- shared with the receiving Team: false for an unregistered vault, which
+-- isn't shared with anyone.
+SELECT b.id, b.vault_uri, b.key_vault_secret_name, b.state,
+    b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
+    b.registered_vault_id, v.name AS registered_vault_name,
+    coalesce(v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = @to_team_id
+    ), false)::boolean AS vault_shared
+FROM rotation_bindings b
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+WHERE b.organization_id = @organization_id AND b.app_registration_id = @app_registration_id
+ORDER BY b.created_at, b.id;
+
+-- name: CountExemptionsOfApp :one
+-- How many exemptions an app registration has: its own and its client
+-- secrets'.
+SELECT count(*)::integer FROM exemptions
+WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id;
+
+-- name: ClearAppBindingOverrides :execrows
+-- Clears, from an app registration's Rotation bindings, their own values of
+-- those the flags name: on a transfer, the values its receiving Team
+-- Locks, as locking a Team default clears them (ClearTeamLockedBindingOverrides).
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN @lifetime::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN @rotation_threshold::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN @heads_up_offset::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+WHERE b.organization_id = @organization_id AND b.app_registration_id = @app_registration_id
+  AND ((@lifetime::boolean AND b.lifetime_days IS NOT NULL)
+    OR (@rotation_threshold::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR (@heads_up_offset::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR (@deletion_warning_offset::boolean AND b.deletion_warning_offset_days IS NOT NULL));
+
+-- name: TransferClaim :execrows
+-- Moves a claim from the Team from_team_id to the Team to_team_id, which
+-- now claims the app registration by transfer, as of now. Its exemptions
+-- follow, by their foreign key's ON UPDATE CASCADE. No row means the claim
+-- isn't the giving Team's any more.
+UPDATE claims SET team_id = @to_team_id, method = 'transfer', claimed_by = @claimed_by, claimed_at = now()
+WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id AND team_id = @from_team_id;

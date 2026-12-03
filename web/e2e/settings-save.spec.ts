@@ -1122,7 +1122,7 @@ test.describe("a Team's Defaults tab", () => {
     await expect(bar).toContainText("1 unsaved change");
   });
 
-  test("a failed reload of the Team keeps the page, with why 20px above its tabs", async ({
+  test("a failed reload of the Team keeps the page, with why under its header, 20px above At a glance", async ({
     page,
   }) => {
     const { org, teamId, threshold, bar } = await openTeamDefaults(page);
@@ -1144,11 +1144,14 @@ test.describe("a Team's Defaults tab", () => {
       .filter({ hasText: "couldn’t reach its database" });
     // It's retried first, as a 503 may pass.
     await expect(why).toBeVisible({ timeout: 20_000 });
-    const alertBottom = await why.evaluate((el) => el.getBoundingClientRect().bottom);
-    const tabsTop = await page
-      .getByRole("tablist", { name: "Team" })
-      .evaluate((el) => el.getBoundingClientRect().top);
-    expect(Math.round(tabsTop - alertBottom)).toBe(20);
+    // Why is said of the whole page, so it's under the header and before
+    // At a glance, which is before the tabs, each 20px apart.
+    const top = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().top);
+    const bottom = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().bottom);
+    const glance = page.getByRole("main").getByRole("region", { name: /at a glance$/ });
+    const tabs = page.getByRole("tablist", { name: "Team" });
+    expect(Math.round((await top(glance)) - (await bottom(why)))).toBe(20);
+    expect(Math.round((await top(tabs)) - (await bottom(glance)))).toBe(20);
     await expect(threshold).toHaveValue("25");
     await expect(bar).toContainText("1 unsaved change");
   });
@@ -2283,9 +2286,15 @@ test.describe("Notifications", () => {
     const dialog = page.getByRole("dialog", {
       name: `Turn off Routine updates from the ${a.name} Team?`,
     });
-    const turnOff = dialog.getByRole("button", { name: "Turn off" });
+    // By a name it has in both states: while it waits, its accessible name
+    // is "Turning off…", and its text holds both labels, one hidden.
+    const turnOff = dialog.getByRole("button", { name: /^Turn(ing)? off/ });
+    await expect(turnOff).toHaveAccessibleName("Turn off");
     await turnOff.click();
-    // It waits for the digest's save, saying so, with nothing else to press.
+    // It waits for the digest's save, which is held, saying so, with
+    // nothing else to press.
+    await expect(turnOff).toHaveAccessibleName("Turning off…");
+    await expect(turnOff).toHaveAttribute("aria-busy", "true");
     await expect(turnOff).toContainText("Turning off…");
     await expect(dialog.getByRole("button", { name: "Keep getting them" })).toBeDisabled();
     await page.waitForTimeout(300);

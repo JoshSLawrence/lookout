@@ -303,6 +303,7 @@ function AppRegistrationView({
           <ClaimActions
             orgSlug={orgSlug}
             app={app}
+            transfer
             bindings={d.bindings.map((b) => ({
               id: b.id,
               binding: b,

@@ -109,6 +109,7 @@ type AuditEntry struct {
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
 	EntraTenantID     *uuid.UUID
+	OtherTeamID       *uuid.UUID
 }
 
 type BindingClientSecret struct {

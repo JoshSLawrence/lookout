@@ -332,6 +332,25 @@ var isolationEndpoints = []isolationEndpoint{
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", "teamId={teamId}", nil).
+		with(func(from, to *orgFixture) []attack {
+			// Your own app registration's transfer can't name another
+			// Organization's Team.
+			return []attack{{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer-preview?teamId=" + to.teamID.String(),
+				want: []int{http.StatusNotFound, http.StatusConflict},
+			}}
+		}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", func(to *orgFixture) any {
+		return api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor be transferred to it.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer",
+			body: api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"},
+			want: []int{http.StatusNotFound, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", func(*orgFixture) any {
 		return api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true}
 	}),
@@ -1301,13 +1320,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for name, routes := range map[string]map[string]bool{
-		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes, "ActivityRoutes": httpapi.ActivityRoutes,
-		"TeamEmailRoutes": httpapi.TeamEmailRoutes,
-	} {
+	for name, routes := range httpapi.MemberRouteLists {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
