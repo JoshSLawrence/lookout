@@ -8,13 +8,6 @@ import { Button, Callout, Dialog, DialogClose, ErrorAlert, Field, Input, useToas
 import type { ExtraAddressList, Listed } from "./useRemoveExtraAddress";
 
 /**
- * Adding and removing an extra address, a Team's or the Organization
- * digest's: each happens at once, in its dialog, and leaves the page's
- * other changes unsaved (direction.md, Saving settings). The address shows,
- * or goes, in the cached list at once, before the reload after.
- */
-
-/**
  * The list with added in it, where the server puts it: by address, ignoring
  * case. The reload after puts it exactly where the server does.
  */
@@ -35,9 +28,12 @@ const fieldCodes = [
 
 /**
  * Add an address: a dialog for one email address and what it gets, which
- * children choose. The server checks everything again; the dialog only
- * catches what it can before sending, and shows the server's refusals about
- * the address under its field.
+ * children choose, a Team's or the Organization digest's. Adding happens at
+ * once, in the dialog, and leaves the page's other changes unsaved
+ * (direction.md, Saving settings): the address shows in the cached list at
+ * once, before the reload after. The server checks everything again; the
+ * dialog only catches what it can before sending, and shows the server's
+ * refusals about the address under its field.
  */
 export function AddExtraAddress<TData, TAddress extends Listed>({
   list,
