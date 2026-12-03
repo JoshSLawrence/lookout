@@ -153,12 +153,20 @@ describe("The Email page's Organization admin email tab", () => {
     expect(rowOf(desk.address)).toHaveTextContent("Not emailed yet");
     expect(rowOf(vendor.address)).toHaveTextContent("Last email failed");
 
-    // Blocked: by its domain, or as an Organization admin's own address.
+    // Blocked by its domain, a problem: a danger Pill. An Organization
+    // admin's own address isn't one, as they get it as an admin: neutral,
+    // as a Team's "Now a Team member" is.
     expect(rowOf(vendor.address)).toHaveTextContent(
       "Blocked: domain not allowedGets nothing: its domain isn’t one of the allowed domains",
     );
+    expect(within(rowOf(vendor.address)).getByText("Blocked: domain not allowed")).toHaveClass(
+      "bg-danger-soft",
+    );
     expect(rowOf(blake.address)).toHaveTextContent(
-      "Blocked: an Organization admin’s addressGets nothing as an extra address: that Organization admin gets Organization admin email as one.",
+      "Now an Organization adminGets nothing as an extra address: that Organization admin gets Organization admin email as one.",
+    );
+    expect(within(rowOf(blake.address)).getByText("Now an Organization admin")).toHaveClass(
+      "bg-neutral-soft",
     );
     // A blocked address's switches are off limits until it isn't.
     for (const a of [vendor, blake]) {
@@ -352,41 +360,53 @@ describe("The Email page's Organization admin email tab", () => {
     expect(within(dialog).getByRole("checkbox", { name: /Claim requests/ })).not.toBeChecked();
   });
 
-  // Each of the API's refusals of an address, as slice 1 sends them: those
-  // about the address under its field, the rest in the dialog.
+  // Each of the API's refusals of an address, with the server's own words
+  // (organizationAdminExtraFailure and extraAddressFailure, in
+  // server/internal/httpapi): those about the address under its field, the
+  // rest in the dialog.
   it.each([
     [
       "invalid_address",
       400,
-      "That isn’t one email address. Enter one, such as lookout-admins@contoso.example.",
+      "That isn't one email address of at most 254 characters, such as it-team@contoso.example.",
       true,
     ],
     [
       "already_listed",
       409,
-      "lookout-admins@contoso.example is already on Organization admin email.",
+      "lookout-admins@contoso.example already gets Organization admin email as an extra address. Change what it gets in its row instead.",
       true,
     ],
-    ["domain_not_allowed", 400, "fabrikam.example isn’t one of the Allowed domains.", true],
+    [
+      "domain_not_allowed",
+      400,
+      "fabrikam.example isn't an allowed domain for Contoso. Ask an Organization admin to add it under Administration › Email.",
+      true,
+    ],
     [
       "is_organization_member",
       409,
-      "blake@contoso.example is an Organization member’s address. Make them an Organization admin instead.",
+      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves.",
       true,
     ],
     [
       "rate_limited",
       429,
-      "20 extra addresses were added in the last hour. Try again later.",
+      "You've added 20 extra addresses in the last hour. Try again in 12 minutes.",
       false,
     ],
     [
       "limit_reached",
       409,
-      "Organization admin email has 20 extra addresses, as many as it may.",
+      "Organization admin email can have 20 extra addresses. Remove one first, or use a distribution list.",
       false,
     ],
-    ["no_allowed_domains", 409, "No domain is allowed for extra addresses yet.", false],
+    [
+      "no_allowed_domains",
+      409,
+      "Contoso has no allowed domains yet. Ask an Organization admin to set them under Administration › Email.",
+      false,
+    ],
   ] as const)("says why the API refused an address: %s", async (code, status, message, onField) => {
     useAdmin(email([]));
     let posted = 0;
@@ -421,13 +441,23 @@ describe("The Email page's Organization admin email tab", () => {
     expect(card).toHaveTextContent("0 of 20.");
   });
 
-  it("can't add a 21st, or any while no domain is allowed", async () => {
-    const full = Array.from({ length: 20 }, (_, i) => ({
+  /** n extra addresses, each at contoso.example. */
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
       ...desk,
       id: `a0a0a0a0-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
       address: `list-${String(i)}@contoso.example`,
     }));
-    useAdmin(email(full));
+
+  it("can add a 20th", async () => {
+    useAdmin(email(many(19)));
+    const card = await openTab();
+    expect(await within(card).findByRole("button", { name: "Add an address" })).toBeEnabled();
+    expect(card).toHaveTextContent("19 of 20.");
+  });
+
+  it("can't add a 21st", async () => {
+    useAdmin(email(many(20)));
     const card = await openTab();
     expect(await within(card).findByRole("button", { name: "Add an address" })).toBeDisabled();
     expect(card).toHaveTextContent("20 of 20.");
@@ -488,6 +518,47 @@ describe("The Email page's Organization admin email tab", () => {
     expect(card).toHaveTextContent("1 of 20.");
     expect(switchOf("Routine updates", admins.address)).not.toBeChecked();
     expect(theBar()).toHaveTextContent("1 unsaved change");
+  });
+
+  it("puts an address back in the form, as saved, when its removal fails, with why under its row", async () => {
+    useAdmin(email([admins, desk]));
+    server.use(
+      http.delete(`${api}/addresses/:addressId`, () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t remove that. Try again." },
+          { status: 500 },
+        ),
+      ),
+    );
+    const card = await openTab();
+    await within(card).findByRole("table", { name: "Extra addresses" });
+    await userEvent.click(switchOf("Routine updates", desk.address));
+    await userEvent.click(switchOf("Claim requests", admins.address));
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
+
+    await userEvent.click(within(card).getByRole("button", { name: `Remove ${desk.address}` }));
+    const dialog = await screen.findByRole("dialog", { name: `Remove ${desk.address}?` });
+    await userEvent.click(within(dialog).getByRole("button", { name: `Remove ${desk.address}` }));
+
+    // Still listed, why under its row, and back in the form as saved: its
+    // change went with the removal; the other address's stays.
+    await waitFor(() => {
+      expect(rowOf(desk.address).nextElementSibling).toHaveTextContent(
+        "Lookout couldn’t remove that. Try again.",
+      );
+    });
+    expect(switchOf("Routine updates", desk.address)).toBeEnabled();
+    expect(switchOf("Routine updates", desk.address)).not.toBeChecked();
+    expect(switchOf("Routine updates", desk.address)).toHaveAccessibleName(
+      `Routine updates to ${desk.address}`,
+    );
+    expect(theBar()).toHaveTextContent("1 unsaved change");
+    expect(switchOf("Claim requests", admins.address)).not.toBeChecked();
+    expect(card).toHaveTextContent("2 of 20.");
+    expect(screen.queryByText(`Removed ${desk.address}.`)).toBeNull();
+    // Its switches are settings again: a change to it counts.
+    await userEvent.click(switchOf("Needs attention", desk.address));
+    expect(theBar()).toHaveTextContent("2 unsaved changes");
   });
 
   it("is never shown to, or asked of the API for, anyone but an Organization admin", async () => {

@@ -103,7 +103,7 @@ A third card in the page's settings form, after From your Teams: **As an Organiz
 > | | |
 > |---|---|
 > | **Routine updates**: Lookout rotated a connection's client secret | On |
-> | **Needs attention**: A connection, a Registered vault or a Rotation binding has a problem | On |
+> | **Needs attention**: A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret | On |
 > | **Claim requests**: A Team asks to claim an app registration | On |
 >
 > *Footer:* Other Organization admins can see what you turn off. Your Teams and your own Subscriptions still reach you, and you get each email once.
@@ -166,7 +166,7 @@ One card, **Who gets Organization admin email**, built as a Team's "Who gets thi
 - **Nothing warns when a group reaches nobody** (D4). The foot says "0 of 6". An info line under the tables says only where the admins' own switches are.
 - The Allowed domains and the Notification contact stay on the Extra addresses tab. The Add dialog names the domains, as a Team's does, and the card's description links there.
 
-**As built in slice 2**, where it follows the code rather than the sketch above. Until slice 4, the card has the extra addresses alone, and says only what's true without an Opt-out: its description is "Every Organization admin gets it. Extra addresses get what an Organization admin switches on, and must be in the Allowed domains.", the footer's line "An address that’s an Organization admin’s own gets nothing here: they get it as an Organization admin.", and the Add dialog's description ends "…should be made an Organization admin instead." (slice 4 adds "so they can choose for themselves"). Blocked reads as the other lists' Pills do: "Blocked: domain not allowed" with their line on why, and "Blocked: an Organization admin’s address". Last email reads as the Organization digest's Last sent does ("Not emailed yet", a time, "Last email failed"), not as Pills. The field is "Email address" and Remove a ghost `ConfirmDialog`, as the shared dialogs have them. The table is a stacked `Table`, each address a block under 640px. In the audit log, an added or changed address links to the tab; a removed one can't, so its sentence links the words "Organization admin email" to the tab.
+**As built in slice 2**, where it follows the code rather than the sketch above. Until slice 4, the card has the extra addresses alone, and says only what's true without an Opt-out: its description is "Every Organization admin gets it. Extra addresses get what an Organization admin switches on, and must be in the Allowed domains.", the footer's line "An address that’s an Organization admin’s own gets nothing here: they get it as an Organization admin.", and the Add dialog's description ends "…should be made an Organization admin instead." (slice 4 adds "so they can choose for themselves"). Blocked reads as the other lists' Pills do: "Blocked: domain not allowed" (danger) with their line on why, and, for an address that's now an Organization admin's own, "Now an Organization admin" (neutral), as a Team's "Now a Team member" is, with a line saying that admin gets the email as one. Last email reads as the Organization digest's Last sent does ("Not emailed yet", a time, "Last email failed"), not as Pills. The field is "Email address" and Remove a ghost `ConfirmDialog`, as the shared dialogs have them. The table is a stacked `Table`, each address a block under 640px. In the audit log, an added or changed address links to the tab while it's listed; once it's removed, those sentences, and the one that removed it, link the words "Organization admin email" to the tab instead.
 
 ### 5.2 The Add dialog
 
@@ -180,7 +180,7 @@ The shared `AddExtraAddress` (`TeamEmail.tsx:999`), with its own words and three
 >
 > **It gets**
 > ☐ Routine updates: Lookout rotated a connection's client secret
-> ☑ Needs attention: A connection, a Registered vault or a Rotation binding has a problem
+> ☑ Needs attention: A connection, a Registered vault or a Rotation binding has a problem or works again, or Lookout found an orphaned client secret
 > ☐ Claim requests: A Team asks to claim an app registration
 >
 > ⚠ These emails name connections, Registered vaults, app registrations and Lookout’s errors. Everyone who can read this mailbox will see them.

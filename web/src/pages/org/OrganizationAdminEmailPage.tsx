@@ -207,13 +207,16 @@ function adminExtraAddresses(
 /** Why an address gets nothing, under it, if it doesn't. */
 function Blocked({ address }: { address: OrganizationAdminExtraAddress }) {
   if (address.blocked === undefined) return null;
-  const [pill, note] =
+  // Outside the Allowed domains is a problem; an admin's own address isn't,
+  // as the admin gets the email as one, so it's neutral, as a Team's "Now a
+  // Team member" is.
+  const [tone, pill, note] =
     address.blocked === "domain"
-      ? ["Blocked: domain not allowed", blockedNote]
-      : ["Blocked: an Organization admin’s address", adminAddressNote];
+      ? (["danger", "Blocked: domain not allowed", blockedNote] as const)
+      : (["neutral", "Now an Organization admin", adminAddressNote] as const);
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] font-normal whitespace-normal text-fg-2">
-      <Pill tone="danger">{pill}</Pill>
+      <Pill tone={tone}>{pill}</Pill>
       {note}
     </span>
   );

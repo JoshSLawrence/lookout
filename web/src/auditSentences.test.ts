@@ -1508,7 +1508,7 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
         address: "lookout-admins@contoso.example",
         receives: { routine: false, attention: true, claimRequests: false },
       }),
-      "Added [lookout-admins@contoso.example](extra_address x3) to Organization admin email (Needs attention)",
+      "Added [lookout-admins@contoso.example](extra_address x3) to [Organization admin email](organization) (Needs attention)",
       1,
     ],
     [
@@ -1519,7 +1519,7 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
         from: { routine: false, attention: true, claimRequests: false },
         to: { routine: true, attention: true, claimRequests: true },
       }),
-      "Changed what [lookout-admins@contoso.example](extra_address x3) gets of Organization admin email: Routine updates, Needs attention, Claim requests",
+      "Changed what [lookout-admins@contoso.example](extra_address x3) gets of [Organization admin email](organization): Routine updates, Needs attention, Claim requests",
       1,
     ],
     [

@@ -518,7 +518,7 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     ]);
   });
 
-  it("opens Organization admin email's extra addresses on its tab, and the tab from one removed", () => {
+  it("opens Organization admin email's extra addresses on its tab, and the tab by its words once one is removed", () => {
     const organization: AuditObject = { type: "organization", id: "o1" };
     const address: AuditObject = { type: "extra_address", id: "x3" };
     const details = {
@@ -546,8 +546,11 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     expect(places(changed, [organization, address])).toEqual([
       { label: "lookout-admins@contoso.example, extra address", ...tab },
     ]);
-    // Removed since, its address is plain.
-    expect(places(added, [organization])).toEqual([]);
+    // Removed since, its address is plain, and the words link the tab instead.
+    expect(places(added, [organization])).toEqual([{ label: undefined, ...tab }]);
+    expect(places(changed, [organization])).toEqual([{ label: undefined, ...tab }]);
+    // A reader who may open neither: nothing links.
+    expect(places(added, [])).toEqual([]);
     // One removed links the tab it was on, by its words.
     const removed = at({
       action: "organization.admin_extra_address_removed",
