@@ -4,6 +4,7 @@ import type { AuditEntry, AuditObject } from "../src/api/client";
 
 import {
   allowUnregisteredVaults,
+  createOrganization,
   createTeam,
   csrf,
   entraTenantFleet,
@@ -31,6 +32,7 @@ const widths = [
   { width: 390, height: 844 },
 ];
 const themes = ["light", "dark"] as const;
+const day = 24 * 60 * 60 * 1000;
 
 // A copy of fake Contoso. An Entra tenant belongs to one Organization at a
 // time, so each run frees it from the last run's Organization first.
@@ -79,13 +81,7 @@ async function freeTenant(page: Page) {
  */
 async function createVisualOrganization(page: Page, name: string, prefix: string) {
   const slug = `${slugPrefix}${unique(prefix).suffix}`;
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
-  await page.getByRole("textbox", { name: "Slug" }).fill(slug);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  await expect(page.getByRole("row", { name: new RegExp(slug) })).toBeVisible();
-  await page.goto(`/o/${slug}`);
-  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await createOrganization(page, { name, slug });
   return slug;
 }
 
@@ -305,8 +301,6 @@ function vaultUses(names: string[], vaultBindingCount: number) {
  * secret expires is on the page, so it's always the same.
  */
 function vaultWriter() {
-  const inDays = (days: number) =>
-    new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
   return {
     id: "3c4d5e6f-0000-4000-8000-000000000001",
     version: 1,
@@ -321,7 +315,7 @@ function vaultWriter() {
       status: "scheduled",
       expiryStatus: "known",
       clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
-      expiresAt: inDays(263),
+      expiresAt: fromNow(263),
       lastRotatedAt: "2026-11-21T09:00:00Z",
       lastAttemptAt: "2026-11-21T09:00:00Z",
       consecutiveFailures: 0,
@@ -329,7 +323,7 @@ function vaultWriter() {
       problem: null as string | null,
       lastError: null,
       supersededClientSecrets: [
-        { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
+        { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: fromNow(26) },
       ],
     },
     uses: vaultUses(["Storefront sign-in"], 12),
@@ -464,8 +458,13 @@ function auditEntries(teamId: string): { entries: AuditEntry[]; objects: AuditOb
 }
 
 let sample: {
-  /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
-  seededOn: number;
+  /**
+   * The browser's clock, which is fixed: six hours into the day the fake
+   * Graph dated the tenant's credentials from, so each "Expires in" rounds
+   * the same way on every run. Dates made up here count from it (fromNow),
+   * never from the runner's clock.
+   */
+  now: number;
   /** The connection's own client secret. */
   connectionSecret: ConnectionSecret;
   masterList: string;
@@ -478,6 +477,11 @@ let sample: {
   keyVaults: string;
   audit: string;
 };
+
+/** The time days after the browser's fixed clock, as the API writes it. */
+function fromNow(days: number) {
+  return new Date(sample.now + days * day).toISOString();
+}
 
 /** What these tests fix of an Entra tenant the API answers with. */
 interface FixedTenant {
@@ -535,7 +539,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     };
     const prod = detail.appRegistration.clientSecrets.find((s) => s.displayName === "payroll-prod");
     if (!prod?.endAt) throw new Error("Contoso Payroll API has no payroll-prod client secret");
-    const seededOn = new Date(prod.endAt).getTime() - 20 * 24 * 60 * 60 * 1000;
+    const now = new Date(prod.endAt).getTime() - 20 * day + 6 * 60 * 60 * 1000;
 
     // The connection's own client secret, which the worker records when it
     // checks the connection's self-rotation (settle).
@@ -574,7 +578,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     const base = `/o/${slug}`;
     sample = {
-      seededOn,
+      now,
       connectionSecret,
       masterList: `${base}/app-registrations`,
       appRegistration,
@@ -590,9 +594,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    // Six hours into that day, so each "Expires in" rounds the same way on
-    // every run.
-    await page.clock.setFixedTime(sample.seededOn + 6 * 60 * 60 * 1000);
+    await page.clock.setFixedTime(sample.now);
     // How long ago the worker last synced, which the API works out, is the
     // same on every run too, and no sync is in progress.
     // And the connection's self-rotation shows as checked, which the
@@ -782,12 +784,10 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       // a Key Vault secret with a long name, payroll-prod superseded by a
       // current client secret valid for 180 days, and payroll-old left
       // unmanaged.
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-api-production-client-secret";
 
       /** Has the page show it, with what more returns after it. */
-      async function bindIt(page: Page, more: (now: number) => object[] = () => []) {
-        const now = sample.seededOn + 6 * 60 * 60 * 1000;
+      async function bindIt(page: Page, more: () => object[] = () => []) {
         const api = `/api/v1${sample.appRegistration.replace(/^\/o\//, "/orgs/")}`;
         await page.route(
           (url) => url.pathname === api,
@@ -802,8 +802,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
               displayName: `Lookout: ${kvName} 2026-11-17 · 6a1b2c3d`,
               hint: "Q8x",
-              startAt: new Date(now).toISOString(),
-              endAt: new Date(now + 180 * day).toISOString(),
+              startAt: fromNow(0),
+              endAt: fromNow(180),
             };
             prod.managed = true;
             prod.superseded = true;
@@ -816,7 +816,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               superseded: false,
               orphaned: false,
             });
-            const addedAt = new Date(now - day).toISOString();
+            const addedAt = fromNow(-1);
             const binding = rotationBinding({
               appRegistrationId: app.id,
               keyVaultSecretName: kvName,
@@ -827,7 +827,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               createdAt: addedAt,
               updatedAt: current.startAt,
             });
-            body.bindings = [binding, ...more(now).map((over) => ({ ...binding, ...over }))];
+            body.bindings = [binding, ...more().map((over) => ({ ...binding, ...over }))];
             await route.fulfill({ response, json: body });
           },
         );
@@ -867,8 +867,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         );
         const id = (n: number) => `4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c${String(20 + n)}`;
         const onVault = { registeredVault: { id: vault.id, name: vault.name } };
-        await bindIt(page, (now) => {
-          const at = (days: number) => new Date(now + days * day).toISOString();
+        await bindIt(page, () => {
           const current = (days: number) => ({
             currentClientSecret: managedSecret(
               {
@@ -876,9 +875,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                 displayName: "Lookout",
                 hint: "b7T",
-                endAt: at(days),
+                endAt: fromNow(days),
               },
-              at(-100),
+              fromNow(-100),
               null,
             ),
           });
@@ -887,7 +886,12 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               id: id(1),
               keyVaultSecretName: "payroll-reporting-client-secret",
               rotationQueued: true,
-              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
+              rotation: {
+                startedAt: fromNow(0),
+                createdAt: fromNow(0),
+                writesAt: fromNow(0.008),
+                writeNow: null,
+              },
               ...current(29),
             },
             {
@@ -895,21 +899,21 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               keyVaultSecretName: "payroll-ledger-sync-client-secret",
               state: "failing",
               consecutiveFailures: 5,
-              failingSince: at(-3),
+              failingSince: fromNow(-3),
               ...current(9),
             },
             {
               id: id(3),
               keyVaultSecretName: "payroll-archive-client-secret",
               state: "paused",
-              pausedAt: at(-5),
+              pausedAt: fromNow(-5),
             },
             { id: id(4), keyVaultSecretName: "payroll-sso-client-secret", ...onVault },
             {
               id: id(5),
               keyVaultSecretName: "payroll-webhook-client-secret",
               state: "broken",
-              brokenAt: at(-2),
+              brokenAt: fromNow(-2),
               currentClientSecret: null,
             },
             {
@@ -980,10 +984,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     test("a Rotation binding's page", async ({ page }) => {
       // Rotating, with Write now, and one client secret superseded before: a
       // real one's client secrets differ on every run, as above.
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-reporting-client-secret";
-      const now = sample.seededOn + 6 * 60 * 60 * 1000;
-      const at = (days: number) => new Date(now + days * day).toISOString();
       const vault = registeredVault({});
       const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
       const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
@@ -999,18 +1000,23 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               extraRecipients: ["payroll-oncall@contoso.example", "vendor@fabrikam.example"],
               blockedExtraRecipients: ["vendor@fabrikam.example"],
               rotationQueued: true,
-              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
-              lastAttemptAt: at(-150),
-              lastRotatedAt: at(-150),
+              rotation: {
+                startedAt: fromNow(0),
+                createdAt: fromNow(0),
+                writesAt: fromNow(0.008),
+                writeNow: null,
+              },
+              lastAttemptAt: fromNow(-150),
+              lastRotatedAt: fromNow(-150),
               currentClientSecret: managedSecret(
                 {
                   id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
                   keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                   displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
                   hint: "b7T",
-                  endAt: at(29),
+                  endAt: fromNow(29),
                 },
-                at(-150),
+                fromNow(-150),
                 null,
               ),
               supersededClientSecrets: [
@@ -1020,20 +1026,20 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                     displayName: "payroll-reporting",
                     hint: "Kp9",
-                    endAt: at(8),
+                    endAt: fromNow(8),
                   },
-                  at(-300),
-                  at(-150),
+                  fromNow(-300),
+                  fromNow(-150),
                 ),
               ],
               note: {
                 body: "Read at startup by the payroll reporting job.",
                 version: 1,
-                updatedAt: at(-30),
+                updatedAt: fromNow(-30),
                 updatedBy: { id: vault.id, displayName: "Avery Operator" },
               },
-              createdAt: at(-300),
-              updatedAt: at(0),
+              createdAt: fromNow(-300),
+              updatedAt: fromNow(0),
             }),
           }),
       );
@@ -1057,10 +1063,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       // Idle, with two superseded client secrets: the one an interrupted
       // rotation left, marked and with no restart hint, and the one the
       // rotation after it really replaced, which keeps its hint (#272).
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-reporting-client-secret";
-      const now = sample.seededOn + 6 * 60 * 60 * 1000;
-      const at = (days: number) => new Date(now + days * day).toISOString();
       const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
       const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
       const leftName = `Lookout: ${kvName} 2026-06-28 · 8a1b2c3d`;
@@ -1071,10 +1074,10 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
             displayName: leftName,
             hint: "m3P",
-            endAt: at(29),
+            endAt: fromNow(29),
           },
-          at(-150),
-          at(-150),
+          fromNow(-150),
+          fromNow(-150),
         ),
         interruptedRotation: true,
       };
@@ -1085,17 +1088,17 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             json: rotationBinding({
               appRegistrationId: sample.appRegistration.split("/").at(-1),
               keyVaultSecretName: kvName,
-              lastAttemptAt: at(-150),
-              lastRotatedAt: at(-150),
+              lastAttemptAt: fromNow(-150),
+              lastRotatedAt: fromNow(-150),
               currentClientSecret: managedSecret(
                 {
                   id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
                   keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                   displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
                   hint: "b7T",
-                  endAt: at(29),
+                  endAt: fromNow(29),
                 },
-                at(-150),
+                fromNow(-150),
                 null,
               ),
               supersededClientSecrets: [
@@ -1106,14 +1109,14 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                     displayName: "payroll-reporting",
                     hint: "Kp9",
-                    endAt: at(8),
+                    endAt: fromNow(8),
                   },
-                  at(-300),
-                  at(-150),
+                  fromNow(-300),
+                  fromNow(-150),
                 ),
               ],
-              createdAt: at(-300),
-              updatedAt: at(-150),
+              createdAt: fromNow(-300),
+              updatedAt: fromNow(-150),
             }),
           }),
       );
@@ -1163,7 +1166,6 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
       // The Overview's own list of Avery's Teams, and no other request for
       // Teams, such as a count (countOnly), which has no rows.
-      let listed = false;
       await page.route(
         (url) =>
           url.pathname === `/api/v1/orgs/${slug}/teams` &&
@@ -1178,10 +1180,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             total: number;
           };
           const payments = body.teams.find((t) => t.id === teamId);
-          // Unchanged without Payments, so the page says why below rather
-          // than the request failing.
+          // Unchanged without Payments, so the Data Platform check below
+          // fails rather than the request.
           if (!payments) return route.fulfill({ response });
-          listed = true;
           body.teams = [
             {
               ...payments,
@@ -1210,9 +1211,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           await page.emulateMedia({ colorScheme });
           await page.setViewportSize(viewport);
           await page.goto(base);
-          await expect
-            .poll(() => listed, { message: "Your Teams lists Payments, the Team Avery owns" })
-            .toBe(true);
+          // Only the route above lists Data Platform, on every load.
           await expect(
             yourTeams.getByRole("link", { name: "Data Platform", exact: true }),
           ).toBeVisible();

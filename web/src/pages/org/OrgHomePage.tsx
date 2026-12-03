@@ -658,17 +658,18 @@ function RequestsCount({
 // --- Your Teams -------------------------------------------------------------
 
 /**
- * Under 760px of the table's own width, each Team is a block: its name, a
+ * Under 800px of the table's own width, each Team is a block: its name, a
  * line of your role and its app registrations, then its counts with their
  * labels, so the table never scrolls sideways (direction.md §3, Tables).
- * Not 640px, as elsewhere: the full table can't be narrower than about
- * 703px with To decide (the Team's 192px, each numeric column's two-line
- * heading, and their padding), and its Pills widen it by up to about 35px
- * with five-digit counts. So between 640px and that, as in a 960px window
- * beside the sidebar, it scrolled and hid To decide (ui-review-at-scale.md,
- * As built: slice 6).
+ * Not 640px, as elsewhere: with To decide, the full table needs about 725px
+ * with three-digit counts (the Team's 192px, each numeric column's two-line
+ * heading, and their padding), and 752px, its border included, with
+ * five-digit counts in every column. So between 640px and that, as in a
+ * 960px window beside the sidebar, it scrolled and hid To decide. 800px
+ * leaves room for a few pixels more of a Pill or a column, or six-digit
+ * counts (ui-review-at-scale.md, As built: slice 6).
  */
-const COMPACT_WIDTH = 760;
+const COMPACT_WIDTH = 800;
 
 /**
  * The Account's Teams, up to the first ten by name, each with its claimed

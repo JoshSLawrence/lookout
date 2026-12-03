@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { fakeContoso, signIn, unique } from "./helpers";
+import { fakeContoso, pageReady, signIn, unique } from "./helpers";
 
 // No page scrolls sideways when the names in it are long, and no table
 // makes rows that can't be scanned (docs/design/direction.md §3, Names and
@@ -56,10 +56,9 @@ const knownFailures = new Map<string, string>([
 ]);
 
 const widths = [1280, 390] as const;
-// How long a page may take to show its heading and finish loading. It loads
+// Each page gets pageReady to show its heading and finish loading. It loads
 // 66 pages in one test, and in CI each is about twice as slow as here, in a
 // browser in the container, over a websocket, on two cores the stack shares.
-const pageReady = { timeout: 20_000 };
 const tallestRow = 120;
 /**
  * Pages whose tables may have taller rows, and how tall. The App
@@ -992,15 +991,15 @@ test("the app registration lists put the Pills and the Entra tenant under a name
 });
 
 // The Overview's Your Teams (ui-review-at-scale.md §5.5, slice 6): the full
-// table, where it has 760px or more, fits the page, the Team's name takes
+// table, where it has 800px or more, fits the page, the Team's name takes
 // the spare width with its role under it, and each numeric heading is two
-// lines at most; under 760px each Team is a block, its counts under their
+// lines at most; under 800px each Team is a block, its counts under their
 // labels. Neither the table nor the page scrolls sideways, at any width:
 // beside the sidebar the table is 314px narrower than the window, so at
-// 1080px it's 766px and the full table, and at 1070px 756px and blocks, as
+// 1120px it's 806px and the full table, and at 1110px 796px and blocks, as
 // at 960px, where the full table, under the 640px threshold others have,
 // scrolled and hid To decide.
-test("the Overview's Your Teams fits the page at every width, its headings two lines and each Team a block under 760px", async ({
+test("the Overview's Your Teams fits the page at every width, its headings two lines and each Team a block under 800px", async ({
   page,
 }) => {
   requirePinnedBrowser(test.info().project);
@@ -1030,7 +1029,7 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
     return Math.round(height / parseFloat(style.lineHeight));
   };
 
-  for (const width of [1280, 1080, 1070, 960, 390, 320]) {
+  for (const width of [1280, 1120, 1110, 960, 390, 320]) {
     await test.step(`at ${String(width)}px`, async () => {
       await page.setViewportSize({ width, height: width >= 860 ? 800 : 844 });
       await page.goto(path);
@@ -1054,10 +1053,10 @@ test("the Overview's Your Teams fits the page at every width, its headings two l
         expect(await name.evaluate(linesOf)).toBeLessThanOrEqual(2);
       }
 
-      // Blocks under 760px of the table's width: just under that at 1070px.
+      // Blocks under 800px of the table's width: just under that at 1110px.
       const tableWidth = await yourTeams.evaluate((section) => section.clientWidth);
-      const full = width >= 1080;
-      expect(tableWidth < 760, `blocks at ${String(tableWidth)}px`).toBe(!full);
+      const full = width >= 1120;
+      expect(tableWidth < 800, `blocks at ${String(tableWidth)}px`).toBe(!full);
 
       if (full) {
         // The Team's role is words under its name, and the numeric

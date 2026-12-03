@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme, axeViolations } from "./axe";
-import { createOrganization, openAccountMenu, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openAccountMenu, orgTab, pageReady, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection. In fake mode any tenant ID works with
 // it, as a copy of the fake Contoso tenant, so each run registers an Entra
@@ -211,9 +211,10 @@ test("a failing GET /api/v1/me says so, with no shell, and Reload recovers", asy
   );
   await page.goto("/account");
   // Once the app has given up retrying.
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Something went wrong", {
-    timeout: 20_000,
-  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Something went wrong",
+    pageReady,
+  );
   await expect(page.getByRole("alert")).toContainText("Lookout couldn’t show this page.");
   await expect(page.locator("body")).not.toContainText(/pq:|Bearer|HTTP 500|Show Error/);
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
@@ -237,7 +238,7 @@ test("a failing GET /api/v1/me at an address that can't be decoded says so, and 
   });
   await page.goto("/o/contoso/%FF");
   const title = page.getByRole("heading", { level: 1, name: "Something went wrong" });
-  await expect(title).toBeVisible({ timeout: 20_000 });
+  await expect(title).toBeVisible(pageReady);
   const asked = requests;
   // Long enough for another try and its first retries.
   await page.waitForTimeout(4_000);
