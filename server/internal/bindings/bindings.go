@@ -197,6 +197,10 @@ type Service struct {
 	// ExpiredTimeout bounds Clean up expired's calls to Entra: by default
 	// ExpiredCleanupTimeout. Tests shorten it.
 	ExpiredTimeout time.Duration
+	// AfterExpiredRecordLocks, if set, runs inside the transaction that
+	// records what Clean up expired deleted, once it holds its locks. Tests
+	// start a change that races it there.
+	AfterExpiredRecordLocks func()
 }
 
 // New returns a Service. keys opens Entra connections' client secrets for

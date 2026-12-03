@@ -333,6 +333,7 @@ describe("the app registration page's tabs", () => {
           .map((b) => b.getAttribute("aria-label") ?? b.textContent),
       ).toEqual([
         "Create a Rotation binding",
+        "Transfer Contoso Payroll API",
         "Release Contoso Payroll API",
         "More actions for Contoso Payroll API",
       ]);
@@ -1188,7 +1189,9 @@ describe("who may change what", () => {
         expect(actions()).toEqual(
           [
             "Create a Rotation binding",
-            ...(role === "admin" ? ["Release Contoso Payroll API"] : []),
+            ...(role === "admin"
+              ? ["Transfer Contoso Payroll API", "Release Contoso Payroll API"]
+              : []),
             "More actions for Contoso Payroll API",
             "More actions for contoso-payments.vault.azure.net / payroll-api",
             "More actions for contoso-payments.vault.azure.net / payroll-reporting",

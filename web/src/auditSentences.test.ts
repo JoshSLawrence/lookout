@@ -85,6 +85,42 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
       `Released ${A} from ${T}: moved to Identity`,
     ],
     [
+      "a transfer, naming both Teams and what changed",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        teamId: "t2",
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          exemptions: 1,
+          ownValuesCleared: 1,
+          bindings: [
+            { bindingId, vaultShared: false, changes: [{ value: "lifetime" }] },
+            { bindingId: "b2", vaultShared: null, changes: [] },
+          ],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with 2 Rotation bindings and 1 exemption: 1 with setting changes, 1 own value cleared, 1 on a vault not shared with Identity`,
+    ],
+    [
+      "a transfer with nothing on it",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          exemptions: 0,
+          ownValuesCleared: 0,
+          bindings: [],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with no Rotation bindings`,
+    ],
+    [
       "a claim request, by its Team's ID in its details where the entry has none",
       entry({
         action: "claim_request.approved",

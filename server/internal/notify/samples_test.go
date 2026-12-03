@@ -299,6 +299,18 @@ func samples() []sample {
 	rotationFailedUnknown.Failures, rotationFailedUnknown.CurrentExpiresAt = FailingAfter, nil
 	connRotatedMail := ConnectionRotatedData{ConnectionData: mailConn, NewKeyID: sampleKeyID, ExpiresAt: renewed}
 
+	// A transfer, as each Team's Team owners read it, and one that took
+	// nothing with it.
+	transferredTo := AppRegistrationTransferredData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		Receiving: true, TransferredBy: "Alex Morgan", Bindings: 3, Exemptions: 1, ChangedBindings: 2,
+		AppRegistrationURL: sampleAppRegURL,
+	}
+	transferredFrom := transferredTo
+	transferredFrom.Receiving = false
+	transferredBare := transferredTo
+	transferredBare.Bindings, transferredBare.Exemptions, transferredBare.ChangedBindings = 0, 0, 0
+
 	claimDecided := ClaimRequestDecidedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
 		Approved: true, DecidedBy: "Alex Morgan", AppRegistrationURL: sampleAppRegURL,
@@ -510,6 +522,9 @@ func samples() []sample {
 		{"claim_requests_approved_bulk", KindClaimRequestDecided, claimsApproved},
 		{"claim_requests_denied_bulk", KindClaimRequestDecided, claimsDenied},
 		{"claim_requests_denied_approved_bulk", KindClaimRequestDecided, claimsDeniedApproved},
+		{"app_registration_transferred_to", KindAppRegistrationTransferred, transferredTo},
+		{"app_registration_transferred_from", KindAppRegistrationTransferred, transferredFrom},
+		{"app_registration_transferred_bare", KindAppRegistrationTransferred, transferredBare},
 		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
 		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},
@@ -703,6 +718,8 @@ func onDemandDigest() DigestData {
 // sampleReasons are the samples whose footer gives another reason than
 // their kind's usual one, so that the set shows every reason.
 var sampleReasons = map[string]Reason{
+	// A transfer's email to the giving Team's Team owners.
+	"app_registration_transferred_from": {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
 	// Sent to its sender alone, which records no reason.
 	"team_digest_on_demand_off": {},
 	// A Rotation binding's extra address.
@@ -740,7 +757,7 @@ func sampleReason(s sample) Reason {
 	case KindClaimRequestSubmitted, KindConnectionRotated, KindConnectionRotationFailed,
 		KindConnectionExpiryWarning, KindConnectionExpiryUnknown, KindCheckFailing, KindCheckRecovered:
 		return Reason{Kind: ReasonOrganizationAdmin}
-	case KindClaimRequestDecided, KindMembershipRequestSubmitted:
+	case KindClaimRequestDecided, KindMembershipRequestSubmitted, KindAppRegistrationTransferred:
 		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}
 	case KindMembershipRequestDecided:
 		return Reason{Kind: ReasonRequester, TeamName: "Payments"}

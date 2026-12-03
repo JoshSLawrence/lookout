@@ -96,6 +96,10 @@ _Avoid_: Adopt, associate, take ownership
 **Claim request**:
 A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
 
+**Transfer**:
+To move a claimed app registration from the Team that claims it to another Team, with its Rotation bindings, exemptions and Notes. Nothing is rebuilt and nothing changes in Entra or Key Vault; from then on the receiving Team manages it, its Rotation bindings use that Team's defaults, and it gets its email. A Team owner of both Teams, or an Organization admin, transfers at once.
+_Avoid_: Move, reassign, hand over
+
 **Request**:
 A Claim request or a Membership request. The Requests view lists the ones a person can decide, the ones they submitted and the ones already decided.
 
@@ -110,7 +114,7 @@ _Avoid_: Tracked, bound
 Describes an app registration that a Team has claimed and that has at least one unmanaged client secret that still works: one that hasn't expired and isn't superseded, on an app registration still in Entra. An expired one doesn't count: it's an Expired client secret, which needs deleting rather than managing.
 
 **Exemption**:
-A Team's recorded decision, with a reason, that Lookout won't manage a client secret, or any client secret of an app registration that has no Rotation binding, including those added later. An **Exempt** client secret isn't counted as unmanaged. Lookout still warns before it expires, unless the exemption turns that off, when it says nothing of its expiry at all. An app registration is Exempt when a Team has claimed it, it has no unmanaged client secret that still works and no Rotation binding, and it has an exemption of its own or exempt client secrets: Lookout manages nothing on it. Team owners of the claiming Team and Organization admins set and remove one; releasing the app registration ends it, and so does a Rotation binding that starts from the client secret. An orphaned client secret can't be exempt.
+A Team's recorded decision, with a reason, that Lookout won't manage a client secret, or any client secret of an app registration that has no Rotation binding, including those added later. An **Exempt** client secret isn't counted as unmanaged. Lookout still warns before it expires, unless the exemption turns that off, when it says nothing of its expiry at all. An app registration is Exempt when a Team has claimed it, it has no unmanaged client secret that still works and no Rotation binding, and it has an exemption of its own or exempt client secrets: Lookout manages nothing on it. Team owners of the claiming Team and Organization admins set and remove one; a transfer keeps it, for the receiving Team; releasing the app registration ends it, and so does a Rotation binding that starts from the client secret. An orphaned client secret can't be exempt.
 _Avoid_: Ignore, mute, exclude, opt-out
 
 **Unmanaged**:
@@ -127,7 +131,7 @@ _Avoid_: History, timeline, feed
 ## Rotation
 
 **Rotation binding**:
-A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and has one current client secret, from its first rotation on: one created with a new client secret has none until Lookout has written the first. Each rotation replaces that current client secret with a new one. It ends when its app registration is released, or when a Team owner of the claiming Team or an Organization admin deletes it. Either way nothing changes in Entra or Key Vault: the client secrets it managed become unmanaged, and its Key Vault secret keeps its value.
+A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and has one current client secret, from its first rotation on: one created with a new client secret has none until Lookout has written the first. Each rotation replaces that current client secret with a new one. A transfer of its app registration keeps it, as it is, under the receiving Team. It ends when its app registration is released, or when a Team owner of the claiming Team or an Organization admin deletes it. Either way nothing changes in Entra or Key Vault: the client secrets it managed become unmanaged, and its Key Vault secret keeps its value.
 _Avoid_: Rotation config, policy, rule
 
 **Registered vault**:

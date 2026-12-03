@@ -38,6 +38,7 @@ var notTeamEmail = map[notify.Kind]string{
 	notify.KindClaimRequestDecided:        "goes to Team owners, about a request they made",
 	notify.KindMembershipRequestSubmitted: "goes to Team owners, and waits for their decision",
 	notify.KindMembershipRequestDecided:   "goes to the requester",
+	notify.KindAppRegistrationTransferred: "goes to both Teams' Team owners: a change of who's responsible (#408)",
 	notify.KindConnectionRotated:          "goes to Organization admins",
 	notify.KindConnectionRotationFailed:   "goes to Organization admins",
 	notify.KindConnectionExpiryWarning:    "goes to Organization admins",

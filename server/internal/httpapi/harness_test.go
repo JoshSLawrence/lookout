@@ -288,6 +288,11 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
 	bindingsSvc.Graph, bindingsSvc.PublicBaseURL = hookGraph{Graph: reach, h: hk}, base
+	bindingsSvc.AfterExpiredRecordLocks = func() {
+		if f := hk.afterExpiredRecordLocks; f != nil {
+			f()
+		}
+	}
 	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
 	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
 	keyVaults.Email.PublicBaseURL, keyVaultConnections.Email.PublicBaseURL = base, base
