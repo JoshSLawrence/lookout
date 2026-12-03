@@ -27546,6 +27546,20 @@ func (response CancelTransferRequest200JSONResponse) VisitCancelTransferRequestR
 	return err
 }
 
+type CancelTransferRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CancelTransferRequest400JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CancelTransferRequest401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response CancelTransferRequest401JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
@@ -27729,6 +27743,20 @@ func (response PreviewTransferRequest200JSONResponse) VisitPreviewTransferReques
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewTransferRequest400JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
