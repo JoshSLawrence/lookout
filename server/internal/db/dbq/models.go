@@ -548,6 +548,7 @@ type Organization struct {
 	UnregisteredVaultsVersion             int32
 	UnregisteredVaultKeyVaultConnectionID *uuid.UUID
 	ListSyncIntervalSeconds               int32
+	TimeZoneChangedAt                     *time.Time
 }
 
 type OrganizationAdminExtraAddress struct {
@@ -588,26 +589,28 @@ type OrganizationDigestExtraAddress struct {
 }
 
 type OrganizationDigestExtraSchedule struct {
-	OrganizationID uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	EnabledAt      time.Time
-	UpdatedAt      time.Time
-	UpdatedBy      *uuid.UUID
-	MonthDay       int32
+	OrganizationID    uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	EnabledAt         time.Time
+	UpdatedAt         time.Time
+	UpdatedBy         *uuid.UUID
+	MonthDay          int32
+	ScheduleChangedAt *time.Time
 }
 
 type OrganizationDigestSetting struct {
-	OrganizationID uuid.UUID
-	AccountID      uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	TimeZone       string
-	EnabledAt      time.Time
-	UpdatedAt      time.Time
-	MonthDay       int32
+	OrganizationID    uuid.UUID
+	AccountID         uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	TimeZone          string
+	EnabledAt         time.Time
+	UpdatedAt         time.Time
+	MonthDay          int32
+	ScheduleChangedAt *time.Time
 }
 
 type OrganizationMember struct {
@@ -778,15 +781,16 @@ type Team struct {
 }
 
 type TeamDigestSetting struct {
-	TeamID         uuid.UUID
-	OrganizationID uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	EnabledAt      time.Time
-	UpdatedAt      time.Time
-	UpdatedBy      *uuid.UUID
-	MonthDay       int32
+	TeamID            uuid.UUID
+	OrganizationID    uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	EnabledAt         time.Time
+	UpdatedAt         time.Time
+	UpdatedBy         *uuid.UUID
+	MonthDay          int32
+	ScheduleChangedAt *time.Time
 }
 
 type TeamEmailOptOut struct {

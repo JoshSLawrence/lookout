@@ -56,6 +56,69 @@ const DefaultMonthDay = 1
 // zone, with the 1st as its day of the month should it become monthly.
 var DefaultTeamSettings = Settings{Cadence: CadenceWeekly, Minute: 8 * 60, Weekday: time.Monday, MonthDay: DefaultMonthDay}
 
+// sameSendTimes reports whether s and o send at the same times in one
+// time zone: the same cadence and, unless it's off, the same time of day
+// and the weekday or day of the month it uses. A change between them
+// doesn't move the digest's send times, so it doesn't restart its
+// schedule (Scheduler.schedule).
+func (s Settings) sameSendTimes(o Settings) bool {
+	if s.Cadence != o.Cadence {
+		return false
+	}
+	switch s.Cadence {
+	case CadenceOff:
+		return true
+	case CadenceWeekly:
+		if s.Weekday != o.Weekday {
+			return false
+		}
+	case CadenceMonthly:
+		if s.MonthDay != o.MonthDay {
+			return false
+		}
+	}
+	return s.Minute == o.Minute
+}
+
+// scheduleChangedAt is what a change, at now, from settings from in the
+// time zone fromTZ to settings to in toTZ records as when the digest's
+// send times last moved (schedule_changed_at), or nil if it doesn't move
+// them. The Scheduler sends a digest only at a send time after it, so a
+// change never sends one straight away for a send time that had already
+// passed (Scheduler.schedule).
+//
+// A change can move a digest's send times but keep the latest one, such
+// as weekly on Monday at 08:00 made daily at 08:00, or UTC made
+// Europe/London in winter, at 08:03 on a Monday. Then it's just before
+// that send time: the digest due at it, which the worker may not have sent
+// yet, still goes out, and its period keeps it from going out twice.
+func scheduleChangedAt(from Settings, fromTZ string, to Settings, toTZ string, now time.Time) *time.Time {
+	if from.sameSendTimes(to) && fromTZ == toTZ {
+		return nil
+	}
+	if last, ok := latestOfBoth(from, fromTZ, to, toTZ, now); ok {
+		before := last.Add(-time.Microsecond)
+		return &before
+	}
+	return &now
+}
+
+// latestOfBoth is the latest send time at or before now of both schedules,
+// each in its own time zone, if it's the same instant.
+func latestOfBoth(from Settings, fromTZ string, to Settings, toTZ string, now time.Time) (time.Time, bool) {
+	fromLoc, err := LoadTimeZone(fromTZ)
+	if err != nil {
+		return time.Time{}, false
+	}
+	toLoc, err := LoadTimeZone(toTZ)
+	if err != nil {
+		return time.Time{}, false
+	}
+	a, okA := Schedule{Settings: from, Location: fromLoc}.Last(now)
+	b, okB := Schedule{Settings: to, Location: toLoc}.Last(now)
+	return b, okA && okB && a.Equal(b)
+}
+
 // ErrInvalidSettings means a cadence, time of day, weekday or day of the
 // month that isn't one.
 var ErrInvalidSettings = errors.New("invalid digest settings")

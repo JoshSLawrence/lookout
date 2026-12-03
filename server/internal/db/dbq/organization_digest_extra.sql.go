@@ -372,7 +372,8 @@ const listOrganizationDigestExtraTargets = `-- name: ListOrganizationDigestExtra
 SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, o.time_zone,
     s.cadence, s.send_minute, s.weekday, s.month_day, v.version::text AS version,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
-        WHERE r.organization_id = s.organization_id AND r.extra_version = v.version))::timestamptz AS period_start
+        WHERE r.organization_id = s.organization_id AND r.extra_version = v.version))::timestamptz AS period_start,
+    coalesce(greatest(s.schedule_changed_at, o.time_zone_changed_at), 'epoch')::timestamptz AS schedule_changed_at
 FROM organization_digest_extra_schedule s
 JOIN organizations o ON o.id = s.organization_id
 CROSS JOIN (VALUES ('member'), ('admin')) AS v (version)
@@ -382,16 +383,17 @@ ORDER BY o.id, v.version
 `
 
 type ListOrganizationDigestExtraTargetsRow struct {
-	OrganizationID   uuid.UUID
-	OrganizationName string
-	OrganizationSlug string
-	TimeZone         string
-	Cadence          string
-	SendMinute       int32
-	Weekday          int32
-	MonthDay         int32
-	Version          string
-	PeriodStart      time.Time
+	OrganizationID    uuid.UUID
+	OrganizationName  string
+	OrganizationSlug  string
+	TimeZone          string
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	Version           string
+	PeriodStart       time.Time
+	ScheduleChangedAt time.Time
 }
 
 // The extra addresses' Organization digest of every Organization whose
@@ -402,6 +404,9 @@ type ListOrganizationDigestExtraTargetsRow struct {
 // keep up with the schedule and an address that switches to it later
 // doesn't get a digest covering from before. Listed side by side, so the
 // Scheduler sends one Organization's versions together, under its lock.
+// schedule_changed_at is when the schedule's send times last moved, by a
+// change to it or to the Organization's time zone, or the epoch if they
+// never have.
 func (q *Queries) ListOrganizationDigestExtraTargets(ctx context.Context) ([]ListOrganizationDigestExtraTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationDigestExtraTargets)
 	if err != nil {
@@ -422,6 +427,7 @@ func (q *Queries) ListOrganizationDigestExtraTargets(ctx context.Context) ([]Lis
 			&i.MonthDay,
 			&i.Version,
 			&i.PeriodStart,
+			&i.ScheduleChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -482,8 +488,10 @@ func (q *Queries) UpdateOrganizationDigestExtraAddress(ctx context.Context, arg 
 }
 
 const upsertOrganizationDigestExtraSchedule = `-- name: UpsertOrganizationDigestExtraSchedule :exec
-INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO organization_digest_extra_schedule (organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by,
+    schedule_changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+    $8)
 ON CONFLICT (organization_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
@@ -491,19 +499,22 @@ ON CONFLICT (organization_id) DO UPDATE SET
     month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_at = now(),
-    updated_by = EXCLUDED.updated_by
+    updated_by = EXCLUDED.updated_by,
+    schedule_changed_at = greatest(EXCLUDED.schedule_changed_at, organization_digest_extra_schedule.schedule_changed_at)
 `
 
 type UpsertOrganizationDigestExtraScheduleParams struct {
-	OrganizationID uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	MonthDay       int32
-	EnabledAt      time.Time
-	UpdatedBy      *uuid.UUID
+	OrganizationID    uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	EnabledAt         time.Time
+	UpdatedBy         *uuid.UUID
+	ScheduleChangedAt *time.Time
 }
 
+// schedule_changed_at as for UpsertTeamDigestSettings.
 func (q *Queries) UpsertOrganizationDigestExtraSchedule(ctx context.Context, arg UpsertOrganizationDigestExtraScheduleParams) error {
 	_, err := q.db.Exec(ctx, upsertOrganizationDigestExtraSchedule,
 		arg.OrganizationID,
@@ -513,6 +524,7 @@ func (q *Queries) UpsertOrganizationDigestExtraSchedule(ctx context.Context, arg
 		arg.MonthDay,
 		arg.EnabledAt,
 		arg.UpdatedBy,
+		arg.ScheduleChangedAt,
 	)
 	return err
 }

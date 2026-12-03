@@ -290,8 +290,17 @@ when it happened. Every 5 minutes the worker sends the digests that are
 due, once their period has been over for 2 minutes, so events that commit
 late still land in it. Each period is sent once, even across restarts,
 several workers and changes of clocks; a worker that was down sends one
-digest covering what it missed; and the first one after a digest is turned
-on covers from then. A digest is sent whenever something needs attention;
+digest covering what it missed, unless the digest's schedule changed
+meanwhile and the change didn't keep that send time, when that digest waits
+for the next send time; and the first one after a digest is turned on
+covers from then. Changing a digest's schedule,
+or the time zone it's in, never sends one straight away for a send time
+that has already passed: the next goes out at the first send time after
+the change, covering everything since the last one, and Send now sends one
+sooner. A send time the old and new schedules share, such as Monday's 08:00
+when a weekly Monday digest is made daily at 08:00 at 08:03 that Monday,
+still sends its digest, once; a change to the Organization's time zone
+doesn't keep one. A digest is sent whenever something needs attention;
 it's skipped only when nothing happened, nothing is due and nothing needs
 attention.
 
