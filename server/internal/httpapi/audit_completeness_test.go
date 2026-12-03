@@ -181,6 +181,11 @@ var auditRules = map[string]auditRule{
 	"DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": writes(actsAsAdmin,
 		audit.OrganizationDigestExtraAddressRemoved),
 	"PUT /api/v1/orgs/{orgSlug}/extra-address-settings":              writes(actsAsAdmin, audit.OrganizationExtraAddressSettingsChanged),
+	"POST /api/v1/orgs/{orgSlug}/organization-admin-email/addresses": writes(actsAsAdmin, audit.OrganizationAdminExtraAddressAdded),
+	"PATCH /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}": writes(actsAsAdmin,
+		audit.OrganizationAdminExtraAddressChanged),
+	"DELETE /api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}": writes(actsAsAdmin,
+		audit.OrganizationAdminExtraAddressRemoved),
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to self)": writes(actsAsMember, audit.OrganizationDigestSent),
 	// Only an Organization admin sends it to everyone who receives it.
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to its recipients)": writes(actsAsAdmin, audit.OrganizationDigestSent),

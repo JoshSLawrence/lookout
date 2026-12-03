@@ -47,6 +47,12 @@ type ClaimRequestSubmittedData struct {
 	// RequestsURL is the Organization's Requests page.
 	RequestsURL string `json:"requestsUrl"`
 	appRegistrations
+	// ToExtraAddress is set as it's rendered for one of Organization admin
+	// email's extra addresses, which anyone on a distribution list may
+	// read: it then names the requester by role, never by name, and leaves
+	// the justification, which they typed for Organization admins, to the
+	// Requests page, as RequestedBy and Justification are cleared.
+	ToExtraAddress bool `json:"-"`
 }
 
 // ClaimRequestDecidedData is what the email to the requesting Team's Team
@@ -622,16 +628,18 @@ type OrphanData struct {
 }
 
 // ExtraAddressAddedData is what the first notice to a new extra address
-// says: that it was added, to a Team's email or to the Organization
-// digest (List), what it will get, and, in its footer, who can remove it.
+// says: that it was added, to a Team's email, the Organization digest, a
+// Rotation binding or Organization admin email (List), what it will get,
+// and, in its footer, who can remove it.
 // Its text is fixed: it names who added it by role, never by name, since
 // anyone on a distribution list may read it, and the only text anyone
 // typed is the Team's and the Organization's names.
 type ExtraAddressAddedData struct {
 	// List is which extra addresses it joined: a Team's (empty, as every
 	// notice before the Organization digest had them), the Organization
-	// digest's (ExtraAddressListOrganizationDigest) or a Rotation
-	// binding's (ExtraAddressListRotationBinding).
+	// digest's (ExtraAddressListOrganizationDigest), a Rotation binding's
+	// (ExtraAddressListRotationBinding) or Organization admin email's
+	// (ExtraAddressListOrganizationAdmins).
 	List             string `json:"list,omitempty"`
 	OrganizationName string `json:"organizationName"`
 	// TeamName and TeamID are the Team's, for a Team's extra address, so
@@ -646,10 +654,13 @@ type ExtraAddressAddedData struct {
 	ByOrganizationAdmin bool `json:"byOrganizationAdmin"`
 	// Digest, Routine and Attention are the groups of the Team's email it
 	// will get. For the Organization digest, Digest is set and the others
-	// aren't.
-	Digest    bool `json:"digest"`
-	Routine   bool `json:"routine"`
-	Attention bool `json:"attention"`
+	// aren't. For Organization admin email, Routine, Attention and
+	// ClaimRequests are the groups of it that it will get, and Digest isn't
+	// set.
+	Digest        bool `json:"digest"`
+	Routine       bool `json:"routine"`
+	Attention     bool `json:"attention"`
+	ClaimRequests bool `json:"claimRequests,omitempty"`
 	// DigestSchedule says when the digest goes out, such as "Weekly, on
 	// Mondays at 08:00 (Europe/London)", or that its schedule is off.
 	DigestSchedule string `json:"digestSchedule,omitempty"`
@@ -665,10 +676,11 @@ type ExtraAddressAddedData struct {
 }
 
 // ExtraAddressAddedData.List for the Organization digest's extra
-// addresses, and for a Rotation binding's.
+// addresses, a Rotation binding's, and Organization admin email's.
 const (
 	ExtraAddressListOrganizationDigest = "organization_digest"
 	ExtraAddressListRotationBinding    = "rotation_binding"
+	ExtraAddressListOrganizationAdmins = "organization_admins"
 )
 
 // The versions of the Organization digest an extra address may get: what an
@@ -690,6 +702,12 @@ func (d ExtraAddressAddedData) OrganizationDigest() bool {
 // extra addresses.
 func (d ExtraAddressAddedData) RotationBinding() bool {
 	return d.List == ExtraAddressListRotationBinding
+}
+
+// OrganizationAdmins reports whether the notice is for Organization admin
+// email's extra addresses.
+func (d ExtraAddressAddedData) OrganizationAdmins() bool {
+	return d.List == ExtraAddressListOrganizationAdmins
 }
 
 // AdminVersion reports whether it gets the Organization digest's Admin
@@ -825,12 +843,12 @@ func formatDay(t time.Time) string { return t.UTC().Format("2 Jan 2006") }
 // invitee, a test email's recipient), and any email whose Organization
 // isn't known, gets the Account page's list of every Organization's
 // Notifications page instead, rather than a page they may not be able to
-// open. An extra address, a Team's, a Rotation binding's or the
-// Organization digest's, gets none, "": it can't sign in, so the link
-// would lead it to a sign-in it doesn't have.
+// open. An extra address, a Team's, a Rotation binding's, the Organization
+// digest's or Organization admin email's, gets none, "": it can't sign in,
+// so the link would lead it to a sign-in it doesn't have.
 func ManageNotificationsPath(k Kind, reason ReasonKind, orgSlug string) string {
 	switch reason {
-	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress:
+	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress:
 		return ""
 	}
 	if orgSlug == "" || k == KindInvitation {
@@ -1065,6 +1083,11 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	why := reason.view(fc)
 	if r, ok := data.(reasoner); ok {
 		why = r.reason(why, reason.Kind)
+	}
+	// An extra address names no person: anyone on a distribution list may
+	// read it.
+	if d, ok := data.(*ClaimRequestSubmittedData); ok && why.ExtraAddress {
+		d.RequestedBy, d.Justification, d.ToExtraAddress = "", "", true
 	}
 	body := func(data any) (text, html string, err error) {
 		var own buttonView

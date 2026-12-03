@@ -114,6 +114,11 @@ FROM organization_digest_extra_addresses
 WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@extra_address_ids::uuid[])
   AND sqlc.arg(admin)::boolean
 UNION ALL
+SELECT 'extra_address', id::text
+FROM organization_admin_extra_addresses
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@extra_address_ids::uuid[])
+  AND sqlc.arg(admin)::boolean
+UNION ALL
 SELECT 'team_settings', t.id::text
 FROM teams t
 WHERE t.organization_id = sqlc.arg(organization_id)::uuid AND t.id = ANY (@team_settings_ids::uuid[])

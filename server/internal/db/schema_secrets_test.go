@@ -93,6 +93,7 @@ var classifiedColumns = map[string]string{
 	"notification_deliveries.recipient_key":           identifier + "a recipient's lowercased address",
 	"team_extra_addresses.address_key":                identifier + "a Team extra address, lowercased",
 	"organization_digest_extra_addresses.address_key": identifier + "an Organization digest extra address, lowercased",
+	"organization_admin_extra_addresses.address_key":  identifier + "an Organization admin email extra address, lowercased",
 	"notification_deliveries.reason":                  notSecret + "why the recipient got the email: one of a fixed set of reasons, which a CHECK lists",
 	"notification_deliveries.reason_team":             identifier + "the name of the Team that reason names",
 

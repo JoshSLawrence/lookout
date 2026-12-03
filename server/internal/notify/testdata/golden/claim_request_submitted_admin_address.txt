@@ -1,0 +1,26 @@
+Lookout · Contoso
+
+The Payments Team wants to claim Fabrikam Connector
+===================================================
+
+Request pending · Payments Team · Fabrikam Connector
+
+A member of the Payments Team asked for the Team to claim the app
+registration Fabrikam Connector. They aren’t one of its Entra owners, so
+an Organization admin must approve or deny the request.
+
+  Team              Payments
+  App registration  Fabrikam Connector
+
+Who asked, and why, is on the Requests page, which only Organization
+admins can open.
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to it-admins@contoso.example through Contoso’s Mail
+connection because an Organization admin of Contoso added this address
+to the Organization admins’ notifications. To stop these emails, ask an
+Organization admin of Contoso to remove it.
+Open Lookout: https://lookout.contoso.example

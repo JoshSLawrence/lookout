@@ -195,9 +195,9 @@ type SettingsChange struct {
 	// Settings are as saved, or as they would be.
 	Settings Settings
 	// WouldBlock is how many of the Organization's extra addresses, on
-	// its Teams, its Organization digest and its Rotation bindings, the
-	// Allowed domains let through until now and not after: an address on
-	// two lists counts twice.
+	// its Teams, its Organization digest, Organization admin email and its
+	// Rotation bindings, the Allowed domains let through until now and
+	// not after: an address on two lists counts twice.
 	WouldBlock int
 }
 

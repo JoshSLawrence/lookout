@@ -204,6 +204,11 @@ FROM organization_digest_extra_addresses
 WHERE organization_id = $1::uuid AND id = ANY ($18::uuid[])
   AND $14::boolean
 UNION ALL
+SELECT 'extra_address', id::text
+FROM organization_admin_extra_addresses
+WHERE organization_id = $1::uuid AND id = ANY ($18::uuid[])
+  AND $14::boolean
+UNION ALL
 SELECT 'team_settings', t.id::text
 FROM teams t
 WHERE t.organization_id = $1::uuid AND t.id = ANY ($19::uuid[])

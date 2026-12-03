@@ -146,6 +146,9 @@ var specs = []spec{
 	{OrganizationDigestExtraAddressChanged, GroupNotifications, 0},
 	{OrganizationDigestExtraAddressRemoved, GroupNotifications, 0},
 	{OrganizationDigestExtraScheduleChanged, GroupNotifications, 0},
+	{OrganizationAdminExtraAddressAdded, GroupNotifications, 0},
+	{OrganizationAdminExtraAddressChanged, GroupNotifications, 0},
+	{OrganizationAdminExtraAddressRemoved, GroupNotifications, 0},
 	{OrganizationExtraAddressSettingsChanged, GroupNotifications, 0},
 
 	{AppRegistrationDropped, GroupAppRegistrations, relApp},

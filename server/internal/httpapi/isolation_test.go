@@ -724,6 +724,30 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	// Organization admin email's extra addresses: reading another
+	// Organization's, adding one to it, or reaching its address through
+	// your own Organization.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-admin-email", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", func(to *orgFixture) any {
+		return api.AddOrganizationAdminExtraAddressRequest{Address: "attacker-admins@" + notify.AddressDomain(to.mail.SenderMailbox)}
+	}),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", func(*orgFixture) any {
+		return api.OrganizationAdminEmailReceives{Routine: true, Attention: true, ClaimRequests: true}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/organization-admin-email/addresses/" + to.adminExtraAddressID.String(),
+			// 404 to an Organization admin of from; 403 to a member, who
+			// may not reach the route at all.
+			body: api.OrganizationAdminEmailReceives{Routine: true, Attention: true, ClaimRequests: true},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/organization-admin-email/addresses/" + to.adminExtraAddressID.String(),
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", func(*orgFixture) any {
 		return api.SendDigestRequest{To: api.Recipients}
 	}).with(func(from, to *orgFixture) []attack {
@@ -1009,6 +1033,9 @@ type orgFixture struct {
 	// One of the Organization digest's extra addresses.
 	orgExtraAddressID uuid.UUID
 	orgExtraAddress   string
+	// One of Organization admin email's extra addresses.
+	adminExtraAddressID uuid.UUID
+	adminExtraAddress   string
 }
 
 // subscriptionOn is a Subscription to Expired on the fixture's claimed app
@@ -1047,6 +1074,7 @@ func (f *orgFixture) secrets() []string {
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
 		f.orgExtraAddressID.String(), f.orgExtraAddress,
+		f.adminExtraAddressID.String(), f.adminExtraAddress,
 		f.vaultID.String(), f.vaultName,
 		f.keyVaultConnectionID.String(), f.keyVaultConnectionName, f.keyVaultClientID.String(), f.keyVaultClientSecret(),
 	}
@@ -1141,6 +1169,12 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.AddOrganizationDigestExtraAddressRequest{Address: f.orgExtraAddress, Version: api.OrganizationDigestExtraVersionAdmin})
 		wantStatus(t, res, http.StatusCreated)
 		f.orgExtraAddressID = decode[api.OrganizationDigestExtraAddressAdded](t, res).ExtraAddress.Id
+		// And Organization admin email has one.
+		f.adminExtraAddress = "admins-" + f.slug + "@" + notify.AddressDomain(f.mail.SenderMailbox)
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/organization-admin-email/addresses",
+			api.AddOrganizationAdminExtraAddressRequest{Address: f.adminExtraAddress})
+		wantStatus(t, res, http.StatusCreated)
+		f.adminExtraAddressID = decode[api.OrganizationAdminExtraAddressAdded](t, res).ExtraAddress.Id
 		// A second Team, which the member has asked to join. Bravo's member
 		// never signs in, so the request goes straight in.
 		f.joinTeamName = f.teamName + " Joiners"

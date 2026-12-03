@@ -132,7 +132,7 @@ func TestFootersSayWhy(t *testing.T) {
 // extra address is told which role can remove it, and to write to the
 // contact when there is one, and links nowhere it would have to sign in.
 func TestFooterChoice(t *testing.T) {
-	extra := []ReasonKind{ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress}
+	extra := []ReasonKind{ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress}
 	for _, kind := range Reasons {
 		for _, g := range append([]Group{GroupNone}, Groups...) {
 			for _, owner := range []bool{false, true} {
@@ -211,6 +211,13 @@ func TestFooterChoice(t *testing.T) {
 			footerContext{Organization: "Contoso", Contact: sampleContact},
 			"because an Organization admin of Contoso added this address to the Organization digest",
 			"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.", ""},
+		{"Organization admin email's extra address", Reason{Kind: ReasonOrganizationAdminAddress}, contoso,
+			"because an Organization admin of Contoso added this address to the Organization admins’ notifications",
+			"To stop these emails, ask an Organization admin of Contoso to remove it.", ""},
+		{"Organization admin email's extra address, with a contact", Reason{Kind: ReasonOrganizationAdminAddress},
+			footerContext{Organization: "Contoso", Contact: sampleContact},
+			"because an Organization admin of Contoso added this address to the Organization admins’ notifications",
+			"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.", ""},
 		{"extra address of no Team Lookout knows", Reason{Kind: ReasonTeamAddress}, contoso,
 			"because a Team owner added this address to a Team’s notifications",
 			"To stop these emails, ask an Organization admin of Contoso to remove it.", ""},
@@ -280,6 +287,8 @@ func TestFooterLinks(t *testing.T) {
 			Reason{Kind: ReasonTeamRecipient, TeamName: "Payments"}, sampleContext, []string{open}},
 		{"Organization digest's extra address", KindOrganizationDigest, extraAddressDigest(),
 			Reason{Kind: ReasonOrganizationDigestAddress}, contact, []string{open}},
+		{"Organization admin email's extra address", KindCheckFailing, CheckFailingData{CheckData: CheckData{OrganizationName: "Contoso"}},
+			Reason{Kind: ReasonOrganizationAdminAddress}, contact, []string{open}},
 		{"first notice", KindExtraAddressAdded, extraAddressAdded, Reason{Kind: ReasonTeamAddress, TeamName: "Payments"}, sampleContext,
 			[]string{open}},
 		{"Team member, without a base URL", KindTeamDigest, digest, member, sendContext{OrgSlug: "contoso", TeamID: sampleTeamID},
@@ -307,8 +316,9 @@ func TestFooterLinks(t *testing.T) {
 // extraAddressReasons are the reasons an email reaches an extra address
 // for, and the kinds that can reach one for each: a Team's gets the Team's
 // email (GroupOf) and its first notice; a Rotation binding's the binding's
-// events (explicitReason) and its first notice; and the Organization
-// digest's the digest and its first notice.
+// events (explicitReason) and its first notice; the Organization digest's
+// the digest and its first notice; and Organization admin email's its
+// kinds (AdminGroupOf) and its first notice.
 func extraAddressReasons(k Kind) []ReasonKind {
 	var out []ReasonKind
 	if GroupOf(k) != GroupNone || k == KindExtraAddressAdded {
@@ -319,6 +329,9 @@ func extraAddressReasons(k Kind) []ReasonKind {
 	}
 	if k == KindOrganizationDigest || k == KindExtraAddressAdded {
 		out = append(out, ReasonOrganizationDigestAddress)
+	}
+	if AdminGroupOf(k) != GroupNone || k == KindExtraAddressAdded {
+		out = append(out, ReasonOrganizationAdminAddress)
 	}
 	return out
 }
@@ -364,7 +377,7 @@ func TestExtraAddressesGetNoPersonOrManageLink(t *testing.T) {
 					t.Fatal(err)
 				}
 				reason := Reason{Kind: r, TeamName: "Payments"}
-				if r == ReasonOrganizationDigestAddress {
+				if r == ReasonOrganizationDigestAddress || r == ReasonOrganizationAdminAddress {
 					reason.TeamName = ""
 				}
 				sc := sampleContext
@@ -395,7 +408,7 @@ func TestExtraAddressesGetNoPersonOrManageLink(t *testing.T) {
 			}
 		}
 	}
-	for _, r := range []ReasonKind{ReasonTeamAddress, ReasonTeamRecipient, ReasonOrganizationDigestAddress} {
+	for _, r := range []ReasonKind{ReasonTeamAddress, ReasonTeamRecipient, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress} {
 		if checked[r] == 0 {
 			t.Errorf("no sample can reach a %s", r)
 		}
@@ -423,6 +436,9 @@ func TestListUnsubscribe(t *testing.T) {
 			"mailto:lookout-admins@contoso.example?subject=Remove%20it-stakeholders%40contoso.example%20from%20the%20Payments%20Team%27s%20notifications"},
 		{"Organization digest's", Reason{Kind: ReasonOrganizationDigestAddress}, withContact, to, "",
 			"mailto:lookout-admins@contoso.example?subject=Remove%20it-stakeholders%40contoso.example%20from%20Contoso%27s%20Organization%20digest"},
+		{"Organization admin email's", Reason{Kind: ReasonOrganizationAdminAddress}, withContact, "it-admins@contoso.example", "",
+			"mailto:lookout-admins@contoso.example?subject=Remove%20it-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20notifications"},
+		{"Organization admin email's, without a contact", Reason{Kind: ReasonOrganizationAdminAddress}, contoso, to, "", ""},
 		{"Rotation binding's", Reason{Kind: ReasonTeamRecipient, TeamName: "Payments"}, withContact, "vendor-ops@contoso.example", "Payroll API",
 			"mailto:lookout-admins@contoso.example?subject=Remove%20vendor-ops%40contoso.example%20from%20a%20Rotation%20binding%20of%20Payroll%20API"},
 		{"Rotation binding's, its app registration unknown", Reason{Kind: ReasonTeamRecipient, TeamName: "Payments"}, withContact, to, "",
@@ -461,7 +477,7 @@ func TestListUnsubscribeSurvivesCompose(t *testing.T) {
 	}
 	sc := sampleContext
 	sc.Contact = sampleContact
-	for _, r := range []ReasonKind{ReasonTeamAddress, ReasonTeamRecipient, ReasonOrganizationDigestAddress} {
+	for _, r := range []ReasonKind{ReasonTeamAddress, ReasonTeamRecipient, ReasonOrganizationDigestAddress, ReasonOrganizationAdminAddress} {
 		msg, err := render(KindRotated, raw, "vendor-ops@contoso.example", Reason{Kind: r, TeamName: evil}, sc, sampleNow)
 		if err != nil {
 			t.Fatal(err)
@@ -682,6 +698,7 @@ func TestExplicitReasons(t *testing.T) {
 		{KindOrganizationDigest, DigestData{ToExtraAddresses: true}, ReasonOrganizationDigestAddress},
 		{KindOrganizationDigest, DigestData{}, ReasonOrganizationDigest},
 		{KindExtraAddressAdded, ExtraAddressAddedData{List: ExtraAddressListOrganizationDigest}, ReasonOrganizationDigestAddress},
+		{KindExtraAddressAdded, ExtraAddressAddedData{List: ExtraAddressListOrganizationAdmins}, ReasonOrganizationAdminAddress},
 		{KindExtraAddressAdded, ExtraAddressAddedData{TeamName: "Payments"}, ReasonTeamAddress},
 		{KindRotated, DigestData{ToExtraAddresses: true}, ReasonTeamRecipient},
 	} {

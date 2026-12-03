@@ -65,6 +65,27 @@ const (
 	OrganizationExtraAddressSettingsChanged Action = "organization.extra_address_settings_changed"
 )
 
+// Actions on Organization admin email's extra addresses (package
+// extraaddress), by Organization admins only. Each targets the Organization
+// and names no Team, so only Organization admins, who read the audit log,
+// see them. details.extraAddressId is the extra address's ID and
+// details.address the address, as it was added.
+const (
+	// OrganizationAdminExtraAddressAdded is an extra address added to
+	// Organization admin email. details.receives is which of its groups it
+	// gets ({routine, attention, claimRequests}), and details.noticeSent
+	// whether Lookout sent it the first notice: it doesn't when it sent the
+	// address one in the last day.
+	OrganizationAdminExtraAddressAdded Action = "organization.admin_extra_address_added"
+	// OrganizationAdminExtraAddressChanged is a change to which groups of
+	// Organization admin email an extra address gets: details.from and
+	// details.to.
+	OrganizationAdminExtraAddressChanged Action = "organization.admin_extra_address_changed"
+	// OrganizationAdminExtraAddressRemoved is an extra address removed from
+	// Organization admin email. details.receives is what it got until then.
+	OrganizationAdminExtraAddressRemoved Action = "organization.admin_extra_address_removed"
+)
+
 // Actions on Team members' choices about their Teams' email.
 const (
 	// TeamEmailOptOutChanged is a Team member, or Team owner, turning one

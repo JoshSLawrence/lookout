@@ -67,6 +67,25 @@ func (r Receives) Of(g notify.Group) bool {
 	return false
 }
 
+// AdminReceives is which groups of Organization admin email
+// (notify.AdminGroups) one of its extra addresses gets.
+type AdminReceives struct {
+	Routine, Attention, ClaimRequests bool
+}
+
+// Of reports whether r includes group g.
+func (r AdminReceives) Of(g notify.Group) bool {
+	switch g {
+	case notify.GroupRoutine:
+		return r.Routine
+	case notify.GroupAttention:
+		return r.Attention
+	case notify.GroupClaimRequests:
+		return r.ClaimRequests
+	}
+	return false
+}
+
 // effective is what a member gets, given the groups they have Opt-outs of.
 func effective(digestOff, routineOff, attentionOff bool) Receives {
 	return Receives{Digest: !digestOff, Routine: !routineOff, Attention: !attentionOff}

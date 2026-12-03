@@ -26,8 +26,8 @@ type Object struct {
 // name them.
 const (
 	// ObjectExtraAddress is an extra address: a Team's, shown on its
-	// Notifications tab, or one of the Organization digest's, shown on the
-	// Extra addresses page.
+	// Notifications tab, one of the Organization digest's, shown on the
+	// Extra addresses page, or one of Organization admin email's.
 	ObjectExtraAddress = "extra_address"
 	// ObjectTeamSettings is a Team's Defaults and its Team digest, on its
 	// Defaults and Notifications tabs, by the Team's ID.

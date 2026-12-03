@@ -550,6 +550,18 @@ type Organization struct {
 	ListSyncIntervalSeconds               int32
 }
 
+type OrganizationAdminExtraAddress struct {
+	ID                    uuid.UUID
+	OrganizationID        uuid.UUID
+	Address               string
+	AddressKey            string
+	ReceivesRoutine       bool
+	ReceivesAttention     bool
+	ReceivesClaimRequests bool
+	AddedBy               *uuid.UUID
+	CreatedAt             time.Time
+}
+
 type OrganizationDefault struct {
 	OrganizationID                   uuid.UUID
 	LifetimeDays                     int32

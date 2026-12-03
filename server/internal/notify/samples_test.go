@@ -604,6 +604,15 @@ func samples() []sample {
 		{"orphan_reported_extra_address", KindOrphanReported, orphanReported},
 		{"organization_digest_extra_address_contact", KindOrganizationDigest, extraAddressDigest()},
 		{"extra_address_added_contact", KindExtraAddressAdded, extraAddressAdded},
+		// Organization admin email's extra address: a failing connection,
+		// without and with the Notification contact, and the first notice,
+		// with the contact.
+		{"check_failing_admin_address", KindCheckFailing, connFailing},
+		{"check_failing_admin_address_contact", KindCheckFailing, connFailing},
+		{"extra_address_added_organization_admins", KindExtraAddressAdded, extraAddressOrganizationAdmins},
+		// A claim request to one, which names the requester by role and
+		// leaves the justification to the Requests page.
+		{"claim_request_submitted_admin_address", KindClaimRequestSubmitted, claimSubmitted},
 	}
 }
 
@@ -627,6 +636,8 @@ var sampleWithContact = map[string]bool{
 	"orphan_reported_extra_address":             true,
 	"organization_digest_extra_address_contact": true,
 	"extra_address_added_contact":               true,
+	"check_failing_admin_address_contact":       true,
+	"extra_address_added_organization_admins":   true,
 }
 
 // sampleTeamOwners are the samples whose Team member is a Team owner.
@@ -669,6 +680,17 @@ var extraAddressOrganizationDigest = ExtraAddressAddedData{
 	ByOrganizationAdmin: true, Digest: true, DigestSchedule: "Weekly, on Mondays at 08:00 (Europe/London)",
 	Version: ExtraAddressAdmin,
 }
+
+// extraAddressOrganizationAdmins is the first notice to an extra address
+// added to Organization admin email, as it starts: Needs attention only.
+var extraAddressOrganizationAdmins = ExtraAddressAddedData{
+	List: ExtraAddressListOrganizationAdmins, OrganizationName: "Contoso", Address: sampleAdminAddress,
+	ByOrganizationAdmin: true, Attention: true,
+}
+
+// sampleAdminAddress is the Organization admin email extra address the
+// samples with that reason go to.
+const sampleAdminAddress = "it-admins@contoso.example"
 
 // extraAddressDigest is the Admin version of the Organization digest as an
 // Organization admin sent it on demand to the Organization digest's extra
@@ -716,6 +738,8 @@ func sampleRecipient(s sample) string {
 		return sampleExtraAddress
 	case ReasonTeamRecipient:
 		return sampleBindingAddress
+	case ReasonOrganizationAdminAddress:
+		return sampleAdminAddress
 	}
 	return sampleTo
 }
@@ -765,6 +789,11 @@ var sampleReasons = map[string]Reason{
 	"rotated_extra_address_contact":             {Kind: ReasonTeamRecipient, TeamName: "Payments"},
 	"orphan_reported_extra_address":             {Kind: ReasonTeamRecipient, TeamName: "Payments"},
 	"organization_digest_extra_address_contact": {Kind: ReasonOrganizationDigestAddress},
+	// Organization admin email's extra address.
+	"check_failing_admin_address":             {Kind: ReasonOrganizationAdminAddress},
+	"check_failing_admin_address_contact":     {Kind: ReasonOrganizationAdminAddress},
+	"extra_address_added_organization_admins": {Kind: ReasonOrganizationAdminAddress},
+	"claim_request_submitted_admin_address":   {Kind: ReasonOrganizationAdminAddress},
 }
 
 // sampleReason is why s went to sampleTo: sampleReasons', or the usual

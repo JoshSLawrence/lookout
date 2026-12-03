@@ -127,6 +127,7 @@ export const deliveryReasonLabel: Record<NonNullable<NotificationDelivery["reaso
   organization_admin: "Organization admin",
   organization_digest: "Organization digest",
   organization_digest_address: "Organization digest extra address",
+  organization_admin_address: "Organization admin extra address",
   invitee: "Invitee",
   requester: "Requester",
   test: "Test recipient",
