@@ -697,7 +697,7 @@ function MemberActions({
             setRemoving(true);
           }}
         >
-          Remove
+          Remove…
         </DropdownMenuItem>
       </DropdownMenu>
       <Dialog

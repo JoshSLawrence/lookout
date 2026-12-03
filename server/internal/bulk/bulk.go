@@ -786,7 +786,8 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		if Status(row.Status) != StatusPrepared {
 			return nil
 		}
-		if s.Now().After(row.PreparedAt.Add(PreparedFor)) {
+		// By the database's clock, which set prepared_at, not the app's.
+		if row.Now.After(row.PreparedAt.Add(PreparedFor)) {
 			return ErrExpired
 		}
 		action := Action(row.Action)

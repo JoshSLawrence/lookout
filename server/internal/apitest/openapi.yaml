@@ -9796,7 +9796,7 @@ components:
         failingBindingCount:
           type: integer
           minimum: 0
-          description: How many of those are failing.
+          description: How many Rotation bindings at its vault URI are failing, whether they're on it or reach it as an unregistered vault.
         unregisteredBindingCount:
           type: integer
           minimum: 0

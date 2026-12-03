@@ -34,15 +34,18 @@ const (
 	sampleBindingRowURL = sampleAppRegURL + "?binding=" + sampleBindingID
 	// Key IDs that look made up, so secret scanning doesn't take
 	// "Key ID: <random-looking UUID>" in a golden file for a credential.
-	sampleKeyID        = "5f0c0000-0000-4000-8000-000000000001"
-	sampleOldKeyID     = "9a8b0000-0000-4000-8000-000000000002"
-	sampleVaultURI     = "https://contoso-payments.vault.azure.net/"
-	sampleSecretName   = "payroll-client-secret"
-	sampleEntraConn    = "the Entra connection of Contoso"
-	sampleEntraConnURL = sampleBaseURL + "/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005"
-	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
-	sampleVaultConnURL = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
-	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
+	sampleKeyID      = "5f0c0000-0000-4000-8000-000000000001"
+	sampleOldKeyID   = "9a8b0000-0000-4000-8000-000000000002"
+	sampleVaultURI   = "https://contoso-payments.vault.azure.net/"
+	sampleSecretName = "payroll-client-secret"
+	// sampleRegisteredVault is the Registered vault at sampleVaultURI, which
+	// a binding's subject names first.
+	sampleRegisteredVault = "contoso-payments-prod"
+	sampleEntraConn       = "the Entra connection of Contoso"
+	sampleEntraConnURL    = sampleBaseURL + "/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005"
+	sampleMailConnURL     = sampleBaseURL + "/o/contoso/email"
+	sampleVaultConnURL    = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
+	sampleTeamListURL     = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
 	// sampleGraphRefused is the last error of a rotation that Microsoft
 	// Graph refused, which ends with what Graph said, as it said it.
 	sampleGraphRefused = "Microsoft Graph didn't create the client secret. Lookout tries again. " +
@@ -107,7 +110,7 @@ func samples() []sample {
 
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, RegisteredVault: sampleRegisteredVault,
 		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID, SupersededExpiresAt: &expiry,
 		AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
@@ -273,7 +276,7 @@ func samples() []sample {
 	failingSoon, failingNow := at(2, 0), at(1, 0)
 	rotationFailed := RotationFailedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3,
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, RegisteredVault: sampleRegisteredVault, Failures: 3,
 		Error: "Key Vault answered HTTP 403 (Forbidden): " + sampleEntraConn + " can't set secrets in contoso-payments.\n" +
 			"Grant it the Key Vault Secrets Officer role on the vault, or add it to an access policy with Set on secrets, then force a rotation.",
 		CurrentExpiresAt: &failingSoon, AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
@@ -401,6 +404,7 @@ func samples() []sample {
 		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
 		{"rotation_failed_expired", KindRotationFailed, rotationFailedExpired},
 		{"rotation_failed_expiry_unknown", KindRotationFailed, rotationFailedUnknown},
+		// On an unregistered vault, its subject names the vault by its host.
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,

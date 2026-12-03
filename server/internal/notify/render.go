@@ -133,6 +133,10 @@ type RotatedData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// NewKeyID is the new current client secret's, which expires at
 	// ExpiresAt.
 	NewKeyID  string    `json:"newKeyId"`
@@ -170,6 +174,10 @@ type RotationFailedData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// Failures is how many rotations in a row have failed.
 	Failures int `json:"failures"`
 	// Error says what failed and what to do about it.
@@ -404,6 +412,10 @@ type BrokenBindingData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// MissingKeyID is the current client secret's, which has gone from
 	// Entra.
 	MissingKeyID string `json:"missingKeyId"`
@@ -673,6 +685,25 @@ var funcs = map[string]any{
 	// digits writes a number with a comma between each group of three
 	// digits: "1,980".
 	"digits": groupDigits,
+	// binding names a Rotation binding as the app does, vault first:
+	// (binding .RegisteredVault .VaultURI .KeyVaultSecretName) is
+	// "contoso-prod / test-secret".
+	"binding": bindingName,
+}
+
+// bindingName is a Rotation binding's name, as the app's bindingLabel has
+// it (#398): its vault, then its Key Vault secret's name, as
+// "contoso-prod / test-secret". The vault is its Registered vault's name,
+// or else its vault URI's host; with neither, the secret's name is alone.
+func bindingName(registeredVault, vaultURI, keyVaultSecretName string) string {
+	vault := registeredVault
+	if vault == "" {
+		vault = strings.TrimSuffix(strings.TrimPrefix(vaultURI, "https://"), "/")
+	}
+	if vault == "" {
+		return keyVaultSecretName
+	}
+	return vault + " / " + keyVaultSecretName
 }
 
 func formatExemption(e *ExemptionNote) string {
@@ -866,7 +897,9 @@ type sendContext struct {
 	TeamID    string
 	TeamOwner bool
 	// WithholdError leaves out why a rotation failed (RotationFailedData),
-	// for a recipient who may not know (mayKnowVault).
+	// and the name of a binding's Registered vault, which names it by its
+	// vault URI's host instead, for a recipient who may not know which vault
+	// it's on (mayKnowVault; ADR-0013).
 	WithholdError bool
 }
 
@@ -890,8 +923,15 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
-	if d, ok := data.(*RotationFailedData); ok && sc.WithholdError {
-		d.Error = withheldError
+	if sc.WithholdError {
+		switch d := data.(type) {
+		case *RotationFailedData:
+			d.Error, d.RegisteredVault = withheldError, ""
+		case *RotatedData:
+			d.RegisteredVault = ""
+		case *BrokenBindingData:
+			d.RegisteredVault = ""
+		}
 	}
 	// Every kind's data names its Organization, which the frame shows, and
 	// a Rotation binding's kinds its app registration, which an extra

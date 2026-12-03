@@ -1428,9 +1428,9 @@ func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
 	// A rotation of the Team's after the period: the next digest's, which
 	// the link's period leaves out.
 	h.exec(`INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
-			app_registration_id, team_id, entra_tenant_id, created_at)
+			app_registration_id, team_id, entra_tenant_id, details, created_at)
 		SELECT organization_id, NULL, 'system', 'rotation_binding.rotated', 'rotation_binding', $2::text,
-			app_registration_id, team_id, entra_tenant_id, $3
+			app_registration_id, team_id, entra_tenant_id, details, $3
 		FROM audit_entries WHERE action = 'rotation_binding.rotated' AND team_id = $1 LIMIT 1`,
 		o.payments.Id, uuid.NewString(), d.PeriodEnd.Add(time.Hour))
 	var link string

@@ -1,1 +1,1 @@
-Rotation failed: Payroll API → payroll-client-secret
+Rotation failed: Payroll API → contoso-payments-prod / payroll-client-secret

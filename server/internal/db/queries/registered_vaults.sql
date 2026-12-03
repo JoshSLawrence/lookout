@@ -23,6 +23,7 @@ WHERE v.organization_id = @organization_id AND v.id = @id;
 -- The Organization's Registered vaults, or only the one with this id, with
 -- each one's connection, and the Rotation bindings at its vault URI,
 -- counted: those on it, and those that reach it as an unregistered vault.
+-- failing counts both, as a part of the total the vault's page shows.
 -- last_written_at is the last write by a binding on it; one moved there
 -- that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
 SELECT sqlc.embed(v), coalesce(k.display_name, t.display_name)::text AS connection_name,
@@ -33,7 +34,7 @@ LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.orga
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 CROSS JOIN LATERAL (
     SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
-        count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
+        count(*) FILTER (WHERE b.state = 'failing')::bigint AS failing,
         count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered
     FROM rotation_bindings b
     WHERE b.organization_id = v.organization_id AND b.vault_uri = v.vault_uri

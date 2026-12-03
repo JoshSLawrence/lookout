@@ -791,7 +791,7 @@ describe("Teams", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
     expect(dialog).toHaveAccessibleDescription(
       "Dana Invitee leaves the Payments Team. You can add them back.",
@@ -824,7 +824,7 @@ describe("Teams", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove Dana Invitee" }));
     // Escape while it's being sent leaves the dialog, to say how it ends.
@@ -948,7 +948,7 @@ describe("Teams", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
     const verb = within(dialog).getByRole("button", { name: "Remove Dana Invitee" });
     await userEvent.click(verb);
@@ -2774,7 +2774,7 @@ describe("A Team's Members tab (#391)", () => {
       ).toBeNull();
       const menu = within(row).getByRole("button", { name: "More actions for Dana Invitee" });
       await userEvent.click(menu);
-      expect(await screen.findByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
+      expect(await screen.findByRole("menuitem", { name: "Remove…" })).toBeInTheDocument();
       await userEvent.click(screen.getByRole("menuitem", { name: "Make Team owner…" }));
       const dialog = await screen.findByRole("dialog", {
         name: "Make Dana Invitee a Team owner of Payments?",
@@ -2855,7 +2855,7 @@ describe("A Team's Members tab (#391)", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "More actions for Member 03" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     const before = asked.length;
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Member 03" }),

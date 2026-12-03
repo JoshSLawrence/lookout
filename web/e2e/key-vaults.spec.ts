@@ -714,7 +714,9 @@ test("the Vaults and Entra connections tables line up their counts, and are bloc
   const other = vaultsTable.getByRole("row", { name: /^Shared platform/ });
   const noTeam = vaultsTable.getByRole("row", { name: /^Analytics/ });
   const oneTeam = vaultsTable.getByRole("row", { name: /^Identity/ });
-  const failing = row.getByText("8 failing", { exact: true });
+  // Failing counts the unregistered ones too, so it says of how many: 48
+  // on the vault and 3 that reach it unregistered (#491).
+  const failing = row.getByText("8 of 51 failing", { exact: true });
   /** How far a table scrolls sideways in its box. */
   const scrolls = (table: typeof vaultsTable) =>
     table.evaluate((t) => {

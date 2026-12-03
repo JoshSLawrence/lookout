@@ -153,6 +153,6 @@ test("subscribe to a master list filter, and get emailed when a matching event h
 
   // Dana, who isn't on the Team, is emailed through her Subscription.
   expect(await emailTo(request, "dana@fabrikam.example", "Rotated", org.name)).toBe(
-    "Rotated: Contoso HR Portal → contoso-hr-portal-client-secret",
+    `Rotated: Contoso HR Portal → e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret`,
   );
 });

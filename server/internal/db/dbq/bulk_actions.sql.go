@@ -662,7 +662,7 @@ func (q *Queries) ListRunningBulkActionIDs(ctx context.Context) ([]uuid.UUID, er
 }
 
 const lockBulkAction = `-- name: LockBulkAction :one
-SELECT id, account_id, action, status, prepared_at
+SELECT id, account_id, action, status, prepared_at, now()::timestamptz AS now
 FROM bulk_actions
 WHERE organization_id = $1 AND id = $2
 FOR UPDATE
@@ -679,9 +679,11 @@ type LockBulkActionRow struct {
 	Action     string
 	Status     string
 	PreparedAt time.Time
+	Now        time.Time
 }
 
 // Locks one of the Organization's bulk actions until the transaction ends.
+// now is the database's clock, which set prepared_at, to compare it with.
 func (q *Queries) LockBulkAction(ctx context.Context, arg LockBulkActionParams) (LockBulkActionRow, error) {
 	row := q.db.QueryRow(ctx, lockBulkAction, arg.OrganizationID, arg.ID)
 	var i LockBulkActionRow
@@ -691,6 +693,7 @@ func (q *Queries) LockBulkAction(ctx context.Context, arg LockBulkActionParams) 
 		&i.Action,
 		&i.Status,
 		&i.PreparedAt,
+		&i.Now,
 	)
 	return i, err
 }

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -251,15 +252,15 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 		if t.BindingID != nil {
 			entry.TargetType, entry.TargetID = audit.TargetRotationBinding, t.BindingID.String()
 			entry.Details["bindingId"] = t.BindingID.String()
-			if target.BindingVaultUri != nil && target.BindingKeyVaultSecretName != nil {
-				entry.Details["vaultUri"], entry.Details["keyVaultSecretName"] = *target.BindingVaultUri, *target.BindingKeyVaultSecretName
-			}
-			// Its Registered vault names it first, for its Team and
-			// Organization admins (audit.TeamDetails); null on an
-			// unregistered vault.
-			entry.Details["registeredVaultId"], entry.Details["registeredVault"] = nil, nil
-			if v := target.BindingRegisteredVaultID; v != nil && target.BindingRegisteredVaultName != nil {
-				entry.Details["registeredVaultId"], entry.Details["registeredVault"] = v.String(), *target.BindingRegisteredVaultName
+			// The binding, as every entry that names one has it
+			// (audit.BindingDetails). GetNoteTarget found it, so it has
+			// both.
+			if uri, name := target.BindingVaultUri, target.BindingKeyVaultSecretName; uri != nil && name != nil {
+				maps.Copy(entry.Details, audit.BindingDetails(audit.BindingRef{
+					AppRegistrationID: t.AppRegistrationID, AppRegistration: target.AppRegistrationName,
+					VaultURI: *uri, KeyVaultSecretName: *name, Team: target.TeamName,
+					RegisteredVaultID: target.BindingRegisteredVaultID, RegisteredVault: target.BindingRegisteredVaultName,
+				}))
 			}
 		}
 		return audit.Record(ctx, q, entry)
