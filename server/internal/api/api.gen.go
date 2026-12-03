@@ -4505,7 +4505,7 @@ type RegisteredVaultBinding struct {
 	AppRegistrationName string             `json:"appRegistrationName"`
 	ConsecutiveFailures int                `json:"consecutiveFailures"`
 
-	// CurrentClientSecret Its current client secret, the one most recently written to its Key Vault secret.
+	// CurrentClientSecret Its current client secret, the one the binding manages now.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
 	// Effective The values it rotates with now. Null if they no longer resolve.
@@ -4749,8 +4749,7 @@ type RotationBinding struct {
 	// AwaitingFirstClientSecret Whether it has no client secret yet: it was created with a new
 	// client secret, and no rotation has written one to its Key Vault
 	// secret. Its first rotation is queued, in progress, or failed and
-	// retried, as `rotation`, `lastError` and `state` say. Nothing is
-	// in the vault from it until then.
+	// retried, as `rotation`, `lastError` and `state` say.
 	AwaitingFirstClientSecret bool `json:"awaitingFirstClientSecret"`
 
 	// BlockedExtraRecipients Those of `extraRecipients` outside the Organization's Allowed
@@ -4763,8 +4762,8 @@ type RotationBinding struct {
 	ConsecutiveFailures int        `json:"consecutiveFailures"`
 	CreatedAt           time.Time  `json:"createdAt"`
 
-	// CurrentClientSecret Its current client secret, the one most recently written to its
-	// Key Vault secret. Null while `awaitingFirstClientSecret`.
+	// CurrentClientSecret Its current client secret, the one the binding manages now. Null
+	// while `awaitingFirstClientSecret`.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
 	// Effective The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.

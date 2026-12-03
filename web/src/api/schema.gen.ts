@@ -5416,7 +5416,7 @@ export interface components {
             rotation: components["schemas"]["RotationInProgress"] | null;
             /** @description The values it rotates with now. Null if they no longer resolve. */
             effective: components["schemas"]["EffectiveValues"] | null;
-            /** @description Its current client secret, the one most recently written to its Key Vault secret. */
+            /** @description Its current client secret, the one the binding manages now. */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has. */
             registered: boolean;
@@ -6382,16 +6382,15 @@ export interface components {
             /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
             rotation: components["schemas"]["RotationInProgress"] | null;
             /**
-             * @description Its current client secret, the one most recently written to its
-             *     Key Vault secret. Null while `awaitingFirstClientSecret`.
+             * @description Its current client secret, the one the binding manages now. Null
+             *     while `awaitingFirstClientSecret`.
              */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /**
              * @description Whether it has no client secret yet: it was created with a new
              *     client secret, and no rotation has written one to its Key Vault
              *     secret. Its first rotation is queued, in progress, or failed and
-             *     retried, as `rotation`, `lastError` and `state` say. Nothing is
-             *     in the vault from it until then.
+             *     retried, as `rotation`, `lastError` and `state` say.
              */
             awaitingFirstClientSecret: boolean;
             /** @description Newest first. */

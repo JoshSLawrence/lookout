@@ -14,7 +14,6 @@ import {
 } from "../api/client";
 import {
   orgDefaultsQuery,
-  orgQuery,
   setTeamRotationDefaults,
   teamKeyVaultsQuery,
   teamRotationDefaultsQuery,
@@ -24,6 +23,7 @@ import { vaultUriProblem } from "../bindings";
 import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
 import { describeOverride, plural } from "../labels";
 import { validateTeamDefaults, type LifetimeDays } from "../rotationPolicy";
+import { useOrg } from "../useOrg";
 import { VaultPicker } from "./KeyVaults";
 import { RotationValueList } from "./RotationValues";
 import {
@@ -343,7 +343,7 @@ function TeamDefaultsForm({
   // What locking a value would clear. If it doesn't load, the tab can't
   // say, but saving still works.
   const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
-  const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
+  const orgName = useOrg().name;
   const savedValues = valuesOf(saved);
   // The version the person's changes started from, from their first change
   // until nothing is unsaved: a save sends it, so one that someone else's

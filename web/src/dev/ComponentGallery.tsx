@@ -768,6 +768,16 @@ function Tables() {
         <StackedTable label="Example audit log, 360px wide" />
       </div>
       <StackedTable label="Example audit log" className="mt-4" />
+      <p className="mt-4 mb-2 text-sm text-fg-2">Stacked and loading, in a 360px box.</p>
+      <div className="max-w-[360px]">
+        <Table
+          head={["When", "Who", { label: "What", className: "w-full" }]}
+          label="Example audit log loading, 360px wide"
+          stack
+        >
+          <SkeletonRows columns={3} />
+        </Table>
+      </div>
       <p className="mt-4 mb-2 text-sm text-fg-2">
         Numeric headings wrap to two lines rather than widening the table, and the name’s column
         takes the spare width. Words only a screen reader hears stay inside the container, so a

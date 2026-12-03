@@ -137,7 +137,7 @@ Isolation tests (`isolation_test.go`) cover every new route; non-members get 404
 
 ### 1.6 UI
 
-**Requests page** (`/o/:slug/requests`, every member). Page header "Requests" with description: "Claim requests for app registrations a Team isn't an Entra owner of, and Membership requests from people who want to join a Team. You see what you can decide, what you submitted, and what's been decided." Pills: `3 to decide` (warning, dot) when > 0.
+**Requests page** (`/o/:slug/requests`, every member). Page header "Requests" with description: "Requests to claim an app registration or join a Team." Pills: `3 to decide` (warning, dot) when > 0.
 
 - `Tabs` (routed via `?tab=`): **To decide** (count) · **Yours** (count) · **Decided**.
 - Filter chips: All · Claim requests · Membership requests; `role="status"` line "3 requests · Membership requests" above the table.

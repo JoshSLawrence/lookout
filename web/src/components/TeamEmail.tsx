@@ -214,12 +214,11 @@ export function YourTeamsEmail({
           {owned.length > 0 && (
             <p className="flex items-start gap-2.5 border-t border-border px-[18px] py-3 text-[12.5px] text-fg-2">
               <Lock aria-hidden size={14} className="mt-0.5 shrink-0 text-fg-3" />
-              {/* A Team's name with no spaces breaks rather than widening the page. */}
-              <span className="min-w-0 [overflow-wrap:anywhere]">
+              {/* It names no Team: each Team owner's row says so in its Pill. */}
+              <span className="min-w-0">
                 <strong className="font-semibold text-fg">Always sent:</strong> Membership requests
-                and Claim request decisions for {listOf(owned.map((t) => t.team.name))}, because
-                you’re a Team owner there. A Team digest you send yourself with Send now always
-                arrives too.
+                and Claim request decisions for the Teams you own. A Team digest you send yourself
+                with Send now always arrives too.
               </span>
             </p>
           )}

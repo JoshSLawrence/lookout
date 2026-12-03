@@ -29,14 +29,19 @@ export function Loading({ label = "Loading…", lines = 3 }: { label?: string; l
   );
 }
 
-/** Skeleton rows for a Table that's loading, under its real header. */
+/**
+ * Skeleton rows for a Table that's loading, under its real header. In a
+ * stacked Table, under 640px of its width, each cell after the first is
+ * 6px under the one before, as a stacked Table's cells have no padding; a
+ * table cell's margin does nothing otherwise.
+ */
 export function SkeletonRows({ columns, rows = 3 }: { columns: number; rows?: number }) {
   return (
     <>
       {Array.from({ length: rows }, (_, r) => (
         <tr key={r} aria-hidden>
           {Array.from({ length: columns }, (_, c) => (
-            <td key={c} className="px-2.5 py-[9px]">
+            <td key={c} className={cx("px-2.5 py-[9px]", c > 0 && "@max-[40rem]:mt-1.5")}>
               <Skeleton className={cx("h-4", c === 0 ? "w-3/4" : "w-1/2")} />
             </td>
           ))}

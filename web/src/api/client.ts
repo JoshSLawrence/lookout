@@ -176,6 +176,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether error is the API's 404: what was asked for isn't there, or isn't the reader's. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/**
+ * Whether a detail page shows why q failed in place of itself: when
+ * nothing has loaded, or what had is gone (a 404). A reload that fails for
+ * a moment otherwise leaves the page, and any dialog open on it, as it was,
+ * with why under its header.
+ */
+export function loadFailed(q: { data: unknown; error: Error | null }): boolean {
+  return q.error !== null && (q.data === undefined || isNotFound(q.error));
+}
+
 /**
  * Thrown when the API answers 422: the values break one or more rules. Each
  * violation names its field and rule, and says how to fix it.

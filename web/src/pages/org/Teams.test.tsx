@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
+import { memberQuery } from "../../api/queries";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -1479,6 +1480,34 @@ describe("Teams", () => {
     expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(8);
   });
 
+  it("keeps a member's page, and an open dialog, when a reload fails, and gives way once they've gone", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+    );
+    const { queryClient } = renderApp(`/o/contoso/members/${blake.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from Organization…" }));
+    const dialog = screen.getByRole("dialog");
+    const reload = () =>
+      act(() =>
+        queryClient.refetchQueries({ queryKey: memberQuery("contoso", blake.id).queryKey }),
+      );
+
+    server.use(handlers.memberError(500, "internal", "They couldn’t be reloaded."));
+    await reload();
+    expect(await screen.findByText("They couldn’t be reloaded.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Blake Member", hidden: true }),
+    ).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+
+    server.use(handlers.memberError(404, "not_found", "There’s no such member."));
+    await reload();
+    expect(await screen.findByRole("heading", { name: "Member not found" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("previews a Team ownership transfer, then applies it", async () => {
     const transfer: OwnershipTransfer = {
       source: blake,
@@ -1917,6 +1946,34 @@ describe("A Team role change", () => {
     await settle();
     expect(sent).toEqual([{ role: "owner" }]);
     expect(screen.getByRole("region", { name: "Notifications" })).toBeEmptyDOMElement();
+  });
+
+  it("reloads the Team when the change is refused, so a role you may no longer change isn't offered (#424)", async () => {
+    openTeam([teamMember(avery, "owner"), teamMember(dana, "member")]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make Team owner: Dana Invitee" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    // Meanwhile, in another tab, you lost the right to manage the Team.
+    server.use(
+      handlers.team({ ...payments, owners: [avery], myRole: "member", canManage: false }),
+      http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/members/:accountId/role", () =>
+        HttpResponse.json(
+          { code: "forbidden", message: "Only Team owners and Organization admins can do that." },
+          { status: 403 },
+        ),
+      ),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Make Dana Invitee a Team owner" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Only Team owners and Organization admins can do that.",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Make Team / })).toBeNull();
+    });
   });
 
   it("asks before making yourself a Team member, says you may not undo it, then goes to the page's title", async () => {

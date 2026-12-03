@@ -435,7 +435,7 @@ test("create a binding with a new client secret, see it written to the vault, an
     const main = page.getByRole("main");
     await expect(main.locator("header").first()).toContainText("No client secret yet");
     await expect(main).toContainText(
-      "This Rotation binding has no client secret yet. Nothing is in the vault from it. Force a rotation once the cause below is fixed.",
+      "This Rotation binding has no client secret yet. Force a rotation once the cause below is fixed.",
     );
     // What Graph said, word for word, its markup shown as text.
     await expect(main).toContainText(
