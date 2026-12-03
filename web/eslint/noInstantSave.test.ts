@@ -106,14 +106,9 @@ describe(rule, { timeout: 30_000 }, () => {
       `<select onChange={() => { void fetch("/api/save", { method: "PUT" }); }} />`,
     ],
     [
-      "a Switch that saves its settings form alone",
+      "a Switch that saves its settings form",
       `const form = useSettingsForm({ saved: { on: false }, parts: [] });`,
-      `<Switch label="On" checked onCheckedChange={(on) => { void form.saveOnly({ on }); }} />`,
-    ],
-    [
-      "a Switch that saves its settings form after a save",
-      `const form = useSettingsForm({ saved: { on: false }, parts: [] });`,
-      `<Switch label="On" checked onCheckedChange={(on) => { void form.saveOnlyAfterSave({ on }); }} />`,
+      `<Switch label="On" checked onCheckedChange={(on) => { form.set("on", on); void form.save(); }} />`,
     ],
     [
       "an Input that submits its form",
@@ -141,9 +136,9 @@ describe(rule, { timeout: 30_000 }, () => {
       `<Switch label="On" checked onCheckedChange={send} />`,
     ],
     [
-      "a saveOnly destructured from its settings form",
-      `const { saveOnly } = useSettingsForm({ saved: { on: false }, parts: [] });`,
-      `<Switch label="On" checked onCheckedChange={(on) => { void saveOnly({ on }); }} />`,
+      "a save destructured from its settings form, renamed",
+      `const { set, save: saveForm } = useSettingsForm({ saved: { on: false }, parts: [] });`,
+      `<Switch label="On" checked onCheckedChange={(on) => { set("on", on); void saveForm(); }} />`,
     ],
   ];
 

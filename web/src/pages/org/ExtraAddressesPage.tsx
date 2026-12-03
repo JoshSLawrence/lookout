@@ -35,6 +35,7 @@ import {
   Input,
   Pill,
   Radio,
+  SAVE_TIMEOUT_MS,
   Select,
   SettingsForm,
   SkeletonRows,
@@ -42,6 +43,7 @@ import {
   Time,
   useSettingsForm,
   useToast,
+  withinTime,
   type SettingValues,
   type SettingsFormState,
   type SettingsPart,
@@ -200,7 +202,11 @@ export function ExtraAddressesPage() {
           // asked before anything is sent (settings-save.md §4.4).
           confirm: async (values) => {
             if (!narrows(s, values)) return true;
-            const dry = await setExtraAddressSettings(orgSlug, bodyOf(values, s, true));
+            // The dry run has the save's time limit: it isn't a person.
+            const dry = await withinTime(
+              setExtraAddressSettings(orgSlug, bodyOf(values, s, true)),
+              SAVE_TIMEOUT_MS,
+            );
             if (dry.wouldBlock === 0) return true;
             return ask({ title: narrowingTitle(s, values), wouldBlock: dry.wouldBlock });
           },
