@@ -1589,7 +1589,7 @@ export interface paths {
         };
         /**
          * See who gets Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`, and
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`, and
          *     nobody else learns its extra addresses exist. Organization admin
          *     email is what Lookout emails every Organization admin because
          *     they're one, in three groups: Routine updates (Lookout rotated a
@@ -1623,7 +1623,7 @@ export interface paths {
         };
         /**
          * List each Organization admin's choices about Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`. A page
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. A page
          *     of every Organization admin, with or without an address, by name,
          *     and which groups of Organization admin email each gets, which only
          *     that admin can change. `total` counts every Organization admin, on
@@ -1647,7 +1647,7 @@ export interface paths {
         };
         /**
          * See which Organization admin email you get
-         * @description Organization admins only; anyone else gets 403 `forbidden`, and
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`, and
          *     has no choices here. Which groups of Organization admin email you
          *     get: each starts on.
          */
@@ -1655,7 +1655,7 @@ export interface paths {
         /**
          * Choose which Organization admin email you get
          * @description Organization admins only, each for themselves; anyone else gets 403
-         *     `forbidden`. `false` turns a group off (an Opt-out), and `true`
+         *     `organization_admin_required`. `false` turns a group off (an Opt-out), and `true`
          *     turns it on again. A body that leaves out any of the three gets
          *     400. Any of them may be off, whoever else gets them: nothing keeps
          *     a group from reaching nobody.
@@ -1686,7 +1686,7 @@ export interface paths {
         put?: never;
         /**
          * Add an extra address to Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`. An extra
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. An extra
          *     address is for a mailbox with no Lookout Account, such as a
          *     distribution list or a shared mailbox. It gets the groups of
          *     Organization admin email in `receives`, only Needs attention if it's
@@ -1723,7 +1723,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an extra address from Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`. It gets
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. It gets
          *     nothing more at once, and Lookout doesn't tell it. It's audited.
          */
         delete: operations["removeOrganizationAdminExtraAddress"];
@@ -1731,7 +1731,7 @@ export interface paths {
         head?: never;
         /**
          * Choose which of Organization admin email an extra address gets
-         * @description Organization admins only; anyone else gets 403 `forbidden`. Sets all
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. Sets all
          *     three groups at once: a body that leaves any out gets 400. Any of
          *     them may be off. A change is audited; saving the same again records
          *     nothing.
