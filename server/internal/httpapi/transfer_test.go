@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -257,4 +258,36 @@ func TestTransferRefusals(t *testing.T) {
 		t.Fatalf("still blocked: %+v", p.Blocked)
 	}
 	wantStatus(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusOK)
+}
+
+// TestCleanUpExpiredRacingATransfer covers a Clean up of an Expired client
+// secret that a transfer overtakes while Lookout deletes it from Entra:
+// the transfer doesn't wait for it, and the cleanup's entry is filed under
+// the Team that claims the app registration when it's recorded, in that
+// Team's Activity, not the Team that asked.
+func TestCleanUpExpiredRacingATransfer(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	o.ownsOperations()
+	key := o.addExpired(o.build.ObjectId, "old", 24*time.Hour)
+	h.sync(o.contoso)
+	var transferred *response
+	h.hooks.beforeRemovePassword = func(uuid.UUID) {
+		h.hooks.beforeRemovePassword = nil
+		p := o.transferPreview(o.blake, o.build.Id, o.ops.Id)
+		transferred = o.transfer(o.blake, o.build.Id, o.ops.Id, p.Fingerprint)
+	}
+	t.Cleanup(func() { h.hooks.beforeRemovePassword = nil })
+	got := h.expiredCleanedUp(o.blake, o.build.Id, key)
+	if transferred == nil || transferred.StatusCode != http.StatusOK {
+		t.Fatalf("the transfer while Lookout called Entra: %v", transferred)
+	}
+	if !slices.Equal(got.Deleted, []uuid.UUID{key}) {
+		t.Fatalf("the cleanup: %+v", got)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.cleaned_up' AND details->>'keyId' = $1
+		AND team_id = $2 AND details->>'team' = 'Operations'`, key.String(), o.ops.Id); n != 1 {
+		t.Errorf("%d cleanup entries under Operations, which claims it now, want 1", n)
+	}
 }

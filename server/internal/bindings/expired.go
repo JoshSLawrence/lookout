@@ -657,6 +657,11 @@ func (t *expiredTarget) removeExpired(ctx context.Context, tg azure.TenantGraph,
 // recordExpired records, in one transaction, each target deleted: dropped
 // from the mirror, with its Note and exemption, audited as actor, recorded
 // for the next digests, and on bulkActionID's row, if it's set.
+//
+// It reads the claim again, and holds it, so each entry and event names the
+// Team that claims the app registration as it's written: the checks before
+// the delete aren't held over Graph, and a transfer meanwhile gives it to
+// another Team (#408), whose Activity the entry then belongs in.
 func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanupAppRow, actor audit.Actor, bulkActionID *uuid.UUID, targets []*expiredTarget) error {
 	if !slices.ContainsFunc(targets, func(t *expiredTarget) bool { return t.deleted }) {
 		return nil
@@ -665,6 +670,14 @@ func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanu
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expiredRecordTimeout)
 	defer cancel()
 	return inTx(ctx, d.pool, d.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		claim, err := q.LockExpiredCleanupClaim(ctx, app.ID)
+		if err != nil {
+			return fmt.Errorf("read the app registration's claim: %w", err)
+		}
+		app.TeamID, app.TeamName = nil, nil
+		if len(claim) > 0 {
+			app.TeamID, app.TeamName = &claim[0].TeamID, &claim[0].TeamName
+		}
 		for _, t := range targets {
 			if !t.deleted {
 				continue

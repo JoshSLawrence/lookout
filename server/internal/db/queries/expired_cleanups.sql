@@ -43,3 +43,15 @@ FROM app_registration_view a
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 JOIN organizations o ON o.id = a.organization_id
 WHERE a.id = @id;
+
+-- name: LockExpiredCleanupClaim :many
+-- The Team that claims the app registration as a cleanup records what it
+-- deleted, with the claim locked until it commits, so a transfer, which
+-- moves the claim, can't commit in between: the cleanup's entries go to
+-- the Team that claims it as they're written. No row means it's unclaimed
+-- now.
+SELECT c.team_id, t.name AS team_name
+FROM claims c
+JOIN teams t ON t.id = c.team_id
+WHERE c.app_registration_id = @app_registration_id
+FOR SHARE OF c;
