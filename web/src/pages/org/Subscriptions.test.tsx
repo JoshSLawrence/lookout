@@ -86,6 +86,7 @@ function useOrg() {
       cadence: "off",
       time: "08:00",
       weekday: "monday",
+      monthDay: 1,
       timeZone: "UTC",
       nextDigestAt: null,
       recipients: 0,

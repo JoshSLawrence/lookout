@@ -282,7 +282,7 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 
 	// Once Dana opts in, Avery sends it to her, and only her.
 	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "Europe/London",
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1, TimeZone: "Europe/London",
 	}), http.StatusOK)
 	sent = len(h.mail.Sent())
 	res = h.sendOrganizationDigest(o.avery, api.Recipients)
@@ -396,7 +396,7 @@ func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
 	_, danaAddr := h.accountOf(o.dana)
 	for _, b := range []*browser{o.avery, o.dana} {
 		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 		}), http.StatusOK)
 	}
 	// A claimed app registration rotated, an unclaimed one's client secret
@@ -493,7 +493,7 @@ func TestSendsToRecipientsLeft(t *testing.T) {
 
 	// Saving the settings answers with it too.
 	saved := decode[api.TeamDigest](t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), api.SetTeamDigestRequest{
-		Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday,
+		Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, MonthDay: 1,
 	}))
 	want("Blake's saved settings", saved.SendsToRecipientsLeft, 1)
 	if !saved.CanSendToSelf {
@@ -519,7 +519,7 @@ func TestSendOrganizationDigestNowBuildsOncePerVersion(t *testing.T) {
 	// an Organization admin, whose digest says more.
 	for _, b := range []*browser{o.avery, o.blake, o.dana} {
 		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
-			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC",
 		}), http.StatusOK)
 	}
 	sc.clock.Set(sc.clock.Now().Add(time.Minute))
@@ -561,7 +561,7 @@ func TestSendOrganizationDigestNowBuildsApart(t *testing.T) {
 	// UTC+0, and 08:00 there is 08:00 UTC.
 	wed := time.Date(2027, 1, 13, 10, 0, 0, 0, time.UTC)
 	daily := func(at, tz string) api.SetOrganizationDigestRequest {
-		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: at, Weekday: api.Monday, TimeZone: tz}
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: at, Weekday: api.Monday, MonthDay: 1, TimeZone: tz}
 	}
 	for _, tc := range []struct {
 		name        string
@@ -578,7 +578,7 @@ func TestSendOrganizationDigestNowBuildsApart(t *testing.T) {
 		// Both next due on Thursday at 08:00, one daily, one weekly.
 		{
 			name: "cadence", blake: daily("08:00", "UTC"),
-			dana: api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Thursday, TimeZone: "UTC"},
+			dana: api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Thursday, MonthDay: 1, TimeZone: "UTC"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -733,9 +733,10 @@ export interface paths {
         /**
          * Get a Team's Team digest settings
          * @description Any member. When the Team digest goes out to the Team's members:
-         *     off, daily or weekly, at a time of day (and, weekly, on a weekday)
-         *     in the Organization's time zone. A Team that has never changed it
-         *     has the default, weekly on Monday at 08:00.
+         *     off, daily, weekly or monthly, at a time of day (and, weekly, on a
+         *     weekday, or, monthly, on a day of the month) in the Organization's
+         *     time zone. A Team that has never changed it has the default, weekly
+         *     on Monday at 08:00.
          */
         get: operations["getTeamDigest"];
         /**
@@ -1399,8 +1400,8 @@ export interface paths {
          * Get your Organization digest settings
          * @description Any member, for themselves. The Organization digest covers the whole
          *     Organization. It's off until the member opts in, with their own
-         *     cadence, time of day, weekday and time zone. Until then the time
-         *     zone shown is the Organization's.
+         *     cadence, time of day, weekday or day of the month, and time zone.
+         *     Until then the time zone shown is the Organization's.
          */
         get: operations["getOrganizationDigest"];
         /**
@@ -4490,12 +4491,18 @@ export interface components {
          * @description How often a digest goes out, if at all.
          * @enum {string}
          */
-        DigestCadence: "off" | "daily" | "weekly";
+        DigestCadence: "off" | "daily" | "weekly" | "monthly";
         /**
-         * @description The day of the week a weekly digest goes out. A daily one ignores it.
+         * @description The day of the week a weekly digest goes out. Other cadences ignore it.
          * @enum {string}
          */
         DigestWeekday: "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";
+        /**
+         * @description The day of the month a monthly digest goes out, 1 to 31. In a month
+         *     without that day, such as the 31st in April, it goes out on the
+         *     month's last day. Other cadences ignore it.
+         */
+        DigestMonthDay: number;
         /**
          * @description A time of day, as 24-hour HH:MM.
          * @example 08:00
@@ -4527,6 +4534,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
@@ -4564,6 +4572,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
         };
         /**
          * @description Which groups of a Team's email a Team member gets. `digest` is the
@@ -4583,6 +4592,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
         };
         /** @description A Team the signed-in Account is on, and which of its email they get. */
         MyTeamEmail: {
@@ -4740,6 +4750,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
@@ -4783,6 +4794,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
@@ -4854,6 +4866,7 @@ export interface components {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+            monthDay: components["schemas"]["DigestMonthDay"];
             timeZone: components["schemas"]["TimeZoneName"];
         };
         /**

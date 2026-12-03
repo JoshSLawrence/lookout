@@ -33,6 +33,7 @@ const weekly: OrganizationDigest = {
   cadence: "weekly",
   time: "08:00",
   weekday: "monday",
+  monthDay: 1,
   timeZone: "Europe/London",
   nextDigestAt: "2026-11-23T08:00:00Z",
   recipients: 4,
@@ -45,6 +46,7 @@ const teamDigests: Record<string, TeamDigest> = {
     cadence: "weekly",
     time: "08:00",
     weekday: "monday",
+    monthDay: 1,
     timeZone: "America/New_York",
     // 08:00 in New York.
     nextDigestAt: "2026-11-23T13:00:00Z",
@@ -60,6 +62,7 @@ const teamDigests: Record<string, TeamDigest> = {
     cadence: "off",
     time: "08:00",
     weekday: "monday",
+    monthDay: 1,
     timeZone: "UTC",
     nextDigestAt: null,
     canManage: false,
@@ -79,13 +82,13 @@ const yourTeamsEmail: MyTeamEmailList = {
     {
       team: { id: payments, name: "Payments" },
       role: "owner",
-      digest: { cadence: "weekly", time: "08:00", weekday: "monday" },
+      digest: { cadence: "weekly", time: "08:00", weekday: "monday", monthDay: 1 },
       receives: { digest: true, routine: true, attention: true },
     },
     {
       team: { id: identity, name: "Identity" },
       role: "member",
-      digest: { cadence: "off", time: "08:00", weekday: "monday" },
+      digest: { cadence: "off", time: "08:00", weekday: "monday", monthDay: 1 },
       receives: { digest: false, routine: false, attention: true },
     },
   ],
@@ -498,7 +501,13 @@ describe("From your Teams", () => {
       { teamId: identity, body: { digest: true, routine: false, attention: false } },
     ]);
     expect(digestSent).toEqual([
-      { cadence: "daily", time: "08:00", weekday: "monday", timeZone: "Europe/London" },
+      {
+        cadence: "daily",
+        time: "08:00",
+        weekday: "monday",
+        monthDay: 1,
+        timeZone: "Europe/London",
+      },
     ]);
     // One reload of the list after the last request, not one for each Team.
     expect(loads).toBe(2);

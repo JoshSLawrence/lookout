@@ -16,39 +16,54 @@ type Cadence string
 
 // Cadences.
 const (
-	CadenceOff    Cadence = "off"
-	CadenceDaily  Cadence = "daily"
-	CadenceWeekly Cadence = "weekly"
+	CadenceOff     Cadence = "off"
+	CadenceDaily   Cadence = "daily"
+	CadenceWeekly  Cadence = "weekly"
+	CadenceMonthly Cadence = "monthly"
 )
 
 // Valid reports whether c is a cadence.
 func (c Cadence) Valid() bool {
-	return c == CadenceOff || c == CadenceDaily || c == CadenceWeekly
+	return c == CadenceOff || c == CadenceDaily || c == CadenceWeekly || c == CadenceMonthly
+}
+
+// on reports whether c sends digests: it's daily, weekly or monthly.
+func (c Cadence) on() bool {
+	return c == CadenceDaily || c == CadenceWeekly || c == CadenceMonthly
 }
 
 // Settings are when a digest goes out: its cadence, its time of day and,
-// for a weekly one, its day of the week. The JSON form is what the audit
-// log records.
+// for a weekly one, its day of the week, or for a monthly one, its day of
+// the month. The JSON form is what the audit log records.
 type Settings struct {
 	Cadence Cadence `json:"cadence"`
 	// Minute is the time of day, in minutes after midnight.
 	Minute int `json:"minute"`
 	// Weekday is the day of the week of a weekly digest.
 	Weekday time.Weekday `json:"weekday"`
+	// MonthDay is the day of the month of a monthly digest, 1 to 31. In
+	// a month without that day, it goes out on the month's last day. Audit
+	// log entries recorded before digests could be monthly don't have it.
+	MonthDay int `json:"monthDay"`
 }
+
+// DefaultMonthDay is a digest's day of the month until someone chooses
+// another: the 1st.
+const DefaultMonthDay = 1
 
 // DefaultTeamSettings are a Team digest's settings until a Team owner
 // changes them: weekly, on Monday at 08:00 in the Organization's time
-// zone.
-var DefaultTeamSettings = Settings{Cadence: CadenceWeekly, Minute: 8 * 60, Weekday: time.Monday}
+// zone, with the 1st as its day of the month should it become monthly.
+var DefaultTeamSettings = Settings{Cadence: CadenceWeekly, Minute: 8 * 60, Weekday: time.Monday, MonthDay: DefaultMonthDay}
 
-// ErrInvalidSettings means a cadence, time of day or weekday that isn't
-// one.
+// ErrInvalidSettings means a cadence, time of day, weekday or day of the
+// month that isn't one.
 var ErrInvalidSettings = errors.New("invalid digest settings")
 
 // Validate checks s, failing with ErrInvalidSettings.
 func (s Settings) Validate() error {
-	if !s.Cadence.Valid() || s.Minute < 0 || s.Minute >= 24*60 || s.Weekday < time.Sunday || s.Weekday > time.Saturday {
+	if !s.Cadence.Valid() || s.Minute < 0 || s.Minute >= 24*60 || s.Weekday < time.Sunday || s.Weekday > time.Saturday ||
+		s.MonthDay < 1 || s.MonthDay > 31 {
 		return ErrInvalidSettings
 	}
 	return nil
@@ -72,7 +87,10 @@ func LoadTimeZone(name string) (*time.Location, error) {
 }
 
 // Schedule is when a digest is due: at its time of day in its time zone,
-// every day or on its weekday.
+// every day, on its weekday, or on its day of the month. A monthly digest
+// whose day a month doesn't have (the 31st in April, or the 29th in
+// February outside a leap year) is due on that month's last day, so each
+// month has exactly one send time.
 //
 // Each calendar day in the time zone has at most one send time, so a
 // change of clocks can't make a digest due twice or skip one. A time of
@@ -120,23 +138,47 @@ func (s Schedule) on(y int, m time.Month, d int) time.Time {
 	return found[0]
 }
 
-// sends reports whether the digest goes out on a calendar day.
+// sends reports whether the digest goes out on a calendar day. The day
+// may be out of its month's range, such as 32 October, as for on.
 func (s Schedule) sends(y int, m time.Month, d int) bool {
-	if s.Cadence == CadenceDaily {
+	switch s.Cadence {
+	case CadenceDaily:
 		return true
+	case CadenceMonthly:
+		// The calendar has no time zone, so UTC is as good as any.
+		y, m, d = time.Date(y, m, d, 12, 0, 0, 0, time.UTC).Date()
+		return d == min(s.MonthDay, daysIn(y, m))
 	}
 	// Noon is on the right day whatever the clocks do.
 	return time.Date(y, m, d, 12, 0, 0, 0, s.Location).Weekday() == s.Weekday
 }
 
+// daysIn is how many days month m of year y has.
+func daysIn(y int, m time.Month) int {
+	// Day 0 of the next month is this one's last.
+	return time.Date(y, m+1, 0, 12, 0, 0, 0, time.UTC).Day()
+}
+
+// span is how many calendar days Last and Next look through for a send
+// time: more than the longest gap between two, a week or, for a monthly
+// digest, 31 days (from 31 January to 28 February to 31 March), with a
+// day to spare for a send time that a change of clocks moves to the next
+// day.
+func (s Schedule) span() int {
+	if s.Cadence == CadenceMonthly {
+		return 32
+	}
+	return 8
+}
+
 // Last returns the latest send time at or before t, and false if the
 // digest is off.
 func (s Schedule) Last(t time.Time) (time.Time, bool) {
-	if s.Cadence != CadenceDaily && s.Cadence != CadenceWeekly {
+	if !s.Cadence.on() {
 		return time.Time{}, false
 	}
 	y, m, d := t.In(s.Location).Date()
-	for i := 0; i >= -8; i-- {
+	for i := 0; i >= -s.span(); i-- {
 		if !s.sends(y, m, d+i) {
 			continue
 		}
@@ -150,13 +192,13 @@ func (s Schedule) Last(t time.Time) (time.Time, bool) {
 // Next returns the earliest send time after t, and false if the digest is
 // off.
 func (s Schedule) Next(t time.Time) (time.Time, bool) {
-	if s.Cadence != CadenceDaily && s.Cadence != CadenceWeekly {
+	if !s.Cadence.on() {
 		return time.Time{}, false
 	}
 	y, m, d := t.In(s.Location).Date()
 	// A day's send time can fall on the next calendar day, when a change to
 	// summer time at midnight skips it, so start from yesterday's.
-	for i := -1; i <= 8; i++ {
+	for i := -1; i <= s.span(); i++ {
 		if !s.sends(y, m, d+i) {
 			continue
 		}

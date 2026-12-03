@@ -680,6 +680,7 @@ describe("the Team page", () => {
         cadence: "weekly",
         time: "08:00",
         weekday: "monday",
+        monthDay: 1,
         timeZone: "Europe/London",
         nextDigestAt: "2026-11-23T08:00:00Z",
         canManage: true,

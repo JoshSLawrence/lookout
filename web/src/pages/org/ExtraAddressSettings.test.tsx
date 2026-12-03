@@ -30,6 +30,7 @@ const noExtra: OrganizationDigestExtra = {
     cadence: "weekly",
     time: "08:00",
     weekday: "monday",
+    monthDay: 1,
     timeZone: "Europe/London",
     nextDigestAt: null,
   },

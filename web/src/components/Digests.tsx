@@ -17,7 +17,7 @@ import {
   sendTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
-import { scheduleToSave, type Schedule } from "../digests";
+import { ordinal, scheduleToSave, type Schedule } from "../digests";
 import {
   organizationDigestKeys,
   organizationDigestTimeError,
@@ -49,6 +49,7 @@ const cadences: [DigestCadence, string][] = [
   ["off", "Off"],
   ["daily", "Daily"],
   ["weekly", "Weekly"],
+  ["monthly", "Monthly"],
 ];
 
 const weekdays: [DigestWeekday, string][] = [
@@ -61,8 +62,13 @@ const weekdays: [DigestWeekday, string][] = [
   ["sunday", "Sunday"],
 ];
 
+/** The days of the month a monthly digest may go out on, 1st to 31st. */
+const monthDays = Array.from({ length: 31 }, (_, i) => i + 1);
+
 /**
- * The cadence, time of day and, for a weekly digest, weekday of a digest.
+ * The cadence, time of day and, for a weekly digest, weekday, or for a
+ * monthly one, day of the month, of a digest. In a month without that day,
+ * a monthly digest goes out on the month's last day.
  * In a settings form, changed says which differ from what's saved, and
  * timeError why the time can't be saved.
  */
@@ -121,6 +127,23 @@ export function ScheduleFields({
             {weekdays.map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {value.cadence === "monthly" && (
+        <Field label="Day of the month" className="w-36" changed={changed?.("monthDay")}>
+          <Select
+            value={value.monthDay}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange({ ...value, monthDay: Number(e.target.value) });
+            }}
+          >
+            {monthDays.map((day) => (
+              <option key={day} value={day}>
+                {ordinal(day)}
               </option>
             ))}
           </Select>
@@ -640,7 +663,7 @@ function DigestFields({
   timeError,
 }: {
   form: SettingsFormState;
-  keys: { cadence: string; time: string; weekday: string; timeZone?: string };
+  keys: { cadence: string; time: string; weekday: string; monthDay: string; timeZone?: string };
   /** The form's part that saves it, whose failure shows under it. */
   part: string;
   saved: Schedule & { timeZone: string; nextDigestAt: string | null };
@@ -650,6 +673,7 @@ function DigestFields({
     cadence: form.values[k.cadence] as DigestCadence,
     time: form.values[k.time] as string,
     weekday: form.values[k.weekday] as DigestWeekday,
+    monthDay: form.values[k.monthDay] as number,
     timeZone: k.timeZone === undefined ? saved.timeZone : (form.values[k.timeZone] as string),
   };
   const unsavedId = useId();
@@ -659,6 +683,7 @@ function DigestFields({
     form.set(k.cadence, toSave.cadence);
     form.set(k.time, toSave.time);
     form.set(k.weekday, toSave.weekday);
+    form.set(k.monthDay, toSave.monthDay);
     if (k.timeZone !== undefined) {
       form.set(k.timeZone, next.cadence === "off" ? saved.timeZone : next.timeZone);
     }

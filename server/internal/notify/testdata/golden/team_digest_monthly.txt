@@ -1,0 +1,60 @@
+Lookout · Contoso
+
+Team digest for Payments
+========================
+
+Monthly digest · Payments Team · times in Europe/London
+As of Mon 16 Nov, 09:48 GMT
+
+Needs attention
+---------------
+
+Since Sun 15 Nov · Rotation failing · Ledger Export
+  Key Vault secret ledger-export
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
+
+Expires Fri 20 Nov · Client secret expiring · Fabrikam Connector
+  fabrikam-sync, unmanaged
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Since the last digest
+---------------------
+Fri 16 Oct, 09:46 BST – Mon 16 Nov, 09:46 GMT
+Rotations 3 · Cleanups 1 · Rotation failures 1
+
+Rotations:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotated&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.cleaned_up&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Rotation failures:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotation_failed&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+See the Payments Team’s Activity:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity
+
+Coming up before the next digest
+--------------------------------
+Until Wed 16 Dec, 09:46 GMT
+Scheduled rotations 1 · Unmanaged client secrets expiring 1
+
+Scheduled rotations:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&claimed=true&expiringWithinDays=17&sort=nextExpiry
+
+Unmanaged client secrets expiring:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry&unmanagedExpiringWithinDays=5
+
+Open the master list:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&sort=nextExpiry
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Stop the Team digest from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=digest
+Change this digest’s settings:
+https://lookout.contoso.example/o/contoso/teams/1?tab=notifications
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

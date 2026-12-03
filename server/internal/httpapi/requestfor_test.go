@@ -216,7 +216,7 @@ func (o *matrixOrg) populate() {
 	// The plain member receives the Organization digest, so an
 	// Organization admin has someone to send it to.
 	wantStatus(h.t, h.call(o.s.browserFor(o.memberID), http.MethodPut, o.path("/organization-digest"),
-		api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC"}), http.StatusOK)
+		api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, MonthDay: 1, TimeZone: "UTC"}), http.StatusOK)
 }
 
 // account adds an Account, as if it had signed in, and returns its ID.
@@ -878,7 +878,7 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest": func(tg target) opRequest {
 		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/digest",
-			api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday})
+			api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1})
 	},
 	"GET /api/v1/orgs/{orgSlug}/team-email": orgStatic(http.MethodGet, "/team-email", nil),
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email": func(tg target) opRequest {
@@ -958,7 +958,7 @@ var requestBuilders = map[string]requestBuilder{
 		})
 	},
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule": orgStatic(http.MethodPut, "/organization-digest/extra/schedule", func(*matrixOrg) any {
-		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1}
 	}),
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/organization-digest/extra/addresses",
@@ -972,7 +972,7 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodDelete, "/organization-digest/extra/addresses/"+tg.o.freshOrganizationExtraAddress().String(), nil)
 	},
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodPut, "/organization-digest", func(*matrixOrg) any {
-		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, MonthDay: 1, TimeZone: "Asia/Tokyo"}
 	}),
 
 	"GET /api/v1/orgs/{orgSlug}/entra-tenants": orgStatic(http.MethodGet, "/entra-tenants", nil),

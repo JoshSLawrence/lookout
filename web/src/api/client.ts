@@ -139,6 +139,7 @@ export type CreateRotationBindingRequest = Schemas["CreateRotationBindingRequest
 export type UpdateRotationBindingRequest = Schemas["UpdateRotationBindingRequest"];
 export type DigestCadence = Schemas["DigestCadence"];
 export type DigestWeekday = Schemas["DigestWeekday"];
+export type DigestMonthDay = Schemas["DigestMonthDay"];
 export type TeamDigest = Schemas["TeamDigest"];
 export type SetTeamDigestRequest = Schemas["SetTeamDigestRequest"];
 export type OrganizationDigest = Schemas["OrganizationDigest"];

@@ -293,7 +293,7 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 	t := target{
 		orgID: row.OrganizationID, orgName: row.OrganizationName, orgSlug: row.OrganizationSlug,
 		teamID: &row.TeamID, teamName: row.TeamName,
-		settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), timeZone: row.TimeZone, periodStart: row.PeriodStart,
+		settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay), timeZone: row.TimeZone, periodStart: row.PeriodStart,
 		describe: "the Team digest of Team " + row.TeamID.String(),
 	}
 	now := s.Now()
@@ -395,7 +395,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 			return Sent{}, ErrNoAddress
 		}
 		targets = append(targets, organizationTarget(r.OrganizationID, r.AccountID, r.OrganizationName, r.OrganizationSlug,
-			*r.Address, r.Role, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart))
+			*r.Address, r.Role, r.Cadence, r.SendMinute, r.Weekday, r.MonthDay, r.TimeZone, r.PeriodStart))
 	} else {
 		rows, err := q.ListOrganizationDigestRecipients(ctx, m.OrgID)
 		if err != nil {
@@ -403,7 +403,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 		}
 		for _, r := range rows {
 			targets = append(targets, organizationTarget(r.OrganizationID, r.AccountID, r.OrganizationName, r.OrganizationSlug,
-				r.Address, r.Role, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart))
+				r.Address, r.Role, r.Cadence, r.SendMinute, r.Weekday, r.MonthDay, r.TimeZone, r.PeriodStart))
 		}
 		if extras, extraCount, err = extraRecipients(ctx, q, m.OrgID); err != nil {
 			return Sent{}, err
@@ -434,7 +434,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 		if err != nil {
 			return Sent{}, fmt.Errorf("read the extra addresses' Organization digest: %w", err)
 		}
-		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
+		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.MonthDay, r.TimeZone, r.PeriodStart)
 		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, extras[v], memo); err != nil {
 			return Sent{}, err
 		}
@@ -463,12 +463,12 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 // organizationTarget is a member's Organization digest, as
 // ListOrganizationDigestTargets lists it.
 func organizationTarget(orgID, accountID uuid.UUID, orgName, orgSlug, addr, role, cadence string,
-	minute, weekday int32, tz string, periodStart time.Time,
+	minute, weekday, monthDay int32, tz string, periodStart time.Time,
 ) target {
 	return target{
 		orgID: orgID, orgName: orgName, orgSlug: orgSlug,
 		accountID: &accountID, address: addr, admin: role == string(tenancy.RoleAdmin),
-		settings: settingsOf(cadence, minute, weekday), timeZone: tz, periodStart: periodStart,
+		settings: settingsOf(cadence, minute, weekday, monthDay), timeZone: tz, periodStart: periodStart,
 		describe: "the Organization digest of Account " + accountID.String(),
 	}
 }

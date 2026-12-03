@@ -25,6 +25,7 @@ const weeklyDefault: TeamDigest = {
   cadence: "weekly",
   time: "08:00",
   weekday: "monday",
+  monthDay: 1,
   timeZone: "Europe/London",
   nextDigestAt: "2026-11-23T08:00:00Z",
   canManage: true,
@@ -131,7 +132,7 @@ describe("Team digest", () => {
     expect(sent).toEqual([]);
     await userEvent.click(teamSave());
     await waitFor(() => {
-      expect(sent).toEqual([{ cadence: "daily", time: "17:45", weekday: "monday" }]);
+      expect(sent).toEqual([{ cadence: "daily", time: "17:45", weekday: "monday", monthDay: 1 }]);
     });
     await waitFor(() => {
       expect(teamBar()).toHaveTextContent("Saved 2 changes.");
@@ -195,8 +196,60 @@ describe("Team digest", () => {
     await userEvent.type(time, "09:15");
     await userEvent.click(teamSave());
     await waitFor(() => {
-      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday" }]);
+      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday", monthDay: 1 }]);
     });
+  });
+
+  it("shows a Day of the month for a monthly digest, in place of the Day, and saves it", async () => {
+    const sent: unknown[] = [];
+    useTeam(weeklyDefault);
+    server.use(
+      handlers.setTeamDigest(
+        {
+          ...weeklyDefault,
+          cadence: "monthly",
+          monthDay: 31,
+          nextDigestAt: "2026-11-30T08:00:00Z",
+        },
+        (r) => {
+          void r.json().then((b: unknown) => sent.push(b));
+        },
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await openDigestTab();
+    expect(within(card).queryByRole("combobox", { name: /^Day of the month/ })).toBeNull();
+
+    await userEvent.selectOptions(digestField(card, "How often"), "monthly");
+    // The weekday hides; the day of the month starts at what's saved, the 1st.
+    expect(within(card).queryByRole("combobox", { name: /^Day( not saved)?$/ })).toBeNull();
+    const day = digestField(card, "Day of the month");
+    expect(day).toHaveValue("1");
+    const options = within(day).getAllByRole("option");
+    expect(options).toHaveLength(31);
+    expect(options[0]).toHaveTextContent("1st");
+    expect(options[1]).toHaveTextContent("2nd");
+    expect(options[22]).toHaveTextContent("23rd");
+    expect(options[30]).toHaveTextContent("31st");
+    await userEvent.selectOptions(day, "31");
+    expect(teamBar()).toHaveTextContent("2 unsaved changes");
+
+    // Hidden again, the day of the month goes back to what's saved.
+    await userEvent.selectOptions(digestField(card, "How often"), "weekly");
+    expect(teamBar()).toBeNull();
+    await userEvent.selectOptions(digestField(card, "How often"), "monthly");
+    expect(digestField(card, "Day of the month")).toHaveValue("1");
+    await userEvent.selectOptions(digestField(card, "Day of the month"), "31");
+    await userEvent.click(teamSave());
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { cadence: "monthly", time: "08:00", weekday: "monday", monthDay: 31 },
+      ]);
+    });
+    await waitFor(() => {
+      expect(teamBar()).toHaveTextContent("Saved 2 changes.");
+    });
+    expect(digestField(card, "Day of the month")).toHaveValue("31");
   });
 
   it("can't save without a time, and says so under it", async () => {
@@ -225,7 +278,7 @@ describe("Team digest", () => {
     await userEvent.type(time, "09:15");
     await userEvent.click(teamSave());
     await waitFor(() => {
-      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday" }]);
+      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday", monthDay: 1 }]);
     });
   });
 
@@ -603,6 +656,7 @@ describe("Organization digest", () => {
     cadence: "off",
     time: "08:00",
     weekday: "monday",
+    monthDay: 1,
     timeZone: "UTC",
     nextDigestAt: null,
     recipients: null,
@@ -671,7 +725,13 @@ describe("Organization digest", () => {
       expect(sent).toEqual([
         {
           slug: "fabrikam",
-          body: { cadence: "weekly", time: "07:30", weekday: "tuesday", timeZone: "Asia/Tokyo" },
+          body: {
+            cadence: "weekly",
+            time: "07:30",
+            weekday: "tuesday",
+            monthDay: 1,
+            timeZone: "Asia/Tokyo",
+          },
         },
       ]);
     });
@@ -758,7 +818,7 @@ describe("Organization digest", () => {
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(sent).toEqual([
-        { cadence: "daily", time: "08:00", weekday: "monday", timeZone: "UTC" },
+        { cadence: "daily", time: "08:00", weekday: "monday", monthDay: 1, timeZone: "UTC" },
       ]);
     });
   });
@@ -790,7 +850,7 @@ describe("Organization digest", () => {
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(sent).toEqual([
-        { cadence: "daily", time: "09:15", weekday: "monday", timeZone: "UTC" },
+        { cadence: "daily", time: "09:15", weekday: "monday", monthDay: 1, timeZone: "UTC" },
       ]);
     });
   });
@@ -963,5 +1023,17 @@ describe("describeDigest", () => {
     expect(
       describeDigest({ cadence: "weekly", minute: 480, weekday: 1, timeZone: "Europe/London" }),
     ).toBe("weekly on Monday at 08:00 Europe/London");
+    expect(
+      describeDigest({
+        cadence: "monthly",
+        minute: 480,
+        weekday: 1,
+        monthDay: 15,
+        timeZone: "UTC",
+      }),
+    ).toBe("monthly on the 15th at 08:00 UTC");
+    expect(describeDigest({ cadence: "monthly", minute: 480, weekday: 1, monthDay: 31 })).toBe(
+      "monthly on the 31st, or the month’s last day, at 08:00",
+    );
   });
 });

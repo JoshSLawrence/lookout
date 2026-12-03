@@ -6,7 +6,7 @@ import { stopOutcome, validateStopSearch } from "./teamEmailStop";
 const payments: MyTeamEmail = {
   team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
   role: "owner",
-  digest: { cadence: "weekly", time: "08:00", weekday: "monday" },
+  digest: { cadence: "weekly", time: "08:00", weekday: "monday", monthDay: 1 },
   receives: { digest: true, routine: false, attention: true },
 };
 

@@ -43,6 +43,7 @@ function extra(addresses: OrganizationDigestExtraAddress[]): OrganizationDigestE
       cadence: "weekly",
       time: "08:00",
       weekday: "monday",
+      monthDay: 1,
       timeZone: "Europe/London",
       nextDigestAt: addresses.length > 0 ? "2026-11-23T08:00:00Z" : null,
     },
@@ -336,6 +337,7 @@ describe("The Organization digest's extra addresses", () => {
           cadence: "daily",
           time: "07:30",
           weekday: "monday",
+          monthDay: 1,
           timeZone: "Europe/London",
           nextDigestAt: null,
         },
@@ -358,8 +360,53 @@ describe("The Organization digest's extra addresses", () => {
     await userEvent.type(time, "07:30");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(saved).toEqual({ cadence: "daily", time: "07:30", weekday: "monday" });
+      expect(saved).toEqual({ cadence: "daily", time: "07:30", weekday: "monday", monthDay: 1 });
     });
+  });
+
+  it("makes the schedule monthly, on a day of the month", async () => {
+    useAdmin(extra([leadership]));
+    let saved: unknown;
+    server.use(
+      handlers.setOrganizationDigestExtraSchedule(
+        {
+          cadence: "monthly",
+          time: "08:00",
+          weekday: "monday",
+          monthDay: 31,
+          timeZone: "Europe/London",
+          nextDigestAt: "2026-11-30T08:00:00Z",
+        },
+        (r) => {
+          void r.json().then((b: unknown) => {
+            saved = b;
+          });
+        },
+      ),
+    );
+    const card = await openTab();
+    await userEvent.click(await within(card).findByRole("button", { name: "Change schedule" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.selectOptions(
+      within(dialog).getByRole("combobox", { name: "How often" }),
+      "monthly",
+    );
+    expect(within(dialog).queryByRole("combobox", { name: "Day" })).toBeNull();
+    const day = within(dialog).getByRole("combobox", { name: "Day of the month" });
+    expect(day).toHaveValue("1");
+    await userEvent.selectOptions(day, "31");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(saved).toEqual({ cadence: "monthly", time: "08:00", weekday: "monday", monthDay: 31 });
+    });
+  });
+
+  it("says when a monthly schedule goes out", async () => {
+    const body = extra([leadership]);
+    useAdmin({ ...body, schedule: { ...body.schedule, cadence: "monthly", monthDay: 15 } });
+    const card = await openTab();
+    await within(card).findByRole("button", { name: "Change schedule" });
+    expect(card).toHaveTextContent("Monthly on the 15th at 08:00, Europe/London.");
   });
 
   it("has nothing to save when what the schedule shows is what's saved", async () => {
@@ -403,7 +450,7 @@ describe("The Organization digest's extra addresses", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     // The saved Day, not the hidden Friday.
     await waitFor(() => {
-      expect(saved).toEqual({ cadence: "daily", time: "09:45", weekday: "monday" });
+      expect(saved).toEqual({ cadence: "daily", time: "09:45", weekday: "monday", monthDay: 1 });
     });
   });
 
@@ -514,6 +561,7 @@ describe("The Organization digest card, for an Organization admin", () => {
     cadence: "weekly",
     time: "08:00",
     weekday: "monday",
+    monthDay: 1,
     timeZone: "Europe/London",
     nextDigestAt: "2026-11-23T08:00:00Z",
     recipients: 15,

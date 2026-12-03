@@ -35,6 +35,7 @@ export const organizationDigestKeys = {
   cadence: "organizationDigest.cadence",
   time: "organizationDigest.time",
   weekday: "organizationDigest.weekday",
+  monthDay: "organizationDigest.monthDay",
   timeZone: "organizationDigest.timeZone",
 } as const;
 
@@ -47,6 +48,7 @@ export function organizationDigestSettings(d: OrganizationDigest | undefined): S
     [k.cadence]: d?.cadence,
     [k.time]: d?.time,
     [k.weekday]: d?.weekday,
+    [k.monthDay]: d?.monthDay,
     [k.timeZone]: d?.timeZone,
   };
 }
@@ -58,6 +60,7 @@ export function organizationDigestOf(values: SettingValues): OrganizationDigestS
     cadence: values[k.cadence] as DigestCadence,
     time: values[k.time] as string,
     weekday: values[k.weekday] as DigestWeekday,
+    monthDay: values[k.monthDay] as number,
     timeZone: values[k.timeZone] as string,
   };
 }
@@ -196,12 +199,18 @@ export const teamDigestKeys = {
   cadence: "teamDigest.cadence",
   time: "teamDigest.time",
   weekday: "teamDigest.weekday",
+  monthDay: "teamDigest.monthDay",
 } as const;
 
 /** A Team digest's settings as saved, for the form: unset until it loads. */
 export function teamDigestSettings(d: TeamDigest | undefined): SettingValues {
   const k = teamDigestKeys;
-  return { [k.cadence]: d?.cadence, [k.time]: d?.time, [k.weekday]: d?.weekday };
+  return {
+    [k.cadence]: d?.cadence,
+    [k.time]: d?.time,
+    [k.weekday]: d?.weekday,
+    [k.monthDay]: d?.monthDay,
+  };
 }
 
 /** What the form's values say of a Team digest, once it has loaded. */
@@ -211,6 +220,7 @@ export function teamDigestOf(values: SettingValues): Schedule {
     cadence: values[k.cadence] as DigestCadence,
     time: values[k.time] as string,
     weekday: values[k.weekday] as DigestWeekday,
+    monthDay: values[k.monthDay] as number,
   };
 }
 

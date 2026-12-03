@@ -20,8 +20,9 @@ import (
 // Account, such as a distribution list (package extraaddress). A member's
 // Organization digest is their own, on their own schedule; an extra
 // address can't choose, so they all share one schedule, in the
-// Organization's time zone, which only Organization admins see and set:
-// weekly, on Monday at 08:00, from when the first one is added. Each
+// Organization's time zone, which only Organization admins see and set,
+// off, daily, weekly or monthly as any digest: weekly, on Monday at 08:00,
+// from when the first one is added. Each
 // address gets the Member or the Admin version, which is the digest an
 // Organization admin gets: it adds the problems with the Organization's
 // connections, and links to the audit log.
@@ -66,7 +67,7 @@ func (s *Service) extraSchedule(ctx context.Context, q *dbq.Queries, orgID uuid.
 	if err != nil {
 		return ExtraSchedule{}, fmt.Errorf("count the Organization digest's extra addresses: %w", err)
 	}
-	out := ExtraSchedule{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: row.TimeZone}
+	out := ExtraSchedule{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay), TimeZone: row.TimeZone}
 	if n > 0 {
 		out.NextAt = s.nextAt(out.Settings, row.TimeZone)
 	}
@@ -94,18 +95,18 @@ func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st
 		if err != nil {
 			return fmt.Errorf("read the extra addresses' schedule: %w", err)
 		}
-		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday)
+		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay)
 		if old != st || !row.Saved {
 			enabledAt := row.EnabledAt
 			if !row.Saved || (old.Cadence == CadenceOff && st.Cadence != CadenceOff) {
 				enabledAt = s.Now()
 			}
-			minute, weekday, err := settingsRow(st)
+			minute, weekday, monthDay, err := settingsRow(st)
 			if err != nil {
 				return err
 			}
 			if err := q.UpsertOrganizationDigestExtraSchedule(ctx, dbq.UpsertOrganizationDigestExtraScheduleParams{
-				OrganizationID: m.OrgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday,
+				OrganizationID: m.OrgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,
 				EnabledAt: enabledAt, UpdatedBy: &m.AccountID,
 			}); err != nil {
 				return fmt.Errorf("save the extra addresses' schedule: %w", err)

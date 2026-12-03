@@ -394,6 +394,26 @@ func TestDigestSubject(t *testing.T) {
 	}
 }
 
+// TestMonthlyDigest: a monthly digest names its cadence in its subject
+// and its eyebrow, as a daily or weekly one does, and its period is the
+// month since the last one.
+func TestMonthlyDigest(t *testing.T) {
+	msg := renderSample(t, sample{"monthly", KindTeamDigest, monthlyDigest()})
+	if got, want := msg.Subject, "Monthly Team digest for Payments: 2 need attention"; got != want {
+		t.Errorf("subject %q, want %q", got, want)
+	}
+	for _, want := range []string{"Monthly digest · Payments Team · times in Europe/London", "Fri 16 Oct, 09:46 BST – Mon 16 Nov, 09:46 GMT", "Until Wed 16 Dec, 09:46 GMT"} {
+		if !strings.Contains(flatText(msg.Text), want) {
+			t.Errorf("the text part doesn't say %q:\n%s", want, msg.Text)
+		}
+	}
+	for _, never := range []string{"Weekly", "Daily"} {
+		if strings.Contains(msg.HTML, never) || strings.Contains(msg.Text, never) {
+			t.Errorf("a monthly digest says %q", never)
+		}
+	}
+}
+
 // TestOffScheduleDigest: a digest whose schedule is off, sent on demand,
 // names no cadence and promises no next digest: its subject and eyebrow
 // say no cadence, a line under its title says the schedule is off, and its "coming up"

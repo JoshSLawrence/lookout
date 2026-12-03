@@ -204,7 +204,7 @@ func myTeamEmailJSON(t optout.MyTeam) api.MyTeamEmail {
 		Team: api.TeamName{Id: t.TeamID, Name: t.TeamName},
 		Role: api.TeamRole(t.Role),
 		Digest: api.TeamDigestSchedule{
-			Cadence: api.DigestCadence(t.Digest.Cadence), Time: timeOfDay(t.Digest.Minute), Weekday: weekdayJSON(t.Digest.Weekday),
+			Cadence: api.DigestCadence(t.Digest.Cadence), Time: timeOfDay(t.Digest.Minute), Weekday: weekdayJSON(t.Digest.Weekday), MonthDay: t.Digest.MonthDay,
 		},
 		Receives: receivesJSON(t.Receives),
 	}

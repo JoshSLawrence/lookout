@@ -63,7 +63,7 @@ func (s *Server) SetTeamDigest(ctx context.Context, req api.SetTeamDigestRequest
 	if err != nil {
 		return nil, err
 	}
-	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday)
+	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday, req.Body.MonthDay)
 	if err != nil {
 		return digestFailure(err, teamNotFound)
 	}
@@ -93,7 +93,7 @@ func (s *Server) SetOrganizationDigest(ctx context.Context, req api.SetOrganizat
 	if err != nil {
 		return nil, err
 	}
-	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday)
+	st, err := digestSettings(req.Body.Cadence, req.Body.Time, req.Body.Weekday, req.Body.MonthDay)
 	if err != nil {
 		return digestFailure(err, orgNotFoundMessage)
 	}
@@ -163,7 +163,7 @@ func digestFailure(err error, notFound string) (apiError, error) {
 			message: "Choose an IANA time zone, such as Europe/London, America/New_York or UTC."}, nil
 	case errors.Is(err, digest.ErrInvalidSettings):
 		return apiError{status: http.StatusBadRequest, code: "invalid_digest_settings",
-			message: "Choose off, daily or weekly, a time of day as HH:MM, and a day of the week."}, nil
+			message: "Choose off, daily, weekly or monthly, a time of day as HH:MM, a day of the week, and a day of the month from 1 to 31."}, nil
 	}
 	return failure(err, notFound)
 }
@@ -175,7 +175,7 @@ var weekdays = map[api.DigestWeekday]time.Weekday{
 
 // digestSettings are the settings a request names, failing with
 // digest.ErrInvalidSettings.
-func digestSettings(cadence api.DigestCadence, at string, weekday api.DigestWeekday) (digest.Settings, error) {
+func digestSettings(cadence api.DigestCadence, at string, weekday api.DigestWeekday, monthDay api.DigestMonthDay) (digest.Settings, error) {
 	wd, ok := weekdays[weekday]
 	if !ok {
 		return digest.Settings{}, digest.ErrInvalidSettings
@@ -184,7 +184,7 @@ func digestSettings(cadence api.DigestCadence, at string, weekday api.DigestWeek
 	if err != nil {
 		return digest.Settings{}, fmt.Errorf("%w: %w", digest.ErrInvalidSettings, err)
 	}
-	st := digest.Settings{Cadence: digest.Cadence(cadence), Minute: t.Hour()*60 + t.Minute(), Weekday: wd}
+	st := digest.Settings{Cadence: digest.Cadence(cadence), Minute: t.Hour()*60 + t.Minute(), Weekday: wd, MonthDay: monthDay}
 	return st, st.Validate()
 }
 
@@ -198,7 +198,7 @@ func weekdayJSON(d time.Weekday) api.DigestWeekday {
 
 func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 	return api.TeamDigest{
-		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
+		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday), MonthDay: d.MonthDay,
 		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage, CanSendToSelf: d.CanSendToSelf, Recipients: d.Recipients,
 		Members: d.Members, MembersReceiving: d.MembersReceiving, ExtraAddresses: d.ExtraAddresses,
 		SendsToRecipientsLeft: d.SendsToRecipientsLeft,
@@ -207,7 +207,7 @@ func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 
 func organizationDigestJSON(d digest.OrganizationDigest) api.OrganizationDigest {
 	return api.OrganizationDigest{
-		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
+		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday), MonthDay: d.MonthDay,
 		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, Recipients: d.Recipients, ExtraAddresses: d.ExtraAddresses,
 		SendsToRecipientsLeft: d.SendsToRecipientsLeft,
 	}

@@ -21,6 +21,7 @@ SELECT t.id AS team_id, t.name AS team_name, m.role,
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,
     coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.month_day, 1)::integer AS month_day,
     EXISTS (SELECT 1 FROM team_email_opt_outs o
         WHERE o.team_id = m.team_id AND o.account_id = m.account_id AND o.email_group = 'digest')::boolean AS digest_off,
     EXISTS (SELECT 1 FROM team_email_opt_outs o

@@ -140,6 +140,64 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   ).toContainText("weekly on Friday at 16:00 America/New_York");
 });
 
+test("a monthly Team digest, on a day some months don't have, and sent now", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const org = unique("E2E Digest Monthly");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await setUpMail(page, org.suffix);
+  await createTeam(page, team);
+
+  // Monthly shows a Day of the month, the 1st to start, in place of the Day.
+  await page.getByRole("tab", { name: "Notifications" }).click();
+  const tab = page.getByRole("form", { name: `Team notifications of ${team}` });
+  const digest = tab.getByRole("region", { name: "Team digest" });
+  await digest.getByRole("combobox", { name: /^How often/ }).selectOption("monthly");
+  await expect(digest.getByRole("combobox", { name: "Day", exact: true })).toHaveCount(0);
+  const day = digest.getByRole("combobox", { name: /^Day of the month/ });
+  await expect(day).toHaveValue("1");
+  await day.selectOption({ label: "31st" });
+  await tab
+    .getByRole("region", { name: "Unsaved changes" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(tab.locator(':scope > p[role="status"]')).toHaveText("Saved 2 changes.");
+  // Its cadence Pill says what's saved now.
+  await expect(digest.locator("span").filter({ hasText: /^Monthly$/ })).toBeVisible();
+  await expect(digest.getByRole("combobox", { name: "Day of the month" })).toHaveValue("31");
+  await expect(digest).toContainText("The next one is due");
+
+  // Sent now, its subject and eyebrow name its cadence.
+  await digest.getByRole("button", { name: "Send now" }).click();
+  const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
+  await dialog.getByRole("button", { name: "Send to me" }).click();
+  await expect(page.getByText("Sent the Team digest to you.")).toBeVisible();
+  const email = await onlyEmail(
+    request,
+    `subject:"Monthly Team digest for ${team}"`,
+    `the ${team} monthly Team digest`,
+  );
+  expect(email.Text.replace(/\s+/g, " ")).toContain(`Monthly digest · ${team} Team · times in UTC`);
+
+  // The Notifications page says when it goes out, and that a month without
+  // a 31st gets it on its last day.
+  await orgTab(page, "Notifications").click();
+  await expect(
+    page.getByRole("region", { name: "From your Teams" }).getByRole("listitem", { name: team }),
+  ).toContainText("Team digest: Monthly on the 31st, or the month’s last day, at 08:00, UTC.");
+
+  // The change is audited with its day.
+  await page.goto(`/o/${org.slug}`);
+  await orgTab(page, "Audit log").click();
+  await expect(page.getByRole("row", { name: /Set the Team digest/ }).first()).toContainText(
+    `Set the Team digest of ${team} to monthly on the 31st, or the month’s last day, at 08:00`,
+  );
+});
+
 test("send a Team digest now, to just yourself", async ({ page, request }) => {
   test.setTimeout(90_000);
   const org = unique("E2E Digest Now");
