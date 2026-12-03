@@ -308,7 +308,8 @@ function BarState({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mt-3">
       <p className="text-xs text-fg-3">{label}</p>
-      <div>{children}</div>
+      {/* The 20px a form puts above its bar. */}
+      <div className="mt-5">{children}</div>
     </div>
   );
 }

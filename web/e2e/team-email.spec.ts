@@ -134,7 +134,7 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
 
   await test.step("Send now counts only who gets the Team digest", async () => {
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
@@ -220,8 +220,9 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
 
   let link = "";
   await test.step("Avery sends the Team digest, whose footer links Dana to stop it", async () => {
+    await page.getByRole("tab", { name: "Notifications" }).click();
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });

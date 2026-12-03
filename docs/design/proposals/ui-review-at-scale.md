@@ -692,6 +692,24 @@ So every entry that names a binding records `registeredVaultId` and `registeredV
 
 No page scrolls sideways at either width, before or after.
 
+### As built: one row limit, and the Team page without its rail
+
+The scale test's three limits, 120px for most tables, 130px for the App registration lists (D1) and 150px for the audit tables (#496), became one: **no table row is taller than 150px**, and a table shown as blocks, a stacked `Table` under 640px of its own width, is exempt from the height while it's blocks, as a block is as tall as its lines and each line keeps its own rule. It's still checked for sideways scroll. `tallestRowOn` is gone. The owner decided it on 2 Dec 2026 with the Team page's rail coming off (`team-page-without-rail.md`): the separate limits existed for tables squeezed or busy in ways the one ceiling now covers, and the tallest of them, a Team's Activity at 231px, was a stacked table beside the rail. direction.md says it once, in Tables.
+
+The fixture's busy row, HR Portal, is now Partially managed too, with 2 unmanaged client secrets, so the row #488 found, a 180-character name, "Partially managed", "3 need attention" and its Rotation bindings, is pinned.
+
+**Measured** at 1280px in the pinned container, after (before, from the issues):
+
+| Table | Before | After |
+|---|---|---|
+| A Team's App registrations, HR Portal (#488) | 163px | 103px |
+| A Team's Notifications, Team members' choices (#414) | 124px, scrolling 9px sideways | 61px, no scroll |
+| Email › Deliveries (#414) | 124px | 124px, under 150px |
+| A Team's Activity (#496) | 231px, stacked | 124px, a table |
+| A Team's Members (F30, #391) | over 120px | 78px |
+
+`knownFailures` is empty. The scale test's step for a Team's App registrations no longer expects Client secrets in the expanded row at 1280px: with the tab 968px wide, it has its column.
+
 ## 8. Tests
 
 - **No sideways scroll, at scale (new, slice 1).** `web/e2e/scale.spec.ts` loads every route with fixtures that have a 180-character app registration name, a 100-character Team name, a 123-character Key Vault secret name, a 100-character member name and 64 Teams' defaults. At 1280px and 390px it checks that the page doesn't scroll sideways, that no table scrolls sideways at 1280px, and that no table row is taller than 120px at 1280px. It would have caught F1, F2, F9, F21 and F23. Pages not fixed yet are in a list in the spec, which only shrinks.

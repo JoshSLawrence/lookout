@@ -150,7 +150,9 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   await setUpMail(page, org.suffix);
   await createTeam(page, team);
 
-  // Avery, its only member, chooses between its recipients and herself.
+  // Avery, its only member, chooses between its recipients and herself,
+  // from the Team digest's card on the Notifications tab.
+  await page.getByRole("tab", { name: "Notifications" }).click();
   const card = page.getByRole("region", { name: "Team digest" });
   await card.getByRole("button", { name: "Send now" }).click();
   const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
@@ -227,7 +229,7 @@ test("a Team member sends the Team digest to themselves", async ({ page, browser
   const danaContext = await browser.newContext();
   const dana = await danaContext.newPage();
   await signIn(dana, /Dana Invitee/);
-  await dana.goto(teamPath);
+  await dana.goto(`${teamPath}?tab=notifications`);
   const card = dana.getByRole("region", { name: "Team digest" });
   // Dana doesn't manage the Team: she can't edit it. (Checked before the
   // dialog opens, which hides the card from role queries.)

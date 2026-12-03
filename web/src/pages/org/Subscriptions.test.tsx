@@ -736,32 +736,18 @@ describe("My Subscriptions", () => {
 });
 
 describe("a Team page", () => {
-  /** What the Team page's rail loads. */
-  function useTeamRail(canManage: boolean) {
+  /** What the Team page loads besides the Team: At a glance and tab counts. */
+  function useTeamPage() {
     server.use(
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       // What the Team page counts of them: nothing.
       handlers.emptySummary(),
-      handlers.teamDigest({
-        cadence: "off",
-        time: "08:00",
-        weekday: "monday",
-        timeZone: "UTC",
-        nextDigestAt: null,
-        canManage,
-        canSendToSelf: canManage,
-        recipients: 3,
-        members: 3,
-        membersReceiving: 3,
-        extraAddresses: 0,
-        sendsToRecipientsLeft: canManage ? 3 : null,
-      }),
     );
   }
 
   it("has no Subscriptions tab, even for those who manage the Team: Teams have no Subscriptions", async () => {
     useOrg();
-    useTeamRail(true);
+    useTeamPage();
     server.use(
       handlers.team(payments),
       handlers.teamMembers({ members: [] }),
@@ -782,7 +768,7 @@ describe("a Team page", () => {
 
   it("has no Subscriptions tab for a Team member who can't manage the Team", async () => {
     useOrg();
-    useTeamRail(false);
+    useTeamPage();
     server.use(
       handlers.team({ ...payments, myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [] }),
