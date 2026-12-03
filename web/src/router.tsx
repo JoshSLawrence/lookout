@@ -483,9 +483,11 @@ const oldDeliveriesRoute = createRoute({
 });
 
 // What Lookout emails the signed-in Account about the Organization: their
-// digests and their own Subscriptions. Every email's footer links here, a
-// Team member's with the Team and group to stop (StopSearch), which the
-// page asks them to confirm; and a Subscribe shortcut puts a new
+// digests, their Teams' email, Organization admin email for an Organization
+// admin, and their own Subscriptions. Every email's footer links here, a
+// Team member's with the Team and group to stop, and an Organization
+// admin's with as=organization-admin and the group to stop (StopSearch),
+// which the page asks them to confirm; and a Subscribe shortcut puts a new
 // Subscription in the URL to pre-fill.
 const notificationsRoute = createRoute({
   getParentRoute: () => orgRoute,

@@ -109,6 +109,15 @@ describe("splitStopSearch", () => {
   it("is no link without any of its parameters", () => {
     expect(splitStopSearch({})).toEqual({});
   });
+
+  it("is no link, and no warning, with another as and no Team or group, as before", () => {
+    expect(splitStopSearch({ as: "foo" })).toEqual({});
+    expect(stopOutcome({ as: "foo" }, [payments])).toBeUndefined();
+    // An admin's link with no group is still an admin's, which it can't read.
+    expect(splitStopSearch({ as: "organization-admin" })).toEqual({
+      admin: { as: "organization-admin" },
+    });
+  });
 });
 
 describe("adminStopOutcome", () => {

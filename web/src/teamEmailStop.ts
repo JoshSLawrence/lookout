@@ -40,12 +40,13 @@ export const asOrganizationAdmin = "organization-admin";
 
 /**
  * Which stop link the URL has, if any: an Organization admin's, or a Team
- * email's. One with any other as is a Team email's, which the page then
- * says it can't read unless it names a Team and a group.
+ * email's. With any other as, it's a Team email's if it has a Team or a
+ * group, which the page then says it can't read unless it has both; an as
+ * alone is no link, as before admins had one.
  */
 export function splitStopSearch(search: StopSearch): { team?: StopSearch; admin?: StopSearch } {
   if (search.as === asOrganizationAdmin) return { admin: search };
-  if (search.as === undefined && search.team === undefined && search.stop === undefined) return {};
+  if (search.team === undefined && search.stop === undefined) return {};
   return { team: search };
 }
 
@@ -69,9 +70,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  * in the Organization, or undefined if it isn't a stop link.
  */
 export function stopOutcome(search: StopSearch, teams: MyTeamEmail[]): StopOutcome | undefined {
-  if (search.as === undefined && search.team === undefined && search.stop === undefined) {
-    return undefined;
-  }
+  if (search.team === undefined && search.stop === undefined) return undefined;
   const group = groups.find((g) => g === search.stop);
   if (group === undefined || search.team === undefined || !uuidPattern.test(search.team)) {
     return { kind: "invalid" };

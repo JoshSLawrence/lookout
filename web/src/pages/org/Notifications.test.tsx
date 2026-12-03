@@ -1946,6 +1946,74 @@ describe("As an Organization admin", () => {
       );
     });
 
+    it("waits for a save already under way, then saves its own change alone", async () => {
+      const digestSave = held();
+      const digestSent: unknown[] = [];
+      usePage();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/organization-digest", async ({ request }) => {
+          digestSent.push(await request.json());
+          await digestSave.gate;
+          return HttpResponse.json({ ...weekly, cadence: "daily" });
+        }),
+      );
+      const sent = useServerAdminEmail();
+      // What the admin gets loads once the save has started.
+      const mine = held();
+      server.use(
+        http.get("*/api/v1/orgs/:orgSlug/organization-admin-email/me", async () => {
+          await mine.gate;
+          return HttpResponse.json({ receives: allAdminEmail });
+        }),
+      );
+      renderApp(stopLink("attention"));
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: /^How often/ }),
+        "daily",
+      );
+      await userEvent.click(saveButton());
+      await waitFor(() => {
+        expect(theBar()).toHaveTextContent("Saving 1 change…");
+      });
+      mine.release();
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails as an Organization admin?",
+      });
+      const turnOff = within(dialog).getByRole("button", { name: "Turn off" });
+      await userEvent.click(turnOff);
+      // Nothing of its own yet: the digest's save is still out, and the
+      // dialog says it's turning off, with nothing else to press.
+      expect(turnOff).toHaveTextContent("Turning off…");
+      expect(within(dialog).getByRole("button", { name: "Keep getting them" })).toBeDisabled();
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(sent).toEqual([]);
+      digestSave.release();
+      expect(
+        await screen.findByText("Needs attention as an Organization admin turned off."),
+      ).toBeInTheDocument();
+      expect(sent).toEqual([{ routine: true, attention: false, claimRequests: true }]);
+      expect(digestSent).toHaveLength(1);
+      await waitFor(() => {
+        expect(formStatus()).toHaveTextContent("Saved 1 change.");
+      });
+      const attention = adminSwitch(await adminCard(), "Needs attention");
+      expect(attention).not.toBeChecked();
+      expect(attention).toHaveAccessibleName("Needs attention as an Organization admin");
+      expect(theForm().querySelector("[data-changed]")).toBeNull();
+    });
+
+    it("isn't a link with another as and no Team or group, so nothing says it can't be read", async () => {
+      usePage();
+      const sent = useServerAdminEmail();
+      renderApp("/o/contoso/notifications?as=foo");
+      const card = await adminCard();
+      await screen.findByRole("list", { name: "Your Teams" });
+      expect(screen.queryByText("Lookout can’t read that link")).toBeNull();
+      expect(within(card).queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(sent).toEqual([]);
+    });
+
     it.each([
       ["a group Lookout doesn't have", stopLink("everything"), "Lookout can’t read that link"],
       ["a Team's group", stopLink("digest"), "Lookout can’t read that link"],

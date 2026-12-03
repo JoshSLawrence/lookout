@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 
 import type {
   OrganizationAdminEmail,
+  OrganizationAdminEmailChoice,
   OrganizationAdminEmailReceives,
   OrganizationAdminExtraAddress,
 } from "../../api/client";
@@ -26,6 +27,7 @@ import {
   Cell,
   Checkbox,
   ErrorAlert,
+  ListBody,
   ListFoot,
   ListStatus,
   Pill,
@@ -64,14 +66,17 @@ const head = [
 
 /** What a blocked address that's now an Organization admin's own says, under its Pill. */
 const adminAddressNote =
-  "Gets nothing as an extra address: that Organization admin gets Organization admin email as one.";
+  "Gets nothing as an extra address: that Organization admin’s own choices apply.";
 
 /**
  * The Email page's Organization admin email tab, for Organization admins
  * only: who gets the email Lookout sends every Organization admin because
- * they're one. Its one card holds the extra addresses, mailboxes with no
- * Lookout Account, each with a switch for each group. The Email page shows
- * it to Organization admins only, and the server refuses anyone else.
+ * they're one. Its one card holds each Organization admin's choices,
+ * read-only, as only they change them on their own Notifications page, a
+ * paged list with how many get each group; then the extra addresses,
+ * mailboxes with no Lookout Account, each with a switch for each group.
+ * The Email page shows it to Organization admins only, and the server
+ * refuses anyone else.
  *
  * The switches are one settings form (direction.md §3, Saving settings),
  * whose Save sends a PATCH for each address that changed, then reloads
@@ -232,68 +237,93 @@ function AdminChoices({
     <div className="@container mb-6">
       <ErrorAlert error={paged.query.error} />
       <ListStatus count={paged.foot.total} noun="Organization admin" loaded={paged.status} />
-      <Table
+      <ListBody
+        rows={choices}
+        failed={paged.query.error != null}
         head={choicesHead}
         label="Organization admins’ choices"
-        stack
-        busy={choices === undefined}
-        foot={
-          counts && (
-            <Row className="@max-[40rem]:hidden">
-              <Cell>Receiving</Cell>
-              {counts.map((c, i) => (
-                <Cell key={adminEmailGroups[i]} className="tabular-nums">
-                  {c}
-                </Cell>
-              ))}
-            </Row>
-          )
-        }
+        loading="Loading the Organization admins’ choices…"
+        // The reader is one, so there's always a row.
+        empty={null}
       >
-        {choices === undefined ? (
-          <SkeletonRows columns={choicesHead.length} />
-        ) : (
-          choices.map((c) => (
-            <Row key={c.account.id}>
-              <Cell className="@max-[40rem]:mb-1.5">
-                <Link
-                  to="/o/$orgSlug/members/$accountId"
-                  params={{ orgSlug, accountId: c.account.id }}
-                  className={cx(dataLinkStyles, "font-semibold [overflow-wrap:anywhere]")}
-                >
-                  {c.account.displayName}
-                </Link>
-                {c.account.id === myId && <span className="ml-1.5 text-xs text-fg-3">(you)</span>}
-              </Cell>
-              {adminEmailGroups.map((g) => (
-                <Cell key={g} className="whitespace-nowrap @max-[40rem]:mt-1">
-                  <span className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @min-[40rem]:block">
-                    {/* On a phone, the table's headings are hidden: each value says what it's of. */}
-                    <span aria-hidden className="text-[13px] text-fg-2 @min-[40rem]:hidden">
-                      {adminEmailGroupLabel[g]}
-                    </span>
-                    {c.receives[g] ? (
-                      <span className="font-medium text-success-soft-fg">On</span>
-                    ) : (
-                      <span className="text-fg-3">Off</span>
-                    )}
-                  </span>
-                </Cell>
+        {(choices) => (
+          <>
+            <Table
+              head={choicesHead}
+              label="Organization admins’ choices"
+              stack
+              foot={
+                counts && (
+                  <Row className="@max-[40rem]:hidden">
+                    <Cell>Receiving</Cell>
+                    {counts.map((c, i) => (
+                      <Cell key={adminEmailGroups[i]} className="tabular-nums">
+                        {c}
+                      </Cell>
+                    ))}
+                  </Row>
+                )
+              }
+            >
+              {choices.map((c) => (
+                <ChoiceRow key={c.account.id} orgSlug={orgSlug} choice={c} myId={myId} />
               ))}
-            </Row>
-          ))
+            </Table>
+            {counts && (
+              <p className="mt-2 text-xs text-fg-2 @min-[40rem]:hidden">
+                Receiving:{" "}
+                {adminEmailGroups
+                  .map((g, i) => `${adminEmailGroupLabel[g]} ${counts[i] ?? ""}`)
+                  .join(" · ")}
+              </p>
+            )}
+            <ListFoot foot={paged.foot} />
+          </>
         )}
-      </Table>
-      {counts && (
-        <p className="mt-2 text-xs text-fg-2 @min-[40rem]:hidden">
-          Receiving:{" "}
-          {adminEmailGroups
-            .map((g, i) => `${adminEmailGroupLabel[g]} ${counts[i] ?? ""}`)
-            .join(" · ")}
-        </p>
-      )}
-      <ListFoot foot={paged.foot} />
+      </ListBody>
     </div>
+  );
+}
+
+/** One Organization admin's choices: their name, and On or Off for each group. */
+function ChoiceRow({
+  orgSlug,
+  choice: c,
+  myId,
+}: {
+  orgSlug: string;
+  choice: OrganizationAdminEmailChoice;
+  /** The reader's Account ID, to mark their own row. */
+  myId: string | undefined;
+}) {
+  return (
+    <Row>
+      <Cell className="@max-[40rem]:mb-1.5">
+        <Link
+          to="/o/$orgSlug/members/$accountId"
+          params={{ orgSlug, accountId: c.account.id }}
+          className={cx(dataLinkStyles, "font-semibold [overflow-wrap:anywhere]")}
+        >
+          {c.account.displayName}
+        </Link>
+        {c.account.id === myId && <span className="ml-1.5 text-xs text-fg-3">(you)</span>}
+      </Cell>
+      {adminEmailGroups.map((g) => (
+        <Cell key={g} className="whitespace-nowrap @max-[40rem]:mt-1">
+          <span className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @min-[40rem]:block">
+            {/* On a phone, the table's headings are hidden: each value says what it's of. */}
+            <span aria-hidden className="text-[13px] text-fg-2 @min-[40rem]:hidden">
+              {adminEmailGroupLabel[g]}
+            </span>
+            {c.receives[g] ? (
+              <span className="font-medium text-success-soft-fg">On</span>
+            ) : (
+              <span className="text-fg-3">Off</span>
+            )}
+          </span>
+        </Cell>
+      ))}
+    </Row>
   );
 }
 

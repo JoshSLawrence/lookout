@@ -90,6 +90,15 @@ function useAdmin(
   );
 }
 
+/** The Organization admins' choices, once loaded: not the skeleton named the same while they load. */
+async function choicesTable(card: HTMLElement) {
+  await waitFor(() => {
+    const table = within(card).getByRole("table", { name: "Organization admins’ choices" });
+    expect(table).not.toHaveAttribute("aria-busy");
+  });
+  return within(card).getByRole("table", { name: "Organization admins’ choices" });
+}
+
 /** The extra addresses' table, and their count over it. */
 function addressesTable(card: HTMLElement) {
   return within(card).getByRole("table", { name: "Extra addresses" });
@@ -180,9 +189,7 @@ describe("The Email page's Organization admin email tab", () => {
         [avery, blakeChoice, casey],
       );
       const card = await openTab();
-      const table = await within(card).findByRole("table", {
-        name: "Organization admins’ choices",
-      });
+      const table = await choicesTable(card);
       // Above the extra addresses.
       expect(
         table.compareDocumentPosition(addressesTable(card)) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -226,9 +233,7 @@ describe("The Email page's Organization admin email tab", () => {
         ],
       );
       const card = await openTab();
-      const table = await within(card).findByRole("table", {
-        name: "Organization admins’ choices",
-      });
+      const table = await choicesTable(card);
       await within(table).findByText("Blake Rivera");
       expect(within(table).getAllByRole("row").at(-1)).toHaveTextContent(
         "Receiving0 of 20 of 20 of 2",
@@ -264,9 +269,7 @@ describe("The Email page's Organization admin email tab", () => {
         }),
       );
       const card = await openTab();
-      const table = await within(card).findByRole("table", {
-        name: "Organization admins’ choices",
-      });
+      const table = await choicesTable(card);
       await within(table).findByText("Admin 25");
       expect(within(table).queryByText("Admin 26")).toBeNull();
       expect(within(card).getAllByRole("status")[0]).toHaveTextContent("30 Organization admins");
@@ -279,6 +282,35 @@ describe("The Email page's Organization admin email tab", () => {
       expect(await within(table).findByText("Admin 30")).toBeInTheDocument();
       expect(asked).toEqual([null, "page-2"]);
       expect(card).toHaveTextContent("Showing all 30");
+      // Focus goes to the first new row's link, where the button was.
+      await waitFor(() => {
+        expect(within(table).getByRole("link", { name: "Admin 26" })).toHaveFocus();
+      });
+    });
+
+    it("says why when the choices can't load, with no table left loading", async () => {
+      useAdmin(email([desk]));
+      server.use(
+        http.get(`${api}/choices`, () =>
+          HttpResponse.json(
+            { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+            { status: 500 },
+          ),
+        ),
+      );
+      const card = await openTab();
+      expect(await within(card).findByRole("alert")).toHaveTextContent(
+        "Lookout couldn’t reach its database. Try again.",
+      );
+      expect(
+        within(card).queryByRole("table", { name: "Organization admins’ choices" }),
+      ).toBeNull();
+      expect(card.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(within(card).queryByText(/^Loading/)).toBeNull();
+      // The extra addresses are there as ever.
+      expect(
+        await within(card).findByRole("table", { name: "Extra addresses" }),
+      ).toBeInTheDocument();
     });
   });
 
@@ -325,7 +357,7 @@ describe("The Email page's Organization admin email tab", () => {
       "bg-danger-soft",
     );
     expect(rowOf(blake.address)).toHaveTextContent(
-      "Now an Organization adminGets nothing as an extra address: that Organization admin gets Organization admin email as one.",
+      "Now an Organization adminGets nothing as an extra address: that Organization admin’s own choices apply.",
     );
     expect(within(rowOf(blake.address)).getByText("Now an Organization admin")).toHaveClass(
       "bg-neutral-soft",
