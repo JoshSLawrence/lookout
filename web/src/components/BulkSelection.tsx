@@ -1,16 +1,15 @@
 import { hashKey } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
-import type { BulkSelection } from "../api/client";
+import type { BulkActionName, BulkSelection } from "../api/client";
 import { selectionWords, type SelectionState } from "../bulkActions";
-import { searchMatchWhat, type MemberBulkActionName } from "../bulkMembers";
 import { useSelection, type Selection } from "../useSelection";
 import { BulkConfirmDialog } from "./BulkActions";
 import type { SelectionAction, SelectionWords } from "./ui";
 
-/** One action of the bar over a list of people or of Invitations, as a page has its rows. */
-export interface MemberBarAction<Row> {
-  action: MemberBulkActionName;
+/** One action of a selection bar, as a page has its rows. */
+export interface BarAction<Row> {
+  action: BulkActionName;
   label: string;
   some: (applies: number, selected: number) => string;
   danger: boolean;
@@ -19,18 +18,18 @@ export interface MemberBarAction<Row> {
 }
 
 /**
- * Selection on a list of people or of Invitations (bulk-actions.md §4, §5,
- * slice 8), as the app registration lists have it: the rows ticked, what
- * the bar says of them, its actions, and the dialog an action opens. Any
+ * Selection on a list (bulk-actions.md §4, §5): the rows ticked, what the
+ * bar says of them, its actions, and the dialog an action opens. Any
  * change to the list's query, its page size included, starts afresh.
  */
-export function useMemberBulkSelection<Row>({
+export function useBulkSelection<Row>({
   orgSlug,
   queryKey,
   rows,
   id,
+  sendId = (rowId) => rowId,
   total,
-  q,
+  what,
   plural,
   actions,
   query,
@@ -43,14 +42,16 @@ export function useMemberBulkSelection<Row>({
   /** The rows shown, or undefined while they load. */
   rows: readonly Row[] | undefined;
   id: (row: Row) => string;
+  /** The ID the API takes for a row's, where it isn't the same. */
+  sendId?: (id: string) => string;
   /** How many rows match, by the server. */
   total: number | undefined;
-  /** The list's search, which "all that match" names. */
-  q: string | undefined;
+  /** What "all that match" names, such as the list's search: "that match “pat”". */
+  what: string;
   /** What several rows are: "members", "Invitations". */
   plural: string;
   /** The bar's actions, in its order, the one that removes last. */
-  actions: MemberBarAction<Row>[];
+  actions: BarAction<Row>[];
   /** The selection of all that match, less those unticked, as the API takes it. */
   query: (except: string[]) => BulkSelection;
   /** What every selection from the list is of, by IDs or by its query: a Team's members' Team. */
@@ -65,7 +66,7 @@ export function useMemberBulkSelection<Row>({
 } {
   const shown = rows ?? [];
   const selection = useSelection({ key: hashKey(queryKey), rows: rows?.map(id), total });
-  const [acting, setActing] = useState<{ action: MemberBulkActionName; sent: BulkSelection }>();
+  const [acting, setActing] = useState<{ action: BulkActionName; sent: BulkSelection }>();
   const words =
     selection.empty || total === undefined
       ? undefined
@@ -75,15 +76,16 @@ export function useMemberBulkSelection<Row>({
           total,
           shown: shown.length,
           allShownTicked: selection.head === "all",
-          what: searchMatchWhat(q),
+          what,
           plural,
         });
   const sent = (state: SelectionState): BulkSelection =>
     state.kind === "ids"
-      ? { ...scope, ids: [...state.ids] }
-      : { ...scope, ...query([...state.except]) };
+      ? { ...scope, ids: [...state.ids].map(sendId) }
+      : { ...scope, ...query([...state.except].map(sendId)) };
   // An action is there only if it applies to a selected row; with all that
-  // match, the browser can't know, so it is, with no count (§3).
+  // match, the browser can't know, so it is, with no count (§3): the
+  // dialog counts.
   const barActions = actions.flatMap((a): SelectionAction[] => {
     let label = a.label;
     if (selection.state.kind === "ids") {

@@ -23,7 +23,6 @@ import {
   ActionGroup,
   Avatar,
   Button,
-  Callout,
   Cell,
   ConfirmDialog,
   Dialog,
@@ -36,7 +35,6 @@ import {
   Highlight,
   Input,
   ListFoot,
-  ListStatus,
   Name,
   PageHeader,
   Pill,
@@ -61,12 +59,15 @@ import {
   removeMembers,
   resendInvitations,
   revokeInvitations,
+  searchMatchWhat,
 } from "../../bulkMembers";
 import { BulkLines } from "../../components/BulkActions";
-import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
+import { useBulkSelection } from "../../components/BulkSelection";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { invitationStatusLabel, roleLabel } from "../../labels";
-import { cutToMaxLength, matches } from "../../search";
+import { cutToMaxLength } from "../../search";
 import { usePagedList, type PagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useUrlTab } from "../../useUrlTab";
 import { trimmedSearch } from "../../useUrlSearchBox";
@@ -269,14 +270,6 @@ function columnsFor(compact: boolean): Column[] {
       ];
 }
 
-/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
-interface Drawn {
-  /** Which list they're of: its cached pages, as the query has them, and the search. */
-  pages: unknown;
-  q: string | undefined;
-  members: Member[];
-}
-
 /**
  * The Members tab: a page of members at a time, searched by name, email or
  * username (lists-at-scale.md §6.1). The API searches, ranks and pages;
@@ -304,53 +297,30 @@ function MembersPanel({
   const me = useQuery(meQuery);
   const list = paged.query;
   const total = paged.foot.total;
-  const closeMatches = list.data?.pages[0]?.closeMatches === true;
-
-  // The rows on screen, kept as they change, for a new search to narrow:
-  // whenever the cached pages do, as when a role change puts a row in
-  // place, so the narrowed rows are never older than those drawn.
-  const pages = list.data?.pages;
-  const [drawn, setDrawn] = useState<Drawn>();
-  if (
-    paged.items !== undefined &&
-    (drawn === undefined ||
-      drawn.pages !== pages ||
-      drawn.q !== q ||
-      drawn.members.length !== paged.items.length)
-  ) {
-    setDrawn({ pages, q, members: paged.items });
-  }
-  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
-  const searching =
-    typed !== undefined && (typed !== q || (paged.items === undefined && !list.isError));
-  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
-  const narrowed =
-    searching && drawn
-      ? drawn.members.filter((m) =>
-          matches([m.account.displayName, m.account.email, m.account.username], typed),
-        )
-      : undefined;
-  const members = narrowed ?? paged.items;
-  const mark = narrowed ? typed : closeMatches ? undefined : q;
+  // While a search is out, the rows on screen narrow at once (§5.1).
+  const shown = useSearchedList(paged, {
+    q,
+    typed,
+    fields: (m) => [m.account.displayName, m.account.email, m.account.username],
+  });
+  const members = shown.items;
 
   const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const width = useWidth(root);
   const compact = width > 0 && width < compactBelow;
   const columns = columnsFor(compact);
-  const quoted = q !== undefined && `“${q}”`;
-  const closest = list.data?.pages[0]?.members.length ?? 0;
 
   // Selection (bulk-actions.md slice 8): Remove from the Organization, of
   // the rows ticked or every member that matches the search.
   const myId = me.data?.account.id;
-  const bulk = useMemberBulkSelection<Member>({
+  const bulk = useBulkSelection<Member>({
     orgSlug,
     queryKey: memberListQuery(orgSlug, q === undefined ? {} : { q }, paged.foot.rows).queryKey,
     rows: members,
     id: (m) => m.account.id,
     total,
-    q,
+    what: searchMatchWhat(q),
     plural: "members",
     actions: [
       { ...removeMembers, applies: (m) => removeMembers.applies({ self: m.account.id === myId }) },
@@ -358,32 +328,15 @@ function MembersPanel({
     query: (except) => ({ memberQuery: q === undefined ? {} : { q }, except }),
     afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
   });
-  const status = (covered: boolean) =>
-    searching ? (
-      <ListStatus count={wholeCount} noun="member" searching covered={covered} className="" />
-    ) : closeMatches ? (
-      <ListStatus
-        count={0}
-        of={wholeCount}
-        noun="member"
-        qualifiers={[
-          quoted,
-          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-        ]}
-        covered={covered}
-        className=""
-      />
-    ) : (
-      <ListStatus
-        count={total}
-        of={q === undefined ? undefined : wholeCount}
-        noun="member"
-        qualifiers={[quoted]}
-        loaded={paged.status}
-        covered={covered}
-        className=""
-      />
-    );
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="member"
+      whole={wholeCount}
+      covered={covered}
+    />
+  );
 
   // A change to your own role or membership changes what you can see.
   const refresh = () =>
@@ -408,7 +361,7 @@ function MembersPanel({
         box={box}
         label="Search members"
         placeholder="Search members…"
-        searching={searching}
+        searching={shown.searching}
         inputRef={searchInput}
       />
       <div ref={root} className="mt-4">
@@ -435,7 +388,7 @@ function MembersPanel({
             </>
           )
         ) : members.length === 0 ? (
-          !narrowed &&
+          !shown.narrowed &&
           q !== undefined && (
             <EmptyState
               icon={SearchX}
@@ -459,11 +412,7 @@ function MembersPanel({
           )
         ) : (
           <>
-            {closeMatches && !narrowed && q !== undefined && (
-              <Callout tone="info" className="mb-3">
-                <p>Nothing matches “{q}” exactly. These are close.</p>
-              </Callout>
-            )}
+            <CloseMatchesNote list={shown} />
             <Table
               head={columns}
               label="Members"
@@ -484,7 +433,7 @@ function MembersPanel({
                   self={m.account.id === me.data?.account.id}
                   busy={busy}
                   compact={compact}
-                  mark={mark}
+                  mark={shown.mark}
                   onRole={async (role) => {
                     const changed = await setMemberRole(orgSlug, m.account.id, role);
                     // In its row at once, however many pages are shown,
@@ -500,7 +449,7 @@ function MembersPanel({
             </Table>
           </>
         )}
-        {!narrowed && <ListFoot foot={paged.foot} />}
+        {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </>
   );
@@ -866,13 +815,6 @@ function invitationColumns(compact: boolean): Column[] {
     : ["Email", "Status", "Invited by", "Expires", { label: "Actions", kind: "actions" }];
 }
 
-/** The Invitation rows last drawn, kept while a new search is out, to narrow at once. */
-interface DrawnInvitations {
-  pages: unknown;
-  q: string | undefined;
-  invitations: Invitation[];
-}
-
 /**
  * The Invitations tab: a page of Invitations at a time, newest first,
  * searched by email address (lists-at-scale.md §5.7, slice 9), with Resend
@@ -900,7 +842,6 @@ function InvitationsPanel({
   const queryClient = useQueryClient();
   const list = paged.query;
   const total = paged.foot.total;
-  const closeMatches = list.data?.pages[0]?.closeMatches === true;
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "invitations"] });
   // Each answers the Invitation, which goes in its row at once, however
@@ -918,73 +859,39 @@ function InvitationsPanel({
     onSuccess: changed,
   });
 
-  // The rows on screen, kept as they change, for a new search to narrow.
-  const pages = list.data?.pages;
-  const [drawn, setDrawn] = useState<DrawnInvitations>();
-  if (
-    paged.items !== undefined &&
-    (drawn === undefined ||
-      drawn.pages !== pages ||
-      drawn.q !== q ||
-      drawn.invitations.length !== paged.items.length)
-  ) {
-    setDrawn({ pages, q, invitations: paged.items });
-  }
-  const searching =
-    typed !== undefined && (typed !== q || (paged.items === undefined && !list.isError));
-  const narrowed =
-    searching && drawn ? drawn.invitations.filter((i) => matches([i.email], typed)) : undefined;
-  const invitations = narrowed ?? paged.items;
-  const mark = narrowed ? typed : closeMatches ? undefined : q;
+  // While a search is out, the rows on screen narrow at once (§5.1).
+  const shown = useSearchedList(paged, { q, typed, fields: (i) => [i.email] });
+  const invitations = shown.items;
 
   const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const width = useWidth(root);
   const compact = width > 0 && width < compactBelow;
   const columns = invitationColumns(compact);
-  const quoted = q !== undefined && `“${q}”`;
-  const closest = list.data?.pages[0]?.invitations.length ?? 0;
 
   // Selection (bulk-actions.md slice 8): Resend and Revoke, of the rows
   // ticked or every Invitation that matches the search.
-  const bulk = useMemberBulkSelection<Invitation>({
+  const bulk = useBulkSelection<Invitation>({
     orgSlug,
     queryKey: invitationListQuery(orgSlug, q === undefined ? {} : { q }, paged.foot.rows).queryKey,
     rows: invitations,
     id: (i) => i.id,
     total,
-    q,
+    what: searchMatchWhat(q),
     plural: "Invitations",
     actions: [resendInvitations, revokeInvitations],
     query: (except) => ({ invitationQuery: q === undefined ? {} : { q }, except }),
     afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
   });
-  const status = (covered: boolean) =>
-    searching ? (
-      <ListStatus count={wholeCount} noun="Invitation" searching covered={covered} className="" />
-    ) : closeMatches ? (
-      <ListStatus
-        count={0}
-        of={wholeCount}
-        noun="Invitation"
-        qualifiers={[
-          quoted,
-          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-        ]}
-        covered={covered}
-        className=""
-      />
-    ) : (
-      <ListStatus
-        count={total}
-        of={q === undefined ? undefined : wholeCount}
-        noun="Invitation"
-        qualifiers={[quoted]}
-        loaded={paged.status}
-        covered={covered}
-        className=""
-      />
-    );
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="Invitation"
+      whole={wholeCount}
+      covered={covered}
+    />
+  );
 
   return (
     <>
@@ -993,7 +900,7 @@ function InvitationsPanel({
         box={box}
         label="Search Invitations"
         placeholder="Search Invitations…"
-        searching={searching}
+        searching={shown.searching}
         inputRef={searchInput}
       />
       <div ref={root} className="mt-4">
@@ -1020,7 +927,7 @@ function InvitationsPanel({
             </>
           )
         ) : invitations.length === 0 ? (
-          narrowed ? undefined : q === undefined ? (
+          shown.narrowed ? undefined : q === undefined ? (
             <EmptyState icon={MailPlus} title="No Invitations yet">
               Invite someone to let them join this Organization. They sign in with Entra and accept
               it from their Account page.
@@ -1048,11 +955,7 @@ function InvitationsPanel({
           )
         ) : (
           <>
-            {closeMatches && !narrowed && q !== undefined && (
-              <Callout tone="info" className="mb-3">
-                <p>Nothing matches “{q}” exactly. These are close.</p>
-              </Callout>
-            )}
+            <CloseMatchesNote list={shown} />
             <Table
               head={columns}
               label="Invitations"
@@ -1071,7 +974,7 @@ function InvitationsPanel({
                     bulk.selection.toggle(inv.id, on, shift);
                   }}
                   compact={compact}
-                  mark={mark}
+                  mark={shown.mark}
                   busy={resend.isPending || revoke.isPending}
                   onResend={() => {
                     resend.mutate(inv.id);
@@ -1084,7 +987,7 @@ function InvitationsPanel({
             </Table>
           </>
         )}
-        {!narrowed && <ListFoot foot={paged.foot} />}
+        {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </>
   );
