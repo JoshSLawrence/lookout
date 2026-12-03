@@ -6147,8 +6147,10 @@ export interface components {
              */
             canSeeActivity: boolean;
             /**
-             * @description Its pending Transfer request, which every Organization member
-             *     may see on its page, or null if it has none.
+             * @description Its pending Transfer request, or null if it has none. Every
+             *     Organization member sees that it's pending; its note only those
+             *     who see the request in Requests: an Organization admin, a member
+             *     of either Team, and its sender.
              */
             pendingTransfer: components["schemas"]["TransferRequest"] | null;
         };

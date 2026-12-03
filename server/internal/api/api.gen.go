@@ -2085,8 +2085,10 @@ type AppRegistrationDetail struct {
 	// body.
 	Note Note `json:"note"`
 
-	// PendingTransfer Its pending Transfer request, which every Organization member
-	// may see on its page, or null if it has none.
+	// PendingTransfer Its pending Transfer request, or null if it has none. Every
+	// Organization member sees that it's pending; its note only those
+	// who see the request in Requests: an Organization admin, a member
+	// of either Team, and its sender.
 	PendingTransfer *TransferRequest `json:"pendingTransfer"`
 
 	// RotationPropagationWaitSeconds How long a rotation waits, after it creates a client secret,
