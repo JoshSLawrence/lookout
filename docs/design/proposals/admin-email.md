@@ -1,6 +1,6 @@
 # Organization admin email: extra addresses and an Opt-out
 
-**Status: proposed, awaiting sign-off.** Nothing is built. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
+**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. Nothing is built. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
 
 **Mockup:** [`admin-email/mock.html`](admin-email/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the Notifications page's new card, the stop link's question, the Email page's new tab with its two tables and its Save, the Add dialog, and the two email footers. Every name in it is a placeholder.
 
@@ -87,7 +87,7 @@ Three, for the Organization admin path only (D1, D2). Mockup 1.
 
 The order of the paths doesn't change, so an admin who turned nothing off sees no difference: the Organization admin reason still wins over the Team's.
 
-**No safeguard** (D4). Every admin can turn every group off, with nothing listed as an extra address. Then a failing connection emails nobody. It still shows on the Overview's admin callout, on its own page, in the Admin version of the Organization digest, and in the audit log. This is the owner's direction, and the same call as for Team owners and Needs attention.
+**No safeguard** (D4). Every admin can turn every group off, with nothing listed as an extra address. Then a failing connection emails nobody. It still shows on the Overview's admin callout, on its own page, in the Admin version of the Organization digest, and in the audit log. This is the owner's direction, and the same call as for Team owners, who can now opt out of a Team's Needs attention too (`feat/owner-needs-attention-opt-out`), with no last-owner warning.
 
 **Who may know a vault** doesn't follow the Opt-out. `mayKnowVault` reads the paths before Opt-outs, so an admin who turned Needs attention off and gets a `rotation_failed` by their Subscription is still told which vault.
 
@@ -225,7 +225,7 @@ Changed and new terms, to be made in the slice that builds each.
 > The email Lookout sends to every Organization admin because they're one, in three groups: **Routine updates** (Lookout rotated a connection's client secret), **Needs attention** (a connection, a Registered vault or a Rotation binding has a problem, or an orphaned client secret was left on an app registration no Team claims) and **Claim requests**. It goes to each Organization admin who hasn't opted out of its group, and to the Organization admin Extra addresses that get it.
 > _Avoid_: Admin alerts, admin notifications, system email
 
-**Opt-out** gains a second sense. Its Team sentences stay as they are on `main`, or as `feat/owner-needs-attention-opt-out` leaves them:
+**Opt-out** gains a second sense. Its Team sentences are that branch's to change: `main`'s "A Team owner can't opt out of Needs attention" goes with `feat/owner-needs-attention-opt-out`, which lets them. The slice that adds this sense leaves the Team sentences as it finds them:
 
 > … An Organization admin's is their choice not to receive one group of Organization admin email. It stops only what reaches them as an Organization admin, never their Teams' email or their own Subscriptions, and ends when they stop being one. They set it on their Notifications page, or from the link in the footer of the email. Nothing keeps a group from reaching nobody.
 
@@ -306,22 +306,24 @@ All in the Notifications group, with no related object, so only in the Organizat
 - Sentences, as `auditSentence` builds them: "Alex Morgan turned off Needs attention emails as an Organization admin"; "Alex Morgan added lookout-admins@contoso.example to Organization admin email".
 - A role change that ends Opt-outs says so in its own entry: `member.role_changed` gains `adminEmailOptOutsEnded`, the groups. No entry of its own.
 
-## 11. Decisions for the owner
+## 11. Decisions
+
+**The owner chose every one as recommended, on 2026-12-03.** The alternatives stay here as the record of what was weighed.
 
 | # | Decision | Recommended | Alternatives, and what they cost |
 |---|---|---|---|
 | D1 | How fine is the choice? | **Three groups**: Routine updates, Needs attention, Claim requests | **One switch** for all of it: simplest, but a list that wants problems also gets every "rotated" email, and an admin can't keep Claim requests while dropping the rest. **A switch for each kind** (nine): no one wants to read nine, and each new kind is a new switch |
 | D2 | Which kind is in which group? | §3's table. **"Works again" travels with "failing"**, in Needs attention | `check_recovered` in Routine updates, by the strict definition: then someone can get a problem and never its end |
-| D3 | Can Claim requests be turned off? | **Yes**, as a group | Always sent, as Membership requests are to Team owners. Then an admin on the list always gets them twice, which is what the owner asked to end |
+| D3 | Can Claim requests be turned off? | **Yes**, as a group. The owner confirmed that a Claim request may then be emailed to nobody, and waits until someone opens Requests: no safeguard | Always sent, as Membership requests are to Team owners. Then an admin on the list always gets them twice, which is what the owner asked to end |
 | D4 | What if a group reaches nobody? | **Nothing.** No refusal, no dialog, no callout. The table's foot says "0 of 6" (owner's direction) | A warning `Callout` on the tab while Needs attention reaches no admin and no unblocked address. It's not a safeguard, since it stops nothing, but it's a last-one warning, which the owner just declined for Team owners |
 | D5 | Where does an admin opt out? | **Notifications page**, a card after From your Teams, in the page's one Save | The Account page: but it's about one Organization, and the email's "Manage your notifications" lands on Notifications. The new Email tab: but that's the Organization's settings, and this is a person's |
-| D6 | One list or two? | **A list of its own**, beside the Organization digest's | **One list of the Organization's extra addresses**, each row with an Organization digest version (Off, Member, Admin) and the three switches. One row for the owner's list, one table. But it renames the digest's table, API paths and three audit actions, changes a reason and a footer that are sent today, and puts the digest's shared schedule in a table where most columns ignore it: an L slice before anything new works. Worth it if a third Organization-level list ever appears |
+| D6 | One list or two? | **A list of its own**, beside the Organization digest's. The owner confirmed it: not merged, even for a mailbox that's on both | **One list of the Organization's extra addresses**, each row with an Organization digest version (Off, Member, Admin) and the three switches. One row for the owner's list, one table. But it renames the digest's table, API paths and three audit actions, changes a reason and a footer that are sent today, and puts the digest's shared schedule in a table where most columns ignore it: an L slice before anything new works. Worth it if a third Organization-level list ever appears |
 | D7 | Where are the addresses managed? | **A new tab on the Email page**, Organization admin email, last | **A second card on the Extra addresses tab.** It keeps every extra address beside the Allowed domains, but that tab would hold three tables, chips and a field, and the admins' choices aren't extra addresses |
-| D8 | Do admins see each other's choices? | **Yes, by name, read-only**, on the new tab, as Team owners see their members' | **Counts only** ("5 of 6"): more private, but when a problem reaches nobody, nobody can see who to ask. **Nothing**: then the list's switches are set blind |
-| D9 | What does a new address get? | **Chosen in the Add dialog, starting as Needs attention only** | **Everything**: the owner's case in one click, but a noisy default for the next Organization. **Needs attention, fixed, changed after in the table**, as it was before a Team's dialog had its checkboxes: then the first notice can be wrong within a minute |
+| D8 | Do admins see each other's choices? | **Yes, by name, read-only**, on the new tab, as Team owners see their members'. The owner confirmed it, knowing most people in their Organization are admins | **Counts only** ("5 of 6"): more private, but when a problem reaches nobody, nobody can see who to ask. **Nothing**: then the list's switches are set blind |
+| D9 | What does a new address get? | **Chosen in the Add dialog, starting as Needs attention only.** The owner confirmed it: a list that should get everything has its boxes ticked once, as it's added | **Everything**: the owner's case in one click, but a noisy default for the next Organization. **Needs attention, fixed, changed after in the table**, as it was before a Team's dialog had its checkboxes: then the first notice can be wrong within a minute |
 | D10 | Extra address rules | **The existing ones, exactly**, with the Team's rule that an address that's now an Organization admin's is Blocked | The Organization digest's rule, never blocked: then listing an admin's own address overrides their Opt-out |
 | D11 | A person reached two ways | **The Opt-out removes the Organization admin path only; the paths keep their order.** A Team or a Subscription still reaches them | **The Opt-out stops the event for them altogether**: one switch really means quiet, but it then overrides their own Subscriptions and their Team's choices, which no Opt-out does. **The Team's path first**: a more exact reason, but every admin on a Team sees their footers change for nothing |
-| D12 | The stop link | **In an admin's footer, first; it signs in, asks, and turns off that group** | No link, only "Manage your notifications": one more click, and the Team's emails would have a link this one lacks |
+| D12 | The stop link | **In an admin's footer, first; it signs in, asks, and turns off that group.** Its words, as the owner confirmed: "Stop Needs attention emails as an Organization admin", not naming the Organization | No link, only "Manage your notifications": one more click, and the Team's emails would have a link this one lacks |
 | D13 | An admin made a member, then an admin again | **Starts with every group on** | Keep the choices: fewer surprises for someone moved by mistake, but a new admin can then be one who gets nothing, without having chosen it as an admin |
 | D14 | Audit | **Four actions**, §10, in the Organization's audit log | No entry for an admin's own Opt-out: but a Team's is audited, and it's how "who turned this off, and when" is answered once the choices table says Off |
 | D15 | Build order | **Extra addresses first**, then the Opt-out | Opt-out first: admins could go quiet before any list exists. Nothing prevents it either way; this order just doesn't invite it |
@@ -332,12 +334,31 @@ Serial, one pull request each. Each updates `GLOSSARY.md`, `direction.md` and `e
 
 | # | Slice | Size | What |
 |---|---|---|---|
-| 1 | **Groups and extra addresses, server** | M | `adminGroups` and `AdminGroupOf`, with the test that every admin kind has one. The table, the `extraaddress` service for the list under the existing guardrails, the resolver, `organization_admin_address` in `isExtraAddress`, `mayKnowVault`, the footer, `List-Unsubscribe` and the first notice. The Allowed domains dry run counts the list. API, audit, samples, `email.md`, glossary: Organization admin email, Extra address, Health check |
+| 1 | **Groups and extra addresses, server** | M | `adminGroups` and `AdminGroupOf`, with the test that every admin kind has one. The table, the `extraaddress` service for the list under the existing guardrails, the resolver, `organization_admin_address` in `isExtraAddress`, `mayKnowVault`, the footer, `List-Unsubscribe` and the first notice. The Allowed domains dry run counts the list. An address on this list and on a Team's gets one email for an event, with the Team's footer (§12.1), tested. API, audit, samples, `email.md`, glossary: Organization admin email, Extra address, Health check |
 | 2 | **The Email page's tab** | M | The route and tab, the card with the extra addresses table, its switches in a `SettingsForm` with the save bar, Add and Remove dialogs, Blocked. The Deliveries reason pill. e2e in `settings-save.spec.ts`. `direction.md`: the tab, in Saving settings' list of forms |
 | 3 | **The Opt-out, server** | M | The table, `GET`/`PUT /me`, `choices` and the counts in `GET /`, delivery without the opted-out admins before `Dedupe`, the role change that ends them, the admin footer's stop link, audit, samples, `email.md`, glossary: Opt-out, Organization admin |
 | 4 | **The Opt-out, web** | M | The Notifications page's card in its one form, the stop link's marking, question and refusals, and the choices table on the Email tab. `direction.md`: Switches' "From an email's stop link" gains the admin's. e2e |
 
 Slices 1 and 2 alone give the owner's Organization the list. Slices 3 and 4 remove the doubles.
+
+### 12.1 A mailbox on two lists
+
+A distribution list can be an Organization admin extra address and a Team's extra address, or a Rotation binding's, at once. **It gets one email for an event, with the Team's footer.**
+
+- **Why one.** `Dedupe` keeps one recipient for each address (`deliver.go:218`), and every path's recipients go through it together.
+- **Why the Team's footer.** `Dedupe` keeps the first path's reason, and the new resolver, `OrganizationAdminExtraAddresses`, is last in `Resolvers`: after a Rotation binding's extra addresses (explicit addresses, first) and a Team's (`TeamExtraAddresses`). So the footer says "because a Team owner of the Payments Team added this address to the Team’s notifications", names that Team's owners as who can remove it, and its `List-Unsubscribe` subject names the Team. Removed from the Team, the mailbox still gets the email, as an Organization admin extra address, and the footer then says so.
+- **Only `rotation_failed` can do this.** It's the one kind on the Organization admin path that also goes to a Team (§2). `orphan_reported` goes to the Team or to Organization admins, never both, and the other kinds go to Organization admins alone.
+- **The address must match exactly**, ignoring case and the spaces around it (`addressKey`, `deliver.go:210`). A +tag makes another address: `ops+lookout@contoso.example` on one list and `ops@contoso.example` on the other are two recipients, and the mailbox gets two emails. That's how every extra address is deduplicated today; only the check against Organization members' addresses, as one is added, ignores a +tag.
+- **Blocked on one list isn't blocked on the other.** The Allowed domains apply to both alike, so that can't differ. But a Team's address that's now one of its members' gets nothing by the Team's path, and an Organization admin's own gets nothing by this one (D10). Each is dropped by its own resolver, before `Dedupe`, so the other path still reaches it, with its own footer.
+
+**Testing, in slice 1** (`server/internal/notify`, beside `extra_addresses_test.go` and `resolvers_test.go`):
+
+1. A `rotation_failed` for a binding of a Team, with one address listed for Needs attention on both the Team and Organization admin email: one delivery row, reason `team_address`, `reason_team` the Team.
+2. The same with the address in a different case on each list: still one.
+3. The same with a +tag on one list only: two delivery rows, one of each reason.
+4. The address switched off for Needs attention on the Team, on for Organization admin email: one delivery, reason `organization_admin_address`.
+5. The address also on the binding itself: one delivery, reason `team_recipient`.
+6. A `check_failing`, which no Team gets: one delivery, reason `organization_admin_address`, whatever the Team's switches say.
 
 ## 13. Unsure of
 
@@ -346,10 +367,12 @@ Slices 1 and 2 alone give the owner's Organization the list. Slices 3 and 4 remo
 - **Self-rotation's own emails about the Mail connection.** If the Mail connection is what's failing, no email leaves, to admins or to a list. That's true today and this changes nothing about it.
 - **The label "Claim requests".** Only `claim_request_submitted` goes to every admin today. Membership requests and Transfer requests go to Team owners, though an admin can decide them. If one of those is ever sent to admins, the group becomes "Requests"; the stored value `claim_requests` would then be wrong. Storing `requests` now is the cheap hedge. *(inference)*
 
-## 14. Questions only the owner can answer
+## 14. The owner's answers
 
-1. **D9:** should your list get everything from the start, or is ticking the three boxes once, as you add it, fine?
-2. **D8:** is it acceptable that every Organization admin sees, by name, what every other admin turned off? In your Organization that's most people.
-3. **D3:** a Claim request that nobody is emailed about waits until someone opens Requests. Is that really wanted, or should Claim requests be the one group an admin can't turn off unless an extra address gets it? (That would be a safeguard, so I've assumed no.)
-4. **D6:** do you expect to put the same list on the Organization digest too? If nearly every Organization would, the one-list alternative is worth its cost.
-5. **The stop link's wording:** "Stop Needs attention emails as an Organization admin". Good, or would you rather it named the Organization ("…from Contoso")?
+Asked with the proposal, and answered on 2026-12-03, each as recommended.
+
+1. **D9, a new address's groups:** it starts with Needs attention only, chosen in the Add dialog.
+2. **D8, other admins' choices:** every Organization admin sees them, by name, read-only.
+3. **D3, Claim requests:** they may reach nobody. No safeguard.
+4. **D6, one list or two:** a separate list, not merged with the Organization digest's.
+5. **The stop link** reads "Stop Needs attention emails as an Organization admin".
