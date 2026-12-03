@@ -46,8 +46,9 @@
 // that's later, to the send time, so the first digest after a digest is
 // turned on covers from then, not all history, and a worker that was down
 // over several send times sends one digest covering them all rather than
-// skipping any events, unless the digest's schedule changed meanwhile:
-// then that digest waits for the next send time. A change to when a digest
+// skipping any events, unless the digest's schedule changed meanwhile and
+// the change didn't keep that send time: then that digest waits for the
+// next send time. A change to when a digest
 // goes out (its cadence, time of day, weekday, day of the month or time
 // zone, the Organization's for a Team digest and the extra addresses)
 // moves its send times only from then: it's next due at its first send
