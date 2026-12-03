@@ -742,6 +742,9 @@ func onDemandDigest() DigestData {
 var sampleReasons = map[string]Reason{
 	// A transfer's email to the giving Team's Team owners.
 	"app_registration_transferred_from": {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
+	// A Transfer request's outcome goes to the giving Team's Team owners.
+	"transfer_request_declined":  {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
+	"transfer_request_cancelled": {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
 	// Sent to its sender alone, which records no reason.
 	"team_digest_on_demand_off": {},
 	// A Rotation binding's extra address.
@@ -779,7 +782,7 @@ func sampleReason(s sample) Reason {
 	case KindClaimRequestSubmitted, KindConnectionRotated, KindConnectionRotationFailed,
 		KindConnectionExpiryWarning, KindConnectionExpiryUnknown, KindCheckFailing, KindCheckRecovered:
 		return Reason{Kind: ReasonOrganizationAdmin}
-	case KindClaimRequestDecided, KindMembershipRequestSubmitted, KindAppRegistrationTransferred:
+	case KindClaimRequestDecided, KindMembershipRequestSubmitted, KindAppRegistrationTransferred, KindTransferRequestSubmitted:
 		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}
 	case KindMembershipRequestDecided:
 		return Reason{Kind: ReasonRequester, TeamName: "Payments"}

@@ -18,7 +18,7 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection because you’re a member of the Payments Team.
+connection because you’re a Team owner of the Platform Engineering Team.
 Manage your notifications:
 https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example
