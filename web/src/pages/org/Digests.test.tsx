@@ -575,11 +575,19 @@ describe("Team digest", () => {
     expect(title.nextElementSibling).toHaveTextContent("Weekly");
     await userEvent.selectOptions(digestField(card, "How often"), "daily");
     expect(title.nextElementSibling).toHaveTextContent("Weekly");
-    // Its settings are here, so there's no Edit; Send now is its footer's.
+    // Its settings are here, so there's no Edit. Send now is its footer's:
+    // after the fields and when the next one is due, the card's last button.
     expect(within(card).queryByRole("button", { name: "Edit the Team digest" })).toBeNull();
-    expect(within(card).getByRole("button", { name: "Send now" }).closest(".border-t")).toBe(
-      card.lastElementChild,
-    );
+    const sendNow = within(card).getByRole("button", { name: "Send now" });
+    for (const before of [
+      digestField(card, "How often"),
+      within(card).getByText(/^The next one is due/),
+    ]) {
+      expect(before.compareDocumentPosition(sendNow) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }
+    expect(within(card).getAllByRole("button").at(-1)).toBe(sendNow);
   });
 
   it("says when it's off", async () => {
