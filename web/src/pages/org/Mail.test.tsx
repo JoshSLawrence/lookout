@@ -528,6 +528,14 @@ describe("Email deliveries", () => {
             reason: null,
             subject: "Rotated: Payroll API → payroll-client-secret",
           },
+          {
+            ...sentDelivery,
+            id: "d1d1d1d1-0000-4000-8000-000000000004",
+            eventKind: "check_failing",
+            recipient: "lookout-admins@contoso.example",
+            reason: "organization_admin_address",
+            subject: "Failing: Contoso Mail",
+          },
         ],
       }),
     );
@@ -547,6 +555,10 @@ describe("Email deliveries", () => {
     expect(within(sent).getByText("Test email")).toBeInTheDocument();
     expect(within(sent).getByText("Test recipient")).toBeInTheDocument();
     expect(within(failed).getByText("Invitee")).toBeInTheDocument();
+    // One of Organization admin email's extra addresses.
+    const list = (await screen.findByText("lookout-admins@contoso.example")).closest("tr");
+    if (!list) throw new Error("no row for the extra address");
+    expect(within(list).getByText("Organization admin extra address")).toBeInTheDocument();
     // An email recorded before Lookout kept reasons has none.
     const old = within(screen.getByRole("main")).getByText("erin@contoso.example").closest("td");
     if (!old) throw new Error("no cell for Erin");

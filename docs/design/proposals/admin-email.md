@@ -1,6 +1,6 @@
 # Organization admin email: extra addresses and an Opt-out
 
-**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slice 1 (groups and extra addresses, server) is built**; slices 2 to 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
+**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slices 1 and 2 (groups and extra addresses, server, and the Email page's tab) are built**; slices 3 and 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
 
 **Mockup:** [`admin-email/mock.html`](admin-email/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the Notifications page's new card, the stop link's question, the Email page's new tab with its two tables and its Save, the Add dialog, and the two email footers. Every name in it is a placeholder.
 
@@ -165,6 +165,8 @@ One card, **Who gets Organization admin email**, built as a Team's "Who gets thi
 - **Add and Remove are dialogs, at once**, and keep the other changes, as there. Remove asks first: "Remove admins@contoso.example? It stops getting Organization admin email. Lookout doesn’t tell it."
 - **Nothing warns when a group reaches nobody** (D4). The foot says "0 of 6". An info line under the tables says only where the admins' own switches are.
 - The Allowed domains and the Notification contact stay on the Extra addresses tab. The Add dialog names the domains, as a Team's does, and the card's description links there.
+
+**As built in slice 2**, where it follows the code rather than the sketch above. Until slice 4, the card has the extra addresses alone, and says only what's true without an Opt-out: its description is "Every Organization admin gets it. Extra addresses get what an Organization admin switches on, and must be in the Allowed domains.", the footer's line "An address that’s an Organization admin’s own gets nothing here: they get it as an Organization admin.", and the Add dialog's description ends "…should be made an Organization admin instead." (slice 4 adds "so they can choose for themselves"). Blocked reads as the other lists' Pills do: "Blocked: domain not allowed" with their line on why, and "Blocked: an Organization admin’s address". Last email reads as the Organization digest's Last sent does ("Not emailed yet", a time, "Last email failed"), not as Pills. The field is "Email address" and Remove a ghost `ConfirmDialog`, as the shared dialogs have them. The table is a stacked `Table`, each address a block under 640px. In the audit log, an added or changed address links to the tab; a removed one can't, so its sentence links the words "Organization admin email" to the tab.
 
 ### 5.2 The Add dialog
 

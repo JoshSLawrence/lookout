@@ -163,7 +163,12 @@ export function auditNamePage(
     }
     case "invitation":
       return { to: "/o/$orgSlug/members", params: { orgSlug }, search: { tab: "invitations" } };
+    // A Team's, on its Notifications tab; Organization admin email's, on
+    // its tab; the Organization digest's, on Extra addresses.
     case "extra_address":
+      if (name.place === "organization-admin-email") {
+        return { to: "/o/$orgSlug/email/organization-admins", params: { orgSlug } };
+      }
       return name.teamId === undefined
         ? { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } }
         : {
@@ -181,6 +186,8 @@ export function auditNamePage(
       switch (name.place) {
         case "extra-addresses":
           return { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } };
+        case "organization-admin-email":
+          return { to: "/o/$orgSlug/email/organization-admins", params: { orgSlug } };
         case "key-vaults":
           return { to: "/o/$orgSlug/key-vaults", params: { orgSlug } };
         default:

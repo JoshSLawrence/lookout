@@ -42,6 +42,7 @@ import {
   type RequestTab,
   type OrganizationDefaults,
   type OrphanHandling,
+  type OrganizationAdminEmailReceives,
   type OrganizationDigestExtraVersion,
   type Role,
   type SetMailConnectionRequest,
@@ -2535,6 +2536,67 @@ export async function removeOrganizationDigestExtraAddress(orgSlug: string, addr
   check(
     "Removing the address",
     await api.DELETE("/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", {
+      params: { path: { orgSlug, addressId } },
+    }),
+  );
+}
+
+/**
+ * Who gets Organization admin email: its extra addresses, with the Allowed
+ * domains they must be in. Organization admins only.
+ */
+export const organizationAdminEmailQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "organization-admin-email"],
+    queryFn: async () =>
+      unwrap(
+        "Loading who gets Organization admin email",
+        await api.GET("/api/v1/orgs/{orgSlug}/organization-admin-email", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+  });
+
+/** The three groups, and nothing else: the API refuses a property it doesn't know. */
+function adminReceivesBody(r: OrganizationAdminEmailReceives): OrganizationAdminEmailReceives {
+  return { routine: r.routine, attention: r.attention, claimRequests: r.claimRequests };
+}
+
+/** Adds an extra address to Organization admin email, getting the groups in receives. */
+export async function addOrganizationAdminExtraAddress(
+  orgSlug: string,
+  address: string,
+  receives: OrganizationAdminEmailReceives,
+) {
+  return unwrap(
+    "Adding the address",
+    await api.POST("/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", {
+      params: { path: { orgSlug } },
+      body: { address, receives: adminReceivesBody(receives) },
+    }),
+  );
+}
+
+/** Chooses which groups of Organization admin email an extra address gets, all three. */
+export async function setOrganizationAdminExtraAddress(
+  orgSlug: string,
+  addressId: string,
+  receives: OrganizationAdminEmailReceives,
+) {
+  return unwrap(
+    "Saving what the address gets",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", {
+      params: { path: { orgSlug, addressId } },
+      body: adminReceivesBody(receives),
+    }),
+  );
+}
+
+/** Removes one of Organization admin email's extra addresses. */
+export async function removeOrganizationAdminExtraAddress(orgSlug: string, addressId: string) {
+  check(
+    "Removing the address",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}", {
       params: { path: { orgSlug, addressId } },
     }),
   );

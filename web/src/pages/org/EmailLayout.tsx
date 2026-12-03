@@ -7,10 +7,10 @@ import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * The Organization's email, for its Organization admins: how Lookout sends
- * it, on the Mail connection tab, what it sent, on the Deliveries tab, and
- * the mailboxes with no Account that get the Organization digest, on the
- * Extra addresses tab.
- * Each tab is a route of its own, so a link can open either. Anyone else is
+ * it, on the Mail connection tab, what it sent, on the Deliveries tab, the
+ * mailboxes with no Account that get the Organization digest, on the Extra
+ * addresses tab, and who gets Organization admin email, on its tab.
+ * Each tab is a route of its own, so a link can open any. Anyone else is
  * told so, and the page asks the API for nothing it would refuse.
  */
 export function EmailLayout() {
@@ -32,7 +32,7 @@ export function EmailLayout() {
       {(org) => (
         <TabbedPage
           title="Email"
-          description={`How ${org.name} sends notification email, what it sent, and who else gets the Organization digest.`}
+          description={`How ${org.name} sends notification email, what it sent, and who else gets it.`}
           tabs={
             <>
               <Link
@@ -52,6 +52,13 @@ export function EmailLayout() {
                 className={tabStyles}
               >
                 Extra addresses
+              </Link>
+              <Link
+                to="/o/$orgSlug/email/organization-admins"
+                params={{ orgSlug }}
+                className={tabStyles}
+              >
+                Organization admin email
               </Link>
             </>
           }

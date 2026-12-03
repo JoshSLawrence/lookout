@@ -1419,6 +1419,26 @@ export const handlers = {
       onRequest,
     ),
 
+  organizationAdminEmail: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/organization-admin-email", 200, body, onRequest),
+
+  addOrganizationAdminExtraAddress: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", "post", 201>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", 201, body, onRequest),
+
+  removeOrganizationAdminExtraAddress: (
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses/{addressId}",
+      onRequest,
+    ),
+
   appRegistrations: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
     onRequest?: (r: Request) => void,

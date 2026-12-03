@@ -43,7 +43,7 @@ const knownFailures = new Map<string, string>([]);
 
 const widths = [1280, 390] as const;
 // Each page gets pageReady to show its heading and finish loading. It loads
-// 66 pages in one test, and in CI each is about twice as slow as here, in a
+// 68 pages in one test, and in CI each is about twice as slow as here, in a
 // browser in the container, over a websocket, on two cores the stack shares.
 
 /**
@@ -300,6 +300,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       ["Email", `${base}/email`],
       ["Email, Deliveries", `${base}/email/deliveries`],
       ["Email, Extra addresses", `${base}/email/extra-addresses`],
+      ["Email, Organization admin email", `${base}/email/organization-admins`],
       ["Notifications", `${base}/notifications`],
       ["Requests, To decide", `${base}/requests`],
       ["Requests, Yours", `${base}/requests?tab=yours`],
