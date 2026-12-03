@@ -21,6 +21,7 @@ export const defaultRows: RowsAtATime = rowsChoices[0];
  * choice. Slice by slice, more lists join (lists-at-scale.md §10).
  */
 export type RowsTable =
+  | "admin-email-choices"
   | "app-registrations"
   | "audit"
   | "bulk-action-items"

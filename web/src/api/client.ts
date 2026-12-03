@@ -163,6 +163,9 @@ export type OrganizationAdminExtraAddress = Schemas["OrganizationAdminExtraAddre
 export type OrganizationAdminEmailReceives = Schemas["OrganizationAdminEmailReceives"];
 /** A group of Organization admin email: Routine updates, Needs attention or Claim requests. */
 export type OrganizationAdminEmailGroup = keyof OrganizationAdminEmailReceives;
+export type MyOrganizationAdminEmail = Schemas["MyOrganizationAdminEmail"];
+export type OrganizationAdminEmailChoice = Schemas["OrganizationAdminEmailChoice"];
+export type OrganizationAdminEmailChoiceList = Schemas["OrganizationAdminEmailChoiceList"];
 export type ExtraAddressAllowedDomains = Schemas["ExtraAddressAllowedDomains"];
 export type ExtraAddressSettings = Schemas["ExtraAddressSettings"];
 export type ExtraAddressSettingsChange = Schemas["ExtraAddressSettingsChange"];

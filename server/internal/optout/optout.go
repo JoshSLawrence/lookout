@@ -1,7 +1,9 @@
 // Package optout manages Opt-outs (GLOSSARY.md): each Team member's choice
 // not to receive one group of a Team's email, its Team digest, its Routine
 // updates or its Needs attention emails (notify.GroupOf), for each Team
-// they're on.
+// they're on; and each Organization admin's choice not to receive one group
+// of Organization admin email (notify.AdminGroupOf), which
+// organization_admins.go has.
 //
 // Every group starts on, and on is the absence of a row, so a new Team or
 // Team member needs no setup. Leaving the Team, or the Organization,
@@ -68,7 +70,8 @@ func (r Receives) Of(g notify.Group) bool {
 }
 
 // AdminReceives is which groups of Organization admin email
-// (notify.AdminGroups) one of its extra addresses gets.
+// (notify.AdminGroups) an Organization admin, or one of its extra
+// addresses, gets.
 type AdminReceives struct {
 	Routine, Attention, ClaimRequests bool
 }

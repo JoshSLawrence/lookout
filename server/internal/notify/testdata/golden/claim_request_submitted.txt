@@ -25,6 +25,8 @@ https://lookout.contoso.example/o/contoso/requests
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
+Stop Claim requests as an Organization admin:
+https://lookout.contoso.example/o/contoso/notifications?as=organization-admin&stop=claim_requests
 Manage your notifications:
 https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

@@ -684,6 +684,23 @@ describe("the members an audit sentence names", () => {
       1,
     ],
     [
+      "an Organization admin made a member, ending their Opt-outs",
+      entry({
+        action: "member.role_changed",
+        target: { type: "account", id: "m1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {
+          displayName: "Sam Lee",
+          from: "admin",
+          to: "member",
+          adminEmailOptOutsEnded: ["attention", "claim_requests"],
+        },
+      }),
+      `Changed ${S} from Organization admin to Member, ending their Opt-outs of Organization admin email (Needs attention, Claim requests)`,
+      1,
+    ],
+    [
       "a member removed, who is gone",
       entry({
         action: "member.removed",
@@ -1532,6 +1549,34 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
       // Gone, so the sentence links the tab it was on, by its words.
       "Removed lookout-admins@contoso.example from [Organization admin email](organization)",
       1,
+    ],
+    // An Organization admin's own Opt-outs of Organization admin email.
+    [
+      "Organization admin email's Needs attention turned off",
+      onOrganization("organization.admin_email_opt_out_changed", {
+        group: "attention",
+        receiving: false,
+      }),
+      "Turned off Needs attention emails as an Organization admin",
+      0,
+    ],
+    [
+      "Organization admin email's Claim requests turned on",
+      onOrganization("organization.admin_email_opt_out_changed", {
+        group: "claim_requests",
+        receiving: true,
+      }),
+      "Turned on Claim requests as an Organization admin",
+      0,
+    ],
+    [
+      "Organization admin email's Routine updates turned off",
+      onOrganization("organization.admin_email_opt_out_changed", {
+        group: "routine",
+        receiving: false,
+      }),
+      "Turned off Routine updates as an Organization admin",
+      0,
     ],
     // A Team's settings, by the words for them.
     [

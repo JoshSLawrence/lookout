@@ -577,6 +577,10 @@ describe("The Organization digest card, for an Organization admin", () => {
       handlers.myTeams(),
       handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),
       handlers.mySubscriptions({ subscriptions: [] }),
+      // What an Organization admin gets as one, for the page's As an Organization admin.
+      handlers.myOrganizationAdminEmail({
+        receives: { routine: true, attention: true, claimRequests: true },
+      }),
     );
   }
 

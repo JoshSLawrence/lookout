@@ -985,7 +985,12 @@ var requestBuilders = map[string]requestBuilder{
 	"DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": func(tg target) opRequest {
 		return tg.at(http.MethodDelete, "/organization-digest/extra/addresses/"+tg.o.freshOrganizationExtraAddress().String(), nil)
 	},
-	"GET /api/v1/orgs/{orgSlug}/organization-admin-email": orgStatic(http.MethodGet, "/organization-admin-email", nil),
+	"GET /api/v1/orgs/{orgSlug}/organization-admin-email":         orgStatic(http.MethodGet, "/organization-admin-email", nil),
+	"GET /api/v1/orgs/{orgSlug}/organization-admin-email/choices": orgStatic(http.MethodGet, "/organization-admin-email/choices", nil),
+	"GET /api/v1/orgs/{orgSlug}/organization-admin-email/me":      orgStatic(http.MethodGet, "/organization-admin-email/me", nil),
+	"PUT /api/v1/orgs/{orgSlug}/organization-admin-email/me": orgStatic(http.MethodPut, "/organization-admin-email/me", func(*matrixOrg) any {
+		return api.OrganizationAdminEmailReceives{Routine: false, Attention: true, ClaimRequests: true}
+	}),
 	"POST /api/v1/orgs/{orgSlug}/organization-admin-email/addresses": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/organization-admin-email/addresses",
 			api.AddOrganizationAdminExtraAddressRequest{Address: tg.o.freshExtraAddressName()})

@@ -53,7 +53,7 @@ An Account that can create Organizations. Creating one makes that Account its fi
 _Avoid_: Super admin, root
 
 **Organization admin**:
-A user who can act as an owner of any Team in their Organization and who manages the Organization's Entra tenants, Key Vaults, defaults and mail configuration.
+A user who can act as an owner of any Team in their Organization and who manages the Organization's Entra tenants, Key Vaults, defaults and mail configuration. They get Organization admin email unless they opt out.
 _Avoid_: Admin (unqualified), global admin
 
 **Team**:
@@ -223,7 +223,7 @@ Something that happens to a client secret that people can be emailed about: **He
 Someone the owning Team's email goes to: every Team member who hasn't opted out, plus the Team's Extra addresses that get it.
 
 **Organization admin email**:
-The email Lookout sends to every Organization admin because they're one, in three groups: **Routine updates** (Lookout rotated a connection's client secret), **Needs attention** (a connection, a Registered vault or a Rotation binding has a problem, or an orphaned client secret was left on an app registration no Team claims) and **Claim requests** (a Team asks to claim an app registration). It goes to every Organization admin, and to the Organization admin email Extra addresses that get its group.
+The email Lookout sends to every Organization admin because they're one, in three groups: **Routine updates** (Lookout rotated a connection's client secret), **Needs attention** (a connection, a Registered vault or a Rotation binding has a problem, or an orphaned client secret was left on an app registration no Team claims) and **Claim requests** (a Team asks to claim an app registration). It goes to each Organization admin who hasn't opted out of its group, and to the Organization admin email Extra addresses that get it.
 _Avoid_: Admin alerts, admin notifications, system email
 
 **Extra address**:
@@ -246,7 +246,7 @@ _Avoid_: Watch, follow, alert rule, Team Subscription
 An Account that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Opt-out**:
-A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner opts out as any Team member does, Needs attention included. The member sets it on their Notifications page, or from the link in the footer of the Team's email, which signs them in and asks them to confirm.
+A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner opts out as any Team member does, Needs attention included. The member sets it on their Notifications page, or from the link in the footer of the Team's email, which signs them in and asks them to confirm. An Organization admin's is their choice not to receive one group of Organization admin email. It stops only what reaches them as an Organization admin, never their Teams' email or their own Subscriptions, and ends when they stop being one. They set it on their Notifications page, or from the link in the footer of the email. Nothing keeps a group from reaching nobody.
 _Avoid_: Mute, unsubscribe, snooze
 
 **Digest**:

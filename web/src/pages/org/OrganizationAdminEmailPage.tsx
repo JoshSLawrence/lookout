@@ -4,11 +4,14 @@ import { useCallback, useState } from "react";
 
 import type {
   OrganizationAdminEmail,
+  OrganizationAdminEmailChoice,
   OrganizationAdminEmailReceives,
   OrganizationAdminExtraAddress,
 } from "../../api/client";
 import {
   addOrganizationAdminExtraAddress,
+  meQuery,
+  organizationAdminEmailChoicesQuery,
   organizationAdminEmailQuery,
   removeOrganizationAdminExtraAddress,
 } from "../../api/queries";
@@ -24,6 +27,8 @@ import {
   Cell,
   Checkbox,
   ErrorAlert,
+  ListBody,
+  ListFoot,
   ListStatus,
   Pill,
   Row,
@@ -32,6 +37,8 @@ import {
   Switch,
   Table,
   Time,
+  cx,
+  dataLinkStyles,
   linkStyles,
   useSettingsForm,
   type SettingValues,
@@ -47,6 +54,7 @@ import {
   adminAddressSettings,
   newAdminAddressReceives,
 } from "../../organizationAdminEmail";
+import { usePagedList } from "../../usePagedList";
 import { useOrgSlug } from "./useOrgSlug";
 
 const head = [
@@ -58,14 +66,17 @@ const head = [
 
 /** What a blocked address that's now an Organization admin's own says, under its Pill. */
 const adminAddressNote =
-  "Gets nothing as an extra address: that Organization admin gets Organization admin email as one.";
+  "Gets nothing as an extra address: that Organization admin’s own choices apply.";
 
 /**
  * The Email page's Organization admin email tab, for Organization admins
  * only: who gets the email Lookout sends every Organization admin because
- * they're one. Its one card holds the extra addresses, mailboxes with no
- * Lookout Account, each with a switch for each group. The Email page shows
- * it to Organization admins only, and the server refuses anyone else.
+ * they're one. Its one card holds each Organization admin's choices,
+ * read-only, as only they change them on their own Notifications page, a
+ * paged list with how many get each group; then the extra addresses,
+ * mailboxes with no Lookout Account, each with a switch for each group.
+ * The Email page shows it to Organization admins only, and the server
+ * refuses anyone else.
  *
  * The switches are one settings form (direction.md §3, Saving settings),
  * whose Save sends a PATCH for each address that changed, then reloads
@@ -119,8 +130,11 @@ export function OrganizationAdminEmailPage() {
         title="Who gets Organization admin email"
         description={
           <>
-            Every Organization admin gets it. Extra addresses get what an Organization admin
-            switches on, and must be in the{" "}
+            Every Organization admin gets it unless they turn it off on their own{" "}
+            <Link to="/o/$orgSlug/notifications" params={{ orgSlug }} className={linkStyles}>
+              Notifications page
+            </Link>
+            . Extra addresses get what an Organization admin switches on, and must be in the{" "}
             <Link
               to="/o/$orgSlug/email/extra-addresses"
               params={{ orgSlug }}
@@ -139,14 +153,14 @@ export function OrganizationAdminEmailPage() {
                 <span className="tabular-nums">
                   {e.extraAddresses.length} of {e.extraAddressLimit}
                 </span>
-                . An address that’s an Organization admin’s own gets nothing here: they get it as an
-                Organization admin.
+                . An address that’s an Organization admin’s own gets nothing here: their own choices
+                apply.
               </span>
             </>
           )
         }
       >
-        {/* Each Organization admin's choices go here, above the extra addresses, once they can opt out. */}
+        <AdminChoices orgSlug={orgSlug} email={e} />
         <ErrorAlert error={email.error} />
         {email.isPending && (
           <>
@@ -158,7 +172,7 @@ export function OrganizationAdminEmailPage() {
         )}
         {e?.extraAddresses.length === 0 && (
           <p className="text-sm text-fg-2">
-            No extra addresses yet. Every Organization admin gets it without one.
+            No extra addresses yet. Organization admins get what they choose without one.
           </p>
         )}
         {e && e.extraAddresses.length > 0 && (
@@ -186,6 +200,133 @@ export function OrganizationAdminEmailPage() {
   );
 }
 
+const choicesHead = ["Organization admin", ...adminEmailGroups.map((g) => adminEmailGroupLabel[g])];
+
+/**
+ * Each Organization admin's choices, read-only, since only they can change
+ * them, on their own Notifications page: a paged list, by name, with a foot
+ * of how many of the admins Lookout can email get each group, which the
+ * server counts, so it's true of every page. Under 640px of its width, each
+ * admin is a block, and the counts a line under the table.
+ */
+function AdminChoices({
+  orgSlug,
+  email,
+}: {
+  orgSlug: string;
+  /** The tab's counts, once they load. */
+  email: OrganizationAdminEmail | undefined;
+}) {
+  const me = useQuery(meQuery);
+  const myId = me.data?.account.id;
+  const paged = usePagedList(
+    "admin-email-choices",
+    (rows) => organizationAdminEmailChoicesQuery(orgSlug, rows),
+    {
+      items: (p) => p.choices,
+      total: (p) => p.total,
+      noun: { one: "Organization admin", many: "Organization admins" },
+      id: (c) => c.account.id,
+    },
+  );
+  const choices = paged.items;
+  const counts =
+    email &&
+    adminEmailGroups.map((g) => `${String(email.receiving[g])} of ${String(email.admins)}`);
+  return (
+    <div className="@container mb-6">
+      <ErrorAlert error={paged.query.error} />
+      <ListStatus count={paged.foot.total} noun="Organization admin" loaded={paged.status} />
+      <ListBody
+        rows={choices}
+        failed={paged.query.error != null}
+        head={choicesHead}
+        label="Organization admins’ choices"
+        loading="Loading the Organization admins’ choices…"
+        // The reader is one, so there's always a row.
+        empty={null}
+      >
+        {(choices) => (
+          <>
+            <Table
+              head={choicesHead}
+              label="Organization admins’ choices"
+              stack
+              foot={
+                counts && (
+                  <Row className="@max-[40rem]:hidden">
+                    <Cell>Receiving</Cell>
+                    {counts.map((c, i) => (
+                      <Cell key={adminEmailGroups[i]} className="tabular-nums">
+                        {c}
+                      </Cell>
+                    ))}
+                  </Row>
+                )
+              }
+            >
+              {choices.map((c) => (
+                <ChoiceRow key={c.account.id} orgSlug={orgSlug} choice={c} myId={myId} />
+              ))}
+            </Table>
+            {counts && (
+              <p className="mt-2 text-xs text-fg-2 @min-[40rem]:hidden">
+                Receiving:{" "}
+                {adminEmailGroups
+                  .map((g, i) => `${adminEmailGroupLabel[g]} ${counts[i] ?? ""}`)
+                  .join(" · ")}
+              </p>
+            )}
+            <ListFoot foot={paged.foot} />
+          </>
+        )}
+      </ListBody>
+    </div>
+  );
+}
+
+/** One Organization admin's choices: their name, and On or Off for each group. */
+function ChoiceRow({
+  orgSlug,
+  choice: c,
+  myId,
+}: {
+  orgSlug: string;
+  choice: OrganizationAdminEmailChoice;
+  /** The reader's Account ID, to mark their own row. */
+  myId: string | undefined;
+}) {
+  return (
+    <Row>
+      <Cell className="@max-[40rem]:mb-1.5">
+        <Link
+          to="/o/$orgSlug/members/$accountId"
+          params={{ orgSlug, accountId: c.account.id }}
+          className={cx(dataLinkStyles, "font-semibold [overflow-wrap:anywhere]")}
+        >
+          {c.account.displayName}
+        </Link>
+        {c.account.id === myId && <span className="ml-1.5 text-xs text-fg-3">(you)</span>}
+      </Cell>
+      {adminEmailGroups.map((g) => (
+        <Cell key={g} className="whitespace-nowrap @max-[40rem]:mt-1">
+          <span className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @min-[40rem]:block">
+            {/* On a phone, the table's headings are hidden: each value says what it's of. */}
+            <span aria-hidden className="text-[13px] text-fg-2 @min-[40rem]:hidden">
+              {adminEmailGroupLabel[g]}
+            </span>
+            {c.receives[g] ? (
+              <span className="font-medium text-success-soft-fg">On</span>
+            ) : (
+              <span className="text-fg-3">Off</span>
+            )}
+          </span>
+        </Cell>
+      ))}
+    </Row>
+  );
+}
+
 /**
  * Where Organization admin email's extra addresses are listed: reloading it
  * once one is added or removed, so each is where the server puts it.
@@ -208,7 +349,7 @@ function adminExtraAddresses(
 function Blocked({ address }: { address: OrganizationAdminExtraAddress }) {
   if (address.blocked === undefined) return null;
   // Outside the Allowed domains is a problem; an admin's own address isn't,
-  // as the admin gets the email as one, so it's neutral, as a Team's "Now a
+  // as that admin's own choices apply, so it's neutral, as a Team's "Now a
   // Team member" is.
   const [tone, pill, note] =
     address.blocked === "domain"
@@ -338,7 +479,7 @@ function AddAddress({ orgSlug, email }: { orgSlug: string; email: OrganizationAd
       allowed={email.allowedDomains}
       full={email.extraAddresses.length >= email.extraAddressLimit}
       title="Add an address to Organization admin email"
-      description="For a distribution list or shared mailbox with no Lookout Account. Someone who signs in should be made an Organization admin instead."
+      description="For a distribution list or shared mailbox with no Lookout Account. Someone who signs in should be made an Organization admin instead, so they can choose for themselves."
       mailbox="lookout-admins"
       toldAbout="Organization admin email"
       onOpen={() => {

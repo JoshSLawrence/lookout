@@ -1013,7 +1013,8 @@ type sendContext struct {
 	// without it, the footer has no links of Lookout's own.
 	BaseURL string
 	// OrgSlug is the slug of the event's Organization, whose Notifications
-	// page the footer links to (ManageNotificationsPath, StopPath).
+	// page the footer links to (ManageNotificationsPath, StopPath,
+	// AdminStopPath).
 	OrgSlug string
 	// Contact is the Organization's Notification contact, if an
 	// Organization admin set one, which an extra address's footer and
@@ -1078,7 +1079,7 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	subj := strings.Join(strings.Fields(subject), " ")
 	fc := footerContext{
 		Organization: org.OrganizationName, OrgSlug: sc.OrgSlug, Contact: sc.Contact,
-		Group: GroupOf(k), TeamID: sc.TeamID, TeamOwner: sc.TeamOwner,
+		Group: GroupOf(k), AdminGroup: AdminGroupOf(k), TeamID: sc.TeamID, TeamOwner: sc.TeamOwner,
 	}
 	why := reason.view(fc)
 	if r, ok := data.(reasoner); ok {
@@ -1129,7 +1130,7 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 }
 
 // footerLinks are the links under the footer's sentence, in order: a Team
-// member's stop link (reasonView.Stop); the kind's own link, own, such as
+// member's or an Organization admin's stop link (reasonView.Stop); the kind's own link, own, such as
 // a digest's settings; "Manage your notifications"
 // (ManageNotificationsPath); and "Open Lookout". All but the kind's own,
 // whose URL is whole, need LOOKOUT_PUBLIC_BASE_URL. An extra address

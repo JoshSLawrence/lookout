@@ -1382,4 +1382,10 @@ describe("Organization admin email labels", () => {
     );
     expect(deliveryReasonLabel.organization_admin_address).toBe("Organization admin extra address");
   });
+
+  it("names an Organization admin's Opt-out", () => {
+    expect(auditActionLabel("organization.admin_email_opt_out_changed")).toBe(
+      "Organization admin email turned on or off",
+    );
+  });
 });

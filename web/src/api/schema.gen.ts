@@ -1589,7 +1589,7 @@ export interface paths {
         };
         /**
          * See who gets Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`, and
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`, and
          *     nobody else learns its extra addresses exist. Organization admin
          *     email is what Lookout emails every Organization admin because
          *     they're one, in three groups: Routine updates (Lookout rotated a
@@ -1597,11 +1597,77 @@ export interface paths {
          *     Registered vault or a Rotation binding has a problem, or an orphaned
          *     client secret was left on an app registration no Team claims) and
          *     Claim requests (a Team asks to claim an app registration). Every
-         *     Organization admin gets it, and so do its extra addresses, mailboxes
-         *     with no Lookout Account, each the groups switched on for it.
+         *     Organization admin gets each group unless they opted out of it, and
+         *     so do its extra addresses, mailboxes with no Lookout Account, each
+         *     the groups switched on for it. `admins` counts the Organization
+         *     admins Lookout can email, those with an email address or UPN, and
+         *     `receiving` how many of them get each group. Each admin's choices,
+         *     by name, are a list of their own,
+         *     `GET /organization-admin-email/choices`.
          */
         get: operations["getOrganizationAdminEmail"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-admin-email/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List each Organization admin's choices about Organization admin email
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. A page
+         *     of every Organization admin, with or without an address, by name,
+         *     and which groups of Organization admin email each gets, which only
+         *     that admin can change. `total` counts every Organization admin, on
+         *     every page, and `nextCursor` gets the next page.
+         */
+        get: operations["listOrganizationAdminEmailChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-admin-email/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See which Organization admin email you get
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`, and
+         *     has no choices here. Which groups of Organization admin email you
+         *     get: each starts on.
+         */
+        get: operations["getMyOrganizationAdminEmail"];
+        /**
+         * Choose which Organization admin email you get
+         * @description Organization admins only, each for themselves; anyone else gets 403
+         *     `organization_admin_required`. `false` turns a group off (an Opt-out), and `true`
+         *     turns it on again. A body that leaves out any of the three gets
+         *     400. Any of them may be off, whoever else gets them: nothing keeps
+         *     a group from reaching nobody.
+         *     An Opt-out stops only the Organization admin path to you. A Team
+         *     you're on, or your own Subscription, still reaches you, and you get
+         *     each email once. An extra address that is your own email or UPN
+         *     gets nothing as one. Each group that changes is audited, in the
+         *     Organization's audit log; saving the same choices again records
+         *     nothing. Your Opt-outs end when you stop being an Organization
+         *     admin, so made one again you start with every group on.
+         */
+        put: operations["setMyOrganizationAdminEmail"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1620,7 +1686,7 @@ export interface paths {
         put?: never;
         /**
          * Add an extra address to Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`. An extra
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. An extra
          *     address is for a mailbox with no Lookout Account, such as a
          *     distribution list or a shared mailbox. It gets the groups of
          *     Organization admin email in `receives`, only Needs attention if it's
@@ -1657,7 +1723,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an extra address from Organization admin email
-         * @description Organization admins only; anyone else gets 403 `forbidden`. It gets
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. It gets
          *     nothing more at once, and Lookout doesn't tell it. It's audited.
          */
         delete: operations["removeOrganizationAdminExtraAddress"];
@@ -1665,7 +1731,7 @@ export interface paths {
         head?: never;
         /**
          * Choose which of Organization admin email an extra address gets
-         * @description Organization admins only; anyone else gets 403 `forbidden`. Sets all
+         * @description Organization admins only; anyone else gets 403 `organization_admin_required`. Sets all
          *     three groups at once: a body that leaves any out gets 400. Any of
          *     them may be off. A change is audited; saving the same again records
          *     nothing.
@@ -4947,7 +5013,8 @@ export interface components {
             noticeSent: boolean;
         };
         /**
-         * @description Which groups of Organization admin email an extra address gets.
+         * @description Which groups of Organization admin email an Organization admin, or
+         *     an extra address, gets.
          *     `routine` is Routine updates: Lookout rotated a connection's client
          *     secret. `attention` is Needs attention: a connection, a Registered
          *     vault or a Rotation binding has a problem, or an orphaned client
@@ -4960,8 +5027,34 @@ export interface components {
             attention: boolean;
             claimRequests: boolean;
         };
+        /** @description How many Organization admins get each group of Organization admin email. */
+        OrganizationAdminEmailCounts: {
+            routine: number;
+            attention: number;
+            claimRequests: number;
+        };
+        /** @description Which groups of Organization admin email the signed-in Organization admin gets. */
+        MyOrganizationAdminEmail: {
+            receives: components["schemas"]["OrganizationAdminEmailReceives"];
+        };
+        /** @description One Organization admin's choices about Organization admin email. */
+        OrganizationAdminEmailChoice: {
+            account: components["schemas"]["AccountName"];
+            receives: components["schemas"]["OrganizationAdminEmailReceives"];
+        };
+        OrganizationAdminEmailChoiceList: {
+            /** @description Organization admins, by name. */
+            choices: components["schemas"]["OrganizationAdminEmailChoice"][];
+            /** @description How many Organization admins there are, with or without an address, on all pages together. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+        };
         /** @description Who gets Organization admin email, for Organization admins. */
         OrganizationAdminEmail: {
+            /** @description How many Organization admins Lookout can email, those with an email address or UPN. */
+            admins: number;
+            receiving: components["schemas"]["OrganizationAdminEmailCounts"];
             /** @description Organization admin email's extra addresses, by address. */
             extraAddresses: components["schemas"]["OrganizationAdminExtraAddress"][];
             /** @description How many extra addresses Organization admin email may have. */
@@ -10014,7 +10107,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Organization admin email's extra addresses. */
+            /** @description Who gets Organization admin email. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10027,6 +10120,97 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listOrganizationAdminEmailChoices: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the first. */
+                cursor?: string;
+                /** @description How many Organization admins to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the Organization admins' choices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationAdminEmailChoiceList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyOrganizationAdminEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What you get of Organization admin email. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOrganizationAdminEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setMyOrganizationAdminEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationAdminEmailReceives"];
+            };
+        };
+        responses: {
+            /** @description What you get of Organization admin email now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOrganizationAdminEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     addOrganizationAdminExtraAddress: {

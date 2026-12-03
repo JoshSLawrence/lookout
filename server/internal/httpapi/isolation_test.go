@@ -728,6 +728,13 @@ var isolationEndpoints = []isolationEndpoint{
 	// Organization's, adding one to it, or reaching its address through
 	// your own Organization.
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-admin-email", nil),
+	// Organization admins' Opt-outs of it: reading another Organization's
+	// choices, or your own there, or choosing there.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-admin-email/choices", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-admin-email/me", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-admin-email/me", func(*orgFixture) any {
+		return api.OrganizationAdminEmailReceives{}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/organization-admin-email/addresses", func(to *orgFixture) any {
 		return api.AddOrganizationAdminExtraAddressRequest{Address: "attacker-admins@" + notify.AddressDomain(to.mail.SenderMailbox)}
 	}),
@@ -1470,6 +1477,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 			WHERE x.organization_id = $1),
 		'organizationDigestExtraSchedule', (SELECT to_jsonb(s) FROM organization_digest_extra_schedule s WHERE s.organization_id = $1),
 		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
+			WHERE o.organization_id = $1),
+		'organizationAdminEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.account_id, o.email_group) FROM organization_admin_email_opt_outs o
 			WHERE o.organization_id = $1),
 		'registeredVaults', (SELECT jsonb_agg(v ORDER BY v.id) FROM registered_vaults v WHERE v.organization_id = $1),
 		'keyVaultConnections', (SELECT jsonb_agg(k ORDER BY k.id) FROM key_vault_connections k WHERE k.organization_id = $1),

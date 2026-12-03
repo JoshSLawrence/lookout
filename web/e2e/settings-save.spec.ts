@@ -2099,7 +2099,11 @@ test.describe("Email › Organization admin email", () => {
       await page.setViewportSize({ width, height: 760 });
       const writes = recordWrites(page);
       await expect(a.bar).toHaveCount(0);
-      await expect(a.card.getByRole("status")).toHaveText("3 extra addresses");
+      // The Organization admins' choices, then the extra addresses, each with its status line.
+      await expect(a.card.getByRole("status")).toHaveText([
+        "1 Organization admin",
+        "3 extra addresses",
+      ]);
       await expect(a.card).toContainText("3 of 20.");
 
       // The Blocked address says why, and its switches are off limits.
@@ -2286,6 +2290,7 @@ async function openNotifications(page: Page, count = 2) {
   const form = page.getByRole("form", { name: "Notifications" });
   await expect(form.getByRole("listitem", { name: teams[0]?.name, exact: true })).toBeVisible();
   const row = (team: string) => form.getByRole("listitem", { name: team, exact: true });
+  const admin = form.getByRole("region", { name: "As an Organization admin" });
   return {
     org,
     form,
@@ -2294,6 +2299,11 @@ async function openNotifications(page: Page, count = 2) {
     row,
     teamSwitch: (team: string, group: string) =>
       row(team).getByRole("switch", { name: `${group} from ${team}` }),
+    admin,
+    adminSwitch: (group: string) =>
+      admin.getByRole("switch", {
+        name: new RegExp(`^${group} as an Organization admin( not saved)?$`),
+      }),
     often: form.getByRole("combobox", { name: "How often" }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
     status: form.locator(':scope > p[role="status"]'),
@@ -2442,6 +2452,129 @@ test.describe("Notifications", () => {
     await expect(n.leave).toHaveCount(0);
     await page.goBack();
     await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
+  });
+
+  // admin-email.md slice 4: an Organization admin's own choices of
+  // Organization admin email, in the page's one form.
+  test("an Organization admin turns a group of Organization admin email off with the page's Save, and the Email page shows it", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page, 1);
+    const writes = recordWrites(page);
+    await expect(n.admin).toContainText(
+      `What Lookout emails every Organization admin of ${n.org.name}, and whether you get it.`,
+    );
+    for (const group of ["Routine updates", "Needs attention", "Claim requests"]) {
+      await expect(n.adminSwitch(group)).toBeChecked();
+    }
+    await n.adminSwitch("Needs attention").click();
+    await expect(n.adminSwitch("Needs attention")).toHaveAccessibleName(
+      "Needs attention as an Organization admin not saved",
+    );
+    await expect(n.bar).toContainText("1 unsaved change");
+    expect(writes).toEqual([]);
+
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.status).toHaveText("Saved 1 change.");
+    expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/organization-admin-email/me`]);
+    await expect(n.bar).toHaveCount(0, { timeout: 6000 });
+
+    // Saved, a reload shows it off.
+    await page.reload();
+    await expect(n.adminSwitch("Needs attention")).not.toBeChecked();
+    await expect(n.adminSwitch("Routine updates")).toBeChecked();
+
+    // The card's foot opens the Email page's tab, where every Organization
+    // admin sees each admin's choices, read-only.
+    await n.admin.getByRole("link", { name: "Other Organization admins" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${n.org.slug}/email/organization-admins$`));
+    const card = page.getByRole("region", { name: "Who gets Organization admin email" });
+    await expect(card).toContainText(
+      "Every Organization admin gets it unless they turn it off on their own Notifications page.",
+    );
+    const choices = card.getByRole("table", { name: "Organization admins’ choices" });
+    await expect(card.getByRole("status").first()).toHaveText("1 Organization admin");
+    const avery = choices.getByRole("row").filter({ hasText: "Avery Operator" });
+    await expect(avery).toContainText("(you)");
+    await expect(avery.getByRole("cell")).toHaveText([/Avery Operator/, /On$/, /Off$/, /On$/]);
+    await expect(choices.getByRole("row").last()).toHaveText(
+      /^Receiving\s*1 of 1\s*0 of 1\s*1 of 1$/,
+    );
+    await expect(choices.getByRole("switch")).toHaveCount(0);
+    for (const violation of await axeInEachTheme(page, { include: "main" })) {
+      expect(violation, "axe, on the tab with the admins' choices").toBeUndefined();
+    }
+  });
+
+  test("an Organization admin's stop link asks, then saves at once from its dialog", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page, 1);
+    await page.goto(`${n.path}?as=organization-admin&stop=claim_requests`);
+    const dialog = page.getByRole("dialog", {
+      name: "Turn off Claim requests as an Organization admin?",
+    });
+    await expect(dialog).toBeVisible();
+    // The link has left the URL, and From your Teams says nothing of it.
+    await expect(page).toHaveURL(new RegExp(`${n.path}$`));
+    await expect(page.getByText("Lookout can’t read that link")).toHaveCount(0);
+    // Behind the dialog, which hides the page from roles, its row is marked.
+    await expect(page.locator('main li[data-highlighted="true"]')).toHaveAttribute(
+      "aria-label",
+      "Claim requests",
+    );
+    const writes = recordWrites(page);
+    await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(
+      page.getByText("Claim requests as an Organization admin turned off."),
+    ).toBeVisible();
+    await expect(n.bar).toHaveCount(0);
+    expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/organization-admin-email/me`]);
+    await expect(n.adminSwitch("Claim requests")).toBeFocused();
+    await expect(n.adminSwitch("Claim requests")).not.toBeChecked();
+    await expect(n.adminSwitch("Needs attention")).toBeChecked();
+
+    // Followed again, it's off already: it says so, and changes nothing.
+    await page.goto(`${n.path}?as=organization-admin&stop=claim_requests`);
+    await expect(n.admin).toContainText(
+      "You’ve already turned off Claim requests as an Organization admin",
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${n.path}$`));
+    expect(writes).toHaveLength(1);
+
+    // And the Email page counts it.
+    await page.goto(`/o/${n.org.slug}/email/organization-admins`);
+    const choices = page.getByRole("table", { name: "Organization admins’ choices" });
+    await expect(choices.getByRole("row").last()).toHaveText(
+      /^Receiving\s*1 of 1\s*1 of 1\s*0 of 1$/,
+    );
+  });
+
+  test("a member who isn't an Organization admin has no As an Organization admin, and an admin's stop link says why", async ({
+    page,
+    browser,
+  }) => {
+    const n = await openNotifications(page, 1);
+    const mallory = await inviteMallory(page, browser, n.org);
+    const writes = recordWrites(mallory);
+    await mallory.goto(n.path);
+    const form = mallory.getByRole("form", { name: "Notifications" });
+    await expect(form.getByRole("region", { name: "From your Teams" })).toBeVisible();
+    await expect(form.getByRole("region", { name: "Organization digest" })).toBeVisible();
+    await expect(form.getByRole("region", { name: "As an Organization admin" })).toHaveCount(0);
+
+    await mallory.goto(`${n.path}?as=organization-admin&stop=attention`);
+    await expect(
+      form.getByRole("status").filter({ hasText: "You aren’t an Organization admin" }),
+    ).toContainText(`You aren’t an Organization admin of ${n.org.name}`);
+    await expect(mallory.getByRole("dialog")).toHaveCount(0);
+    await expect(mallory).toHaveURL(new RegExp(`${n.path}$`));
+    await expect(form.getByRole("region", { name: "As an Organization admin" })).toHaveCount(0);
+    expect(writes).toEqual([]);
+    const res = await mallory.request.get(`/api/v1/orgs/${n.org.slug}/organization-admin-email/me`);
+    expect(res.status()).toBe(403);
+    await mallory.context().close();
   });
 
   test.describe("a page's own clean-up of its URL while Back waits on the question", () => {
@@ -2687,15 +2820,23 @@ test.describe("Notifications", () => {
     });
   });
 
-  test("with the keyboard only: Tab from the last Team reaches Discard, then Save", async ({
+  test("with the keyboard only: Tab from the last setting reaches Discard, then Save", async ({
     page,
   }) => {
     const n = await openNotifications(page);
     const [a, b] = n.teams.map((t) => t.name);
     if (!a || !b) throw new Error("two Teams");
     await n.teamSwitch(a, "Routine updates").click();
-    // The last setting: the last Team's last switch.
+    // From the last Team's last switch, Tab goes on to As an Organization
+    // admin, an Organization admin's last card.
     await n.teamSwitch(b, "Needs attention").focus();
+    await page.keyboard.press("Tab");
+    await expect(n.adminSwitch("Routine updates")).toBeFocused();
+    // The last setting: As an Organization admin's last switch, then its
+    // foot's link, then the bar.
+    await n.adminSwitch("Claim requests").focus();
+    await page.keyboard.press("Tab");
+    await expect(n.admin.getByRole("link", { name: "Other Organization admins" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(n.bar.getByRole("button", { name: "Discard" })).toBeFocused();
     await page.keyboard.press("Tab");

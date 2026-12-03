@@ -35,6 +35,13 @@ type Recipient struct {
 	// addresses (TeamExtraAddresses). A Team member's Opt-out removes them
 	// from these paths only (Deliverer).
 	TeamID *uuid.UUID
+	// OptedOut is whether the recipient opted out of this path's email
+	// for the event's group, as the resolver read it: an Organization
+	// admin's Opt-out of the group of Organization admin email
+	// (OrganizationAdmins). The Deliverer drops such a recipient before
+	// Dedupe, so their other paths still reach them, and after it has read
+	// who may be told a binding's vault (mayKnowVault).
+	OptedOut bool
 }
 
 // Resolver finds some of an event's recipients. Each recipient path, such
@@ -64,7 +71,9 @@ func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([
 }
 
 // OrganizationAdmins resolves every Organization admin of the event's
-// Organization, if the event goes to them (Event.OrganizationAdmins).
+// Organization, if the event goes to them (Event.OrganizationAdmins), each
+// marked OptedOut if they have an Opt-out of the event's group of
+// Organization admin email (AdminGroupOf).
 type OrganizationAdmins struct {
 	Q *dbq.Queries
 }
@@ -74,13 +83,15 @@ func (r OrganizationAdmins) Resolve(ctx context.Context, ev dbq.NotificationEven
 	if !ev.ToOrganizationAdmins {
 		return nil, nil
 	}
-	rows, err := r.Q.ListOrganizationAdminRecipients(ctx, ev.OrganizationID)
+	rows, err := r.Q.ListOrganizationAdminRecipients(ctx, dbq.ListOrganizationAdminRecipientsParams{
+		OrganizationID: ev.OrganizationID, EmailGroup: string(AdminGroupOf(Kind(ev.Kind))),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list Organization admins: %w", err)
 	}
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonOrganizationAdmin}}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonOrganizationAdmin}, OptedOut: row.OptedOut}
 	}
 	return out, nil
 }
@@ -295,16 +306,29 @@ func Dedupe(rs []Recipient) []Recipient {
 	return out
 }
 
-// withoutOptOuts is rs without the Team paths that reach a Team member who
-// opted out of the event's group (GroupOf) for the event's Team: the
-// member themselves on the members path, and any extra address on one of
-// the Team's Rotation bindings that is their email or UPN, ignoring case,
-// so a Team owner can't override a member's choice by listing their
-// address. It leaves every other path to them: their own Subscriptions,
-// the Organization admin path, the Team owner path, and explicit
-// addresses of events that don't go to a Team's members, such as a Team
-// digest someone sends to themselves.
+// withoutOptOuts is rs without the paths that reach someone who opted out
+// of them for the event's group:
+//
+//   - The Organization admin path to an Organization admin who opted out of
+//     the event's group of Organization admin email (AdminGroupOf), which
+//     OrganizationAdmins marks OptedOut. An extra address of Organization
+//     admin email that is an Organization admin's email or UPN reaches no
+//     one already (OrganizationAdminExtraAddresses).
+//   - The Team paths that reach a Team member who opted out of the event's
+//     group (GroupOf) for the event's Team: the member themselves on the
+//     members path, and any extra address on one of the Team's Rotation
+//     bindings that is their email or UPN, ignoring case, so a Team owner
+//     can't override a member's choice by listing their address.
+//
+// It leaves every other path to them: their own Subscriptions, the
+// Organization admin path for a Team's Opt-out and a Team's paths for an
+// Organization admin's, the Team owner path, and explicit addresses of
+// events that don't go to a Team's members, such as a Team digest someone
+// sends to themselves.
 func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
+	if slices.ContainsFunc(rs, func(r Recipient) bool { return r.OptedOut }) {
+		rs = slices.DeleteFunc(slices.Clone(rs), func(r Recipient) bool { return r.OptedOut })
+	}
 	group := GroupOf(Kind(ev.Kind))
 	if group == GroupNone || ev.ToTeamMembersOf == nil {
 		return rs, nil
@@ -392,11 +416,12 @@ func isExtraAddress(r Recipient) bool {
 // an event reaches, such as by a Subscription, may not.
 //
 // It goes by who they are, not by the path their email takes: an Opt-out, or
-// the order of the paths, can leave a Team member only their own
-// Subscription. So it reads the paths of people with an Account before
-// Opt-outs (resolved), and extra addresses as they're emailed (reached): one
-// that gets nothing of the Team's isn't told by another path either. Every
-// path of an Account's has the same address: its email, or else its UPN.
+// the order of the paths, can leave a Team member, or an Organization
+// admin, only their own Subscription. So it reads the paths of people with
+// an Account before Opt-outs (resolved), and extra addresses as they're
+// emailed (reached): one that gets nothing of the Team's isn't told by
+// another path either. Every path of an Account's has the same address:
+// its email, or else its UPN.
 func mayKnowVault(resolved, reached []Recipient) map[string]bool {
 	keys := map[string]bool{}
 	for _, r := range resolved {

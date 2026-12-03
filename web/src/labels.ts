@@ -105,6 +105,20 @@ const teamEmailGroupInSentence: Record<string, string> = {
   attention: "Needs attention emails",
 };
 
+/** Each group of Organization admin email's name, as stored. */
+const adminEmailGroupName: Record<string, string> = {
+  routine: "Routine updates",
+  attention: "Needs attention",
+  claim_requests: "Claim requests",
+};
+
+/** How each group of Organization admin email reads in a sentence. */
+const adminEmailGroupInSentence: Record<string, string> = {
+  routine: "Routine updates",
+  attention: "Needs attention emails",
+  claim_requests: "Claim requests",
+};
+
 type TransferTeam = OwnershipTransfer["teams"][number];
 
 /** Describes what a Team ownership transfer does to one Team. */
@@ -346,6 +360,7 @@ const auditActionLabels: Record<string, string> = {
   "organization.admin_extra_address_added": "Organization admin email extra address added",
   "organization.admin_extra_address_changed": "Organization admin email extra address changed",
   "organization.admin_extra_address_removed": "Organization admin email extra address removed",
+  "organization.admin_email_opt_out_changed": "Organization admin email turned on or off",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
@@ -853,7 +868,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "platform_operator.config_revoked":
       return "Revoked a Platform operator role that deployment config no longer grants";
     case "member.role_changed":
-      return s`Changed ${target(e, text(d, "displayName"))} from ${roleName(text(d, "from"))} to ${roleName(text(d, "to"))}`;
+      return s`Changed ${target(e, text(d, "displayName"))} from ${roleName(text(d, "from"))} to ${roleName(text(d, "to"))}${endedAdminEmailOptOuts(d)}`;
     case "member.removed":
       return s`Removed ${target(e, text(d, "displayName"))} from the Organization`;
     case "invitation.sent":
@@ -1012,6 +1027,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     }
     case "organization.admin_extra_address_removed":
       return s`Removed ${text(d, "address")} from ${adminEmailWords(text(d, "address"))}`;
+    case "organization.admin_email_opt_out_changed": {
+      const group = text(d, "group");
+      return `Turned ${d.receiving === true ? "on" : "off"} ${adminEmailGroupInSentence[group] ?? group} as an Organization admin`;
+    }
     case "note.edited":
       if (text(d, "bindingId")) {
         return s`Edited the Note on the Rotation binding ${binding(e, { id: text(d, "bindingId") })} of ${app(e)}`;
@@ -1365,6 +1384,18 @@ function capitalized(sentence: AuditSentence): AuditSentence {
   const [first, ...rest] = sentence;
   if (typeof first !== "string") return sentence;
   return [first.charAt(0).toUpperCase() + first.slice(1), ...rest];
+}
+
+/**
+ * The Opt-outs of Organization admin email a role change ended, as the
+ * admin was made a member: ", ending their Opt-outs of Organization admin
+ * email (Needs attention, Claim requests)", or nothing.
+ */
+function endedAdminEmailOptOuts(d: Record<string, unknown>): string {
+  const groups = Array.isArray(d.adminEmailOptOutsEnded) ? d.adminEmailOptOutsEnded : [];
+  if (groups.length === 0) return "";
+  const names = groups.map((g) => adminEmailGroupName[String(g)] ?? String(g));
+  return `, ending their Opt-outs of Organization admin email (${names.join(", ")})`;
 }
 
 /** A release's exemptions it ended: ", ending 2 exemptions", or nothing. */
