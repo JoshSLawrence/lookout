@@ -4457,7 +4457,7 @@ type RegisteredVault struct {
 	Connection RegisteredVaultConnection `json:"connection"`
 	CreatedAt  time.Time                 `json:"createdAt"`
 
-	// FailingBindingCount How many of those are failing.
+	// FailingBindingCount How many Rotation bindings at its vault URI are failing, whether they're on it or reach it as an unregistered vault.
 	FailingBindingCount int `json:"failingBindingCount"`
 
 	// FailingSince Since when it's `failing`. Null if it isn't.

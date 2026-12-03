@@ -290,9 +290,11 @@ func TestLaterTeamDoesNotSeeTheVault(t *testing.T) {
 	// One related to no Team, which nobody is a member of, is told only to
 	// Organization admins.
 	const orphan = "The Registered vault of no Team"
+	d := audit.BindingDetails(audit.BindingRef{AppRegistrationID: o.hr.Id, AppRegistration: o.hr.DisplayName})
+	d["error"] = orphan
 	if err := audit.Record(t.Context(), dbqOf(h), audit.Entry{
 		Organization: &o.orgID, Actor: audit.System(), Action: audit.RotationFailed,
-		TargetType: audit.TargetRotationBinding, TargetID: b.Id.String(), Details: map[string]any{"error": orphan},
+		TargetType: audit.TargetRotationBinding, TargetID: b.Id.String(), Details: d,
 		Related: audit.ForAppRegistration(o.hr.Id, o.contoso, nil),
 	}); err != nil {
 		t.Fatal(err)

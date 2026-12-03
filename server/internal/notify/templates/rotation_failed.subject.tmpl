@@ -1,1 +1,1 @@
-Rotation failed: {{.AppRegistrationName}} → {{.KeyVaultSecretName}}
+Rotation failed: {{.AppRegistrationName}} → {{binding .RegisteredVault .VaultURI .KeyVaultSecretName}}

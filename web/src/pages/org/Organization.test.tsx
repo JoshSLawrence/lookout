@@ -243,7 +243,7 @@ describe("the Members page", () => {
     renderApp("/o/contoso/members");
     const name = members.members[1]?.account.displayName ?? "";
     await userEvent.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     expect(
       await screen.findByRole("dialog", { name: `Remove ${name}?` }),
     ).toHaveAccessibleDescription(
@@ -611,7 +611,7 @@ describe("the Members page", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "More actions for Member 03" }),
     );
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
     const before = asked.length;
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Member 03" }),

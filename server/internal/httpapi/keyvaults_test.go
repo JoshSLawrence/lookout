@@ -1322,6 +1322,12 @@ func TestRegisteredVaultDetail(t *testing.T) {
 	if got := o.vaultDetail(v.Id).Vault; got.FailingBindingCount != 1 {
 		t.Errorf("%d failing", got.FailingBindingCount)
 	}
+	// A failing binding that reaches the vault URI unregistered counts too:
+	// failing is a part of the total the page shows (#491).
+	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, unregistered.Id)
+	if got := o.vaultDetail(v.Id).Vault; got.FailingBindingCount != 2 || got.BindingCount != 2 || got.UnregisteredBindingCount != 1 {
+		t.Errorf("with an unregistered one failing, counted %+v", got)
+	}
 
 	// 25 a page unless asked, the unregistered first, and every one is
 	// reached once, in order, page by page.

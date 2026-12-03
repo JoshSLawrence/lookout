@@ -18,7 +18,8 @@ WHERE b.organization_id = @organization_id AND b.id = @id;
 
 -- name: LockBulkAction :one
 -- Locks one of the Organization's bulk actions until the transaction ends.
-SELECT id, account_id, action, status, prepared_at
+-- now is the database's clock, which set prepared_at, to compare it with.
+SELECT id, account_id, action, status, prepared_at, now()::timestamptz AS now
 FROM bulk_actions
 WHERE organization_id = @organization_id AND id = @id
 FOR UPDATE;

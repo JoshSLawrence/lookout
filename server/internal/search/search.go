@@ -99,15 +99,24 @@ func (q Query) CloseMatches() bool {
 const TrigramMinLength = 3
 
 // Narrows reports whether a trigram index on search_text can narrow Match:
-// whether some word has TrigramMinLength characters or more. A list
-// searched for words that are all shorter reads its own rows, such as an
+// whether some word has a run of TrigramMinLength letters or digits or
+// more. pg_trgm takes trigrams only from such runs, so a word such as
+// "..." or three combining accents, however long, gives it none. A list
+// searched for words with no such run reads its own rows, such as an
 // Organization's, rather than the index's, which would be every row of
 // the table. It counts characters as typed, so a word that folds longer,
 // such as "æb", is taken as short, which is only slower.
 func (q Query) Narrows() bool {
 	for _, w := range q.words {
-		if utf8.RuneCountInString(w) >= TrigramMinLength {
-			return true
+		run := 0
+		for _, r := range w {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				run = 0
+				continue
+			}
+			if run++; run >= TrigramMinLength {
+				return true
+			}
 		}
 	}
 	return false

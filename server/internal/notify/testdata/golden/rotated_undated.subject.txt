@@ -1,1 +1,1 @@
-Rotated: Payroll API → payroll-client-secret
+Rotated: Payroll API → contoso-payments-prod / payroll-client-secret

@@ -78,6 +78,16 @@ describe("MemberSearch", () => {
     expect(optionNames()).toEqual(["Ana Andersson", "Anders Berg"]);
   });
 
+  it("says no members match exactly when someone else listed may", async () => {
+    server.use(handlers.searchMembers({ accounts: [], closeMatches: [ana] }));
+    renderWithQueries(<Filter also={[lookout]} />);
+    await userEvent.type(box(), "look");
+    expect(
+      await screen.findByText("No members match “look” exactly. These are close."),
+    ).toBeInTheDocument();
+    expect(optionNames()).toEqual(["Lookout (system)", "Ana Andersson"]);
+  });
+
   it("narrows what's listed to what's typed while the server answers it", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {

@@ -352,6 +352,7 @@ describe("Key Vaults", () => {
           },
           bindingCount: 0,
           unregisteredBindingCount: 2,
+          failingBindingCount: 1,
         }),
       ]),
     );
@@ -395,6 +396,11 @@ describe("Key Vaults", () => {
     expect(within(third).getByRole("link", { name: "Identity" })).toBeInTheDocument();
     expect(within(third).queryByRole("link", { name: "Payments" })).not.toBeInTheDocument();
     expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
+    // Failing counts those that reach it unregistered too, so it says of
+    // how many in all, as the count beside it is of those on it (#491).
+    expect(within(third).getAllByRole("cell").at(-1)).toHaveTextContent(
+      /^1 of 2 failing02 more as an unregistered vault$/,
+    );
     expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
     const count = within(third).getByRole("button", {
       name: "and 3 more Teams: Payments, Platform, Storefront",

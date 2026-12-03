@@ -5133,7 +5133,7 @@ export interface components {
             sharing: components["schemas"]["RegisteredVaultSharing"];
             /** @description How many Rotation bindings are on it. */
             bindingCount: number;
-            /** @description How many of those are failing. */
+            /** @description How many Rotation bindings at its vault URI are failing, whether they're on it or reach it as an unregistered vault. */
             failingBindingCount: number;
             /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
             unregisteredBindingCount: number;

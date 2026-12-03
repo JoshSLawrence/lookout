@@ -140,8 +140,8 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("look for the Rotation binding's Note: %w", err)
 		}
-		d := bindingDetails(app, b)
-		if err := boundVaultDetails(ctx, q, m.OrgID, b, d); err != nil {
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
 			return err
 		}
 		if err := connectionDetails(ctx, q, b, d); err != nil {

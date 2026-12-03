@@ -810,8 +810,8 @@ func TestBindingEmailsOpenTheRotationBinding(t *testing.T) {
 	t.Run("withheld error", func(t *testing.T) {
 		raw, err := json.Marshal(RotationFailedData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3, Error: "x",
-			AppRegistrationURL: appURL,
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, RegisteredVault: sampleRegisteredVault,
+			Failures: 3, Error: "x", AppRegistrationURL: appURL,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -823,6 +823,11 @@ func TestBindingEmailsOpenTheRotationBinding(t *testing.T) {
 		const want = "can see why on the Rotation binding’s page."
 		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, want) {
 			t.Errorf("the withheld error doesn't say %q:\n%s", want, msg.Text)
+		}
+		// Nor does its subject name the Registered vault: its host instead.
+		if want := "Rotation failed: Payroll API → contoso-payments.vault.azure.net / " + sampleSecretName; msg.Subject != want ||
+			strings.Contains(msg.HTML+msg.Text, sampleRegisteredVault) {
+			t.Errorf("withheld, the subject is %q, want %q, and the vault's name is nowhere", msg.Subject, want)
 		}
 	})
 }

@@ -1,1 +1,1 @@
-First client secret: Payroll API → payroll-client-secret
+First client secret: Payroll API → contoso-payments-prod / payroll-client-secret
