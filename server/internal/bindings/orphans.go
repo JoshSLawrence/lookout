@@ -14,7 +14,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 )
 
@@ -179,22 +178,12 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 ) {
 	o := r.sweptOrphan(target, s)
 	deleting := handling == orphans.Delete && target.WriteAccess
-	still, busy := false, false
+	still := false
 	err := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
-		still, busy = false, false
+		still = false
 		ok, err := orphans.Still(ctx, q, target.ID, a.ID, s.KeyID)
 		if err != nil || !ok {
 			return err
-		}
-		if deleting {
-			// Not while a cleanup of Expired client secrets holds it, and
-			// none takes it once the sweep has (package expiredcleanup).
-			if err := expiredcleanup.Yield(ctx, q, target.ID, &s.KeyID); errors.Is(err, expiredcleanup.ErrRunning) {
-				busy = true
-				return nil
-			} else if err != nil {
-				return err
-			}
 		}
 		still = true
 		if deleting {
@@ -208,9 +197,6 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 	case err != nil:
 		res.Failed++
 		log.WarnContext(ctx, "couldn't check or record an orphaned client secret", "error", err)
-		return
-	case busy:
-		log.InfoContext(ctx, "a cleanup of expired client secrets holds an orphaned client secret the sweep found: the next sweep looks again")
 		return
 	case !still:
 		log.InfoContext(ctx, "a client secret the sweep found orphaned no longer is: its attempt resolved, or Lookout tracks it")

@@ -1721,9 +1721,9 @@ export async function forceCleanup(
 }
 
 /**
- * Asks for some of an app registration's Expired client secrets, by key ID,
- * to be deleted from Entra: the worker reads Entra live and deletes those
- * that qualify within a minute. It says which were queued and which left.
+ * Deletes some of an app registration's Expired client secrets, by key ID,
+ * from Entra, now: Lookout reads Entra live and deletes those that qualify,
+ * and says which it deleted, which it left, which failed, and why.
  */
 export async function cleanUpExpiredClientSecrets(
   orgSlug: string,
