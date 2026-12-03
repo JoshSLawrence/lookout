@@ -801,6 +801,83 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 	}
 }
 
+// TestMonthlyDigestsAcrossMonths runs the digest scheduler a day at a time
+// from January to April 2027, a year without 29 February, for a monthly
+// Team digest, a member's monthly Organization digest and the extra
+// addresses' monthly schedule, each on the 31st at 08:00: each sends
+// exactly one digest a month, on the 31st or, in February, on the 28th,
+// each period starting where the last ended.
+func TestMonthlyDigestsAcrossMonths(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+	from := time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+	clock := &testClock{now: from}
+	h.useDigestClock(clock)
+
+	monthly := api.SetTeamDigestRequest{Cadence: api.Monthly, Time: "08:00", Weekday: api.Monday, MonthDay: 31}
+	team := h.createTeam(o.blake, "contoso", "Month End")
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), monthly), http.StatusOK)
+	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+		Cadence: monthly.Cadence, Time: monthly.Time, Weekday: monthly.Weekday, MonthDay: monthly.MonthDay, TimeZone: "UTC",
+	}), http.StatusOK)
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "month-end@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, monthly), http.StatusOK)
+	// Each enabled an hour before the clock starts, whenever its row says.
+	enabled := from.Add(-time.Hour)
+	h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, enabled)
+	h.exec(`UPDATE organization_digest_settings SET enabled_at = $2 WHERE organization_id = $1 AND account_id = $3`,
+		o.orgID, enabled, o.dana.accountID)
+	h.exec(`UPDATE organization_digest_extra_schedule SET enabled_at = $2 WHERE organization_id = $1`, o.orgID, enabled)
+
+	for now := from; now.Before(time.Date(2027, 4, 5, 0, 0, 0, 0, time.UTC)); now = now.Add(day) {
+		clock.Set(now)
+		h.sendDigests(h.digests)
+	}
+
+	want := []string{"2027-01-31 08:00", "2027-02-28 08:00", "2027-03-31 08:00"}
+	for _, tc := range []struct {
+		name, where string
+		arg         any
+	}{
+		{"Team digest", "team_id = $1", team.Id},
+		{"Organization digest", "account_id = $1", o.dana.accountID},
+		{"extra addresses' Member version", "organization_id = $1 AND extra_version = 'member'", o.orgID},
+		{"extra addresses' Admin version", "organization_id = $1 AND extra_version = 'admin'", o.orgID},
+	} {
+		rows, err := h.pool.Query(t.Context(), `SELECT period_start, period_end, next_at FROM digest_runs WHERE `+tc.where+` ORDER BY period_end`, tc.arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type period struct{ start, end, next time.Time }
+		periods, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (period, error) {
+			var p period
+			return p, r.Scan(&p.start, &p.end, &p.next)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for i, p := range periods {
+			got = append(got, p.end.UTC().Format("2006-01-02 15:04"))
+			if start := enabled; i > 0 {
+				start = periods[i-1].end
+				if !p.start.Equal(start) {
+					t.Errorf("%s: period %d starts %s, not where the last ended, %s", tc.name, i, p.start, start)
+				}
+			} else if !p.start.Equal(start) {
+				t.Errorf("%s: the first period starts %s, not when it was enabled, %s", tc.name, p.start, start)
+			}
+			if i+1 < len(periods) && !p.next.Equal(periods[i+1].end) {
+				t.Errorf("%s: period %d says the next is due %s, but it was %s", tc.name, i, p.next, periods[i+1].end)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: periods ended\n got %v\nwant %v", tc.name, got, want)
+		}
+	}
+}
+
 // TestOrganizationDigestContents covers an Organization digest: it covers
 // every Team's app registrations and unclaimed ones, from when the member
 // opted in, goes to that member alone, and never includes another
