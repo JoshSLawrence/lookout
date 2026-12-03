@@ -12,8 +12,8 @@ info:
     says: each field it requires, null only where it allows null, no field it
     doesn't name, with each name in the case given here, and no name twice in
     one object. One that doesn't is refused with 400 `bad_request`, naming
-    what's missing, or saying where it has an unknown field without repeating
-    the name. The values themselves, such as their lengths, patterns and
+    what's missing, or saying it has an unknown field without repeating the
+    name. The values themselves, such as their lengths, patterns and
     ranges, are checked by each operation, with error codes of its own.
 
     **Sessions.** Signing in sets an HttpOnly, Secure, SameSite=Lax session

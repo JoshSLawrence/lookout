@@ -128,8 +128,14 @@ func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMeta
 }
 
 // Register mounts every API route on mux, behind the session and CSRF
-// middleware and the authorization layer.
-func Register(mux *http.ServeMux, s *Server) {
+// middleware and the authorization layer. It first reads the request body
+// schemas from the embedded openapi.yaml, which every write is checked
+// against, and fails if it can't, so a bad copy stops the server starting
+// rather than refusing each request.
+func Register(mux *http.ServeMux, s *Server) error {
+	if _, err := bodySchemas(); err != nil {
+		return fmt.Errorf("read the request body schemas: %w", err)
+	}
 	// The last middleware runs first: every sign-in start counts against
 	// the rate limit, including the move to the public base URL and its
 	// moved=1 loop breaker.
@@ -146,6 +152,7 @@ func Register(mux *http.ServeMux, s *Server) {
 		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
 	mux.Handle("/api/", securityHeaders(s.limitBody(s.validText(routes, s.sessions(routes)))))
+	return nil
 }
 
 // apiSecurityHeaders are the headers on every API response, errors and
@@ -174,10 +181,14 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// NewHandler returns a handler serving only the API routes.
+// NewHandler returns a handler serving only the API routes, for tests. It
+// panics if Register fails, which only a bad embedded openapi.yaml makes it
+// do: run `mise run gen` to refresh it.
 func NewHandler(s *Server) http.Handler {
 	mux := http.NewServeMux()
-	Register(mux, s)
+	if err := Register(mux, s); err != nil {
+		panic(err)
+	}
 	return mux
 }
 

@@ -253,7 +253,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("%s isn't a GUID: set it to the client ID of the sign-in app registration: %w", config.EnvSignInClientID, err)
 	}
 	mux := http.NewServeMux()
-	httpapi.Register(mux, &httpapi.Server{
+	err = httpapi.Register(mux, &httpapi.Server{
 		Version:        version.Version,
 		ProjectLinks:   cfg.ProjectLinks,
 		Log:            log,
@@ -285,6 +285,9 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		AuditExports:        httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:            clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
+	if err != nil {
+		return fmt.Errorf("serve the API: %w", err)
+	}
 	ops.Register(mux, reg, ops.UnlessStopping(ctx, readiness(pool)), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log, apiDrainTimeout, func() {
 		log.InfoContext(ctx, "stopping: /readyz answers 503 before api stops taking requests", "delay", apiUnreadyDelay)

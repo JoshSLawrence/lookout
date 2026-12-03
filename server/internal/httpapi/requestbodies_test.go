@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/runtime"
 
@@ -149,5 +150,65 @@ func TestPresenceErrorsDontEchoTheBody(t *testing.T) {
 	}
 	if logs := h.logs.String(); strings.Contains(logs, pasted) {
 		t.Errorf("the log echoes the body:\n%s", logs)
+	}
+}
+
+// TestRequestBodiesHaveNoMapsOrUnions: every object a request body holds, at
+// any depth, names its fields and allows no others, and none is a oneOf or
+// an anyOf. The decoder relies on both: bodyPath and sentTwiceError put the
+// path to a mismatch in the 400 and the log, which would repeat a map's keys,
+// and those could hold anything, a client secret included; and
+// presenceError reads no oneOf's or anyOf's mismatches, so what's missing in
+// one would go unrefused.
+func TestRequestBodiesHaveNoMapsOrUnions(t *testing.T) {
+	t.Parallel()
+	spec, err := apitest.Spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := 0
+	seen := map[*openapi3.Schema]bool{}
+	var walk func(ref *openapi3.SchemaRef, at string)
+	walk = func(ref *openapi3.SchemaRef, at string) {
+		s := ref.Value
+		if seen[s] {
+			return
+		}
+		seen[s] = true
+		if len(s.OneOf) > 0 || len(s.AnyOf) > 0 {
+			t.Errorf("%s is a oneOf or an anyOf: teach decode.go's presenceError to read their mismatches first", at)
+		}
+		if s.AdditionalProperties.Schema != nil || (s.AdditionalProperties.Has != nil && *s.AdditionalProperties.Has) {
+			t.Errorf("%s allows fields it doesn't name, a map: make decode.go's bodyPath and sentTwiceError stop repeating its keys, which could hold a secret, first", at)
+		}
+		if len(s.Properties) > 0 {
+			objects++
+			if s.AdditionalProperties.Has == nil && s.AdditionalProperties.Schema == nil {
+				t.Errorf("%s doesn't set additionalProperties: false, so a field it doesn't name would be let through: set it", at)
+			}
+		}
+		for _, part := range s.AllOf {
+			walk(part, at)
+		}
+		for name, prop := range s.Properties {
+			walk(prop, at+"."+name)
+		}
+		if s.Items != nil {
+			walk(s.Items, at+"[]")
+		}
+		if s.AdditionalProperties.Schema != nil {
+			walk(s.AdditionalProperties.Schema, at+".*")
+		}
+	}
+	for path, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if op.RequestBody == nil || op.RequestBody.Value.Content.Get("application/json") == nil {
+				continue
+			}
+			walk(op.RequestBody.Value.Content.Get("application/json").Schema, method+" "+path)
+		}
+	}
+	if objects < 50 {
+		t.Fatalf("found only %d objects in request bodies, so the walk is probably broken", objects)
 	}
 }
