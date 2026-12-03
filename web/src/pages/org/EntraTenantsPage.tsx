@@ -227,7 +227,7 @@ function TenantTable({
       {tenants === undefined ? (
         <>
           <p className="sr-only">Loading Entra tenants…</p>
-          <Table head={columns}>
+          <Table head={columns} label="Entra tenants">
             <SkeletonRows columns={columns.length} />
           </Table>
         </>

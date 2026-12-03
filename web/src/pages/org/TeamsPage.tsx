@@ -21,6 +21,7 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
   Name,
   PageHeader,
@@ -28,7 +29,6 @@ import {
   SearchBox,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   TabCount,
   Table,
   cx,
@@ -215,51 +215,51 @@ export function TeamsPage() {
           onClear={selection.clear}
         />
         {bulk.dialog}
-        {teams === undefined ? (
-          !list.isError && (
+        <ListBody
+          rows={teams}
+          failed={list.isError}
+          head={skeletonHead}
+          label="Teams"
+          loading="Loading Teams…"
+          empty={
+            !shown.narrowed && (
+              <NoTeams
+                q={search.q}
+                mine={mine}
+                allMatch={counts.all}
+                // On Your Teams, All Teams' count is the other side's.
+                allCountFailed={mine && other.isError}
+                onClearSearch={() => {
+                  // Its button goes with the message: focus goes back to the box, as from the ✕.
+                  box.clear();
+                  searchInput.current?.focus();
+                }}
+                onSearchAll={() => {
+                  // The same search, of every Team: focus goes to the toggle it set.
+                  setSearch({ ...search, mine: false });
+                  allTeams.current?.focus();
+                }}
+                onShowAll={() => {
+                  setSearch({ mine: false });
+                }}
+              />
+            )
+          }
+        >
+          {(teams) => (
             <>
-              <p className="sr-only">Loading Teams…</p>
-              <Table head={skeletonHead} label="Teams">
-                <SkeletonRows columns={skeletonHead.length} />
-              </Table>
+              <CloseMatchesNote list={shown} />
+              <TeamTable
+                orgSlug={orgSlug}
+                teams={teams}
+                columns={columns}
+                compact={compact}
+                mark={shown.mark}
+                selection={selection}
+              />
             </>
-          )
-        ) : teams.length === 0 ? (
-          !shown.narrowed && (
-            <NoTeams
-              q={search.q}
-              mine={mine}
-              allMatch={counts.all}
-              // On Your Teams, All Teams' count is the other side's.
-              allCountFailed={mine && other.isError}
-              onClearSearch={() => {
-                // Its button goes with the message: focus goes back to the box, as from the ✕.
-                box.clear();
-                searchInput.current?.focus();
-              }}
-              onSearchAll={() => {
-                // The same search, of every Team: focus goes to the toggle it set.
-                setSearch({ ...search, mine: false });
-                allTeams.current?.focus();
-              }}
-              onShowAll={() => {
-                setSearch({ mine: false });
-              }}
-            />
-          )
-        ) : (
-          <>
-            <CloseMatchesNote list={shown} />
-            <TeamTable
-              orgSlug={orgSlug}
-              teams={teams}
-              columns={columns}
-              compact={compact}
-              mark={shown.mark}
-              selection={selection}
-            />
-          </>
-        )}
+          )}
+        </ListBody>
         {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </main>

@@ -24,13 +24,13 @@ import {
   DialogClose,
   ErrorAlert,
   Field,
+  ListBody,
   ListFoot,
   ListStatus,
   Pill,
   Radio,
   Select,
   Skeleton,
-  SkeletonRows,
   Table,
   buttonStyles,
   dataLinkStyles,
@@ -216,66 +216,68 @@ function VaultsInUse({
         loaded={paged.status}
       />
       <ErrorAlert error={list.error} />
-      {vaults === undefined
-        ? !list.isError && (
+      <ListBody
+        rows={vaults}
+        failed={list.isError}
+        head={head}
+        label="Unregistered vaults"
+        loading="Loading unregistered vaults…"
+        empty={
+          <p className="text-[13px] text-fg-2">
+            No Rotation binding writes to an unregistered vault.
+          </p>
+        }
+      >
+        {(vaults) => (
+          <>
             <Table head={head} label="Unregistered vaults">
-              <SkeletonRows columns={head.length} />
+              {vaults.map((v) => (
+                <tr key={v.vaultUri}>
+                  <Cell className="min-w-56">
+                    <span className="block font-mono text-xs [overflow-wrap:anywhere]">
+                      {vaultHost(v.vaultUri)}
+                    </span>
+                    <Reached orgSlug={orgSlug} vault={v} />
+                  </Cell>
+                  <Cell className="min-w-40">
+                    <LinkedNames
+                      items={v.teams}
+                      moreLabel={`More Teams with Rotation bindings on ${vaultHost(v.vaultUri)}`}
+                      link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
+                    />
+                  </Cell>
+                  <Cell num>{v.bindings}</Cell>
+                  <Cell actions>
+                    {v.registeredVault ? (
+                      <Link
+                        to="/o/$orgSlug/key-vaults/$vaultId"
+                        params={{ orgSlug, vaultId: v.registeredVault.id }}
+                        hash="bindings"
+                        className={buttonStyles("secondary", "sm")}
+                        aria-label={`Review the Rotation bindings on ${vaultHost(v.vaultUri)}`}
+                      >
+                        Review
+                      </Link>
+                    ) : (
+                      <Button
+                        size="sm"
+                        aria-haspopup="dialog"
+                        aria-label={`Register ${vaultHost(v.vaultUri)}`}
+                        onClick={(e) => {
+                          onRegister(v.vaultUri, e.currentTarget);
+                        }}
+                      >
+                        Register
+                      </Button>
+                    )}
+                  </Cell>
+                </tr>
+              ))}
             </Table>
-          )
-        : vaults.length === 0 && (
-            <p className="text-[13px] text-fg-2">
-              No Rotation binding writes to an unregistered vault.
-            </p>
-          )}
-      {vaults !== undefined && vaults.length > 0 && (
-        <>
-          <Table head={head} label="Unregistered vaults">
-            {vaults.map((v) => (
-              <tr key={v.vaultUri}>
-                <Cell className="min-w-56">
-                  <span className="block font-mono text-xs [overflow-wrap:anywhere]">
-                    {vaultHost(v.vaultUri)}
-                  </span>
-                  <Reached orgSlug={orgSlug} vault={v} />
-                </Cell>
-                <Cell className="min-w-40">
-                  <LinkedNames
-                    items={v.teams}
-                    moreLabel={`More Teams with Rotation bindings on ${vaultHost(v.vaultUri)}`}
-                    link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
-                  />
-                </Cell>
-                <Cell num>{v.bindings}</Cell>
-                <Cell actions>
-                  {v.registeredVault ? (
-                    <Link
-                      to="/o/$orgSlug/key-vaults/$vaultId"
-                      params={{ orgSlug, vaultId: v.registeredVault.id }}
-                      hash="bindings"
-                      className={buttonStyles("secondary", "sm")}
-                      aria-label={`Review the Rotation bindings on ${vaultHost(v.vaultUri)}`}
-                    >
-                      Review
-                    </Link>
-                  ) : (
-                    <Button
-                      size="sm"
-                      aria-haspopup="dialog"
-                      aria-label={`Register ${vaultHost(v.vaultUri)}`}
-                      onClick={(e) => {
-                        onRegister(v.vaultUri, e.currentTarget);
-                      }}
-                    >
-                      Register
-                    </Button>
-                  )}
-                </Cell>
-              </tr>
-            ))}
-          </Table>
-          <ListFoot foot={paged.foot} />
-        </>
-      )}
+            <ListFoot foot={paged.foot} />
+          </>
+        )}
+      </ListBody>
     </div>
   );
 }

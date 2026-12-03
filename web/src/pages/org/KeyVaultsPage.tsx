@@ -31,7 +31,7 @@ import {
   ListStatus,
   Name,
   Pill,
-  SkeletonRows,
+  ListBody,
   Table,
   cx,
   dataLinkStyles,
@@ -108,24 +108,22 @@ export function KeyVaultsPage() {
       </PageAction>
       <VaultsStatus vaults={vaults.data} />
       <div ref={root}>
-        {vaults.isPending && (
-          <>
-            <p className="sr-only">Loading Key Vaults…</p>
-            <Table head={columns} label="Registered vaults">
-              <SkeletonRows columns={columns.length} />
-            </Table>
-          </>
-        )}
         <ErrorAlert error={vaults.error} />
-        {vaults.data?.length === 0 && (
-          <EmptyState icon={KeyRound} title="No Registered vaults yet">
-            Register one, and choose which Teams may bind their app registrations to it. Nothing
-            changes for the Rotation bindings you have.
-          </EmptyState>
-        )}
-        {vaults.data && vaults.data.length > 0 && (
-          <VaultTable orgSlug={orgSlug} vaults={vaults.data} compact={compact} />
-        )}
+        <ListBody
+          rows={vaults.data}
+          failed={vaults.isError}
+          head={columns}
+          label="Registered vaults"
+          loading="Loading Key Vaults…"
+          empty={
+            <EmptyState icon={KeyRound} title="No Registered vaults yet">
+              Register one, and choose which Teams may bind their app registrations to it. Nothing
+              changes for the Rotation bindings you have.
+            </EmptyState>
+          }
+        >
+          {(data) => <VaultTable orgSlug={orgSlug} vaults={data} compact={compact} />}
+        </ListBody>
       </div>
       <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
       <RegisterDialog

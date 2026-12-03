@@ -28,11 +28,11 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
+  ListBody,
   Name,
   PageHeader,
   Section,
   Skeleton,
-  SkeletonRows,
   StatCard,
   StatCardGrid,
   Table,
@@ -702,70 +702,65 @@ function YourTeams({
         ...(showToDecide ? [{ label: "To decide", kind: "num" as const }] : []),
       ];
 
-  let body: ReactNode;
-  if (teams.data === undefined) {
-    body = !teams.isError && (
-      <>
-        <p className="sr-only">Loading your Teams…</p>
-        <Table head={head}>
-          <SkeletonRows columns={head.length} />
-        </Table>
-      </>
-    );
-  } else if (teams.data.teams.length === 0) {
-    body = (
-      <EmptyState
-        icon={Users}
-        title="You’re not on a Team yet"
-        action={
-          <Link
-            to="/o/$orgSlug/teams"
-            params={{ orgSlug }}
-            search={{ mine: false }}
-            className={buttonStyles("primary", "sm")}
-          >
-            Browse Teams
-          </Link>
-        }
-      >
-        Ask to join one, or create your own. Team members get the expiry emails for the app
-        registrations their Team claims.
-      </EmptyState>
-    );
-  } else {
-    body = (
-      <>
-        <Table head={head}>
-          {teams.data.teams.map((team) => (
-            <YourTeamRow
-              key={team.id}
-              orgSlug={orgSlug}
-              team={team}
-              toDecide={showToDecide ? decides(team) : undefined}
-              compact={compact}
-            />
-          ))}
-        </Table>
-        {teams.data.total > teams.data.teams.length && (
-          <p className="mt-2.5 text-sm">
-            <Link
-              to="/o/$orgSlug/teams"
-              params={{ orgSlug }}
-              search={{ mine: true }}
-              className={cx("font-medium", linkStyles)}
-            >
-              See all your Teams
-            </Link>
-          </p>
-        )}
-      </>
-    );
-  }
-
   return (
     <Section title="Your Teams" className="first-of-type:mt-0">
       <ErrorAlert error={teams.error} />
-      <div ref={root}>{body}</div>
+      <div ref={root}>
+        <ListBody
+          rows={teams.data?.teams}
+          failed={teams.isError}
+          head={head}
+          label="Your Teams"
+          loading="Loading your Teams…"
+          empty={
+            <EmptyState
+              icon={Users}
+              title="You’re not on a Team yet"
+              action={
+                <Link
+                  to="/o/$orgSlug/teams"
+                  params={{ orgSlug }}
+                  search={{ mine: false }}
+                  className={buttonStyles("primary", "sm")}
+                >
+                  Browse Teams
+                </Link>
+              }
+            >
+              Ask to join one, or create your own. Team members get the expiry emails for the app
+              registrations their Team claims.
+            </EmptyState>
+          }
+        >
+          {(rows) => (
+            <>
+              <Table head={head} label="Your Teams">
+                {rows.map((team) => (
+                  <YourTeamRow
+                    key={team.id}
+                    orgSlug={orgSlug}
+                    team={team}
+                    toDecide={showToDecide ? decides(team) : undefined}
+                    compact={compact}
+                  />
+                ))}
+              </Table>
+              {(teams.data?.total ?? 0) > rows.length && (
+                <p className="mt-2.5 text-sm">
+                  <Link
+                    to="/o/$orgSlug/teams"
+                    params={{ orgSlug }}
+                    search={{ mine: true }}
+                    className={cx("font-medium", linkStyles)}
+                  >
+                    See all your Teams
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+        </ListBody>
+      </div>
     </Section>
   );
 }

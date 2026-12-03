@@ -42,6 +42,7 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
   Name,
   PageHeader,
@@ -50,7 +51,6 @@ import {
   Select,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   Table,
   buttonStyles,
   cx,
@@ -439,93 +439,92 @@ export function AppRegistrationList({
           afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
         />
       )}
-      {list.isPending && !shown.narrowed && (
-        <>
-          <p className="sr-only">Loading app registrations…</p>
-          <Table
-            head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
-            className="relative"
-          >
-            <SkeletonRows columns={columns.length + 1} />
-          </Table>
-        </>
-      )}
-      {list.data &&
-        apps.length === 0 &&
-        !shown.narrowed &&
-        (searched !== undefined && searchBox ? (
-          <EmptyState
-            icon={SearchX}
-            title={`No app registration matches “${searched}”`}
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    searchBox.box.clear();
-                    searchBox.input.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-                {filteredBesides && onClearFilters && (
-                  <Button size="sm" onClick={onClearFilters}>
+      <ListBody
+        rows={shown.items}
+        failed={list.isError}
+        head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+        label="App registrations"
+        loading="Loading app registrations…"
+        empty={
+          !shown.narrowed &&
+          (searched !== undefined && searchBox ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No app registration matches “${searched}”`}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      searchBox.box.clear();
+                      searchBox.input.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                  {filteredBesides && onClearFilters && (
+                    <Button size="sm" onClick={onClearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </div>
+              }
+            >
+              {filteredBesides
+                ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
+                : "The search looks at names and application (client) IDs."}
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="Nothing matches these filters"
+              action={
+                onClearFilters && (
+                  <Button variant="primary" size="sm" onClick={onClearFilters}>
                     Clear filters
                   </Button>
-                )}
-              </div>
-            }
-          >
-            {filteredBesides
-              ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
-              : "The search looks at names and application (client) IDs."}
-          </EmptyState>
-        ) : filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="Nothing matches these filters"
-            action={
-              onClearFilters && (
-                <Button variant="primary" size="sm" onClick={onClearFilters}>
-                  Clear filters
-                </Button>
-              )
-            }
-          >
-            No app registration in this Organization’s Entra tenants matches them all.
-          </EmptyState>
-        ) : (
-          (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
-        ))}
-      {apps.length > 0 && <CloseMatchesNote list={shown} />}
-      {apps.length > 0 && (
-        <Table
-          head={columns}
-          className="relative"
-          selection={{
-            head: selection.head,
-            label: `Select all ${apps.length.toLocaleString()} shown`,
-            onToggle: selection.toggleShown,
-          }}
-        >
-          {apps.map((a) => (
-            <Row
-              key={a.id}
-              orgSlug={orgSlug}
-              app={a}
-              tenant={tenantsById.get(a.entraTenantId)}
-              layout={layout}
-              mark={shown.mark}
-              selected={selection.isSelected(a.id)}
-              onSelect={(on, shift) => {
-                selection.toggle(a.id, on, shift);
+                )
+              }
+            >
+              No app registration in this Organization’s Entra tenants matches them all.
+            </EmptyState>
+          ) : (
+            (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
+          ))
+        }
+      >
+        {(apps) => (
+          <>
+            <CloseMatchesNote list={shown} />
+            <Table
+              head={columns}
+              label="App registrations"
+              selection={{
+                head: selection.head,
+                label: `Select all ${apps.length.toLocaleString()} shown`,
+                onToggle: selection.toggleShown,
               }}
-            />
-          ))}
-        </Table>
-      )}
+            >
+              {apps.map((a) => (
+                <Row
+                  key={a.id}
+                  orgSlug={orgSlug}
+                  app={a}
+                  tenant={tenantsById.get(a.entraTenantId)}
+                  layout={layout}
+                  mark={shown.mark}
+                  selected={selection.isSelected(a.id)}
+                  onSelect={(on, shift) => {
+                    selection.toggle(a.id, on, shift);
+                  }}
+                />
+              ))}
+            </Table>
+          </>
+        )}
+      </ListBody>
       {!shown.narrowed && <ListFoot foot={paged.foot} />}
     </div>
   );

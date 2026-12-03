@@ -345,7 +345,9 @@ describe("the Requests view", () => {
     });
     renderApp("/o/fabrikam/requests?tab=yours");
     const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
-    expect(await within(panel).findByRole("table", { name: "Your requests" })).toBeVisible();
+    expect(
+      await within(panel).findByRole("table", { name: "Your requests", busy: false }),
+    ).toBeVisible();
     expect(
       within(panel).queryByRole("heading", { name: "Your Teams’ pending requests" }),
     ).toBeNull();
@@ -376,7 +378,7 @@ describe("the Requests view", () => {
       ],
     });
     renderApp("/o/contoso/requests?tab=decided");
-    const table = await screen.findByRole("table", { name: "Decided requests" });
+    const table = await screen.findByRole("table", { name: "Decided requests", busy: false });
     const rows = within(table).getAllByRole("row");
     expect(rows[1]).toHaveTextContent(
       /Alex Chen.*Membership request.*Cancelled.*Automatic.*No longer a member/,
@@ -438,7 +440,7 @@ describe("the Requests view", () => {
     useOrg();
     serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
     renderApp("/o/contoso/requests");
-    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
     expect(within(table).getByRole("columnheader", { name: "Request" })).toHaveClass("w-full");
     const [, claim, membership] = within(table).getAllByRole("row");
     for (const [row, name, pillText] of [
@@ -478,7 +480,7 @@ describe("the Requests view", () => {
       claimPending: [{ ...claimRequest, requestedBy: { ...avery, displayName: longName } }],
     });
     renderApp("/o/contoso/requests");
-    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
     await userEvent.click(
       within(table).getByRole("button", {
         name: "Show the justification of the Payments Team’s request for Data Export",
@@ -518,7 +520,7 @@ describe("the Requests view", () => {
     };
     expect(
       await details(
-        await within(panel).findByRole("table", { name: "Your requests" }),
+        await within(panel).findByRole("table", { name: "Your requests", busy: false }),
         "Show the message of Avery Operator’s request to join the Billing Team",
       ),
     ).toEqual(["Message", "I run the payments batch."]);
@@ -537,7 +539,9 @@ describe("the Requests view", () => {
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     expect(await within(panel).findByText("No requests match these filters")).toBeVisible();
     await userEvent.click(within(panel).getByRole("button", { name: "Clear filters" }));
-    expect(await within(panel).findByRole("table", { name: "Requests to decide" })).toBeVisible();
+    expect(
+      await within(panel).findByRole("table", { name: "Requests to decide", busy: false }),
+    ).toBeVisible();
     expect(window.location.search).toBe("");
   });
 });
@@ -643,6 +647,7 @@ describe("the Requests view at scale", () => {
     const decidedPanel = await screen.findByRole("tabpanel", { name: /Decided/ });
     const decidedTable = await within(decidedPanel).findByRole("table", {
       name: "Decided requests",
+      busy: false,
     });
     expect(within(decidedTable).getAllByRole("row")).toHaveLength(26);
     expect(within(decidedPanel).getAllByRole("status")[0]).toHaveTextContent(/^130 requests$/);
@@ -653,7 +658,7 @@ describe("the Requests view at scale", () => {
     serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
     renderApp("/o/contoso/requests");
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
-    await within(panel).findByRole("table", { name: "Requests to decide" });
+    await within(panel).findByRole("table", { name: "Requests to decide", busy: false });
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search requests" }), "export");
     await waitFor(() => {
@@ -688,7 +693,9 @@ describe("the Requests view at scale", () => {
       "The search looks at who asked, the Team and the app registration.",
     );
     await userEvent.click(within(panel).getByRole("button", { name: "Clear search" }));
-    expect(await within(panel).findByRole("table", { name: "Requests to decide" })).toBeVisible();
+    expect(
+      await within(panel).findByRole("table", { name: "Requests to decide", busy: false }),
+    ).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search requests" })).toHaveFocus();
     expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
   });

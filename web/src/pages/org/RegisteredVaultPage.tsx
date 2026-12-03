@@ -41,13 +41,13 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListBody,
   ListFoot,
   ListStatus,
   Loading,
   Name,
   PageHeader,
   Pill,
-  SkeletonRows,
   Table,
   Time,
   cx,
@@ -390,46 +390,49 @@ function BindingsSection({
       </h2>
       <ErrorAlert error={list.error} />
       <div ref={root}>
-        {bindings === undefined ? (
-          !list.isError && (
-            <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
-              <SkeletonRows columns={head.length} />
-            </Table>
-          )
-        ) : bindings.length === 0 ? (
-          <EmptyState icon={KeyRound} title="No Rotation bindings yet">
-            Nothing writes to this vault. Its Rotation bindings will be listed here.
-          </EmptyState>
-        ) : (
-          <>
-            {/* What matters of them, and their Teams as a count once there
+        <ListBody
+          rows={bindings}
+          failed={list.isError}
+          head={head}
+          label={`Rotation bindings on ${detail.vault.name}`}
+          loading="Loading Rotation bindings…"
+          empty={
+            <EmptyState icon={KeyRound} title="No Rotation bindings yet">
+              Nothing writes to this vault. Its Rotation bindings will be listed here.
+            </EmptyState>
+          }
+        >
+          {(bindings) => (
+            <>
+              {/* What matters of them, and their Teams as a count once there
                 are more than three (direction.md, Counts that stand for a
                 list). Those that reach its URI as an unregistered vault are
                 in the count, and said apart. */}
-            <ListStatus
-              count={total}
-              noun="Rotation binding"
-              qualifiers={[
-                failing > 0 && `${failing.toLocaleString()} failing`,
-                detail.teamBindings.length > 0 && (
-                  <BindingTeams key="teams" orgSlug={orgSlug} detail={detail} />
-                ),
-                unregistered > 0 && `${unregistered.toLocaleString()} unregistered`,
-              ]}
-              loaded={paged.status}
-            />
-            <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
-              {bindings.map((b) =>
-                wide ? (
-                  <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
-                ) : (
-                  <BindingBlock key={b.id} orgSlug={orgSlug} binding={b} />
-                ),
-              )}
-            </Table>
-            <ListFoot foot={paged.foot} />
-          </>
-        )}
+              <ListStatus
+                count={total}
+                noun="Rotation binding"
+                qualifiers={[
+                  failing > 0 && `${failing.toLocaleString()} failing`,
+                  detail.teamBindings.length > 0 && (
+                    <BindingTeams key="teams" orgSlug={orgSlug} detail={detail} />
+                  ),
+                  unregistered > 0 && `${unregistered.toLocaleString()} unregistered`,
+                ]}
+                loaded={paged.status}
+              />
+              <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
+                {bindings.map((b) =>
+                  wide ? (
+                    <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
+                  ) : (
+                    <BindingBlock key={b.id} orgSlug={orgSlug} binding={b} />
+                  ),
+                )}
+              </Table>
+              <ListFoot foot={paged.foot} />
+            </>
+          )}
+        </ListBody>
       </div>
     </section>
   );

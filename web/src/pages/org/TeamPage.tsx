@@ -65,6 +65,7 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
   Loading,
   PageHeader,
@@ -73,7 +74,6 @@ import {
   SelectCell,
   SelectionBar,
   Select,
-  SkeletonRows,
   Table,
   Tabs,
   Time,
@@ -780,79 +780,79 @@ function MembersPanel({
           <div className="mb-2.5">{status(false)}</div>
         )}
         {bulk.dialog}
-        {members === undefined ? (
-          !list.isError && (
+        <ListBody
+          rows={members}
+          failed={list.isError}
+          head={skeletonHead}
+          label={label}
+          loading="Loading members…"
+          empty={
+            !shown.narrowed &&
+            q !== undefined && (
+              <EmptyState
+                icon={SearchX}
+                title={`No member matches “${q}”`}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      box.clear();
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                }
+              >
+                The search looks at names, email addresses and usernames.
+              </EmptyState>
+            )
+          }
+        >
+          {(members) => (
             <>
-              <p className="sr-only">Loading members…</p>
-              <Table head={skeletonHead} label={label}>
-                <SkeletonRows columns={skeletonHead.length} />
+              <CloseMatchesNote list={shown} />
+              <Table
+                head={columns}
+                label={label}
+                selection={
+                  selectable
+                    ? {
+                        head: bulk.selection.head,
+                        label: `Select all ${members.length.toLocaleString()} shown`,
+                        onToggle: bulk.selection.toggleShown,
+                      }
+                    : undefined
+                }
+              >
+                {members.map((m) => (
+                  <MemberRow
+                    key={m.account.id}
+                    member={m}
+                    selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
+                    onSelect={
+                      selectable
+                        ? (on, shift) => {
+                            bulk.selection.toggle(m.account.id, on, shift);
+                          }
+                        : undefined
+                    }
+                    team={team}
+                    showSignIn={showSignIns}
+                    compact={compact}
+                    mark={shown.mark}
+                    self={m.account.id === myId}
+                    onAction={(action, from) => {
+                      setChanging({ member: m, action, from });
+                    }}
+                  />
+                ))}
               </Table>
             </>
-          )
-        ) : members.length === 0 ? (
-          !shown.narrowed &&
-          q !== undefined && (
-            <EmptyState
-              icon={SearchX}
-              title={`No member matches “${q}”`}
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    box.clear();
-                    searchInput.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-              }
-            >
-              The search looks at names, email addresses and usernames.
-            </EmptyState>
-          )
-        ) : (
-          <>
-            <CloseMatchesNote list={shown} />
-            <Table
-              head={columns}
-              label={label}
-              selection={
-                selectable
-                  ? {
-                      head: bulk.selection.head,
-                      label: `Select all ${members.length.toLocaleString()} shown`,
-                      onToggle: bulk.selection.toggleShown,
-                    }
-                  : undefined
-              }
-            >
-              {members.map((m) => (
-                <MemberRow
-                  key={m.account.id}
-                  member={m}
-                  selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
-                  onSelect={
-                    selectable
-                      ? (on, shift) => {
-                          bulk.selection.toggle(m.account.id, on, shift);
-                        }
-                      : undefined
-                  }
-                  team={team}
-                  showSignIn={showSignIns}
-                  compact={compact}
-                  mark={shown.mark}
-                  self={m.account.id === myId}
-                  onAction={(action, from) => {
-                    setChanging({ member: m, action, from });
-                  }}
-                />
-              ))}
-            </Table>
-          </>
-        )}
+          )}
+        </ListBody>
         {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
       {changing && current && (

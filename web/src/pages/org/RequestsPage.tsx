@@ -38,6 +38,7 @@ import {
   Expander,
   Field,
   Highlight,
+  ListBody,
   ListFoot,
   Name,
   PageHeader,
@@ -46,7 +47,6 @@ import {
   Pill,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   Table,
   Tabs,
   Textarea,
@@ -455,65 +455,65 @@ function RequestsPanel({
         <div className="mb-2.5">{status(false)}</div>
       )}
       {bulk.dialog}
-      {items === undefined ? (
-        !list.isError && (
+      <ListBody
+        rows={items}
+        failed={list.isError}
+        head={head}
+        label={tableLabels[tab]}
+        loading="Loading requests…"
+        empty={
+          !shown.narrowed &&
+          (q !== undefined ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No request matches “${q}”`}
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    box.clear();
+                    searchInput.current?.focus();
+                  }}
+                >
+                  Clear search
+                </Button>
+              }
+            >
+              The search looks at who asked, the Team and the app registration.
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="No requests match these filters"
+              action={
+                <Button variant="primary" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              }
+            >
+              Clear them to see every request on this tab.
+            </EmptyState>
+          ) : (
+            <NothingYet orgSlug={orgSlug} tab={tab} />
+          ))
+        }
+      >
+        {(items) => (
           <>
-            <p className="sr-only">Loading requests…</p>
-            <Table head={head}>
-              <SkeletonRows columns={head.length} />
-            </Table>
+            <CloseMatchesNote list={shown} />
+            <RequestsTable
+              orgSlug={orgSlug}
+              variant={tab}
+              requests={items}
+              mark={shown.mark}
+              onDecide={onDecide}
+              selection={selectable ? selection : undefined}
+            />
           </>
-        )
-      ) : items.length === 0 ? (
-        !shown.narrowed &&
-        (q !== undefined ? (
-          <EmptyState
-            icon={SearchX}
-            title={`No request matches “${q}”`}
-            action={
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  // Its button goes with the message: focus goes back to the box, as from the ✕.
-                  box.clear();
-                  searchInput.current?.focus();
-                }}
-              >
-                Clear search
-              </Button>
-            }
-          >
-            The search looks at who asked, the Team and the app registration.
-          </EmptyState>
-        ) : filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="No requests match these filters"
-            action={
-              <Button variant="primary" size="sm" onClick={onClearFilters}>
-                Clear filters
-              </Button>
-            }
-          >
-            Clear them to see every request on this tab.
-          </EmptyState>
-        ) : (
-          <NothingYet orgSlug={orgSlug} tab={tab} />
-        ))
-      ) : (
-        <>
-          <CloseMatchesNote list={shown} />
-          <RequestsTable
-            orgSlug={orgSlug}
-            variant={tab}
-            requests={items}
-            mark={shown.mark}
-            onDecide={onDecide}
-            selection={selectable ? selection : undefined}
-          />
-        </>
-      )}
+        )}
+      </ListBody>
       {!shown.narrowed && <ListFoot foot={paged.foot} />}
       {/* Beside your own, your Teams' other pending requests, which only
           their submitters can cancel. */}

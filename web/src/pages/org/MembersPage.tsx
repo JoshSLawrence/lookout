@@ -34,6 +34,7 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
   Name,
   PageHeader,
@@ -41,7 +42,6 @@ import {
   SearchBox,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   Table,
   Tabs,
   Time,
@@ -375,80 +375,77 @@ function MembersPanel({
           onClear={bulk.selection.clear}
         />
         {bulk.dialog}
-        {members === undefined ? (
-          !list.isError && (
-            <>
-              <p className="sr-only">Loading members…</p>
-              <Table
-                head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
-                label="Members"
+        <ListBody
+          rows={members}
+          failed={list.isError}
+          head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+          label="Members"
+          loading="Loading members…"
+          empty={
+            !shown.narrowed &&
+            q !== undefined && (
+              <EmptyState
+                icon={SearchX}
+                title={`No member matches “${q}”`}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      box.clear();
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                }
               >
-                <SkeletonRows columns={columns.length + 1} />
+                The search looks at names, email addresses and usernames.
+              </EmptyState>
+            )
+          }
+        >
+          {(members) => (
+            <>
+              <CloseMatchesNote list={shown} />
+              <Table
+                head={columns}
+                label="Members"
+                selection={{
+                  head: bulk.selection.head,
+                  label: `Select all ${members.length.toLocaleString()} shown`,
+                  onToggle: bulk.selection.toggleShown,
+                }}
+              >
+                {members.map((m) => (
+                  <MemberRow
+                    key={m.account.id}
+                    member={m}
+                    selected={bulk.selection.isSelected(m.account.id)}
+                    onSelect={(on, shift) => {
+                      bulk.selection.toggle(m.account.id, on, shift);
+                    }}
+                    self={m.account.id === me.data?.account.id}
+                    busy={busy}
+                    compact={compact}
+                    mark={shown.mark}
+                    onRole={async (role) => {
+                      const changed = await setMemberRole(orgSlug, m.account.id, role);
+                      // In its row at once, however many pages are shown,
+                      // before the list is checked (lists-at-scale.md §4.5).
+                      patchListedMember(queryClient, orgSlug, changed, { own: true });
+                      await refresh();
+                    }}
+                    onRemove={() => {
+                      removeMutation.mutate(m.account.id);
+                    }}
+                  />
+                ))}
               </Table>
             </>
-          )
-        ) : members.length === 0 ? (
-          !shown.narrowed &&
-          q !== undefined && (
-            <EmptyState
-              icon={SearchX}
-              title={`No member matches “${q}”`}
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    box.clear();
-                    searchInput.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-              }
-            >
-              The search looks at names, email addresses and usernames.
-            </EmptyState>
-          )
-        ) : (
-          <>
-            <CloseMatchesNote list={shown} />
-            <Table
-              head={columns}
-              label="Members"
-              selection={{
-                head: bulk.selection.head,
-                label: `Select all ${members.length.toLocaleString()} shown`,
-                onToggle: bulk.selection.toggleShown,
-              }}
-            >
-              {members.map((m) => (
-                <MemberRow
-                  key={m.account.id}
-                  member={m}
-                  selected={bulk.selection.isSelected(m.account.id)}
-                  onSelect={(on, shift) => {
-                    bulk.selection.toggle(m.account.id, on, shift);
-                  }}
-                  self={m.account.id === me.data?.account.id}
-                  busy={busy}
-                  compact={compact}
-                  mark={shown.mark}
-                  onRole={async (role) => {
-                    const changed = await setMemberRole(orgSlug, m.account.id, role);
-                    // In its row at once, however many pages are shown,
-                    // before the list is checked (lists-at-scale.md §4.5).
-                    patchListedMember(queryClient, orgSlug, changed, { own: true });
-                    await refresh();
-                  }}
-                  onRemove={() => {
-                    removeMutation.mutate(m.account.id);
-                  }}
-                />
-              ))}
-            </Table>
-          </>
-        )}
+          )}
+        </ListBody>
         {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </>
@@ -914,79 +911,76 @@ function InvitationsPanel({
           onClear={bulk.selection.clear}
         />
         {bulk.dialog}
-        {invitations === undefined ? (
-          !list.isError && (
-            <>
-              <p className="sr-only">Loading Invitations…</p>
-              <Table
-                head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
-                label="Invitations"
+        <ListBody
+          rows={invitations}
+          failed={list.isError}
+          head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+          label="Invitations"
+          loading="Loading Invitations…"
+          empty={
+            shown.narrowed ? undefined : q === undefined ? (
+              <EmptyState icon={MailPlus} title="No Invitations yet">
+                Invite someone to let them join this Organization. They sign in with Entra and
+                accept it from their Account page.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                icon={SearchX}
+                title={`No Invitation matches “${q}”`}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      box.clear();
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                }
               >
-                <SkeletonRows columns={columns.length + 1} />
+                The search looks at email addresses.
+              </EmptyState>
+            )
+          }
+        >
+          {(invitations) => (
+            <>
+              <CloseMatchesNote list={shown} />
+              <Table
+                head={columns}
+                label="Invitations"
+                selection={{
+                  head: bulk.selection.head,
+                  label: `Select all ${invitations.length.toLocaleString()} shown`,
+                  onToggle: bulk.selection.toggleShown,
+                }}
+              >
+                {invitations.map((inv) => (
+                  <InvitationRow
+                    key={inv.id}
+                    invitation={inv}
+                    selected={bulk.selection.isSelected(inv.id)}
+                    onSelect={(on, shift) => {
+                      bulk.selection.toggle(inv.id, on, shift);
+                    }}
+                    compact={compact}
+                    mark={shown.mark}
+                    busy={resend.isPending || revoke.isPending}
+                    onResend={() => {
+                      resend.mutate(inv.id);
+                    }}
+                    onRevoke={() => {
+                      revoke.mutate(inv.id);
+                    }}
+                  />
+                ))}
               </Table>
             </>
-          )
-        ) : invitations.length === 0 ? (
-          shown.narrowed ? undefined : q === undefined ? (
-            <EmptyState icon={MailPlus} title="No Invitations yet">
-              Invite someone to let them join this Organization. They sign in with Entra and accept
-              it from their Account page.
-            </EmptyState>
-          ) : (
-            <EmptyState
-              icon={SearchX}
-              title={`No Invitation matches “${q}”`}
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    box.clear();
-                    searchInput.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-              }
-            >
-              The search looks at email addresses.
-            </EmptyState>
-          )
-        ) : (
-          <>
-            <CloseMatchesNote list={shown} />
-            <Table
-              head={columns}
-              label="Invitations"
-              selection={{
-                head: bulk.selection.head,
-                label: `Select all ${invitations.length.toLocaleString()} shown`,
-                onToggle: bulk.selection.toggleShown,
-              }}
-            >
-              {invitations.map((inv) => (
-                <InvitationRow
-                  key={inv.id}
-                  invitation={inv}
-                  selected={bulk.selection.isSelected(inv.id)}
-                  onSelect={(on, shift) => {
-                    bulk.selection.toggle(inv.id, on, shift);
-                  }}
-                  compact={compact}
-                  mark={shown.mark}
-                  busy={resend.isPending || revoke.isPending}
-                  onResend={() => {
-                    resend.mutate(inv.id);
-                  }}
-                  onRevoke={() => {
-                    revoke.mutate(inv.id);
-                  }}
-                />
-              ))}
-            </Table>
-          </>
-        )}
+          )}
+        </ListBody>
         {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </>
