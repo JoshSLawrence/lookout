@@ -1000,7 +1000,7 @@ function Switches() {
         <Switch label="Disabled off" checked={false} disabled />
       </Demo>
       <Demo label="locked">
-        <Switch label="Needs attention" checked locked="Always on for Team owners" />
+        <Switch label="Needs attention" checked locked="Always on for this address" />
       </Demo>
     </Section>
   );

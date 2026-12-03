@@ -74,16 +74,14 @@ const rowGrid =
  * The "From your Teams" card on the Notifications page: a row for each Team
  * the signed-in Account is on in the Organization, with a Switch for each
  * group of its email. The switches are settings of the page's form, saved
- * with its one Save, a request for each Team that changed. A Team owner's
- * Needs attention is locked on.
+ * with its one Save, a request for each Team that changed.
  *
  * An email footer's stop link (stopLink) highlights its Team's row and
  * asks, in a Dialog, before it turns that group off; nothing changes until
  * "Turn off" is pressed, an action, which saves that group off at once,
  * after any save of the form under way, leaving the form's changes as
- * they are. A link
- * it can't act on, for a Team the Account isn't on, a group already off or
- * a Team owner's Needs attention, says why in a Callout instead. Once read,
+ * they are. A link it can't act on, for a Team the Account isn't on or a
+ * group already off, says why in a Callout instead. Once read,
  * onStopLinkRead takes it out of the URL.
  */
 export function YourTeamsEmail({
@@ -249,9 +247,7 @@ const groupEmails: Record<TeamEmailGroup, (team: string) => string> = {
  */
 function stopDescription(team: MyTeamEmail, group: TeamEmailGroup): string {
   const name = team.team.name;
-  const kept = groups
-    .filter((g) => g !== group && (team.receives[g] || team.locked.includes(g)))
-    .map((g) => groupAfterIts[g]);
+  const kept = groups.filter((g) => g !== group && team.receives[g]).map((g) => groupAfterIts[g]);
   const keep =
     kept.length === 0
       ? `You’ll get nothing else from it as a Team member.`
@@ -261,8 +257,7 @@ function stopDescription(team: MyTeamEmail, group: TeamEmailGroup): string {
 
 /**
  * Why a stop link changed nothing: it isn't one Lookout makes, the Account
- * isn't on its Team, the group is off already, or it's a Team owner's
- * Needs attention.
+ * isn't on its Team, or the group is off already.
  */
 function StopLinkNote({ outcome }: { outcome: Exclude<StopOutcome, { kind: "confirm" }> }) {
   switch (outcome.kind) {
@@ -293,15 +288,6 @@ function StopLinkNote({ outcome }: { outcome: Exclude<StopOutcome, { kind: "conf
           title={`You’ve already turned off ${groupInSentence[outcome.group]} from the ${outcome.team.team.name} Team`}
         >
           <p>Nothing changed. Its switch is below, if you want them back.</p>
-        </Callout>
-      );
-    case "locked":
-      return (
-        <Callout tone="info" role="status" title="Team owners always get these">
-          <p>
-            You’re a Team owner of the {outcome.team.team.name} Team, so its Needs attention emails
-            always come to you: someone who can act on them has to see them. Nothing was turned off.
-          </p>
         </Callout>
       );
   }
@@ -479,35 +465,27 @@ function TeamEmailRow({
             {off === 0 ? "You get everything." : `${String(off)} turned off.`}
           </p>
         </div>
-        {groups.map((g) => {
-          const locked = team.locked.includes(g);
-          return (
-            <div
-              key={g}
-              data-group={g}
-              // On a phone, a locked switch's reason goes under its label, in
-              // place of what it covers, so the switches line up.
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[600px]:flex [&_[data-switch-reason]]:sr-only @min-[600px]:[&_[data-switch-reason]]:not-sr-only"
-            >
-              <span aria-hidden className="min-w-0 text-[13px] text-fg @min-[600px]:hidden">
-                {teamEmailGroupLabel[g]}
-                <small className="block text-xs text-fg-3">
-                  {locked ? "Always on for Team owners" : teamEmailGroupKinds[g]}
-                </small>
-              </span>
-              <Switch
-                label={`${teamEmailGroupLabel[g]} from ${name}`}
-                labelHidden
-                checked={locked || receives[g]}
-                changed={form.isChanged(teamEmailKey(teamId, g))}
-                locked={locked ? "Always on for Team owners" : undefined}
-                onCheckedChange={(on) => {
-                  form.set(teamEmailKey(teamId, g), on);
-                }}
-              />
-            </div>
-          );
-        })}
+        {groups.map((g) => (
+          <div
+            key={g}
+            data-group={g}
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[600px]:flex"
+          >
+            <span aria-hidden className="min-w-0 text-[13px] text-fg @min-[600px]:hidden">
+              {teamEmailGroupLabel[g]}
+              <small className="block text-xs text-fg-3">{teamEmailGroupKinds[g]}</small>
+            </span>
+            <Switch
+              label={`${teamEmailGroupLabel[g]} from ${name}`}
+              labelHidden
+              checked={receives[g]}
+              changed={form.isChanged(teamEmailKey(teamId, g))}
+              onCheckedChange={(on) => {
+                form.set(teamEmailKey(teamId, g), on);
+              }}
+            />
+          </div>
+        ))}
       </div>
       {failed && (
         <div className="-mt-1 px-[18px] pb-3">
@@ -558,8 +536,7 @@ export function TeamEmailCard({
           <Link to="/o/$orgSlug/notifications" params={{ orgSlug }} className={linkStyles}>
             Notifications page
           </Link>
-          . Team owners always get Needs attention.
-          {e?.extraAddresses && " Extra addresses get what a Team owner switches on."}
+          .{e?.extraAddresses && " Extra addresses get what a Team owner switches on."}
         </>
       }
       className="mt-4"
@@ -705,16 +682,8 @@ function MemberChoices({
   );
 }
 
-/** One member's choice for one group: On, Off, or a Team owner's Always on. */
+/** One member's choice for one group: On or Off. */
 function ChoiceValue({ choice, group }: { choice: TeamEmailChoice; group: TeamEmailGroup }) {
-  if (choice.locked.includes(group)) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-3">
-        <Lock aria-hidden size={13} />
-        Always on
-      </span>
-    );
-  }
   return choice.receives[group] ? (
     <span className="font-medium text-success-soft-fg">On</span>
   ) : (

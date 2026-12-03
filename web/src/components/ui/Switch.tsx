@@ -15,8 +15,8 @@ import { controlMotion, cx } from "./styles";
  *
  * Disabled, it can't be pressed or focused. Locked, it can't be changed
  * either, but it stays focusable and says why beside it, in place of its
- * state, so the reason should say the state too: "Always on for Team
- * owners".
+ * state, so the reason should say the state too: "Always on for this
+ * address".
  */
 export function Switch({
   checked,

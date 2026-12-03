@@ -166,7 +166,7 @@ type footerContext struct {
 	// (Event.TeamMembersOf), for a Team member's stop link.
 	TeamID string
 	// TeamOwner is whether a Team member is also one of that Team's Team
-	// owners, who always get its Needs attention emails.
+	// owners, which their Needs attention emails say.
 	TeamOwner bool
 }
 
@@ -189,27 +189,23 @@ func StopPath(orgSlug, teamID string, g Group) string {
 // view is what the footers say about r, in the Organization c names.
 //
 // A Team member reached through the Team gets a link to stop that group of
-// its email, unless they're one of its Team owners and it's Needs
-// attention, which Team owners always get. An extra address can't sign
-// in, so it's told which role can remove it, never by name, since anyone
-// on a distribution list may read it, and to write to the Notification
-// contact, if there is one.
+// its email; a Needs attention email to one of its Team owners says they're
+// one. An extra address can't sign in, so it's told which role can remove
+// it, never by name, since anyone on a distribution list may read it, and
+// to write to the Notification contact, if there is one.
 func (r Reason) view(c footerContext) reasonView {
 	team := r.TeamName
 	org := c.Organization
 	switch r.Kind {
 	case ReasonTeamMember:
+		role := "a member"
 		if c.TeamOwner && c.Group == GroupAttention {
-			v := reasonView{Because: "because you’re a Team owner of the Team", Advice: "Team owners always get these."}
-			if team != "" {
-				v.Because = fmt.Sprintf("because you’re a Team owner of the %s Team", team)
-			}
-			return v
+			role = "a Team owner"
 		}
-		v := reasonView{Because: "because you’re a member of the Team"}
+		v := reasonView{Because: fmt.Sprintf("because you’re %s of the Team", role)}
 		from := "the Team"
 		if team != "" {
-			v.Because = fmt.Sprintf("because you’re a member of the %s Team", team)
+			v.Because = fmt.Sprintf("because you’re %s of the %s Team", role, team)
 			from = fmt.Sprintf("the %s Team", team)
 		}
 		if label, ok := stopLabels[c.Group]; ok && c.TeamID != "" && c.OrgSlug != "" {

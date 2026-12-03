@@ -7,9 +7,8 @@
 // Each address has the three switches a Team member has, one for each
 // group of the Team's email (notify.GroupOf), set by a Team owner because
 // the address can't sign in. A new one gets only the Team digest, and any
-// of them may have Needs attention off: the Team's Team owners always get
-// it, so a problem still reaches someone who can act on it. Package notify
-// sends to them (notify.TeamExtraAddresses).
+// of them may be off, Needs attention included. Package notify sends to
+// them (notify.TeamExtraAddresses).
 //
 // Lookout sends through the Organization's own Mail connection, in its
 // name, so the addresses are guarded:

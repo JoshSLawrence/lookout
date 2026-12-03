@@ -343,16 +343,17 @@ func (e *env) setContact(contact string) {
 
 // TestDeliveredFooters: the footers the Deliverer sends, as the database
 // says when it sends: a Team member's Needs attention links to stop it for
-// that Team, a Team owner's says they always get it, and a Team's extra
-// address is told whom to ask, and to write to the Notification contact,
-// with a List-Unsubscribe header to it, only while there is one.
+// that Team, a Team owner's says they're one and links to stop it too, and
+// a Team's extra address is told whom to ask, and to write to the
+// Notification contact, with a List-Unsubscribe header to it, only while
+// there is one.
 func TestDeliveredFooters(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
 	org := e.admin.OrgID
 	// Blake's address is mixed case, as Entra may give it, and Dana owns
-	// another Team: whether a Team owner always gets Needs attention is
-	// asked of this email's Team, ignoring case.
+	// another Team: whether the footer says they're a Team owner is asked
+	// of this email's Team, ignoring case.
 	blake := e.account(org, "member", "Blake@Contoso.example", "")
 	dana := e.account(org, "member", "Dana@Contoso.example", "")
 	payments := e.team(org, blake)
@@ -384,9 +385,13 @@ func TestDeliveredFooters(t *testing.T) {
 
 	e.setContact("lookout-admins@contoso.example")
 	sent := send()
-	if got := sent["blake@contoso.example"].Message.Text; !strings.Contains(flat(got), "because you’re a Team owner of the "+name+" Team. Team owners always get these.") ||
-		strings.Contains(got, "stop=") {
-		t.Errorf("the Team owner's footer:\n%s", got)
+	if got := sent["blake@contoso.example"].Message.Text; !strings.Contains(flat(got), "because you’re a Team owner of the "+name+" Team.") ||
+		!strings.Contains(got, "Stop Needs attention emails from the "+name+" Team:\n"+stop+"\n") ||
+		strings.Contains(got, "always get") {
+		t.Errorf("the Team owner's footer, want they're a Team owner and a link to %s:\n%s", stop, got)
+	}
+	if got := sent["dana@contoso.example"].Message.Text; !strings.Contains(flat(got), "because you’re a member of the "+name+" Team.") {
+		t.Errorf("the Team member's footer, want they're a member:\n%s", got)
 	}
 	if got := sent["dana@contoso.example"].Message.Text; !strings.Contains(got, "Stop Needs attention emails from the "+name+" Team:\n"+stop+"\n") {
 		t.Errorf("the Team member's footer, want a link to %s:\n%s", stop, got)

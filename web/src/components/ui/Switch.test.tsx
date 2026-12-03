@@ -70,14 +70,14 @@ describe("Switch", () => {
       <Switch
         label="Needs attention"
         checked
-        locked="Always on for Team owners"
+        locked="Always on for this address"
         onCheckedChange={change}
       />,
     );
     const sw = screen.getByRole("switch", { name: "Needs attention" });
     expect(sw).toBeChecked();
     expect(sw).toHaveAttribute("aria-disabled", "true");
-    expect(sw).toHaveAccessibleDescription("Always on for Team owners");
+    expect(sw).toHaveAccessibleDescription("Always on for this address");
     expect(screen.queryByText("On")).toBeNull();
 
     await userEvent.tab();

@@ -190,7 +190,7 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),
-		expect: inOrg(notTeamMember, allowed, ownerAlwaysReceives, notTeamMember)},
+		expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	// A Team's extra addresses: only its Team owners and Organization
 	// admins add, switch and remove them, and only they see them
 	// (TestTeamExtraAddressesAreForManagers).
@@ -468,7 +468,6 @@ var (
 	nothingToDo               = outcome{status: http.StatusConflict, code: "nothing_to_do"}
 	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
 	notTeamMember             = outcome{status: http.StatusForbidden, code: "not_team_member"}
-	ownerAlwaysReceives       = outcome{status: http.StatusConflict, code: "team_owner_always_receives"}
 	notEntraOwner             = outcome{status: http.StatusForbidden, code: "not_entra_owner", refreshesFirst: true}
 )
 

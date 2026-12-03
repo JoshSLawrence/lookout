@@ -588,8 +588,8 @@ func samples() []sample {
 		// Rotation binding.
 		{"extra_address_added_rotation_binding", KindExtraAddressAdded, extraAddressRotationBinding},
 		// Footers (docs/design/email.md §3.8). A Team owner's Needs
-		// attention email, which they can't stop; every other Team
-		// member's sample has a stop link.
+		// attention email, which says they're a Team owner, with its stop
+		// link as every Team member's sample has.
 		{"rotation_failed_team_owner", KindRotationFailed, rotationFailed},
 		// Each kind of extra address, which gets only "Open Lookout": a
 		// Team's, with and without the Organization's Notification

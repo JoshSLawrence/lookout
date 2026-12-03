@@ -1384,27 +1384,6 @@ func (e TeamDefaultOverrideField) Valid() bool {
 	}
 }
 
-// Defines values for TeamEmailGroup.
-const (
-	Attention TeamEmailGroup = "attention"
-	Digest    TeamEmailGroup = "digest"
-	Routine   TeamEmailGroup = "routine"
-)
-
-// Valid indicates whether the value is a known member of the TeamEmailGroup enum.
-func (e TeamEmailGroup) Valid() bool {
-	switch e {
-	case Attention:
-		return true
-	case Digest:
-		return true
-	case Routine:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for TeamExtraAddressBlocked.
 const (
 	TeamExtraAddressBlockedDomain TeamExtraAddressBlocked = "domain"
@@ -1866,7 +1845,12 @@ type AddTeamExtraAddressRequest struct {
 	// Address One bare email address, such as it-team@contoso.example.
 	Address string `json:"address"`
 
-	// Receives Which groups of a Team's email a Team member gets.
+	// Receives Which groups of a Team's email a Team member gets. `digest` is the
+	// Team digest. `routine` is Routine updates, what Lookout did or is
+	// about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+	// `attention` is Needs attention, what someone has to act on: Rotation
+	// failed, Broken binding, Deleted in Entra, an orphaned client secret
+	// left in Entra, Expiry warning and Expired.
 	Receives *TeamEmailReceives `json:"receives,omitempty"`
 }
 
@@ -4006,10 +3990,12 @@ type MyTeamEmail struct {
 	// Digest When a Team's Team digest goes out, in the Organization's time zone.
 	Digest TeamDigestSchedule `json:"digest"`
 
-	// Locked The groups they can't turn off, which they always get. A Team owner always gets `attention`.
-	Locked []TeamEmailGroup `json:"locked"`
-
-	// Receives Which groups of a Team's email a Team member gets.
+	// Receives Which groups of a Team's email a Team member gets. `digest` is the
+	// Team digest. `routine` is Routine updates, what Lookout did or is
+	// about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+	// `attention` is Needs attention, what someone has to act on: Rotation
+	// failed, Broken binding, Deleted in Entra, an orphaned client secret
+	// left in Entra, Expiry warning and Expired.
 	Receives TeamEmailReceives `json:"receives"`
 
 	// Role A Team member's role in the Team. Team owners manage the Team.
@@ -5760,10 +5746,12 @@ type TeamEmail struct {
 type TeamEmailChoice struct {
 	Account AccountName `json:"account"`
 
-	// Locked The groups they can't turn off.
-	Locked []TeamEmailGroup `json:"locked"`
-
-	// Receives Which groups of a Team's email a Team member gets.
+	// Receives Which groups of a Team's email a Team member gets. `digest` is the
+	// Team digest. `routine` is Routine updates, what Lookout did or is
+	// about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+	// `attention` is Needs attention, what someone has to act on: Rotation
+	// failed, Broken binding, Deleted in Entra, an orphaned client secret
+	// left in Entra, Expiry warning and Expired.
 	Receives TeamEmailReceives `json:"receives"`
 
 	// Role A Team member's role in the Team. Team owners manage the Team.
@@ -5777,15 +5765,12 @@ type TeamEmailCounts struct {
 	Routine   int `json:"routine"`
 }
 
-// TeamEmailGroup A group of a Team's email. `digest` is the Team digest. `routine`
-// is Routine updates, what Lookout did or is about to do itself:
-// Heads-up, Rotated, Deletion warning and Deleted. `attention` is
-// Needs attention, what someone has to act on: Rotation failed,
-// Broken binding, Deleted in Entra, an orphaned client secret left in
-// Entra, Expiry warning and Expired.
-type TeamEmailGroup string
-
-// TeamEmailReceives Which groups of a Team's email a Team member gets.
+// TeamEmailReceives Which groups of a Team's email a Team member gets. `digest` is the
+// Team digest. `routine` is Routine updates, what Lookout did or is
+// about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+// `attention` is Needs attention, what someone has to act on: Rotation
+// failed, Broken binding, Deleted in Entra, an orphaned client secret
+// left in Entra, Expiry warning and Expired.
 type TeamEmailReceives struct {
 	Attention bool `json:"attention"`
 	Digest    bool `json:"digest"`
@@ -5809,7 +5794,12 @@ type TeamExtraAddress struct {
 	// LastDelivery The last email Lookout sent, or tried to send, to it as one of the Team's extra addresses, or null if none yet.
 	LastDelivery *ExtraAddressDelivery `json:"lastDelivery"`
 
-	// Receives Which groups of a Team's email a Team member gets.
+	// Receives Which groups of a Team's email a Team member gets. `digest` is the
+	// Team digest. `routine` is Routine updates, what Lookout did or is
+	// about to do itself: Heads-up, Rotated, Deletion warning and Deleted.
+	// `attention` is Needs attention, what someone has to act on: Rotation
+	// failed, Broken binding, Deleted in Entra, an orphaned client secret
+	// left in Entra, Expiry warning and Expired.
 	Receives TeamEmailReceives `json:"receives"`
 }
 
@@ -26356,20 +26346,6 @@ func (response SetMyTeamEmail404JSONResponse) VisitSetMyTeamEmailResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetMyTeamEmail409JSONResponse struct{ ConflictJSONResponse }
-
-func (response SetMyTeamEmail409JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

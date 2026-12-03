@@ -96,8 +96,7 @@ type ListMyTeamEmailRow struct {
 
 // The Teams an Account is on, each with its role, the Team digest's
 // schedule (as GetTeamDigestSettings, defaults included), and which groups
-// it has Opt-outs of, as stored: a Team owner's Needs attention row, kept
-// from when they were a Team member, is listed but doesn't apply.
+// it has Opt-outs of.
 func (q *Queries) ListMyTeamEmail(ctx context.Context, arg ListMyTeamEmailParams) ([]ListMyTeamEmailRow, error) {
 	rows, err := q.db.Query(ctx, listMyTeamEmail, arg.OrganizationID, arg.AccountID)
 	if err != nil {
@@ -196,7 +195,6 @@ FROM team_email_opt_outs o
 JOIN team_members m ON m.team_id = o.team_id AND m.account_id = o.account_id
 JOIN accounts ON accounts.id = o.account_id
 WHERE o.organization_id = $1 AND o.team_id = $2 AND o.email_group = $3
-  AND NOT (o.email_group = 'attention' AND m.role = 'owner')
 ORDER BY accounts.id
 `
 
@@ -216,9 +214,8 @@ type ListTeamEmailOptOutsRow struct {
 // turned off (team_email_opt_outs). No row means they receive it. Every
 // query takes the Organization's ID. Changes run under LockOrganization.
 // The Team members who don't receive one group of the Team's email: those
-// with an Opt-out of it, except Team owners for Needs attention, which a
-// Team owner always gets. The Deliverer drops them from the Team's paths,
-// matching each by Account, email or UPN.
+// with an Opt-out of it, Team owners included. The Deliverer drops them from
+// the Team's paths, matching each by Account, email or UPN.
 func (q *Queries) ListTeamEmailOptOuts(ctx context.Context, arg ListTeamEmailOptOutsParams) ([]ListTeamEmailOptOutsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamEmailOptOuts, arg.OrganizationID, arg.TeamID, arg.EmailGroup)
 	if err != nil {

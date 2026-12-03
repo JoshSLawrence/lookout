@@ -4,22 +4,19 @@
 
 -- name: ListTeamEmailOptOuts :many
 -- The Team members who don't receive one group of the Team's email: those
--- with an Opt-out of it, except Team owners for Needs attention, which a
--- Team owner always gets. The Deliverer drops them from the Team's paths,
--- matching each by Account, email or UPN.
+-- with an Opt-out of it, Team owners included. The Deliverer drops them from
+-- the Team's paths, matching each by Account, email or UPN.
 SELECT accounts.id, accounts.email, accounts.upn
 FROM team_email_opt_outs o
 JOIN team_members m ON m.team_id = o.team_id AND m.account_id = o.account_id
 JOIN accounts ON accounts.id = o.account_id
 WHERE o.organization_id = @organization_id AND o.team_id = @team_id AND o.email_group = @email_group
-  AND NOT (o.email_group = 'attention' AND m.role = 'owner')
 ORDER BY accounts.id;
 
 -- name: ListMyTeamEmail :many
 -- The Teams an Account is on, each with its role, the Team digest's
 -- schedule (as GetTeamDigestSettings, defaults included), and which groups
--- it has Opt-outs of, as stored: a Team owner's Needs attention row, kept
--- from when they were a Team member, is listed but doesn't apply.
+-- it has Opt-outs of.
 SELECT t.id AS team_id, t.name AS team_name, m.role,
     coalesce(s.cadence, 'weekly')::text AS cadence,
     coalesce(s.send_minute, 480)::integer AS send_minute,

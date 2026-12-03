@@ -60,7 +60,6 @@ const fourMembers: TeamEmail = {
       account: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
       role: "owner",
       receives: { digest: true, routine: true, attention: true },
-      locked: ["attention"],
     },
   ],
 };

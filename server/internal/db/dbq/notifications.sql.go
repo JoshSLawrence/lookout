@@ -319,8 +319,7 @@ type IsTeamOwnerAddressParams struct {
 
 // Whether a delivery's address, by its recipient_key, is one of a Team's
 // Team owners' email or UPN, as ListTeamMemberRecipients finds them: a Team
-// owner always gets the Team's Needs attention emails, and their footer says
-// so rather than linking to stop them.
+// owner's Needs attention email says they're one.
 func (q *Queries) IsTeamOwnerAddress(ctx context.Context, arg IsTeamOwnerAddressParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isTeamOwnerAddress, arg.OrganizationID, arg.TeamID, arg.RecipientKey)
 	var column_1 bool
