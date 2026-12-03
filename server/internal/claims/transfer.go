@@ -494,10 +494,12 @@ func (s *Service) auditTransfer(ctx context.Context, q *dbq.Queries, orgID uuid.
 	for i, b := range p.Bindings {
 		d := map[string]any{
 			"bindingId": b.ID.String(), "vaultUri": b.VaultURI, "keyVaultSecretName": b.KeyVaultSecretName,
-			"registeredVaultId": nil, "registeredVault": nil, "vaultShared": b.VaultShared, "changes": b.Changes,
+			"vaultShared": b.VaultShared, "changes": b.Changes,
 		}
-		if b.RegisteredVault != nil {
-			d["registeredVaultId"], d["registeredVault"] = b.RegisteredVault.ID.String(), b.RegisteredVault.Name
+		if v := b.RegisteredVault; v != nil {
+			audit.BindingVaultDetails(d, &v.ID, &v.Name)
+		} else {
+			audit.BindingVaultDetails(d, nil, nil)
 		}
 		c, err := q.GetBindingVaultConnection(ctx, b.ID)
 		if err != nil {

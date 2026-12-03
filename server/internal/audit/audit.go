@@ -411,7 +411,7 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 	// An entry relates to a Team as its Team or its other Team, each read
 	// from its own index, so a Team's entries are those two branches,
 	// merged, as an action group's actions are. No entry is in both: its
-	// two Teams differ (migration 00079).
+	// two Teams differ (migration 00080).
 	teamConds := []string{""}
 	if f.Team != nil {
 		teamConds = []string{"e.team_id = @team_id", "e.other_team_id = @team_id"}
