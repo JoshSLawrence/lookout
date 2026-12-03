@@ -250,6 +250,36 @@ describe("Request to join on the Teams list", () => {
     list.release();
   });
 
+  it("narrows a row put in place as it is now, while a search is out", async () => {
+    const teams = [{ ...payroll }];
+    useTeams(teams);
+    const list = holdTeamList();
+    server.use(
+      handlers.cancelMembershipRequest(membershipRequest(payroll, "cancelled"), () => {
+        teams[0] = { ...payroll, myMembershipRequest: null };
+      }),
+    );
+    renderApp("/o/fabrikam/teams?mine=false");
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel request to join the Payroll Team",
+    });
+    // Neither the list's check nor the search is answered: the row is put
+    // in place from the API's answer alone, and the search narrows the rows
+    // on screen.
+    list.hold();
+    await userEvent.click(cancel);
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled your request to join the Payroll Team.",
+    );
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search Teams" }), "pay");
+    await screen.findByRole("img", { name: "Searching" });
+    expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
+    expect(
+      within(row("Payroll")).getByRole("button", { name: "Request to join the Payroll Team" }),
+    ).toBeInTheDocument();
+    list.release();
+  });
+
   /** 25 Teams Avery is on, so the Team after them is on the second page. */
   const firstPage: Team[] = Array.from({ length: 25 }, (_, i) => ({
     ...ledger,

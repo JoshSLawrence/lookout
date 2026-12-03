@@ -29,11 +29,11 @@ import {
 import { hasBindingsHint } from "../../bindings";
 import { claim, cleanUpExpired, matchesWhat, request, selectionWords } from "../../bulkActions";
 import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
 import {
   Button,
-  Callout,
   Cell,
   DefinitionList,
   EmptyState,
@@ -42,8 +42,8 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
-  ListStatus,
   Name,
   PageHeader,
   Pill,
@@ -51,7 +51,6 @@ import {
   Select,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   Table,
   buttonStyles,
   cx,
@@ -67,11 +66,12 @@ import {
 } from "../../components/ui";
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
-import { cutToMaxLength, matches } from "../../search";
+import { cutToMaxLength } from "../../search";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
 import { useManageableTeams } from "../../useManageableTeams";
 import { usePagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useSelection } from "../../useSelection";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useReplaceSearch } from "../../useUrlSearch";
@@ -253,15 +253,6 @@ function columnsFor(layout: Layout): Column[] {
   ];
 }
 
-/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
-interface Drawn {
-  /** Which list they're of: its filters but for the search, and which rows. */
-  of: string;
-  /** Its filters but for the search. */
-  besides: string;
-  apps: AppRegistration[];
-}
-
 /** filters, but for the search and the order. */
 function unsearched(filters: AppRegistrationFilters): AppRegistrationFilters {
   const rest = { ...filters };
@@ -323,8 +314,6 @@ export function AppRegistrationList({
     {
       items: (p) => p.appRegistrations,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${added.toLocaleString()} more ${added === 1 ? "app registration" : "app registrations"} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "app registration", many: "app registrations" },
       id: (a) => a.id,
     },
@@ -333,26 +322,18 @@ export function AppRegistrationList({
   const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
   const total = paged.foot.total;
   const searched = filters.name;
-  const closeMatches = list.data?.pages[0]?.closeMatches === true;
   // What's typed, as it's searched for.
   const typed = searchBox && trimmedSearch(cutToMaxLength(searchBox.box.text));
-  // The rows on screen, kept as they change, for a new search to narrow.
+  // While a search is out, the rows on screen with the same other filters
+  // narrow at once (§5.1).
   const besides = besidesSearch(filters);
-  const shownKey = `${besides} ${searched ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.id ?? ""} ${paged.items?.at(-1)?.id ?? ""}`;
-  const [drawn, setDrawn] = useState<Drawn>();
-  if (paged.items !== undefined && drawn?.of !== shownKey) {
-    setDrawn({ of: shownKey, besides, apps: paged.items });
-  }
-  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
-  const searching =
-    typed !== undefined && (typed !== searched || (paged.items === undefined && !list.isError));
-  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
-  const narrowed =
-    searching && drawn?.besides === besides
-      ? drawn.apps.filter((a) => matches([a.displayName, a.appId], typed))
-      : undefined;
-  const apps = narrowed ?? paged.items ?? [];
-  const mark = narrowed ? typed : closeMatches ? undefined : searched;
+  const shown = useSearchedList(paged, {
+    q: searched,
+    typed,
+    fields: (a) => [a.displayName, a.appId],
+    scope: besides,
+  });
+  const apps = shown.items ?? [];
   // The whole list a search is of, for "of 5,000" and "Searching 5,000…".
   const whole = useQuery({
     ...appRegistrationCountQuery(orgSlug, unsearched(filters)),
@@ -361,8 +342,6 @@ export function AppRegistrationList({
   const wholeCount = searched === undefined ? total : whole.data;
   // Filtered by more than the search.
   const filteredBesides = filtered && besides !== "{}";
-  const quoted = searched !== undefined && `“${searched}”`;
-  const closest = list.data?.pages[0]?.appRegistrations.length ?? 0;
   const root = useRef<HTMLDivElement>(null);
   const layout = layoutFor(useWidth(root), within);
   const columns = columnsFor(layout);
@@ -371,7 +350,7 @@ export function AppRegistrationList({
   // size included, starts afresh.
   const selection = useSelection({
     key: hashKey(appRegistrationsQuery(orgSlug, filters, paged.foot.rows).queryKey),
-    rows: (narrowed ?? paged.items)?.map((a) => a.id),
+    rows: shown.items?.map((a) => a.id),
     total,
   });
   // Which Teams the person manages, for the count on the bar's buttons,
@@ -420,48 +399,20 @@ export function AppRegistrationList({
       },
     ];
   });
-  const status = (covered: boolean) =>
-    searching ? (
-      <ListStatus
-        count={wholeCount}
-        noun="app registration"
-        searching
-        covered={covered}
-        className=""
-      >
-        {besideCount}
-      </ListStatus>
-    ) : closeMatches ? (
-      <ListStatus
-        count={0}
-        of={wholeCount}
-        noun="app registration"
-        qualifiers={[
-          filteredBesides && "matching these filters",
-          quoted,
-          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-        ]}
-        covered={covered}
-        className=""
-      >
-        {besideCount}
-      </ListStatus>
-    ) : (
-      <ListStatus
-        count={total}
-        of={searched === undefined ? undefined : wholeCount}
-        noun="app registration"
-        qualifiers={[
-          (searched === undefined ? filtered : filteredBesides) && "matching these filters",
-          quoted,
-        ]}
-        loaded={paged.status}
-        covered={covered}
-        className=""
-      >
-        {besideCount}
-      </ListStatus>
-    );
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="app registration"
+      whole={wholeCount}
+      qualifiers={[
+        (searched === undefined ? filtered : filteredBesides) && "matching these filters",
+      ]}
+      covered={covered}
+    >
+      {besideCount}
+    </SearchedListStatus>
+  );
   return (
     <div ref={root} className={className}>
       <ErrorAlert error={list.error} />
@@ -488,98 +439,93 @@ export function AppRegistrationList({
           afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
         />
       )}
-      {list.isPending && !narrowed && (
-        <>
-          <p className="sr-only">Loading app registrations…</p>
-          <Table
-            head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
-            className="relative"
-          >
-            <SkeletonRows columns={columns.length + 1} />
-          </Table>
-        </>
-      )}
-      {list.data &&
-        apps.length === 0 &&
-        !narrowed &&
-        (searched !== undefined && searchBox ? (
-          <EmptyState
-            icon={SearchX}
-            title={`No app registration matches “${searched}”`}
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    searchBox.box.clear();
-                    searchBox.input.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-                {filteredBesides && onClearFilters && (
-                  <Button size="sm" onClick={onClearFilters}>
+      <ListBody
+        rows={shown.items}
+        failed={list.isError}
+        head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+        label="App registrations"
+        loading="Loading app registrations…"
+        empty={
+          !shown.narrowed &&
+          (searched !== undefined && searchBox ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No app registration matches “${searched}”`}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      searchBox.box.clear();
+                      searchBox.input.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                  {filteredBesides && onClearFilters && (
+                    <Button size="sm" onClick={onClearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </div>
+              }
+            >
+              {filteredBesides
+                ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
+                : "The search looks at names and application (client) IDs."}
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="Nothing matches these filters"
+              action={
+                onClearFilters && (
+                  <Button variant="primary" size="sm" onClick={onClearFilters}>
                     Clear filters
                   </Button>
-                )}
-              </div>
-            }
-          >
-            {filteredBesides
-              ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
-              : "The search looks at names and application (client) IDs."}
-          </EmptyState>
-        ) : filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="Nothing matches these filters"
-            action={
-              onClearFilters && (
-                <Button variant="primary" size="sm" onClick={onClearFilters}>
-                  Clear filters
-                </Button>
-              )
-            }
-          >
-            No app registration in this Organization’s Entra tenants matches them all.
-          </EmptyState>
-        ) : (
-          (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
-        ))}
-      {closeMatches && !narrowed && searched !== undefined && apps.length > 0 && (
-        <Callout tone="info" className="mb-3">
-          <p>Nothing matches “{searched}” exactly. These are close.</p>
-        </Callout>
-      )}
-      {apps.length > 0 && (
-        <Table
-          head={columns}
-          className="relative"
-          selection={{
-            head: selection.head,
-            label: `Select all ${apps.length.toLocaleString()} shown`,
-            onToggle: selection.toggleShown,
-          }}
-        >
-          {apps.map((a) => (
-            <Row
-              key={a.id}
-              orgSlug={orgSlug}
-              app={a}
-              tenant={tenantsById.get(a.entraTenantId)}
-              layout={layout}
-              mark={mark}
-              selected={selection.isSelected(a.id)}
-              onSelect={(on, shift) => {
-                selection.toggle(a.id, on, shift);
+                )
+              }
+            >
+              No app registration in this Organization’s Entra tenants matches them all.
+            </EmptyState>
+          ) : (
+            (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
+          ))
+        }
+      >
+        {(apps) => (
+          <>
+            <CloseMatchesNote list={shown} />
+            <Table
+              head={columns}
+              label="App registrations"
+              selection={{
+                head: selection.head,
+                label: `Select all ${apps.length.toLocaleString()} shown`,
+                onToggle: selection.toggleShown,
               }}
-            />
-          ))}
-        </Table>
-      )}
-      {!narrowed && <ListFoot foot={paged.foot} />}
+            >
+              {apps.map((a) => (
+                <Row
+                  key={a.id}
+                  orgSlug={orgSlug}
+                  app={a}
+                  tenant={tenantsById.get(a.entraTenantId)}
+                  layout={layout}
+                  mark={shown.mark}
+                  selected={selection.isSelected(a.id)}
+                  onSelect={(on, shift) => {
+                    selection.toggle(a.id, on, shift);
+                  }}
+                />
+              ))}
+            </Table>
+          </>
+        )}
+      </ListBody>
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
     </div>
   );
 }

@@ -21,8 +21,7 @@ import { AuditTable } from "../../components/AuditTable";
 import { ErrorAlert, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
 import { useReplaceSearch } from "../../useUrlSearch";
-import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "../../useOrg";
+import { AdminGate } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -31,18 +30,19 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function OrgAuditPage() {
   const orgSlug = useOrgSlug();
-  const org = useOrg();
-  if (org.role !== "admin") {
-    return (
-      <AdminsOnly title="Audit log">
+  return (
+    <AdminGate
+      title="Audit log"
+      notice={(org) => (
         <p>
           Only Organization admins can see {org.name}’s audit log. Ask an Organization admin what
           changed.
         </p>
-      </AdminsOnly>
-    );
-  }
-  return <OrgAuditLog orgSlug={orgSlug} />;
+      )}
+    >
+      <OrgAuditLog orgSlug={orgSlug} />
+    </AdminGate>
+  );
 }
 
 /**

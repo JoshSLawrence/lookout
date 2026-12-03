@@ -448,7 +448,7 @@ For an Organization admin, the **Overview** starts, while any connection or Regi
 
 ### Loading
 
-Skeleton rows (3) with the table header visible; skeleton blocks for cards; never a lone `Loading…`. Mutations show spinners in their buttons.
+Skeleton rows (3) with the table header visible; skeleton blocks for cards; never a lone `Loading…`. A list's rows go through `ListBody`: its skeleton table is named as the real one is, and `aria-busy`, with "Loading Teams…" for a screen reader; nothing if they couldn't load, as the `ErrorAlert` above says why; then its empty state or its table. Mutations show spinners in their buttons.
 
 ### App shell
 

@@ -2,8 +2,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 
 import { TabbedPage } from "../../components/TabbedPage";
 import { linkStyles, tabStyles } from "../../components/ui";
-import { AdminsOnly } from "./MembersPage";
-import { useOrg } from "../../useOrg";
+import { AdminGate } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -16,10 +15,10 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function EmailLayout() {
   const orgSlug = useOrgSlug();
-  const org = useOrg();
-  if (org.role !== "admin") {
-    return (
-      <AdminsOnly title="Email">
+  return (
+    <AdminGate
+      title="Email"
+      notice={(org) => (
         <p>
           Only Organization admins can see how {org.name} sends notification email, and what it
           sent. Ask an Organization admin to change it. What Lookout emails you is on your{" "}
@@ -28,33 +27,38 @@ export function EmailLayout() {
           </Link>{" "}
           page.
         </p>
-      </AdminsOnly>
-    );
-  }
-  return (
-    <TabbedPage
-      title="Email"
-      description={`How ${org.name} sends notification email, what it sent, and who else gets the Organization digest.`}
-      tabs={
-        <>
-          <Link
-            to="/o/$orgSlug/email"
-            params={{ orgSlug }}
-            activeOptions={{ exact: true }}
-            className={tabStyles}
-          >
-            Mail connection
-          </Link>
-          <Link to="/o/$orgSlug/email/deliveries" params={{ orgSlug }} className={tabStyles}>
-            Deliveries
-          </Link>
-          <Link to="/o/$orgSlug/email/extra-addresses" params={{ orgSlug }} className={tabStyles}>
-            Extra addresses
-          </Link>
-        </>
-      }
+      )}
     >
-      <Outlet />
-    </TabbedPage>
+      {(org) => (
+        <TabbedPage
+          title="Email"
+          description={`How ${org.name} sends notification email, what it sent, and who else gets the Organization digest.`}
+          tabs={
+            <>
+              <Link
+                to="/o/$orgSlug/email"
+                params={{ orgSlug }}
+                activeOptions={{ exact: true }}
+                className={tabStyles}
+              >
+                Mail connection
+              </Link>
+              <Link to="/o/$orgSlug/email/deliveries" params={{ orgSlug }} className={tabStyles}>
+                Deliveries
+              </Link>
+              <Link
+                to="/o/$orgSlug/email/extra-addresses"
+                params={{ orgSlug }}
+                className={tabStyles}
+              >
+                Extra addresses
+              </Link>
+            </>
+          }
+        >
+          <Outlet />
+        </TabbedPage>
+      )}
+    </AdminGate>
   );
 }

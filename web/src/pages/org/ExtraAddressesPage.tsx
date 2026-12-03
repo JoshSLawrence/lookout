@@ -1,9 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
-  ApiError,
   type ExtraAddressSettings,
   type OrganizationDigestExtra,
   type OrganizationDigestExtraAddress,
@@ -20,19 +18,21 @@ import {
   setOrganizationDigestExtraSchedule,
 } from "../../api/queries";
 import { CadencePill, ScheduleFields } from "../../components/Digests";
+import { AddExtraAddress, AddedNotice } from "../../components/AddExtraAddress";
 import { AddressText } from "../../components/TeamEmail";
+import {
+  useRemoveExtraAddress,
+  type ExtraAddressList,
+} from "../../components/useRemoveExtraAddress";
 import {
   Button,
   Callout,
   Card,
   Cell,
   ChangedMark,
-  ConfirmDialog,
   Dialog,
   DialogClose,
   ErrorAlert,
-  Field,
-  Input,
   Pill,
   Radio,
   SAVE_TIMEOUT_MS,
@@ -49,13 +49,7 @@ import {
   type SettingsPart,
 } from "../../components/ui";
 import { sameSchedule, scheduleToSave, type Schedule } from "../../digests";
-import {
-  allowedHelp,
-  blockedNote,
-  domainProblem,
-  noDomainsNote,
-  noneAllowed,
-} from "../../extraAddresses";
+import { blockedNote } from "../../extraAddresses";
 import {
   savedBlockedNote,
   contactRefused,
@@ -588,29 +582,12 @@ function AddressRow({
   onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const extraKey = organizationDigestExtraQuery(orgSlug).queryKey;
-  const remove = useMutation({
-    mutationFn: () => removeOrganizationDigestExtraAddress(orgSlug, address.id),
-    onSuccess: async () => {
-      // A load still in flight may have read it before it was removed.
-      await queryClient.cancelQueries({ queryKey: extraKey });
-      toast.show({
-        title: `Removed ${address.address}.`,
-        description: "It gets the Organization digest no more.",
-        tone: "success",
-      });
-      // Gone at once.
-      queryClient.setQueryData<OrganizationDigestExtra>(
-        extraKey,
-        (old) => old && { ...old, addresses: old.addresses.filter((a) => a.id !== address.id) },
-      );
-    },
-    onSettled: () => {
-      // Gone from the list if it was removed; back in the form if not.
-      onRemoving(address.id, false);
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
-    },
+  const remove = useRemoveExtraAddress({
+    address,
+    list: digestExtraAddresses(queryClient, orgSlug),
+    send: () => removeOrganizationDigestExtraAddress(orgSlug, address.id),
+    gone: "It gets the Organization digest no more.",
+    onRemoving,
   });
   const label = address.address;
   const key = versionKey(address.id);
@@ -636,7 +613,7 @@ function AddressRow({
               value={version}
               // A blocked address gets nothing, so which version is moot until
               // its domain is allowed again.
-              disabled={address.blocked !== undefined || remove.isPending}
+              disabled={address.blocked !== undefined || remove.pending}
               onChange={(e) => {
                 form.set(key, e.target.value);
               }}
@@ -653,21 +630,9 @@ function AddressRow({
           <LastSent address={address} />
         </Cell>
         <Cell className="text-right whitespace-nowrap">
-          <ConfirmDialog
-            label="Remove"
-            size="xs"
-            triggerVariant="ghost"
-            triggerLabel={`Remove ${label}`}
-            confirmLabel={`Remove ${label}`}
-            description="It stops getting the Organization digest at once. Lookout doesn’t email it to say so."
-            disabled={remove.isPending}
-            onConfirm={() => {
-              // Out of the form at once, with any unsaved change to it, so a
-              // Save while it's removed neither counts nor sends it.
-              onRemoving(address.id, true);
-              remove.mutate();
-            }}
-          />
+          {remove.button(
+            "It stops getting the Organization digest at once. Lookout doesn’t email it to say so.",
+          )}
         </Cell>
       </tr>
       {failed && (
@@ -682,138 +647,61 @@ function AddressRow({
 }
 
 /**
- * Add an address: a dialog for one email address and its version, the
- * Member version to start. Choosing the Admin version warns that everyone
- * who reads the mailbox sees the Organization's connections. The server
- * checks everything again.
+ * Where the Organization digest's extra addresses are listed: reloading it
+ * once one is added or removed, for its count of recipients.
+ */
+function digestExtraAddresses(
+  queryClient: QueryClient,
+  orgSlug: string,
+): ExtraAddressList<OrganizationDigestExtra, OrganizationDigestExtraAddress> {
+  return {
+    queryKey: organizationDigestExtraQuery(orgSlug).queryKey,
+    update: (old, change) => ({ ...old, addresses: change(old.addresses) }),
+    afterwards: () => {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
+    },
+  };
+}
+
+/**
+ * Add an address, with its version, the Member version to start. Choosing
+ * the Admin version warns that everyone who reads the mailbox sees the
+ * Organization's connections.
  */
 function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDigestExtra }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
   const group = useId();
-  const allowed = extra.allowedDomains;
-  const [open, setOpen] = useState(false);
-  const [address, setAddress] = useState("");
   const [version, setVersion] = useState<OrganizationDigestExtraVersion>("member");
-  const [problem, setProblem] = useState<string | undefined>();
-  const add = useMutation({
-    mutationFn: () => addOrganizationDigestExtraAddress(orgSlug, address.trim(), version),
-    onSuccess: (added) => {
-      toast.show({
-        title: `Added ${added.extraAddress.address}.`,
-        description: added.noticeSent
-          ? "Lookout is emailing it now, to say it was added and what it will get."
-          : "Lookout told it about its email in the last day, so it isn’t emailed again.",
-        tone: "success",
-      });
-      setOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
-    },
-  });
-  // Errors about the address itself go under the field; others in an alert.
-  const fieldCodes = [
-    "invalid_address",
-    "already_listed",
-    "is_organization_member",
-    "domain_not_allowed",
-  ];
-  const fieldError =
-    problem ??
-    (add.error instanceof ApiError && fieldCodes.includes(add.error.code)
-      ? add.error.message
-      : undefined);
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (o) {
-          setAddress("");
-          setVersion("member");
-        }
-        setProblem(undefined);
-        add.reset();
-        setOpen(o);
-      }}
-      trigger={
-        <Button
-          size="sm"
-          icon={Plus}
-          disabled={extra.addresses.length >= extra.limit || noneAllowed(allowed)}
-          title={noneAllowed(allowed) ? noDomainsNote : undefined}
-        >
-          Add an address
-        </Button>
-      }
+    <AddExtraAddress
+      list={digestExtraAddresses(queryClient, orgSlug)}
+      send={(address) => addOrganizationDigestExtraAddress(orgSlug, address, version)}
+      allowed={extra.allowedDomains}
+      full={extra.addresses.length >= extra.limit}
       title="Add an address to the Organization digest"
       description="For a distribution list or shared mailbox with no Lookout Account. People who sign in turn the Organization digest on for themselves."
-      form={{
-        label: "Add an extra address",
-        onSubmit: () => {
-          const a = address.trim();
-          if (!/^[^\s@<>,]+@[^\s@<>,]+$/.test(a)) {
-            setProblem("Enter one email address, such as it-leadership@contoso.example.");
-            return;
-          }
-          const outside = domainProblem(allowed, a);
-          if (outside) {
-            setProblem(outside);
-            return;
-          }
-          setProblem(undefined);
-          add.mutate();
-        },
+      mailbox="it-leadership"
+      toldAbout="its email"
+      onOpen={() => {
+        setVersion("member");
       }}
-      footer={
-        <>
-          <DialogClose>
-            <Button>Cancel</Button>
-          </DialogClose>
-          <Button type="submit" variant="primary" loading={add.isPending} loadingLabel="Adding…">
-            Add address
-          </Button>
-        </>
-      }
     >
-      <div className="flex flex-col gap-4">
-        <Field label="Email address" help={allowedHelp(allowed)} error={fieldError}>
-          <Input
-            // Not type=email, as for a Team's extra address.
-            inputMode="email"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={`it-leadership@${allowed.domains.at(0) ?? "contoso.example"}`}
-            value={address}
-            onChange={(e) => {
-              setAddress(e.target.value);
-              setProblem(undefined);
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-xs font-medium text-fg-2">Version</legend>
+        {versions.map(([v, name, help]) => (
+          <Radio
+            key={v}
+            name={group}
+            label={name}
+            help={help}
+            checked={version === v}
+            onChange={() => {
+              setVersion(v);
             }}
           />
-        </Field>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-xs font-medium text-fg-2">Version</legend>
-          {versions.map(([v, name, help]) => (
-            <Radio
-              key={v}
-              name={group}
-              label={name}
-              help={help}
-              checked={version === v}
-              onChange={() => {
-                setVersion(v);
-              }}
-            />
-          ))}
-        </fieldset>
-        {version === "admin" ? (
-          <Callout tone="warning">{adminWarning}</Callout>
-        ) : (
-          <Callout tone="info">
-            Lookout emails this address once now, to say it was added, what it will get and who can
-            remove it.
-          </Callout>
-        )}
-        {fieldError === undefined && <ErrorAlert error={add.error} />}
-      </div>
-    </Dialog>
+        ))}
+      </fieldset>
+      {version === "admin" ? <Callout tone="warning">{adminWarning}</Callout> : <AddedNotice />}
+    </AddExtraAddress>
   );
 }

@@ -51,7 +51,7 @@ import {
 import { formatLag } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
 import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -227,7 +227,7 @@ function TenantTable({
       {tenants === undefined ? (
         <>
           <p className="sr-only">Loading Entra tenants…</p>
-          <Table head={columns}>
+          <Table head={columns} label="Entra tenants">
             <SkeletonRows columns={columns.length} />
           </Table>
         </>

@@ -177,6 +177,44 @@ describe("The Organization digest's extra addresses", () => {
     expect(await screen.findByText(`Added ${identity.address}.`)).toBeInTheDocument();
   });
 
+  it("shows an address added at once, in its place, before the list loads again", async () => {
+    useAdmin(extra([leadership]));
+    let holding = false;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      handlers.addOrganizationDigestExtraAddress({ extraAddress: identity, noticeSent: true }),
+      http.get("*/api/v1/orgs/:orgSlug/organization-digest/extra", async () => {
+        if (holding) await held;
+      }),
+    );
+    const card = await openTab();
+    await within(card).findByRole("combobox", { name: `Version for ${leadership.address}` });
+    holding = true;
+    await userEvent.click(within(card).getByRole("button", { name: "Add an address" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add an address to the Organization digest",
+    });
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Email address" }),
+      identity.address,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+    expect(await screen.findByText(`Added ${identity.address}.`)).toBeInTheDocument();
+    // Where the server puts it, by address, though the reload isn't answered.
+    const versions = within(within(card).getByRole("table", { name: "Extra addresses" }))
+      .getAllByRole("combobox")
+      .map((c) => c.getAttribute("aria-label"));
+    expect(versions).toEqual([
+      `Version for ${identity.address}`,
+      `Version for ${leadership.address}`,
+    ]);
+    expect(card).toHaveTextContent("2 of 20.");
+    release();
+  });
+
   it("says why the server refused an address, under the field", async () => {
     useAdmin(extra([]));
     server.use(

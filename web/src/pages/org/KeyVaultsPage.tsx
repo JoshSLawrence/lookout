@@ -31,7 +31,7 @@ import {
   ListStatus,
   Name,
   Pill,
-  SkeletonRows,
+  ListBody,
   Table,
   cx,
   dataLinkStyles,
@@ -77,9 +77,11 @@ export function KeyVaultsPage() {
   // The Register dialog: whether it's open, the unregistered vault's URI it
   // starts with, if any, and a key, so it starts afresh each time it opens.
   const [dialog, setDialog] = useState({ open: false, startUri: "", key: 0 });
-  // Where focus goes when it closes: what opened it, or, if registering the
-  // vault replaced that, the list it was in.
+  // Where focus goes when it closes: what opened it, or, once it registered
+  // an unregistered vault from its row, the list that row was in, as Review
+  // takes Register's place there whenever the row is drawn again.
   const opener = useRef<HTMLElement | null>(null);
+  const registered = useRef(false);
   const unregistered = useRef<HTMLHeadingElement>(null);
   // The table's width: under 640px, as on a phone, each vault is a block.
   // Unmeasured, such as before the first layout, assume room for all.
@@ -89,6 +91,7 @@ export function KeyVaultsPage() {
   const columns = compact ? compactHead : head;
   const register = (vaultUri: string, from: HTMLElement) => {
     opener.current = from;
+    registered.current = false;
     setDialog((d) => ({ open: true, startUri: vaultUri, key: d.key + 1 }));
   };
 
@@ -108,24 +111,22 @@ export function KeyVaultsPage() {
       </PageAction>
       <VaultsStatus vaults={vaults.data} />
       <div ref={root}>
-        {vaults.isPending && (
-          <>
-            <p className="sr-only">Loading Key Vaults…</p>
-            <Table head={columns} label="Registered vaults">
-              <SkeletonRows columns={columns.length} />
-            </Table>
-          </>
-        )}
         <ErrorAlert error={vaults.error} />
-        {vaults.data?.length === 0 && (
-          <EmptyState icon={KeyRound} title="No Registered vaults yet">
-            Register one, and choose which Teams may bind their app registrations to it. Nothing
-            changes for the Rotation bindings you have.
-          </EmptyState>
-        )}
-        {vaults.data && vaults.data.length > 0 && (
-          <VaultTable orgSlug={orgSlug} vaults={vaults.data} compact={compact} />
-        )}
+        <ListBody
+          rows={vaults.data}
+          failed={vaults.isError}
+          head={columns}
+          label="Registered vaults"
+          loading="Loading Key Vaults…"
+          empty={
+            <EmptyState icon={KeyRound} title="No Registered vaults yet">
+              Register one, and choose which Teams may bind their app registrations to it. Nothing
+              changes for the Rotation bindings you have.
+            </EmptyState>
+          }
+        >
+          {(data) => <VaultTable orgSlug={orgSlug} vaults={data} compact={compact} />}
+        </ListBody>
       </div>
       <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
       <RegisterDialog
@@ -136,9 +137,16 @@ export function KeyVaultsPage() {
           setDialog((d) => ({ ...d, open }));
         }}
         startUri={dialog.startUri}
+        onRegistered={() => {
+          registered.current = true;
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          (opener.current?.isConnected ? opener.current : unregistered.current)?.focus();
+          const fromRow = registered.current && dialog.startUri !== "";
+          (fromRow || !opener.current?.isConnected
+            ? unregistered.current
+            : opener.current
+          )?.focus();
         }}
       />
     </>
@@ -355,12 +363,15 @@ function RegisterDialog({
   open,
   onOpenChange,
   startUri,
+  onRegistered,
   onCloseAutoFocus,
 }: {
   orgSlug: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   startUri: string;
+  /** Hears it registered, before it closes. */
+  onRegistered: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const queryClient = useQueryClient();
@@ -397,6 +408,7 @@ function RegisterDialog({
     },
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      onRegistered();
       onOpenChange(false);
       toast.show({ title: `Registered ${v.name}.`, tone: "success" });
     },

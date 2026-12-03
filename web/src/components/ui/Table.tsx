@@ -227,6 +227,7 @@ function surroundingName(el: HTMLElement | null): string {
 export function Table({
   head,
   label,
+  busy = false,
   maxHeight,
   foot,
   stack = false,
@@ -246,6 +247,8 @@ export function Table({
    * it, the region takes the name of the heading the table sits under.
    */
   label?: string;
+  /** Whether its rows are loading, as a skeleton's are (aria-busy). */
+  busy?: boolean;
   maxHeight?: string;
   /** Rows under the body, such as totals: a tfoot on --surface-2. */
   foot?: ReactNode;
@@ -292,6 +295,7 @@ export function Table({
         // roles they'd have anyway, at every width.
         role={stack ? "table" : undefined}
         aria-label={label}
+        aria-busy={busy || undefined}
         className={cx(
           "w-full border-collapse text-left text-[13.5px]",
           stack && "@max-[40rem]:block",

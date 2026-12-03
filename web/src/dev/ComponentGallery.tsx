@@ -43,6 +43,7 @@ import {
   Expander,
   Field,
   Input,
+  ListBody,
   ListStatus,
   Loading,
   Name,
@@ -77,6 +78,7 @@ import {
   type ButtonSize,
   type ButtonVariant,
   type CalloutTone,
+  type Column,
   type PillTone,
   PageErrorContext,
 } from "../components/ui";
@@ -139,6 +141,7 @@ export function ComponentGallery() {
       <Pills />
       <Tables />
       <ListFoots />
+      <ListBodies />
       <Selections />
       <SearchBoxes />
       <Highlights />
@@ -1073,6 +1076,79 @@ function Callouts() {
         ))}
         <AppExemptionCallout exemption={appExemptionSample} />
       </div>
+    </Section>
+  );
+}
+
+function ListBodies() {
+  const head: Column[] = ["Name", "Team", { label: "Client secrets", kind: "num" }];
+  const rows = [
+    { name: "billing-api", team: "Payments", secrets: 2 },
+    { name: "ledger-sync", team: "Finance", secrets: 1 },
+  ];
+  const table = (shown: typeof rows) => (
+    <Table head={head} label="Example app registrations">
+      {shown.map((r) => (
+        <tr key={r.name}>
+          <Cell>{r.name}</Cell>
+          <Cell>{r.team}</Cell>
+          <Cell num>{r.secrets}</Cell>
+        </tr>
+      ))}
+    </Table>
+  );
+  const empty = (
+    <EmptyState icon={Inbox} title="No app registrations yet">
+      Lookout lists them once an Entra tenant has synced.
+    </EmptyState>
+  );
+  return (
+    <Section
+      title="List bodies"
+      description="A list’s rows, the same way everywhere: a skeleton table, named and busy, while they load; nothing if they couldn’t, as the error above says why; its empty state once there are none; else its table."
+    >
+      <Demo label="Loading">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={undefined}
+            failed={false}
+            head={head}
+            label="Example app registrations, loading"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
+      <Demo label="None">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={[]}
+            failed={false}
+            head={head}
+            label="Example app registrations"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
+      <Demo label="Loaded">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={rows}
+            failed={false}
+            head={head}
+            label="Example app registrations"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
     </Section>
   );
 }

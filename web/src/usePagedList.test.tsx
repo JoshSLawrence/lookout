@@ -177,8 +177,6 @@ function List() {
     {
       items: (p) => p.items,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${String(added)} more items shown. Showing ${String(shown)} of ${String(total)}.`,
       noun: { one: "item", many: "items" },
       // What a row is before a change renames it.
       id: (i) => i.split(",")[0] ?? i,

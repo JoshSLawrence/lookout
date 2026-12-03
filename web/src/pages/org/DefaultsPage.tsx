@@ -45,7 +45,7 @@ import {
   type PolicyCap,
   type TenantPolicy,
 } from "../../rotationPolicy";
-import { AdminsOnly } from "./MembersPage";
+import { AdminGate } from "./AdminGate";
 import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -55,19 +55,20 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
-  const org = useOrg();
-  if (org.role !== "admin") {
-    return (
-      <AdminsOnly title="Organization defaults">
+  return (
+    <AdminGate
+      title="Organization defaults"
+      notice={(org) => (
         <p>
           Only Organization admins can see and change {org.name}’s defaults here. Ask an
           Organization admin to change one. An app registration’s page shows what each of its
           Rotation bindings uses.
         </p>
-      </AdminsOnly>
-    );
-  }
-  return <Defaults orgSlug={orgSlug} />;
+      )}
+    >
+      <Defaults orgSlug={orgSlug} />
+    </AdminGate>
+  );
 }
 
 /** The defaults: one form, with one save bar. */

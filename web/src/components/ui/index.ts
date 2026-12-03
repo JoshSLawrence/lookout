@@ -26,6 +26,7 @@ export { Highlight } from "./Highlight";
 export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from "./Layout";
 export { PageErrorContext } from "./pageError";
 export { LeaveDialog } from "./LeaveDialog";
+export { ListBody } from "./ListBody";
 export { ListFoot } from "./ListFoot";
 export { ListStatus } from "./ListStatus";
 export { Name } from "./Name";

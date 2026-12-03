@@ -1,9 +1,9 @@
-import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Check, CheckCheck, Inbox, SearchX, Send, X } from "lucide-react";
 import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import type { BulkActionName, BulkSelection, RequestList, RequestListItem } from "../../api/client";
+import type { RequestList, RequestListItem } from "../../api/client";
 import {
   cancelClaimRequest,
   cancelMembershipRequest,
@@ -21,14 +21,14 @@ import {
   cancelRequests,
   denyRequests,
   requestsMatchWhat,
-  selectionWords,
 } from "../../bulkActions";
-import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
+import { BulkLines } from "../../components/BulkActions";
+import { useBulkSelection } from "../../components/BulkSelection";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
   ActionGroup,
   Button,
-  Callout,
   Cell,
   ConfirmDialog,
   Dialog,
@@ -38,8 +38,8 @@ import {
   Expander,
   Field,
   Highlight,
+  ListBody,
   ListFoot,
-  ListStatus,
   Name,
   PageHeader,
   SearchBox,
@@ -47,7 +47,6 @@ import {
   Pill,
   SelectCell,
   SelectionBar,
-  SkeletonRows,
   Table,
   Tabs,
   Textarea,
@@ -61,11 +60,10 @@ import {
   useToast,
   type Column,
   type PillTone,
-  type SelectionAction,
   type TableSelection,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
-import { claimRequestStatusLabel, counted } from "../../labels";
+import { claimRequestStatusLabel } from "../../labels";
 import {
   requestItem,
   requestKindLabel,
@@ -80,14 +78,15 @@ import {
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
-import { cutToMaxLength, matches } from "../../search";
+import { cutToMaxLength } from "../../search";
 import { useEntryOpen } from "../../useEntryOpen";
 import { usePagedList, type PagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
-import { useSelection, type Selection } from "../../useSelection";
+import { type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -336,8 +335,6 @@ function useRequestList(
   return usePagedList("requests", (rows) => requestListQuery(orgSlug, list, filters, rows), {
     items: (p) => p.requests,
     total: (p) => p.total,
-    describe: (added, shown, total) =>
-      `${counted(added, "more request")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
     noun: { one: "request", many: "requests" },
     id: requestKey,
     // Each tab, and Your Teams' section, keeps how many it showed apart.
@@ -345,49 +342,17 @@ function useRequestList(
   });
 }
 
-/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
-interface Drawn {
-  /** Which list they're of: its cached pages, as the query has them, and the search. */
-  pages: unknown;
-  q: string | undefined;
-  items: RequestListItem[];
-}
-
-/**
- * A list's rows, as they're to be drawn: while a search is out, typed and
- * not yet answered, the rows last drawn, narrowed at once by the same rules
- * as the server's (lists-at-scale.md §5.1); otherwise the list's own.
- */
+/** A list's rows, as they're to be drawn while a search is out (useSearchedList). */
 function useShownRequests(
   paged: PagedList<RequestListItem, RequestList>,
   q: string | undefined,
   typed: string | undefined,
 ) {
-  const pages = paged.query.data?.pages;
-  const [drawn, setDrawn] = useState<Drawn>();
-  if (
-    paged.items !== undefined &&
-    (drawn === undefined ||
-      drawn.pages !== pages ||
-      drawn.q !== q ||
-      drawn.items.length !== paged.items.length)
-  ) {
-    setDrawn({ pages, q, items: paged.items });
-  }
-  const searching =
-    typed !== undefined && (typed !== q || (paged.items === undefined && !paged.query.isError));
-  const narrowed =
-    searching && drawn
-      ? drawn.items.filter((r) => matches(requestSearchFields(requestItem(r)), typed))
-      : undefined;
-  const closeMatches = paged.query.data?.pages[0]?.closeMatches === true;
-  return {
-    searching,
-    narrowed: narrowed !== undefined,
-    items: narrowed ?? paged.items,
-    mark: narrowed ? typed : closeMatches ? undefined : q,
-    closeMatches,
-  };
+  return useSearchedList(paged, {
+    q,
+    typed,
+    fields: (r) => requestSearchFields(requestItem(r)),
+  });
 }
 
 /**
@@ -430,9 +395,7 @@ function RequestsPanel({
   const shown = useShownRequests(paged, q, typed);
   const list = paged.query;
   const total = paged.foot.total;
-  const quoted = q !== undefined && `“${q}”`;
   const qualifiers = [search.kind !== undefined && requestKindPlural[search.kind], teamName];
-  const closest = list.data?.pages[0]?.requests.length ?? 0;
   const filtered = search.kind !== undefined || search.teamId !== undefined;
   const items = shown.items;
   const root = useRef<HTMLDivElement>(null);
@@ -440,85 +403,38 @@ function RequestsPanel({
   // Selection (bulk-actions.md §4, §5, slice 6), on To decide and Yours:
   // any change to the tab's query, its page size included, starts afresh.
   const selectable = tab === "decide" || tab === "yours";
-  const selection = useSelection({
-    key: hashKey(requestListQuery(orgSlug, tab, filters, paged.foot.rows).queryKey),
-    rows: selectable ? items?.map(requestKey) : [],
-    total,
-  });
-  const [acting, setActing] = useState<{ action: BulkActionName; selection: BulkSelection }>();
-  const words =
-    !selectable || selection.empty || total === undefined
-      ? undefined
-      : selectionWords({
-          selection: selection.state,
-          selected: selection.selected,
-          total,
-          shown: items?.length ?? 0,
-          allShownTicked: selection.head === "all",
-          what: requestsMatchWhat(search),
-          plural: "requests",
-        });
   // An action is there only if it applies to a selected row; with all
   // that match, every row on the tab is one the person may decide, or
   // cancel, as the tab is those (§3).
-  const actions = (tab === "decide" ? [approveRequests, denyRequests] : [cancelRequests]).flatMap(
-    (a): SelectionAction[] => {
-      let label = a.label;
-      if (selection.state.kind === "ids") {
-        const ticked = (items ?? []).filter((r) => selection.isSelected(requestKey(r)));
-        const applies = ticked.filter((r) => a.applies(requestItem(r))).length;
-        if (applies === 0) return [];
-        if (applies < ticked.length) label = a.some(applies, ticked.length);
-      }
-      return [
-        {
-          label: `${label}…`,
-          danger: a.danger,
-          onClick: () => {
-            // A request's key is its kind and ID; the API takes the ID.
-            const id = (key: string) => key.slice(key.indexOf(":") + 1);
-            setActing({
-              action: a.action,
-              selection:
-                selection.state.kind === "ids"
-                  ? { ids: [...selection.state.ids].map(id) }
-                  : {
-                      requestQuery: { tab, ...filters },
-                      except: [...selection.state.except].map(id),
-                    },
-            });
-          },
-        },
-      ];
-    },
+  const bulk = useBulkSelection<RequestListItem>({
+    orgSlug,
+    queryKey: requestListQuery(orgSlug, tab, filters, paged.foot.rows).queryKey,
+    rows: selectable ? items : [],
+    id: requestKey,
+    // A request's key is its kind and ID; the API takes the ID.
+    sendId: (key) => key.slice(key.indexOf(":") + 1),
+    total,
+    what: requestsMatchWhat(search),
+    plural: "requests",
+    actions: (tab === "decide" ? [approveRequests, denyRequests] : [cancelRequests]).map((a) => ({
+      ...a,
+      applies: (r: RequestListItem) => a.applies(requestItem(r)),
+    })),
+    query: (except) => ({ requestQuery: { tab, ...filters }, except }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const selection = bulk.selection;
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="request"
+      whole={wholeCount}
+      searchingCount={searchingCount}
+      qualifiers={qualifiers}
+      covered={covered}
+    />
   );
-  const status = (covered: boolean) =>
-    shown.searching ? (
-      <ListStatus count={searchingCount} noun="request" searching covered={covered} className="" />
-    ) : shown.closeMatches ? (
-      <ListStatus
-        count={0}
-        of={wholeCount}
-        noun="request"
-        qualifiers={[
-          ...qualifiers,
-          quoted,
-          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-        ]}
-        covered={covered}
-        className=""
-      />
-    ) : (
-      <ListStatus
-        count={total}
-        of={q === undefined ? undefined : wholeCount}
-        noun="request"
-        qualifiers={[...qualifiers, quoted]}
-        loaded={paged.status}
-        covered={covered}
-        className=""
-      />
-    );
   const head = selectable
     ? [{ label: "Select", hidden: true, className: "w-10" }, ...wideColumns[tab]]
     : wideColumns[tab];
@@ -529,92 +445,75 @@ function RequestsPanel({
       {selectable ? (
         <SelectionBar
           status={status}
-          words={words}
+          words={bulk.words}
           label="Actions for the selected requests"
-          actions={actions}
+          actions={bulk.barActions}
           onSelectAll={selection.selectAllMatching}
           onClear={selection.clear}
         />
       ) : (
         <div className="mb-2.5">{status(false)}</div>
       )}
-      {acting && (
-        <BulkConfirmDialog
-          orgSlug={orgSlug}
-          action={acting.action}
-          selection={acting.selection}
-          onClose={() => {
-            setActing(undefined);
-          }}
-          onStarted={() => {
-            selection.clear();
-          }}
-          afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
-        />
-      )}
-      {items === undefined ? (
-        !list.isError && (
+      {bulk.dialog}
+      <ListBody
+        rows={items}
+        failed={list.isError}
+        head={head}
+        label={tableLabels[tab]}
+        loading="Loading requests…"
+        empty={
+          !shown.narrowed &&
+          (q !== undefined ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No request matches “${q}”`}
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    box.clear();
+                    searchInput.current?.focus();
+                  }}
+                >
+                  Clear search
+                </Button>
+              }
+            >
+              The search looks at who asked, the Team and the app registration.
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="No requests match these filters"
+              action={
+                <Button variant="primary" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              }
+            >
+              Clear them to see every request on this tab.
+            </EmptyState>
+          ) : (
+            <NothingYet orgSlug={orgSlug} tab={tab} />
+          ))
+        }
+      >
+        {(items) => (
           <>
-            <p className="sr-only">Loading requests…</p>
-            <Table head={head}>
-              <SkeletonRows columns={head.length} />
-            </Table>
+            <CloseMatchesNote list={shown} />
+            <RequestsTable
+              orgSlug={orgSlug}
+              variant={tab}
+              requests={items}
+              mark={shown.mark}
+              onDecide={onDecide}
+              selection={selectable ? selection : undefined}
+            />
           </>
-        )
-      ) : items.length === 0 ? (
-        !shown.narrowed &&
-        (q !== undefined ? (
-          <EmptyState
-            icon={SearchX}
-            title={`No request matches “${q}”`}
-            action={
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  // Its button goes with the message: focus goes back to the box, as from the ✕.
-                  box.clear();
-                  searchInput.current?.focus();
-                }}
-              >
-                Clear search
-              </Button>
-            }
-          >
-            The search looks at who asked, the Team and the app registration.
-          </EmptyState>
-        ) : filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="No requests match these filters"
-            action={
-              <Button variant="primary" size="sm" onClick={onClearFilters}>
-                Clear filters
-              </Button>
-            }
-          >
-            Clear them to see every request on this tab.
-          </EmptyState>
-        ) : (
-          <NothingYet orgSlug={orgSlug} tab={tab} />
-        ))
-      ) : (
-        <>
-          {shown.closeMatches && !shown.narrowed && q !== undefined && (
-            <Callout tone="info" className="mb-3">
-              <p>Nothing matches “{q}” exactly. These are close.</p>
-            </Callout>
-          )}
-          <RequestsTable
-            orgSlug={orgSlug}
-            variant={tab}
-            requests={items}
-            mark={shown.mark}
-            onDecide={onDecide}
-            selection={selectable ? selection : undefined}
-          />
-        </>
-      )}
+        )}
+      </ListBody>
       {!shown.narrowed && <ListFoot foot={paged.foot} />}
       {/* Beside your own, your Teams' other pending requests, which only
           their submitters can cancel. */}
@@ -658,11 +557,7 @@ function TeamsRequests({
       description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
     >
       <ErrorAlert error={paged.query.error} />
-      {shown.closeMatches && !shown.narrowed && q !== undefined && (
-        <Callout tone="info" className="mb-3">
-          <p>Nothing matches “{q}” exactly. These are close.</p>
-        </Callout>
-      )}
+      <CloseMatchesNote list={shown} />
       <RequestsTable
         orgSlug={orgSlug}
         variant="teams"

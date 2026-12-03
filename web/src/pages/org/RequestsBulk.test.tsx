@@ -123,7 +123,7 @@ describe("selecting requests", () => {
     const claims = Array.from({ length: 30 }, (_, i) => claimRequest(i + 1));
     const asked = serve(claims, [], prepared());
     renderApp("/o/contoso/requests");
-    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
 
     // Every row has a box, named for it.
     await userEvent.click(
@@ -185,7 +185,7 @@ describe("selecting requests", () => {
       prepared({ action: "requests.deny", confirmPhrase: "deny 2 requests" }, 2),
     );
     renderApp("/o/contoso/requests");
-    const table = await screen.findByRole("table", { name: "Requests to decide" });
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
     await userEvent.click(within(table).getByRole("checkbox", { name: "Select all 2 shown" }));
     // Both may be decided: no count on the buttons.
     expect(within(bar()).getByRole("button", { name: "Deny…" })).toBeInTheDocument();
@@ -216,7 +216,7 @@ describe("selecting requests", () => {
       ),
     );
     renderApp("/o/contoso/requests?tab=yours");
-    const table = await screen.findByRole("table", { name: "Your requests" });
+    const table = await screen.findByRole("table", { name: "Your requests", busy: false });
     await userEvent.click(within(table).getByRole("checkbox", { name: "Select all 2 shown" }));
     expect(within(bar()).queryByRole("button", { name: /Approve|Deny/ })).not.toBeInTheDocument();
     await userEvent.click(within(bar()).getByRole("button", { name: "Cancel…" }));
@@ -234,7 +234,7 @@ describe("selecting requests", () => {
   it("has no boxes on Decided", async () => {
     serve([claimRequest(1, { status: "approved", canDecide: false })], [], prepared());
     renderApp("/o/contoso/requests?tab=decided");
-    const table = await screen.findByRole("table", { name: "Decided requests" });
+    const table = await screen.findByRole("table", { name: "Decided requests", busy: false });
     expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
   });
 });

@@ -30,11 +30,12 @@ import {
   teamMemberListQuery,
   teamQuery,
 } from "../../api/queries";
-import { removeTeamMembers } from "../../bulkMembers";
+import { removeTeamMembers, searchMatchWhat } from "../../bulkMembers";
 import { TeamActivity } from "../../components/Activity";
 import { BulkLines } from "../../components/BulkActions";
 import { MemberSearch } from "../../components/MemberSearch";
-import { useMemberBulkSelection } from "../../components/MemberBulkSelection";
+import { useBulkSelection } from "../../components/BulkSelection";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamDefaultsPanel } from "../../components/TeamDefaults";
@@ -64,8 +65,8 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
-  ListStatus,
   Loading,
   PageHeader,
   Pill,
@@ -73,7 +74,6 @@ import {
   SelectCell,
   SelectionBar,
   Select,
-  SkeletonRows,
   Table,
   Tabs,
   Time,
@@ -86,10 +86,11 @@ import {
   type Column,
   cx,
 } from "../../components/ui";
-import { counted, teamRoleLabel } from "../../labels";
-import { cutToMaxLength, matches } from "../../search";
+import { teamRoleLabel } from "../../labels";
+import { cutToMaxLength } from "../../search";
 import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { usePagedList, type PagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
@@ -191,8 +192,6 @@ export function TeamPage() {
     {
       items: (p) => p.members,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more member")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "member", many: "members" },
       id: (m) => m.account.id,
     },
@@ -647,14 +646,6 @@ interface Changing {
   from: HTMLElement | null;
 }
 
-/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
-interface Drawn {
-  /** Which list they're of: its cached pages, as the query has them, and the search. */
-  pages: unknown;
-  q: string | undefined;
-  members: TeamMember[];
-}
-
 /**
  * The Members tab: a page of the Team's members at a time, Team owners
  * first, searched by name, email or username (lists-at-scale.md §6.2). The
@@ -701,34 +692,13 @@ function MembersPanel({
 }) {
   const list = paged.query;
   const total = paged.foot.total;
-  const closeMatches = list.data?.pages[0]?.closeMatches === true;
-
-  // The rows on screen, kept as they change, for a new search to narrow:
-  // whenever the cached pages do, as when a role change puts a row in
-  // place, so the narrowed rows are never older than those drawn.
-  const pages = list.data?.pages;
-  const [drawn, setDrawn] = useState<Drawn>();
-  if (
-    paged.items !== undefined &&
-    (drawn === undefined ||
-      drawn.pages !== pages ||
-      drawn.q !== q ||
-      drawn.members.length !== paged.items.length)
-  ) {
-    setDrawn({ pages, q, members: paged.items });
-  }
-  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
-  const searching =
-    typed !== undefined && (typed !== q || (paged.items === undefined && !list.isError));
-  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
-  const narrowed =
-    searching && drawn
-      ? drawn.members.filter((m) =>
-          matches([m.account.displayName, m.account.email, m.account.username], typed),
-        )
-      : undefined;
-  const members = narrowed ?? paged.items;
-  const mark = narrowed ? typed : closeMatches ? undefined : q;
+  // While a search is out, the rows on screen narrow at once (§5.1).
+  const shown = useSearchedList(paged, {
+    q,
+    typed,
+    fields: (m) => [m.account.displayName, m.account.email, m.account.username],
+  });
+  const members = shown.items;
 
   // The change a row's dialog asks about. It's the panel's, not the row's,
   // so the dialog stays open while it's sent, though the row goes, as on
@@ -746,22 +716,20 @@ function MembersPanel({
   const width = useWidth(root);
   const compact = width > 0 && width < compactBelow;
   const columns = memberColumns(showSignIns, compact, team.canManage);
-  const quoted = q !== undefined && `“${q}”`;
-  const closest = list.data?.pages[0]?.members.length ?? 0;
   const label = `Members of ${team.name}`;
 
   // Selection (bulk-actions.md slice 8), for those who manage the Team, the
   // only ones a bulk Remove applies to: of the rows ticked or every member
   // that matches the search.
   const selectable = team.canManage;
-  const bulk = useMemberBulkSelection<TeamMember>({
+  const bulk = useBulkSelection<TeamMember>({
     orgSlug,
     queryKey: teamMemberListQuery(orgSlug, team.id, q === undefined ? {} : { q }, paged.foot.rows)
       .queryKey,
     rows: selectable ? members : [],
     id: (m) => m.account.id,
     total,
-    q,
+    what: searchMatchWhat(q),
     plural: "members",
     actions: [
       {
@@ -774,32 +742,15 @@ function MembersPanel({
     scope: { teamId: team.id },
     afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
   });
-  const status = (covered: boolean) =>
-    searching ? (
-      <ListStatus count={wholeCount} noun="member" searching covered={covered} className="" />
-    ) : closeMatches ? (
-      <ListStatus
-        count={0}
-        of={wholeCount}
-        noun="member"
-        qualifiers={[
-          quoted,
-          closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-        ]}
-        covered={covered}
-        className=""
-      />
-    ) : (
-      <ListStatus
-        count={total}
-        of={q === undefined ? undefined : wholeCount}
-        noun="member"
-        qualifiers={[quoted]}
-        loaded={paged.status}
-        covered={covered}
-        className=""
-      />
-    );
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="member"
+      whole={wholeCount}
+      covered={covered}
+    />
+  );
   const skeletonHead = selectable
     ? [{ label: "Select", hidden: true, className: "w-10" }, ...columns]
     : columns;
@@ -811,7 +762,7 @@ function MembersPanel({
         box={box}
         label="Search this Team’s members"
         placeholder="Search this Team’s members…"
-        searching={searching}
+        searching={shown.searching}
         inputRef={searchInput}
       />
       <div ref={root} className="mt-4">
@@ -829,84 +780,80 @@ function MembersPanel({
           <div className="mb-2.5">{status(false)}</div>
         )}
         {bulk.dialog}
-        {members === undefined ? (
-          !list.isError && (
+        <ListBody
+          rows={members}
+          failed={list.isError}
+          head={skeletonHead}
+          label={label}
+          loading="Loading members…"
+          empty={
+            !shown.narrowed &&
+            q !== undefined && (
+              <EmptyState
+                icon={SearchX}
+                title={`No member matches “${q}”`}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      box.clear();
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                }
+              >
+                The search looks at names, email addresses and usernames.
+              </EmptyState>
+            )
+          }
+        >
+          {(members) => (
             <>
-              <p className="sr-only">Loading members…</p>
-              <Table head={skeletonHead} label={label}>
-                <SkeletonRows columns={skeletonHead.length} />
+              <CloseMatchesNote list={shown} />
+              <Table
+                head={columns}
+                label={label}
+                selection={
+                  selectable
+                    ? {
+                        head: bulk.selection.head,
+                        label: `Select all ${members.length.toLocaleString()} shown`,
+                        onToggle: bulk.selection.toggleShown,
+                      }
+                    : undefined
+                }
+              >
+                {members.map((m) => (
+                  <MemberRow
+                    key={m.account.id}
+                    member={m}
+                    selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
+                    onSelect={
+                      selectable
+                        ? (on, shift) => {
+                            bulk.selection.toggle(m.account.id, on, shift);
+                          }
+                        : undefined
+                    }
+                    team={team}
+                    showSignIn={showSignIns}
+                    compact={compact}
+                    mark={shown.mark}
+                    self={m.account.id === myId}
+                    onAction={(action, from) => {
+                      setChanging({ member: m, action, from });
+                    }}
+                  />
+                ))}
               </Table>
             </>
-          )
-        ) : members.length === 0 ? (
-          !narrowed &&
-          q !== undefined && (
-            <EmptyState
-              icon={SearchX}
-              title={`No member matches “${q}”`}
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    // Its button goes with the message: focus goes back to the box, as from the ✕.
-                    box.clear();
-                    searchInput.current?.focus();
-                  }}
-                >
-                  Clear search
-                </Button>
-              }
-            >
-              The search looks at names, email addresses and usernames.
-            </EmptyState>
-          )
-        ) : (
-          <>
-            {closeMatches && !narrowed && q !== undefined && (
-              <Callout tone="info" className="mb-3">
-                <p>Nothing matches “{q}” exactly. These are close.</p>
-              </Callout>
-            )}
-            <Table
-              head={columns}
-              label={label}
-              selection={
-                selectable
-                  ? {
-                      head: bulk.selection.head,
-                      label: `Select all ${members.length.toLocaleString()} shown`,
-                      onToggle: bulk.selection.toggleShown,
-                    }
-                  : undefined
-              }
-            >
-              {members.map((m) => (
-                <MemberRow
-                  key={m.account.id}
-                  member={m}
-                  selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
-                  onSelect={
-                    selectable
-                      ? (on, shift) => {
-                          bulk.selection.toggle(m.account.id, on, shift);
-                        }
-                      : undefined
-                  }
-                  team={team}
-                  showSignIn={showSignIns}
-                  compact={compact}
-                  mark={mark}
-                  self={m.account.id === myId}
-                  onAction={(action, from) => {
-                    setChanging({ member: m, action, from });
-                  }}
-                />
-              ))}
-            </Table>
-          </>
-        )}
-        {!narrowed && <ListFoot foot={paged.foot} />}
+          )}
+        </ListBody>
+        {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
       {changing && current && (
         <MemberChangeDialog
