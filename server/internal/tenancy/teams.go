@@ -532,7 +532,7 @@ func (s *Service) deleteTeamIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m
 		return err
 	}
 	if s.releaser != nil {
-		if err := s.releaser.ReleaseTeam(ctx, q, a.managerActor(), m.OrgID, teamID, bulkActionID); err != nil {
+		if err := s.releaser.ReleaseTeam(ctx, tx, q, m, a.managerActor(), teamID, bulkActionID); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,26 @@
+Lookout · Contoso
+
+The Platform Engineering Team wants to transfer Fabrikam Connector to
+the Payments Team
+=====================================================================
+
+Transfer pending · Payments Team · Fabrikam Connector
+
+Sam Rivera asked the Payments Team to take the app registration Fabrikam
+Connector from the Platform Engineering Team, with no Rotation bindings.
+A Team owner of the Payments Team, or an Organization admin, accepts or
+declines it. Until then nothing changes.
+
+  From          Platform Engineering Team
+  To            Payments Team
+  Requested by  Sam Rivera
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

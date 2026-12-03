@@ -98,6 +98,10 @@ func requestListItemJSON(m tenancy.Membership, r tenancy.ListedRequest) api.Requ
 		c := claimRequestJSON(m, *r.Claim)
 		return api.RequestListItem{Kind: api.Claim, ClaimRequest: &c}
 	}
+	if r.Transfer != nil {
+		t := transferRequestJSON(*r.Transfer)
+		return api.RequestListItem{Kind: api.Transfer, TransferRequest: &t}
+	}
 	mr := membershipRequestJSON(*r.Membership)
 	return api.RequestListItem{Kind: api.Membership, MembershipRequest: &mr}
 }

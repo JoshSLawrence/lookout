@@ -1,0 +1,22 @@
+Lookout · Contoso
+
+The transfer of Fabrikam Connector to the Payments Team was cancelled
+=====================================================================
+
+Cancelled · Platform Engineering Team · Fabrikam Connector
+
+Lookout cancelled the request to transfer the app registration Fabrikam
+Connector from the Platform Engineering Team to the Payments Team.
+
+Reason:
+The Payments Team was deleted.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

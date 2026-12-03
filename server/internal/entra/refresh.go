@@ -271,10 +271,10 @@ const DeletedRetention = 30 * 24 * time.Hour
 const dropBatch = 500
 
 // DropDeleted drops every app registration deleted in Entra more than
-// DeletedRetention ago, with its client secrets, certificates, Notes and
-// Rotation bindings, writing an audit entry for each as the system, which
-// names the bindings deleted. It returns how many it
-// dropped.
+// DeletedRetention ago, with its client secrets, certificates, Notes,
+// Rotation bindings and Transfer requests, writing an audit entry for each
+// as the system, which names the bindings deleted, and one for each
+// pending Transfer request it cancels. It returns how many it dropped.
 func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 	before := s.Now().Add(-DeletedRetention)
 	total := 0
@@ -313,6 +313,9 @@ func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 				if err != nil {
 					return err
 				}
+				if err := recordDroppedTransfers(ctx, q, r); err != nil {
+					return err
+				}
 			}
 			n = len(rows)
 			return nil
@@ -325,4 +328,44 @@ func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 			return total, nil
 		}
 	}
+}
+
+// droppedTransferReason is why Lookout cancels a pending Transfer request
+// of an app registration it drops.
+const droppedTransferReason = "The app registration was deleted in Entra more than 30 days ago, so Lookout dropped it."
+
+// recordDroppedTransfers records, as the system, the cancellation of each
+// pending Transfer request of the dropped app registration r, which went
+// with it: in both its Teams' Activity, as every Transfer request's entry
+// is.
+func recordDroppedTransfers(ctx context.Context, q *dbq.Queries, r dbq.DropAppRegistrationsDeletedBeforeRow) error {
+	var transfers []struct {
+		ID         uuid.UUID  `json:"id"`
+		FromTeamID *uuid.UUID `json:"fromTeamId"`
+		FromTeam   string     `json:"fromTeam"`
+		ToTeamID   *uuid.UUID `json:"toTeamId"`
+		ToTeam     string     `json:"toTeam"`
+	}
+	if err := json.Unmarshal(r.PendingTransfers, &transfers); err != nil {
+		return fmt.Errorf("read the dropped app registration's Transfer requests: %w", err)
+	}
+	for _, t := range transfers {
+		related := audit.ForAppRegistration(r.ID, r.EntraTenantID, t.ToTeamID)
+		related.OtherTeam = t.FromTeamID
+		err := audit.Record(ctx, q, audit.Entry{
+			Organization: &r.OrganizationID, Actor: audit.System(), Action: audit.TransferRequestCancelled,
+			TargetType: audit.TargetTransferRequest, TargetID: t.ID.String(), Related: related,
+			Details: map[string]any{
+				"appRegistrationId": r.ID.String(), "appRegistration": r.DisplayName, "appId": r.AppID.String(),
+				"entraTenantId": r.EntraTenantID.String(),
+				"teamId":        map[string]any{"from": t.FromTeamID, "to": t.ToTeamID},
+				"team":          map[string]any{"from": t.FromTeam, "to": t.ToTeam},
+				"automatic":     true, "reason": droppedTransferReason,
+			},
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

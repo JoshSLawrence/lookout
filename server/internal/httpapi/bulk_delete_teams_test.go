@@ -658,6 +658,7 @@ func TestBulkDeleteTeamsMigrationGoesDownAndUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	regrant(h)
 	if n := h.count(`SELECT count(*) FROM bulk_actions WHERE action = 'teams.delete'`); n != 0 {
 		t.Errorf("%d Deletes kept across going down, want none", n)
 	}

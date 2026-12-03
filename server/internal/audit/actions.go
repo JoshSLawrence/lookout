@@ -159,6 +159,12 @@ var specs = []spec{
 	{ClaimRequestApproved, GroupClaims, relApp},
 	{ClaimRequestDenied, GroupClaims, relApp},
 	{ClaimRequestCancelled, GroupClaims, relApp},
+	// A Transfer request's entries name both its Teams, recorded before
+	// either is deleted.
+	{TransferRequestSubmitted, GroupClaims, relApp | RelTeam},
+	{TransferRequestAccepted, GroupClaims, relApp | RelTeam},
+	{TransferRequestDeclined, GroupClaims, relApp | RelTeam},
+	{TransferRequestCancelled, GroupClaims, relApp | RelTeam},
 	{ExemptionSet, GroupClaims, relApp | RelTeam},
 	{ExemptionChanged, GroupClaims, relApp | RelTeam},
 	{ExemptionRemoved, GroupClaims, relApp | RelTeam},

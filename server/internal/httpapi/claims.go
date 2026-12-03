@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
@@ -310,21 +312,141 @@ func (s *Server) TransferAppRegistration(ctx context.Context, req api.TransferAp
 	if err != nil {
 		return nil, err
 	}
-	done, err := s.Claims.Transfer(ctx, m, req.AppRegistrationId, req.Body.TeamId, req.Body.Fingerprint)
+	note := ""
+	if req.Body.Note != nil {
+		note = *req.Body.Note
+	}
+	done, err := s.Claims.Transfer(ctx, m, req.AppRegistrationId, req.Body.TeamId, req.Body.Fingerprint, note)
 	if err != nil {
 		return transferFailure(err)
 	}
-	d, err := s.appRegistrationDetail(ctx, m, req.AppRegistrationId)
+	out, err := s.transferResult(ctx, m, req.AppRegistrationId, done)
 	if err != nil {
 		return failure(err, appRegistrationNotFound)
 	}
-	return api.TransferAppRegistration200JSONResponse(api.TransferResult{
-		Outcome: api.TransferOutcomeTransferred, AppRegistration: d, Bindings: len(done.Bindings),
-	}), nil
+	return api.TransferAppRegistration200JSONResponse(out), nil
+}
+
+// transferResult is what a transfer, or the Transfer request it sent or
+// accepted, answers: the app registration as it is now.
+func (s *Server) transferResult(ctx context.Context, m tenancy.Membership, appID uuid.UUID, done claims.Transferred) (api.TransferResult, error) {
+	d, err := s.appRegistrationDetail(ctx, m, appID)
+	if err != nil {
+		return api.TransferResult{}, err
+	}
+	out := api.TransferResult{Outcome: api.TransferOutcomeTransferred, AppRegistration: d, Bindings: len(done.Bindings)}
+	if done.Outcome == claims.OutcomeRequested {
+		out.Outcome = api.TransferOutcomeRequested
+		r, err := s.Claims.GetTransferRequest(ctx, m, done.RequestID)
+		if err != nil {
+			return api.TransferResult{}, err
+		}
+		t := transferRequestJSON(r)
+		out.TransferRequest = &t
+	}
+	return out, nil
+}
+
+const transferRequestNotFound = "This Organization has no Transfer request with this ID that you can see. Reload the list of requests."
+
+// PreviewTransferRequest implements GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview.
+func (s *Server) PreviewTransferRequest(ctx context.Context, req api.PreviewTransferRequestRequestObject) (api.PreviewTransferRequestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.Claims.PreviewTransferRequest(ctx, m, req.TransferRequestId)
+	if err != nil {
+		return transferRequestFailure(err)
+	}
+	return api.PreviewTransferRequest200JSONResponse(transferPreviewJSON(p)), nil
+}
+
+// AcceptTransferRequest implements POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept.
+func (s *Server) AcceptTransferRequest(ctx context.Context, req api.AcceptTransferRequestRequestObject) (api.AcceptTransferRequestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.Claims.AcceptTransfer(ctx, m, req.TransferRequestId, req.Body.Fingerprint)
+	if err != nil {
+		return transferRequestFailure(err)
+	}
+	r, err := s.Claims.GetTransferRequest(ctx, m, req.TransferRequestId)
+	if err != nil {
+		return transferRequestFailure(err)
+	}
+	out, err := s.transferResult(ctx, m, r.AppRegistrationID, done)
+	if err != nil {
+		return failure(err, appRegistrationNotFound)
+	}
+	t := transferRequestJSON(r)
+	out.TransferRequest = &t
+	return api.AcceptTransferRequest200JSONResponse(out), nil
+}
+
+// DeclineTransferRequest implements POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline.
+func (s *Server) DeclineTransferRequest(ctx context.Context, req api.DeclineTransferRequestRequestObject) (api.DeclineTransferRequestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reason := ""
+	if req.Body != nil && req.Body.Reason != nil {
+		reason = *req.Body.Reason
+	}
+	if err := s.Claims.DeclineTransfer(ctx, m, req.TransferRequestId, reason); err != nil {
+		return transferRequestFailure(err)
+	}
+	r, err := s.Claims.GetTransferRequest(ctx, m, req.TransferRequestId)
+	if err != nil {
+		return transferRequestFailure(err)
+	}
+	return api.DeclineTransferRequest200JSONResponse(transferRequestJSON(r)), nil
+}
+
+// CancelTransferRequest implements POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel.
+func (s *Server) CancelTransferRequest(ctx context.Context, req api.CancelTransferRequestRequestObject) (api.CancelTransferRequestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Claims.CancelTransfer(ctx, m, req.TransferRequestId); err != nil {
+		return transferRequestFailure(err)
+	}
+	r, err := s.Claims.GetTransferRequest(ctx, m, req.TransferRequestId)
+	if err != nil {
+		return transferRequestFailure(err)
+	}
+	return api.CancelTransferRequest200JSONResponse(transferRequestJSON(r)), nil
+}
+
+// transferRequestFailure turns an error from a Transfer request's
+// decision into its error response.
+func transferRequestFailure(err error) (apiError, error) {
+	if decided, ok := errors.AsType[*tenancy.RequestDecidedError](err); ok && errors.Is(err, claims.ErrTransferRequestDecided) {
+		return apiError{status: http.StatusConflict, code: "transfer_request_decided", message: "This Transfer request isn't pending any more: " +
+			decided.Message() + " Reload the list of requests."}, nil
+	}
+	switch {
+	case errors.Is(err, claims.ErrTransferRequestNotFound):
+		return apiError{status: http.StatusNotFound, code: "transfer_request_not_found", message: transferRequestNotFound}, nil
+	case errors.Is(err, tenancy.ErrForbidden):
+		return apiError{status: http.StatusForbidden, code: "forbidden", message: "Only a Team owner of the Team it's for, or an Organization admin, can accept or decline this Transfer request; and only its sender, a Team owner of the Team it's from, or an Organization admin can cancel it."}, nil
+	}
+	return transferFailure(err)
 }
 
 // transferFailure turns an error from a transfer into its error response.
 func transferFailure(err error) (apiError, error) {
+	if pending, ok := errors.AsType[*claims.TransferPendingError](err); ok {
+		return apiError{status: http.StatusConflict, code: "transfer_pending", message: fmt.Sprintf(
+			"A transfer to the %s Team is pending, so this app registration can't be transferred another way. Cancel it first, or wait for the %s Team to accept or decline it.",
+			pending.Team, pending.Team)}, nil
+	}
+	if limited, ok := errors.AsType[*claims.RequestRateLimitedError](err); ok {
+		return requestsRateLimited(limited, "transfer_requests_rate_limited"), nil
+	}
 	if blocked, ok := errors.AsType[*claims.TransferBlockedError](err); ok {
 		n := len(blocked.Bindings)
 		which := "A Rotation binding"
@@ -338,8 +460,8 @@ func transferFailure(err error) (apiError, error) {
 	switch {
 	case errors.Is(err, claims.ErrSameTeam):
 		return badRequest("That Team claims this app registration already. Choose another Team to transfer it to."), nil
-	case errors.Is(err, claims.ErrReceivingTeamForbidden):
-		return apiError{status: http.StatusForbidden, code: "receiving_team_forbidden", message: "You aren't a Team owner of the Team you chose, so you can't transfer this app registration to it. Ask one of its Team owners, or an Organization admin, to transfer it."}, nil
+	case errors.Is(err, claims.ErrInvalidNote):
+		return badRequest(fmt.Sprintf("The note can't be saved: %v. Use up to %d characters, or leave it out.", err, claims.MaxTextLength)), nil
 	case errors.Is(err, claims.ErrTransferChanged):
 		return apiError{status: http.StatusConflict, code: "transfer_changed", message: "What this transfer does changed since you opened it, so nothing changed. Read it again, then transfer it."}, nil
 	case errors.Is(err, entra.ErrDeletedInEntra):
@@ -354,7 +476,7 @@ func transferFailure(err error) (apiError, error) {
 func transferPreviewJSON(p claims.TransferPreview) api.TransferPreview {
 	out := api.TransferPreview{
 		FromTeam: api.TeamName{Id: p.FromTeam.ID, Name: p.FromTeam.Name}, ToTeam: api.TeamName{Id: p.ToTeam.ID, Name: p.ToTeam.Name},
-		Immediate: p.Immediate, Fingerprint: p.Fingerprint, Exemptions: p.Exemptions,
+		Immediate: p.Immediate, SettingsShown: p.SettingsShown, Fingerprint: p.Fingerprint, Exemptions: p.Exemptions,
 		Bindings: make([]api.TransferBinding, len(p.Bindings)), Blocked: make([]api.TransferBlockedBinding, len(p.Blocked)),
 	}
 	for i, b := range p.Bindings {
@@ -384,3 +506,35 @@ func (e apiError) VisitPreviewAppRegistrationTransferResponse(w http.ResponseWri
 func (e apiError) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
+
+// transferRequestJSON is a Transfer request as the API answers it.
+func transferRequestJSON(r tenancy.TransferRequest) api.TransferRequest {
+	out := api.TransferRequest{
+		Id: r.ID,
+		AppRegistration: api.ClaimRequestAppRegistration{
+			Id: r.AppRegistrationID, DisplayName: r.AppRegistrationName, AppId: r.AppID, EntraTenantId: r.EntraTenantID,
+		},
+		FromTeam:  api.ClaimRequestTeam{Id: r.FromTeamID, Name: r.FromTeamName},
+		ToTeam:    api.ClaimRequestTeam{Id: r.ToTeamID, Name: r.ToTeamName},
+		Note:      r.Note,
+		Status:    api.TransferRequestStatus(r.Status),
+		CreatedAt: r.CreatedAt,
+		DecidedAt: r.DecidedAt,
+		Reason:    r.Reason,
+		Automatic: r.Automatic,
+		CanDecide: r.CanDecide,
+		CanCancel: r.CanCancel,
+	}
+	if r.RequestedBy != nil && r.RequestedByName != nil {
+		out.RequestedBy = &api.ClaimRequestAccount{Id: *r.RequestedBy, DisplayName: *r.RequestedByName}
+	}
+	if r.DecidedBy != nil && r.DecidedByName != nil {
+		out.DecidedBy = &api.ClaimRequestAccount{Id: *r.DecidedBy, DisplayName: *r.DecidedByName}
+	}
+	return out
+}
+
+func (e apiError) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitCancelTransferRequestResponse(w http.ResponseWriter) error  { return e.visit(w) }

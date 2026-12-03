@@ -572,6 +572,14 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept", func(*orgFixture) any {
+		return api.AcceptTransferRequestRequest{Fingerprint: "x"}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline", func(*orgFixture) any {
+		return api.DeclineTransferRequestRequest{Reason: new("Hijacked")}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/orphan-handling", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/orphan-handling", func(*orgFixture) any {
 		return api.OrphanHandling{Handling: api.ReportOnly}
@@ -905,6 +913,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{clientSecretId}", to.clientSecretID.String(),
 			"{claimRequestId}", to.claimRequestID.String(),
 			"{membershipRequestId}", to.membershipRequestID.String(),
+			"{transferRequestId}", to.transferRequestID.String(),
 			"{bindingId}", to.bindingID.String(),
 			"{keyId}", to.clientSecretKeyID.String(),
 			"{subscriptionId}", to.subscriptionID.String(),
@@ -918,7 +927,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
-		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
+		strings.Contains(path, "{transferRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
 		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}") ||
 		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}") || strings.Contains(path, "{bulkActionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
@@ -968,6 +977,9 @@ type orgFixture struct {
 	// join, and the request.
 	joinTeamID, membershipRequestID uuid.UUID
 	joinTeamName                    string
+	// A Transfer request of the claimed app registration from the Team to
+	// the second, which its Team owners declined.
+	transferRequestID uuid.UUID
 	// The Mail connection, and the address its test email went to.
 	mail          api.SetMailConnectionRequest
 	testRecipient string
@@ -1030,7 +1042,7 @@ func (f *orgFixture) secrets() []string {
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
-		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(),
+		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(), f.transferRequestID.String(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
@@ -1201,6 +1213,13 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
 		wantStatus(t, res, http.StatusCreated)
 		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
+		// The Team once offered the claimed app registration to the second.
+		if err := h.pool.QueryRow(t.Context(), `INSERT INTO transfer_requests (organization_id, app_registration_id, from_team_id,
+				from_team_name, to_team_id, to_team_name, requested_by, status, decided_at, reason)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'declined', now(), 'Not ours') RETURNING id`,
+			f.id, app.Id, f.teamID, f.teamName, f.joinTeamID, f.joinTeamName, f.admin.accountID).Scan(&f.transferRequestID); err != nil {
+			t.Fatal(err)
+		}
 		// Its admin subscribes.
 		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/subscriptions", subscriptionOn(f))
 		wantStatus(t, res, http.StatusCreated)

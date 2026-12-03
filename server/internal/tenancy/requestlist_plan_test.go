@@ -3,6 +3,7 @@ package tenancy
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,8 @@ func TestRequestListPlansReadOnlyTheOrganization(t *testing.T) {
 			// decided, by the Team owner; and each person asking to join
 			// each Team, pending and decided. A minute apart, from a year
 			// ago.
+			// A Transfer request is declined, not denied.
+			transferStatus := map[string]string{"pending": "pending", "denied": "declined"}
 			for _, status := range []string{"pending", "denied"} {
 				decided := "NULL::timestamptz"
 				if status != "pending" {
@@ -124,6 +127,17 @@ func TestRequestListPlansReadOnlyTheOrganization(t *testing.T) {
 					WHERE om.organization_id = $1 AND t.organization_id = $1`, decided), g.id, status); err != nil {
 					return err
 				}
+				// Each app registration offered by a Team to the next, by the
+				// Team owner: one pending at most, as there can be.
+				if _, err := tx.Exec(ctx, fmt.Sprintf(`
+					INSERT INTO transfer_requests (organization_id, app_registration_id, from_team_id, from_team_name, to_team_id,
+						to_team_name, requested_by, status, created_at, decided_at)
+					SELECT $1, a.id, ($3::uuid[])[1 + n %% cardinality($3::uuid[])], 'Team', ($3::uuid[])[1 + (n + 1) %% cardinality($3::uuid[])],
+						'Other Team', $2, $4, now() - interval '1 year' + n * interval '1 minute', %s
+					FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = $1) a`,
+					strings.ReplaceAll(decided, "row_number() OVER ()", "n")), g.id, g.owner, g.teams, transferStatus[status]); err != nil {
+					return err
+				}
 			}
 			return nil
 		})
@@ -132,7 +146,8 @@ func TestRequestListPlansReadOnlyTheOrganization(t *testing.T) {
 		}
 	}
 	// As autovacuum would; only the owner role may.
-	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE accounts, organization_members, teams, team_members, app_registrations, claim_requests, membership_requests`); err != nil {
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE accounts, organization_members, teams, team_members, app_registrations, claim_requests, membership_requests,
+		transfer_requests`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -181,6 +196,7 @@ func TestRequestListPlansReadOnlyTheOrganization(t *testing.T) {
 				{what: "Decided, a later page", tab: TabDecided, after: later},
 				{what: "To decide, claim requests", tab: TabDecide, kind: KindClaim},
 				{what: "Decided, Membership requests of one Team", tab: TabDecided, kind: KindMembership, team: true},
+				{what: "To decide, Transfer requests of one Team", tab: TabDecide, kind: KindTransfer, team: true},
 				{what: "To decide, a search for and", tab: TabDecide, typed: "and"},
 				{what: "Decided, a search for an", tab: TabDecided, typed: "an"},
 				{what: "Teams, a search of two words", tab: TabTeams, typed: "ana anders"},
@@ -214,7 +230,7 @@ func TestRequestListPlansReadOnlyTheOrganization(t *testing.T) {
 					for which, sql := range queries {
 						ran, raw := analyze(tx, sql, lq.args)
 						// The Organization's own requests of the tab's status.
-						for _, table := range []string{"claim_requests", "membership_requests"} {
+						for _, table := range []string{"claim_requests", "membership_requests", "transfer_requests"} {
 							if n := ran.read(table); n > g.each {
 								t.Errorf("%s, %s, %s, %s, reads %d of %s, more than the Organization's %d of its status:\n%s",
 									slug, who.name, tc.what, which, n, table, g.each, raw)

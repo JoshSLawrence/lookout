@@ -789,7 +789,7 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 	}
 	teamID := *app.TeamID
 	var out Released
-	err = s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		access, err := tenancy.LockTeam(ctx, q, m, teamID)
 		if errors.Is(err, tenancy.ErrTeamNotFound) {
 			// Deleted meanwhile, releasing its claims.
@@ -809,7 +809,7 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 		if err != nil {
 			return fmt.Errorf("read the claim: %w", err)
 		}
-		out, err = s.release(ctx, q, m.OrgID, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "", nil)
+		out, err = s.release(ctx, tx, q, m, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "", nil)
 		return err
 	})
 	if err != nil {
@@ -821,11 +821,26 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 }
 
 // release deletes the claim on app and its Rotation bindings, ends its
-// exemptions, and audits it, under the caller's locks. why, if set, says
-// what released it; bulkActionID, if set, the bulk action whose row did.
-func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView,
+// exemptions, cancels its pending Transfer request, and audits it, under
+// the caller's locks, in tx. why, if set, says what released it;
+// bulkActionID, if set, the bulk action whose row did.
+func (s *Service) release(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView,
 	teamID uuid.UUID, teamName string, actor audit.Actor, why string, bulkActionID *uuid.UUID,
 ) (Released, error) {
+	orgID := m.OrgID
+	transfers, err := q.ListPendingTransferRequestsOfAppForUpdate(ctx, dbq.ListPendingTransferRequestsOfAppForUpdateParams{
+		OrganizationID: orgID, AppRegistrationID: app.ID,
+	})
+	if err != nil {
+		return Released{}, fmt.Errorf("list the app registration's pending Transfer request: %w", err)
+	}
+	reason := "The app registration was released."
+	if why != "" {
+		reason = why
+	}
+	if err := s.cancelTransfers(ctx, tx, q, m, transfers, reason, actor, bulkActionID); err != nil {
+		return Released{}, err
+	}
 	bindings, err := releaseBindings(ctx, q, orgID, app.ID)
 	if err != nil {
 		return Released{}, err
@@ -859,10 +874,30 @@ func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 }
 
 // ReleaseTeam implements tenancy.TeamReleaser: inside DeleteTeam's
-// transaction, under its lock, it releases every app registration the Team
+// transaction, under its lock, it cancels the pending Transfer requests
+// from the Team and to it, releases every app registration the Team
 // claims and cancels its pending claim requests, auditing each, with
 // bulkActionId for a bulk Delete's row.
-func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID, bulkActionID *uuid.UUID) error {
+func (s *Service) ReleaseTeam(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenancy.Membership, actor audit.Actor,
+	teamID uuid.UUID, bulkActionID *uuid.UUID,
+) error {
+	orgID := m.OrgID
+	transfers, err := q.ListPendingTransferRequestsOfTeamForUpdate(ctx, dbq.ListPendingTransferRequestsOfTeamForUpdateParams{
+		OrganizationID: orgID, TeamID: teamID,
+	})
+	if err != nil {
+		return fmt.Errorf("list the Team's pending Transfer requests: %w", err)
+	}
+	for _, r := range transfers {
+		team := r.ToTeamName
+		if r.FromTeamID != nil && *r.FromTeamID == teamID {
+			team = r.FromTeamName
+		}
+		why := fmt.Sprintf("The %s Team was deleted.", team)
+		if err := s.cancelTransfers(ctx, tx, q, m, []dbq.TransferRequest{r}, why, actor, bulkActionID); err != nil {
+			return err
+		}
+	}
 	claims, err := q.ListTeamClaimsForUpdate(ctx, dbq.ListTeamClaimsForUpdateParams{OrganizationID: orgID, TeamID: teamID})
 	if err != nil {
 		return fmt.Errorf("list the Team's claims: %w", err)
@@ -876,7 +911,7 @@ func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.A
 		if err != nil {
 			return fmt.Errorf("read app registration: %w", err)
 		}
-		if _, err := s.release(ctx, q, orgID, app, teamID, team.Name, actor, "The Team was deleted.", bulkActionID); err != nil {
+		if _, err := s.release(ctx, tx, q, m, app, teamID, team.Name, actor, "The Team was deleted.", bulkActionID); err != nil {
 			return err
 		}
 	}

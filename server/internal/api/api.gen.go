@@ -152,6 +152,7 @@ const (
 	AuditObjectTypeSubscription       AuditObjectType = "subscription"
 	AuditObjectTypeTeam               AuditObjectType = "team"
 	AuditObjectTypeTeamSettings       AuditObjectType = "team_settings"
+	AuditObjectTypeTransferRequest    AuditObjectType = "transfer_request"
 )
 
 // Valid indicates whether the value is a known member of the AuditObjectType enum.
@@ -190,6 +191,8 @@ func (e AuditObjectType) Valid() bool {
 	case AuditObjectTypeTeam:
 		return true
 	case AuditObjectTypeTeamSettings:
+		return true
+	case AuditObjectTypeTransferRequest:
 		return true
 	default:
 		return false
@@ -749,6 +752,8 @@ const (
 	NotificationDeliveryEventKindMembershipRequestSubmitted NotificationDeliveryEventKind = "membership_request_submitted"
 	NotificationDeliveryEventKindRotated                    NotificationDeliveryEventKind = "rotated"
 	NotificationDeliveryEventKindRotationFailed             NotificationDeliveryEventKind = "rotation_failed"
+	NotificationDeliveryEventKindTransferRequestDecided     NotificationDeliveryEventKind = "transfer_request_decided"
+	NotificationDeliveryEventKindTransferRequestSubmitted   NotificationDeliveryEventKind = "transfer_request_submitted"
 )
 
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
@@ -799,6 +804,10 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	case NotificationDeliveryEventKindRotated:
 		return true
 	case NotificationDeliveryEventKindRotationFailed:
+		return true
+	case NotificationDeliveryEventKindTransferRequestDecided:
+		return true
+	case NotificationDeliveryEventKindTransferRequestSubmitted:
 		return true
 	default:
 		return false
@@ -1061,6 +1070,7 @@ func (e RegisteredVaultProblem) Valid() bool {
 const (
 	Claim      RequestKind = "claim"
 	Membership RequestKind = "membership"
+	Transfer   RequestKind = "transfer"
 )
 
 // Valid indicates whether the value is a known member of the RequestKind enum.
@@ -1069,6 +1079,8 @@ func (e RequestKind) Valid() bool {
 	case Claim:
 		return true
 	case Membership:
+		return true
+	case Transfer:
 		return true
 	default:
 		return false
@@ -1429,14 +1441,41 @@ func (e TeamRole) Valid() bool {
 	}
 }
 
+// Defines values for TransferRequestStatus.
+const (
+	TransferRequestStatusAccepted  TransferRequestStatus = "accepted"
+	TransferRequestStatusCancelled TransferRequestStatus = "cancelled"
+	TransferRequestStatusDeclined  TransferRequestStatus = "declined"
+	TransferRequestStatusPending   TransferRequestStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the TransferRequestStatus enum.
+func (e TransferRequestStatus) Valid() bool {
+	switch e {
+	case TransferRequestStatusAccepted:
+		return true
+	case TransferRequestStatusCancelled:
+		return true
+	case TransferRequestStatusDeclined:
+		return true
+	case TransferRequestStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TransferResultOutcome.
 const (
+	TransferOutcomeRequested   TransferResultOutcome = "requested"
 	TransferOutcomeTransferred TransferResultOutcome = "transferred"
 )
 
 // Valid indicates whether the value is a known member of the TransferResultOutcome enum.
 func (e TransferResultOutcome) Valid() bool {
 	switch e {
+	case TransferOutcomeRequested:
+		return true
 	case TransferOutcomeTransferred:
 		return true
 	default:
@@ -1765,6 +1804,12 @@ func (e ListTeamsParamsMatch) Valid() bool {
 	}
 }
 
+// AcceptTransferRequestRequest defines model for AcceptTransferRequestRequest.
+type AcceptTransferRequestRequest struct {
+	// Fingerprint The fingerprint of the Transfer request's preview.
+	Fingerprint string `json:"fingerprint"`
+}
+
 // Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
 type Account struct {
 	DisplayName string `json:"displayName"`
@@ -2039,6 +2084,10 @@ type AppRegistrationDetail struct {
 	// back to Entra. A Note nobody has written has version 0 and an empty
 	// body.
 	Note Note `json:"note"`
+
+	// PendingTransfer Its pending Transfer request, which every Organization member
+	// may see on its page, or null if it has none.
+	PendingTransfer *TransferRequest `json:"pendingTransfer"`
 
 	// RotationPropagationWaitSeconds How long a rotation waits, after it creates a client secret,
 	// before it writes the value to Key Vault, so that Entra accepts it
@@ -2413,7 +2462,7 @@ type BulkActionItem struct {
 	// Message What was done, or why not, in one line.
 	Message *string `json:"message,omitempty"`
 
-	// Name The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team.
+	// Name The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams.
 	Name string `json:"name"`
 
 	// NextTryAt When it's tried again, while it waits to be.
@@ -2556,7 +2605,9 @@ type BulkActionSkip struct {
 	// Team, or whoever asked to join, gone; for an Approve, of a claim
 	// request, `connection_app_registration`, `already_claimed` or
 	// `deleted_in_entra`, and of a Membership request,
-	// `already_on_team`; for a Cancel, `not_requester`. For a Delete
+	// `already_on_team`; for a Cancel, `not_requester`; and for any of
+	// them, as it was prepared, `transfer_request`: a Transfer request,
+	// which is accepted, declined or cancelled on its own. For a Delete
 	// of Teams: as it was prepared, `forbidden`, when the person isn't
 	// a Team owner of it or an Organization admin; or as it ran,
 	// `already_deleted`, when someone else deleted it first. A person
@@ -3130,6 +3181,12 @@ type DecideClaimRequestRequest struct {
 // DecideMembershipRequestRequest defines model for DecideMembershipRequestRequest.
 type DecideMembershipRequestRequest struct {
 	// Reason Optional. Why, for the requester.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// DeclineTransferRequestRequest defines model for DeclineTransferRequestRequest.
+type DeclineTransferRequestRequest struct {
+	// Reason An optional reason, for the giving Team's Team owners.
 	Reason *string `json:"reason,omitempty"`
 }
 
@@ -4762,13 +4819,17 @@ type RequestList struct {
 	Total int `json:"total"`
 }
 
-// RequestListItem A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set.
+// RequestListItem A claim request, a Membership request or a Transfer request, as the lists by kind give it. Only the one of its kind is set.
 type RequestListItem struct {
 	ClaimRequest *ClaimRequest `json:"claimRequest,omitempty"`
 	Kind         RequestKind   `json:"kind"`
 
 	// MembershipRequest An Organization member's request to join a Team as a Team member.
 	MembershipRequest *MembershipRequest `json:"membershipRequest,omitempty"`
+
+	// TransferRequest A Transfer request: a Team asking another Team to take an app
+	// registration it claims (#408).
+	TransferRequest *TransferRequest `json:"transferRequest,omitempty"`
 }
 
 // RequestListQuery The Requests view's tab, filters and search: the query parameters of
@@ -5910,6 +5971,10 @@ type TransferAppRegistrationRequest struct {
 	// Fingerprint The preview's fingerprint.
 	Fingerprint string `json:"fingerprint"`
 
+	// Note For a Transfer request, an optional note to the receiving Team's
+	// Team owners. Ignored for a transfer at once.
+	Note *string `json:"note,omitempty"`
+
 	// TeamId The receiving Team.
 	TeamId openapi_types.UUID `json:"teamId"`
 }
@@ -5976,23 +6041,80 @@ type TransferPreview struct {
 	Fingerprint string   `json:"fingerprint"`
 	FromTeam    TeamName `json:"fromTeam"`
 
-	// Immediate Whether you may transfer it at once, as you can manage both Teams. Always true until Transfer requests come.
-	Immediate bool     `json:"immediate"`
-	ToTeam    TeamName `json:"toTeam"`
+	// Immediate Whether you may transfer it at once, as you can manage both
+	// Teams; otherwise confirming sends a Transfer request. Always true
+	// for a Transfer request's preview, for whoever may accept it.
+	Immediate bool `json:"immediate"`
+
+	// SettingsShown Whether it shows what the receiving Team's defaults, Locks and
+	// vault sharing do to each binding. False for someone who would
+	// send a Transfer request, as they can't manage the receiving
+	// Team: each binding's `changes` is then empty, `vaultShared`
+	// null, and `blocked` empty, and the receiving Team sees them
+	// when it accepts.
+	SettingsShown bool     `json:"settingsShown"`
+	ToTeam        TeamName `json:"toTeam"`
 }
+
+// TransferRequest A Transfer request: a Team asking another Team to take an app
+// registration it claims (#408).
+type TransferRequest struct {
+	AppRegistration ClaimRequestAppRegistration `json:"appRegistration"`
+
+	// Automatic Whether Lookout cancelled it, because the app registration was
+	// released or dropped, or either Team was deleted.
+	Automatic bool `json:"automatic"`
+
+	// CanCancel Whether the signed-in Account may cancel it now, as its sender, a Team owner of the giving Team or an Organization admin, while it's pending.
+	CanCancel bool `json:"canCancel"`
+
+	// CanDecide Whether the signed-in Account may accept or decline it now, as a Team owner of the receiving Team or an Organization admin, while it's pending.
+	CanDecide bool      `json:"canDecide"`
+	CreatedAt time.Time `json:"createdAt"`
+
+	// DecidedAt When it was accepted, declined or cancelled. Null while it's pending.
+	DecidedAt *time.Time `json:"decidedAt"`
+
+	// DecidedBy Who it was. Null if nobody was, or their Account is gone.
+	DecidedBy *ClaimRequestAccount `json:"decidedBy"`
+	FromTeam  ClaimRequestTeam     `json:"fromTeam"`
+	Id        openapi_types.UUID   `json:"id"`
+
+	// Note The sender's note to the receiving Team, if they wrote one.
+	Note *string `json:"note"`
+
+	// Reason Why it was declined, if anyone said, or what cancelled it automatically.
+	Reason *string `json:"reason"`
+
+	// RequestedBy Who it was. Null if nobody was, or their Account is gone.
+	RequestedBy *ClaimRequestAccount  `json:"requestedBy"`
+	Status      TransferRequestStatus `json:"status"`
+	ToTeam      ClaimRequestTeam      `json:"toTeam"`
+}
+
+// TransferRequestStatus defines model for TransferRequestStatus.
+type TransferRequestStatus string
 
 // TransferResult defines model for TransferResult.
 type TransferResult struct {
 	AppRegistration AppRegistrationDetail `json:"appRegistration"`
 
-	// Bindings How many Rotation bindings moved with it.
+	// Bindings How many Rotation bindings moved with it, or would, for a Transfer request.
 	Bindings int `json:"bindings"`
 
-	// Outcome `transferred`: the receiving Team claims it now.
+	// Outcome `transferred`: the receiving Team claims it now. `requested`: a
+	// Transfer request was sent, and nothing changes until the
+	// receiving Team accepts it.
 	Outcome TransferResultOutcome `json:"outcome"`
+
+	// TransferRequest A Transfer request: a Team asking another Team to take an app
+	// registration it claims (#408).
+	TransferRequest *TransferRequest `json:"transferRequest,omitempty"`
 }
 
-// TransferResultOutcome `transferred`: the receiving Team claims it now.
+// TransferResultOutcome `transferred`: the receiving Team claims it now. `requested`: a
+// Transfer request was sent, and nothing changes until the
+// receiving Team accepts it.
 type TransferResultOutcome string
 
 // TransferValueChange One of a Rotation binding's values that a transfer changes: as it is
@@ -6412,6 +6534,9 @@ type SubscriptionId = openapi_types.UUID
 
 // TeamId defines model for TeamId.
 type TeamId = openapi_types.UUID
+
+// TransferRequestId defines model for TransferRequestId.
+type TransferRequestId = openapi_types.UUID
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -6906,10 +7031,10 @@ type ListRequestsParams struct {
 	// Tab Which requests. To decide when left out.
 	Tab *RequestTab `form:"tab,omitempty" json:"tab,omitempty"`
 
-	// Kind Only requests of this kind. Both when left out.
+	// Kind Only requests of this kind. Every kind when left out.
 	Kind *RequestKindFilter `form:"kind,omitempty" json:"kind,omitempty"`
 
-	// TeamId Only claim requests for this Team, and requests to join it.
+	// TeamId Only claim requests for this Team, requests to join it, and Transfer requests from it or to it.
 	TeamId *RequestTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
 
 	// Q Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
@@ -6931,10 +7056,10 @@ type ListRequestsParams struct {
 
 // CountRequestsParams defines parameters for CountRequests.
 type CountRequestsParams struct {
-	// Kind Only requests of this kind. Both when left out.
+	// Kind Only requests of this kind. Every kind when left out.
 	Kind *RequestKindFilter `form:"kind,omitempty" json:"kind,omitempty"`
 
-	// TeamId Only claim requests for this Team, and requests to join it.
+	// TeamId Only claim requests for this Team, requests to join it, and Transfer requests from it or to it.
 	TeamId *RequestTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
 
 	// Q Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
@@ -7222,6 +7347,12 @@ type SetTeamRotationDefaultsJSONRequestBody = SetTeamRotationDefaultsRequest
 
 // SetOrganizationTimeZoneJSONRequestBody defines body for SetOrganizationTimeZone for application/json ContentType.
 type SetOrganizationTimeZoneJSONRequestBody = OrganizationTimeZone
+
+// AcceptTransferRequestJSONRequestBody defines body for AcceptTransferRequest for application/json ContentType.
+type AcceptTransferRequestJSONRequestBody = AcceptTransferRequestRequest
+
+// DeclineTransferRequestJSONRequestBody defines body for DeclineTransferRequest for application/json ContentType.
+type DeclineTransferRequestJSONRequestBody = DeclineTransferRequestRequest
 
 // GrantPlatformOperatorJSONRequestBody defines body for GrantPlatformOperator for application/json ContentType.
 type GrantPlatformOperatorJSONRequestBody = GrantPlatformOperatorRequest
@@ -7654,6 +7785,18 @@ type ServerInterface interface {
 	// SetOrganizationTimeZone Change the Organization's time zone
 	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
 	SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// AcceptTransferRequest Accept a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept)
+	AcceptTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId)
+	// CancelTransferRequest Cancel a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel)
+	CancelTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId)
+	// DeclineTransferRequest Decline a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline)
+	DeclineTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId)
+	// PreviewTransferRequest Preview accepting a Transfer request
+	// (GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview)
+	PreviewTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId)
 	// ListUnregisteredVaults List the unregistered vaults in use
 	// (GET /api/v1/orgs/{orgSlug}/unregistered-vaults)
 	ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListUnregisteredVaultsParams)
@@ -13909,6 +14052,146 @@ func (siw *ServerInterfaceWrapper) SetOrganizationTimeZone(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// AcceptTransferRequest operation middleware
+func (siw *ServerInterfaceWrapper) AcceptTransferRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "transferRequestId" -------------
+	var transferRequestId TransferRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "transferRequestId", r.PathValue("transferRequestId"), &transferRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "transferRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptTransferRequest(w, r, orgSlug, transferRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelTransferRequest operation middleware
+func (siw *ServerInterfaceWrapper) CancelTransferRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "transferRequestId" -------------
+	var transferRequestId TransferRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "transferRequestId", r.PathValue("transferRequestId"), &transferRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "transferRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelTransferRequest(w, r, orgSlug, transferRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineTransferRequest operation middleware
+func (siw *ServerInterfaceWrapper) DeclineTransferRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "transferRequestId" -------------
+	var transferRequestId TransferRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "transferRequestId", r.PathValue("transferRequestId"), &transferRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "transferRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineTransferRequest(w, r, orgSlug, transferRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewTransferRequest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewTransferRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "transferRequestId" -------------
+	var transferRequestId TransferRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "transferRequestId", r.PathValue("transferRequestId"), &transferRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "transferRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewTransferRequest(w, r, orgSlug, transferRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListUnregisteredVaults operation middleware
 func (siw *ServerInterfaceWrapper) ListUnregisteredVaults(w http.ResponseWriter, r *http.Request) {
 
@@ -14336,6 +14619,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", wrapper.CancelClaimRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview", wrapper.PreviewTransferRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept", wrapper.AcceptTransferRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline", wrapper.DeclineTransferRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel", wrapper.CancelTransferRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests", wrapper.ListMembershipRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", wrapper.ApproveMembershipRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", wrapper.DenyMembershipRequest)
@@ -17654,6 +17941,23 @@ func (response TransferAppRegistration413JSONResponse) VisitTransferAppRegistrat
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferAppRegistration429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TransferAppRegistration429JSONResponse) VisitTransferAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -27109,6 +27413,380 @@ func (response SetOrganizationTimeZone413JSONResponse) VisitSetOrganizationTimeZ
 	return err
 }
 
+type AcceptTransferRequestRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	TransferRequestId TransferRequestId `json:"transferRequestId"`
+	Body              *AcceptTransferRequestJSONRequestBody
+}
+
+type AcceptTransferRequestResponseObject interface {
+	VisitAcceptTransferRequestResponse(w http.ResponseWriter) error
+}
+
+type AcceptTransferRequest200JSONResponse TransferResult
+
+func (response AcceptTransferRequest200JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AcceptTransferRequest400JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AcceptTransferRequest401JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AcceptTransferRequest403JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AcceptTransferRequest404JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AcceptTransferRequest409JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptTransferRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response AcceptTransferRequest413JSONResponse) VisitAcceptTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequestRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	TransferRequestId TransferRequestId `json:"transferRequestId"`
+}
+
+type CancelTransferRequestResponseObject interface {
+	VisitCancelTransferRequestResponse(w http.ResponseWriter) error
+}
+
+type CancelTransferRequest200JSONResponse TransferRequest
+
+func (response CancelTransferRequest200JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CancelTransferRequest401JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CancelTransferRequest403JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CancelTransferRequest404JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CancelTransferRequest409JSONResponse) VisitCancelTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequestRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	TransferRequestId TransferRequestId `json:"transferRequestId"`
+	Body              *DeclineTransferRequestJSONRequestBody
+}
+
+type DeclineTransferRequestResponseObject interface {
+	VisitDeclineTransferRequestResponse(w http.ResponseWriter) error
+}
+
+type DeclineTransferRequest200JSONResponse TransferRequest
+
+func (response DeclineTransferRequest200JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeclineTransferRequest400JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeclineTransferRequest401JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeclineTransferRequest403JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeclineTransferRequest404JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeclineTransferRequest409JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineTransferRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response DeclineTransferRequest413JSONResponse) VisitDeclineTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequestRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	TransferRequestId TransferRequestId `json:"transferRequestId"`
+}
+
+type PreviewTransferRequestResponseObject interface {
+	VisitPreviewTransferRequestResponse(w http.ResponseWriter) error
+}
+
+type PreviewTransferRequest200JSONResponse TransferPreview
+
+func (response PreviewTransferRequest200JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewTransferRequest401JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewTransferRequest403JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewTransferRequest404JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTransferRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewTransferRequest409JSONResponse) VisitPreviewTransferRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListUnregisteredVaultsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Params  ListUnregisteredVaultsParams
@@ -28087,6 +28765,18 @@ type StrictServerInterface interface {
 	// SetOrganizationTimeZone Change the Organization's time zone
 	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
 	SetOrganizationTimeZone(ctx context.Context, request SetOrganizationTimeZoneRequestObject) (SetOrganizationTimeZoneResponseObject, error)
+	// AcceptTransferRequest Accept a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept)
+	AcceptTransferRequest(ctx context.Context, request AcceptTransferRequestRequestObject) (AcceptTransferRequestResponseObject, error)
+	// CancelTransferRequest Cancel a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel)
+	CancelTransferRequest(ctx context.Context, request CancelTransferRequestRequestObject) (CancelTransferRequestResponseObject, error)
+	// DeclineTransferRequest Decline a Transfer request
+	// (POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline)
+	DeclineTransferRequest(ctx context.Context, request DeclineTransferRequestRequestObject) (DeclineTransferRequestResponseObject, error)
+	// PreviewTransferRequest Preview accepting a Transfer request
+	// (GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview)
+	PreviewTransferRequest(ctx context.Context, request PreviewTransferRequestRequestObject) (PreviewTransferRequestResponseObject, error)
 	// ListUnregisteredVaults List the unregistered vaults in use
 	// (GET /api/v1/orgs/{orgSlug}/unregistered-vaults)
 	ListUnregisteredVaults(ctx context.Context, request ListUnregisteredVaultsRequestObject) (ListUnregisteredVaultsResponseObject, error)
@@ -32334,6 +33024,128 @@ func (sh *strictHandler) SetOrganizationTimeZone(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationTimeZoneResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcceptTransferRequest operation middleware
+func (sh *strictHandler) AcceptTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId) {
+	var request AcceptTransferRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TransferRequestId = transferRequestId
+
+	var body AcceptTransferRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptTransferRequest(ctx, request.(AcceptTransferRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptTransferRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptTransferRequestResponseObject); ok {
+		if err := validResponse.VisitAcceptTransferRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelTransferRequest operation middleware
+func (sh *strictHandler) CancelTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId) {
+	var request CancelTransferRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TransferRequestId = transferRequestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelTransferRequest(ctx, request.(CancelTransferRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelTransferRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelTransferRequestResponseObject); ok {
+		if err := validResponse.VisitCancelTransferRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeclineTransferRequest operation middleware
+func (sh *strictHandler) DeclineTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId) {
+	var request DeclineTransferRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TransferRequestId = transferRequestId
+
+	var body DeclineTransferRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeclineTransferRequest(ctx, request.(DeclineTransferRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeclineTransferRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeclineTransferRequestResponseObject); ok {
+		if err := validResponse.VisitDeclineTransferRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewTransferRequest operation middleware
+func (sh *strictHandler) PreviewTransferRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, transferRequestId TransferRequestId) {
+	var request PreviewTransferRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TransferRequestId = transferRequestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewTransferRequest(ctx, request.(PreviewTransferRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewTransferRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewTransferRequestResponseObject); ok {
+		if err := validResponse.VisitPreviewTransferRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

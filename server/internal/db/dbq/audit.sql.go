@@ -102,39 +102,45 @@ WHERE r.organization_id = $1::uuid AND r.id = ANY ($13::uuid[])
   AND ($14::boolean OR r.requested_by = $2::uuid
        OR r.team_id IN (SELECT team_id FROM mine))
 UNION ALL
+SELECT 'transfer_request', r.id::text
+FROM transfer_requests r
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($15::uuid[])
+  AND ($14::boolean OR r.requested_by = $2::uuid
+       OR r.from_team_id IN (SELECT team_id FROM mine) OR r.to_team_id IN (SELECT team_id FROM mine))
+UNION ALL
 SELECT 'membership_request', r.id::text
 FROM membership_requests r
-WHERE r.organization_id = $1::uuid AND r.id = ANY ($15::uuid[])
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($16::uuid[])
   AND ($14::boolean OR r.requested_by = $2::uuid
        OR r.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
 UNION ALL
 SELECT 'invitation', id::text
 FROM invitations
-WHERE organization_id = $1::uuid AND id = ANY ($16::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($17::uuid[])
 UNION ALL
 SELECT 'extra_address', x.id::text
 FROM team_extra_addresses x
-WHERE x.organization_id = $1::uuid AND x.id = ANY ($17::uuid[])
+WHERE x.organization_id = $1::uuid AND x.id = ANY ($18::uuid[])
   AND ($14::boolean OR x.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
 UNION ALL
 SELECT 'extra_address', id::text
 FROM organization_digest_extra_addresses
-WHERE organization_id = $1::uuid AND id = ANY ($17::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($18::uuid[])
   AND $14::boolean
 UNION ALL
 SELECT 'team_settings', t.id::text
 FROM teams t
-WHERE t.organization_id = $1::uuid AND t.id = ANY ($18::uuid[])
+WHERE t.organization_id = $1::uuid AND t.id = ANY ($19::uuid[])
   AND ($14::boolean OR t.id IN (SELECT team_id FROM mine))
 UNION ALL
 SELECT 'subscription', id::text
 FROM subscriptions
-WHERE organization_id = $1::uuid AND id = ANY ($19::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($20::uuid[])
   AND account_id = $2::uuid
 UNION ALL
 SELECT 'bulk_action', id::text
 FROM bulk_actions
-WHERE organization_id = $1::uuid AND id = ANY ($20::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($21::uuid[])
   AND ($14::boolean OR account_id = $2::uuid)
 `
 
@@ -153,6 +159,7 @@ type ListAuditObjectsParams struct {
 	ClientSecretKeyIds             []uuid.UUID
 	ClaimRequestIds                []uuid.UUID
 	Admin                          bool
+	TransferRequestIds             []uuid.UUID
 	MembershipRequestIds           []uuid.UUID
 	InvitationIds                  []uuid.UUID
 	ExtraAddressIds                []uuid.UUID
@@ -177,7 +184,8 @@ type ListAuditObjectsRow struct {
 // Package audit asks an Organization admin's kinds only for one (admin).
 // The kinds below whose reader depends on the object are checked here,
 // against the reader's Teams, read once (mine): a claim request for its
-// Team's members and its requester, a Membership request for its Team's
+// Team's members and its requester, a Transfer request for either of its
+// Teams' members and its sender, a Membership request for its Team's
 // owners and its requester, as the Requests list shows them; a Team's
 // settings, its Defaults and its digest, for its members; a Team's extra
 // address for its owners; a Subscription only for the member whose it is;
@@ -200,6 +208,7 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 		arg.ClientSecretKeyIds,
 		arg.ClaimRequestIds,
 		arg.Admin,
+		arg.TransferRequestIds,
 		arg.MembershipRequestIds,
 		arg.InvitationIds,
 		arg.ExtraAddressIds,

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -46,7 +47,8 @@ type failingReleaser struct{}
 
 var errReleaseFailed = errors.New("release failed")
 
-func (failingReleaser) ReleaseTeam(ctx context.Context, q *dbq.Queries, _ audit.Actor, orgID, teamID uuid.UUID, _ *uuid.UUID) error {
+func (failingReleaser) ReleaseTeam(ctx context.Context, _ pgx.Tx, q *dbq.Queries, m tenancy.Membership, _ audit.Actor, teamID uuid.UUID, _ *uuid.UUID) error {
+	orgID := m.OrgID
 	ids, err := q.ListTeamClaimsForUpdate(ctx, dbq.ListTeamClaimsForUpdateParams{OrganizationID: orgID, TeamID: teamID})
 	if err != nil {
 		return err

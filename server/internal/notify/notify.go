@@ -80,6 +80,15 @@ const (
 	// Team, one event each: it's a change of who's responsible, not a
 	// client secret's event, so it's in no Opt-out group.
 	KindAppRegistrationTransferred Kind = "app_registration_transferred"
+	// KindTransferRequestSubmitted is a Team owner of the Team that claims
+	// an app registration asking another Team to take it (#408). It goes to
+	// the receiving Team's Team owners, outside every Opt-out group, as a
+	// transfer's own email does.
+	KindTransferRequestSubmitted Kind = "transfer_request_submitted"
+	// KindTransferRequestDecided is a Transfer request being declined, or
+	// cancelled by Lookout. It goes to the giving Team's Team owners. An
+	// accepted one sends KindAppRegistrationTransferred instead.
+	KindTransferRequestDecided Kind = "transfer_request_decided"
 	// KindRotated is a Rotation binding's client secret being rotated. It
 	// goes to the owning Team's members and the binding's extra
 	// recipients.

@@ -220,11 +220,18 @@ var auditRules = map[string]auditRule{
 		audit.TeamMemberAdded, audit.MembershipRequestApproved),
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve (own, where the persona may ask)": writes(actsAsTeamManager,
 		audit.TeamMemberAdded, audit.MembershipRequestApproved),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (a member's)":                               writes(actsAsTeamManager, audit.MembershipRequestDenied),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":           writes(actsAsTeamManager, audit.MembershipRequestDenied),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)":         writes(actsAsMember, audit.MembershipRequestCancelled),
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer":                                            writes(actsAsTeamManager, audit.AppRegistrationTransferred),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (a member's)":                       writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":   writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)": writes(actsAsMember, audit.MembershipRequestCancelled),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                     writes(actsAsTeamManager, audit.AppRegistrationReleased),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer":                                    writes(actsAsTeamManager, audit.AppRegistrationTransferred),
+	// A Transfer request's receiving Team's owners, or an Organization
+	// admin as one, accept or decline it; accepting transfers it too. An
+	// Organization admin cancels it as one of the giving Team's.
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": writes(actsAsTeamManager,
+		audit.TransferRequestAccepted, audit.AppRegistrationTransferred),
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline":                                             writes(actsAsTeamManager, audit.TransferRequestDeclined),
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel":                                              writes(actsAsTeamManager, audit.TransferRequestCancelled),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                            writes(actsAsTeamManager, audit.ExemptionSet),
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                         writes(actsAsTeamManager, audit.ExemptionRemoved),
@@ -291,7 +298,10 @@ var auditRules = map[string]auditRule{
 // auditExtras check the ones marked here; the rest name the test that
 // asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
-	audit.InvitationAccepted: "auditExtras",
+	// The role matrix's transfers are by someone who manages both Teams;
+	// a Transfer request's sender can't manage the receiving Team.
+	audit.TransferRequestSubmitted: "TestTransferRequest",
+	audit.InvitationAccepted:       "auditExtras",
 	// The role matrix sets each exemption afresh; changing one needs one.
 	audit.ExemptionChanged: "TestExemptions",
 	// The role matrix's bindings have no extra addresses.

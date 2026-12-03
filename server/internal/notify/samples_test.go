@@ -311,6 +311,24 @@ func samples() []sample {
 	transferredBare := transferredTo
 	transferredBare.Bindings, transferredBare.Exemptions, transferredBare.ChangedBindings = 0, 0, 0
 
+	// A Transfer request, with a note and without one, and how it ends
+	// without a transfer: declined with a reason, or cancelled by Lookout.
+	transferAsked := TransferRequestSubmittedData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		RequestedBy: "Sam Rivera", Bindings: 3, Exemptions: 1,
+		Note:        "Payments runs the reconciliation job now; the platform team handed it over in October.",
+		RequestsURL: sampleBaseURL + "/o/contoso/requests",
+	}
+	transferAskedBare := transferAsked
+	transferAskedBare.Bindings, transferAskedBare.Exemptions, transferAskedBare.Note = 0, 0, ""
+	transferDeclined := TransferRequestDecidedData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		DecidedBy: "Alex Morgan", Reason: "We don't run this service.", AppRegistrationURL: sampleAppRegURL,
+	}
+	transferCancelled := transferDeclined
+	transferCancelled.Automatic, transferCancelled.DecidedBy = true, ""
+	transferCancelled.Reason = "The Payments Team was deleted."
+
 	claimDecided := ClaimRequestDecidedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
 		Approved: true, DecidedBy: "Alex Morgan", AppRegistrationURL: sampleAppRegURL,
@@ -525,6 +543,10 @@ func samples() []sample {
 		{"app_registration_transferred_to", KindAppRegistrationTransferred, transferredTo},
 		{"app_registration_transferred_from", KindAppRegistrationTransferred, transferredFrom},
 		{"app_registration_transferred_bare", KindAppRegistrationTransferred, transferredBare},
+		{"transfer_request_submitted", KindTransferRequestSubmitted, transferAsked},
+		{"transfer_request_submitted_bare", KindTransferRequestSubmitted, transferAskedBare},
+		{"transfer_request_declined", KindTransferRequestDecided, transferDeclined},
+		{"transfer_request_cancelled", KindTransferRequestDecided, transferCancelled},
 		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
 		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},

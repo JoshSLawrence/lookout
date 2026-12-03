@@ -303,6 +303,19 @@ var roleMatrix = []matrixRow{
 	// Team owner, or an Organization admin.
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", expect: teamOwners},
+	// A Transfer request from another Team's owner to the Team (#408):
+	// its Team owners and Organization admins accept or decline it, and
+	// its Team members see it but can't; to anyone on neither Team it
+	// doesn't exist. Its sender, the other Team's owners and Organization
+	// admins cancel it: not the receiving Team.
+	{op: "GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel",
+		expect: inOrg(transferRequestNotFound, forbidden, forbidden, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
 	// Exemptions, set and removed by the claiming Team's owners (D4).
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},
@@ -441,8 +454,9 @@ var roleMatrix = []matrixRow{
 }
 
 var (
-	claimRequestNotFound = outcome{status: http.StatusNotFound, code: "claim_request_not_found"}
-	subscriptionNotFound = outcome{status: http.StatusNotFound, code: "subscription_not_found"}
+	claimRequestNotFound    = outcome{status: http.StatusNotFound, code: "claim_request_not_found"}
+	transferRequestNotFound = outcome{status: http.StatusNotFound, code: "transfer_request_not_found"}
+	subscriptionNotFound    = outcome{status: http.StatusNotFound, code: "subscription_not_found"}
 
 	membershipRequestNotFound = outcome{status: http.StatusNotFound, code: "membership_request_not_found"}
 	alreadyTeamMember         = outcome{status: http.StatusConflict, code: "already_team_member"}

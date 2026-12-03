@@ -85,6 +85,8 @@ var unpagedLists = map[string]unpaged{
 	"getAppRegistration bindings":             {kind: small, why: "one app registration's Rotation bindings, at most one a client secret"},
 	"previewAppRegistrationTransfer bindings": {kind: small, why: "one app registration's Rotation bindings, as getAppRegistration lists them"},
 	"previewAppRegistrationTransfer blocked":  {kind: small, why: "some of one app registration's Rotation bindings"},
+	"previewTransferRequest bindings":         {kind: small, why: "one app registration's Rotation bindings, as getAppRegistration lists them"},
+	"previewTransferRequest blocked":          {kind: small, why: "some of one app registration's Rotation bindings"},
 	"getAppRegistration clientSecretNotes":    {kind: small, why: "the Notes on one app registration's client secrets"},
 	"getRotationBinding supersededClientSecrets": {kind: small,
 		why: "the client secrets one Rotation binding replaced, until they expire"},

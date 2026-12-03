@@ -174,9 +174,10 @@ func TestTransfer(t *testing.T) {
 	}
 }
 
-// TestTransferAuthorization covers who may transfer: someone who can
-// manage both Teams. Someone who manages only the claiming Team sees the
-// preview, which says they can't transfer at once, and is refused.
+// TestTransferAuthorization covers who may transfer at once: someone who
+// can manage both Teams. Someone who manages only the claiming Team sees
+// the preview as a Transfer request's sender, which says they can't
+// transfer at once.
 func TestTransferAuthorization(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -186,10 +187,14 @@ func TestTransferAuthorization(t *testing.T) {
 	wantError(t, h.get(o.dana.Client, transferPreviewPath(o.hr.Id, o.ops.Id)), http.StatusForbidden, "forbidden")
 	wantError(t, o.transfer(o.dana, o.hr.Id, o.ops.Id, "x"), http.StatusForbidden, "forbidden")
 	// Blake owns only Payments: not the receiving Team, whose defaults,
-	// Locks and vault sharing the preview would show him.
-	wantError(t, h.get(o.blake.Client, transferPreviewPath(o.hr.Id, o.ops.Id)), http.StatusForbidden, "receiving_team_forbidden")
+	// Locks and vault sharing the preview doesn't show him, and to which he
+	// can only send a Transfer request (TestTransferRequest). The full
+	// preview's fingerprint isn't his.
+	if p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id); p.Immediate || p.SettingsShown {
+		t.Errorf("the preview of someone who can't manage the receiving Team: %+v", p)
+	}
 	p := o.transferPreview(o.avery, o.hr.Id, o.ops.Id)
-	wantError(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusForbidden, "receiving_team_forbidden")
+	wantError(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusConflict, "transfer_changed")
 	// Not to its own Team, nor one that doesn't exist; nor an app
 	// registration nobody claims.
 	wantError(t, h.get(o.blake.Client, transferPreviewPath(o.hr.Id, o.payments.Id)), http.StatusBadRequest, "bad_request")
@@ -310,7 +315,7 @@ func TestCleanUpExpiredRecordWaitsForNoChange(t *testing.T) {
 		change func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, fingerprint string) error
 	}{
 		{"a transfer", "app_registration.transferred", func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, fingerprint string) error {
-			_, err := svc.Transfer(context.Background(), m, o.build.Id, o.ops.Id, fingerprint)
+			_, err := svc.Transfer(context.Background(), m, o.build.Id, o.ops.Id, fingerprint, "")
 			return err
 		}},
 		{"a release", "app_registration.released", func(svc *claims.Service, m tenancy.Membership, o *bindingsOrg, _ string) error {

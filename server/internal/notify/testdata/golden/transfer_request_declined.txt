@@ -1,0 +1,24 @@
+Lookout · Contoso
+
+The Payments Team declined Fabrikam Connector
+=============================================
+
+Declined · Platform Engineering Team · Fabrikam Connector
+
+Alex Morgan declined the request to transfer the app registration
+Fabrikam Connector from the Platform Engineering Team to the Payments
+Team. The Platform Engineering Team keeps it, with its Rotation bindings
+and exemptions.
+
+Reason:
+We don't run this service.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

@@ -27,6 +27,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
@@ -765,6 +766,7 @@ func TestBulkDecideMigrationGoesDownAndUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	regrant(h)
 	if n := h.count(`SELECT count(*) FROM bulk_actions WHERE action LIKE 'requests.%'`); n != 0 {
 		t.Errorf("%d actions on requests kept across going down, want none", n)
 	}
@@ -780,6 +782,17 @@ func TestBulkDecideMigrationGoesDownAndUp(t *testing.T) {
 	h.runBulk(h.bulkRunner(), d.Id)
 	if got := h.bulkAction(o.avery, d.Id); got.Counts.Done != 1 {
 		t.Errorf("after the migration: %+v", got.Counts)
+	}
+}
+
+// regrant gives the app role its privileges again after a test migrates
+// down and up, as db.Migrate does after every migration: a table a
+// migration drops going down and creates again going up, such as
+// transfer_requests (00081), comes back with none.
+func regrant(h *harness) {
+	h.t.Helper()
+	if err := db.GrantAppRole(h.t.Context(), h.db.Owner, h.db.AppRole); err != nil {
+		h.t.Fatal(err)
 	}
 }
 
