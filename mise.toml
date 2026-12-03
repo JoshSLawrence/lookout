@@ -69,11 +69,11 @@ description = "Generate the Go server interface from openapi.yaml"
 dir = "server"
 run = "oapi-codegen -config oapi-codegen.yaml ../openapi.yaml"
 
-# go:embed can't reach outside the module, so the tests embed this copy.
+# go:embed can't reach outside the module, so the API and the tests embed this copy.
 # It's plain YAML, so secret scanning reads it as text.
 [tasks."gen:spec"]
-description = "Copy openapi.yaml into the server module for the tests to embed"
-run = "cp openapi.yaml server/internal/apitest/openapi.yaml"
+description = "Copy openapi.yaml into the server module, for the API and the tests to embed"
+run = "cp openapi.yaml server/internal/apispec/openapi.yaml"
 
 [tasks."gen:sqlc"]
 description = "Generate Go from the SQL queries"

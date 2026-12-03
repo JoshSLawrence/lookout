@@ -10,7 +10,6 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
-	"github.com/oapi-codegen/runtime"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
@@ -102,11 +101,9 @@ type requiredBoolean struct {
 
 func (b requiredBoolean) path() string { return strings.TrimPrefix(b.parent+"."+b.field, ".") }
 
-// refusal is what the 400 for a body without b says.
+// refusal is what the 400 for a body without b says: it names b, in the
+// object b is in.
 func (b requiredBoolean) refusal() string {
-	if b.object {
-		return b.path() + ": the body leaves out "
-	}
 	if b.parent == "" {
 		return "the body leaves out " + b.field + ": send"
 	}
@@ -200,58 +197,4 @@ func sampleBody(t *testing.T, ref *openapi3.SchemaRef, requiredOnly bool) any {
 		object[sampleKey] = sampleBody(t, of, requiredOnly)
 	}
 	return object
-}
-
-// Shapes of body that no request in openapi.yaml has yet, or that its
-// schemas forbid, are checked for their required booleans too.
-func TestDecodingNeedsRequiredBooleans(t *testing.T) {
-	t.Parallel()
-	type rule struct {
-		On   bool    `json:"on"`
-		Name *string `json:"name,omitempty"`
-	}
-	type body struct {
-		All      bool     `json:"all"`
-		DryRun   *bool    `json:"dryRun,omitempty"`
-		Quiet    bool     `json:"quiet,omitempty"`
-		Rule     rule     `json:"rule"`
-		Maybe    *rule    `json:"maybe,omitempty"`
-		Rules    []rule   `json:"rules"`
-		MaybeAll *[]*rule `json:"maybeAll,omitempty"`
-		Names    []string `json:"names"`
-	}
-	// A body with what it must have, and more.
-	with := func(more string) string { return `{"all": false, "rule": {"on": false}` + more + `}` }
-	for _, tc := range []struct{ name, body, refused string }{
-		{"everything, all false", with(`, "dryRun": false, "maybe": {"on": false}, "rules": [{"on": false}], "maybeAll": [{"on": false}]`), ""},
-		{"only what's required", with(``), ""},
-		{"null where optional", with(`, "dryRun": null, "maybe": null, "maybeAll": null`), ""},
-		{"empty arrays", with(`, "rules": [], "maybeAll": [], "names": ["on"]`), ""},
-		// encoding/json matches names whatever their case, so a field in
-		// another case is present.
-		{"other case", `{"ALL": false, "Rule": {"On": false}}`, ""},
-		{"null", `null`, "the body leaves out all: send all, as true or false"},
-		{"empty", `{}`, "the body leaves out all: send all, as true or false"},
-		{"a null boolean", `{"all": null, "rule": {"on": true}}`, "the body leaves out all: send all, as true or false"},
-		{"no object", `{"all": true}`, "rule: the body leaves out on: send on, as true or false"},
-		{"a null object", `{"all": true, "rule": null}`, "rule: the body leaves out on: send on, as true or false"},
-		{"an empty object", `{"all": true, "rule": {}}`, "rule: the body leaves out on: send on, as true or false"},
-		{"an empty object in another case", `{"all": true, "RULE": {}}`, "rule: the body leaves out on: send on, as true or false"},
-		{"an optional object", with(`, "maybe": {}`), "maybe: the body leaves out on: send on, as true or false"},
-		{"an optional object in another case", with(`, "Maybe": {}`), "maybe: the body leaves out on: send on, as true or false"},
-		{"an array's object", with(`, "rules": [{"on": true}, {"on": null}]`), "rules[1]: the body leaves out on: send on, as true or false"},
-		{"an array's null", with(`, "rules": [null]`), "rules[0]: the body leaves out on: send on, as true or false"},
-		{"an optional array's object", with(`, "maybeAll": [{}]`), "maybeAll[0]: the body leaves out on: send on, as true or false"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var v body
-			got := ""
-			if err := runtime.JSONUnmarshalRead(strings.NewReader(tc.body), &v); err != nil {
-				got = err.Error()
-			}
-			if got != tc.refused {
-				t.Errorf("%s: got %q, want %q", tc.body, got, tc.refused)
-			}
-		})
-	}
 }

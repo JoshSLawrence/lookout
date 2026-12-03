@@ -231,20 +231,27 @@ func TestExtraAddressBodiesNameEveryGroup(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mailSettings(&secret)), http.StatusOK)
 	payments := h.createTeam(avery, "contoso", "Payments").Id
 	for body, missing := range map[string]string{
-		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "attention, routine",
-		`{"address": "a@contoso.example", "receives": {}}`:                                                   "attention, digest, routine",
+		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "routine, attention",
+		`{"address": "a@contoso.example", "receives": {}}`:                                                   "digest, routine, attention",
 		`{"address": "a@contoso.example", "receives": {"digest": true, "routine": null, "attention": true}}`: "routine",
 	} {
 		res := h.call(avery, http.MethodPost, extraAddressesOf(payments), json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of attention, digest, routine, as true or false") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}
 	if n := h.count(`SELECT count(*) FROM team_extra_addresses`); n != 0 {
 		t.Fatalf("a refused body added %d extra addresses", n)
 	}
+	// receives may be left out, but not sent as null, which openapi.yaml
+	// doesn't allow.
 	res := h.call(avery, http.MethodPost, extraAddressesOf(payments), json.RawMessage(`{"address": "a@contoso.example", "receives": null}`))
+	wantError(t, res, http.StatusBadRequest, "bad_request")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "the body sends receives as null") {
+		t.Errorf("a null receives: message %q doesn't say it's null", msg)
+	}
+	res = h.call(avery, http.MethodPost, extraAddressesOf(payments), json.RawMessage(`{"address": "a@contoso.example"}`))
 	wantStatus(t, res, http.StatusCreated)
 	x := decode[api.TeamExtraAddressAdded](t, res).ExtraAddress
 	if x.Receives != receives(true, false, false) {
