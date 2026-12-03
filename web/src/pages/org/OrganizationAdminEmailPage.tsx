@@ -349,7 +349,7 @@ function adminExtraAddresses(
 function Blocked({ address }: { address: OrganizationAdminExtraAddress }) {
   if (address.blocked === undefined) return null;
   // Outside the Allowed domains is a problem; an admin's own address isn't,
-  // as the admin gets the email as one, so it's neutral, as a Team's "Now a
+  // as that admin's own choices apply, so it's neutral, as a Team's "Now a
   // Team member" is.
   const [tone, pill, note] =
     address.blocked === "domain"
