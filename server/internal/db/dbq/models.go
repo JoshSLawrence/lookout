@@ -821,3 +821,21 @@ type TeamRotationDefault struct {
 	UpdatedBy                   *uuid.UUID
 	UpdatedAt                   time.Time
 }
+
+type TransferRequest struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	FromTeamID        *uuid.UUID
+	FromTeamName      string
+	ToTeamID          *uuid.UUID
+	ToTeamName        string
+	RequestedBy       *uuid.UUID
+	Note              *string
+	Status            string
+	CreatedAt         time.Time
+	DecidedAt         *time.Time
+	DecidedBy         *uuid.UUID
+	Reason            *string
+	Automatic         bool
+}

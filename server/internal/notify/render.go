@@ -140,6 +140,48 @@ func (d AppRegistrationTransferredData) Changed() string {
 	return many(d.ChangedBindings, "Rotation binding") + " now use the " + d.ToTeam + " Team’s defaults."
 }
 
+// TransferRequestSubmittedData is what the email to the receiving Team's
+// Team owners about a Transfer request says (#408).
+type TransferRequestSubmittedData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	RequestedBy         string `json:"requestedBy"`
+	// Bindings and Exemptions are how many Rotation bindings and
+	// exemptions would move with it.
+	Bindings   int `json:"bindings"`
+	Exemptions int `json:"exemptions"`
+	// Note is the sender's note, or "".
+	Note string `json:"note,omitempty"`
+	// RequestsURL is the Organization's Requests page.
+	RequestsURL string `json:"requestsUrl"`
+}
+
+// Moved says what would move with the app registration: "with 3 Rotation
+// bindings and 1 exemption", or "with no Rotation bindings".
+func (d TransferRequestSubmittedData) Moved() string {
+	return AppRegistrationTransferredData{Bindings: d.Bindings, Exemptions: d.Exemptions}.Moved()
+}
+
+// TransferRequestDecidedData is what the email to the giving Team's Team
+// owners about a declined Transfer request, or one Lookout cancelled,
+// says (#408).
+type TransferRequestDecidedData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	// Automatic is whether Lookout cancelled it; otherwise DecidedBy
+	// declined it.
+	Automatic bool   `json:"automatic"`
+	DecidedBy string `json:"decidedBy,omitempty"`
+	// Reason is the decliner's reason, or why Lookout cancelled it, or "".
+	Reason string `json:"reason,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 // MaxListedAppRegistrations is the most app registrations an email about
 // several lists by name; it counts the rest (bulk-actions.md §8.7).
 const MaxListedAppRegistrations = 20
@@ -879,6 +921,12 @@ var kinds = map[Kind]kind{
 	KindMembershipRequestDecided: parse("membership_request_decided", func() any { return &MembershipRequestDecidedData{} }),
 	KindAppRegistrationTransferred: parse("app_registration_transferred", func() any {
 		return &AppRegistrationTransferredData{}
+	}),
+	KindTransferRequestSubmitted: parse("transfer_request_submitted", func() any {
+		return &TransferRequestSubmittedData{}
+	}),
+	KindTransferRequestDecided: parse("transfer_request_decided", func() any {
+		return &TransferRequestDecidedData{}
 	}),
 	KindRotated:           parse("rotated", func() any { return &RotatedData{} }),
 	KindRotationFailed:    parse("rotation_failed", func() any { return &RotationFailedData{} }),

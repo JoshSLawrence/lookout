@@ -40,7 +40,7 @@ const (
 var ObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetAccount,
 	TargetEntraTenant, TargetKeyVaultConnection, TargetKeyVault, TargetMailConnection,
-	TargetClientSecret, TargetClaimRequest, TargetMembershipRequest, TargetInvitation,
+	TargetClientSecret, TargetClaimRequest, TargetTransferRequest, TargetMembershipRequest, TargetInvitation,
 	ObjectExtraAddress, ObjectTeamSettings, TargetOrganization, TargetSubscription, TargetBulkAction,
 }
 
@@ -49,6 +49,7 @@ var ObjectTypes = []string{
 // registration's page, with its client secrets, a Rotation binding's and a
 // Team's. The rest are offered as ListAuditObjects says, by the reader's
 // part in each: a claim request to its Team's members and its requester, a
+// Transfer request to either of its Teams' members and its sender, a
 // Membership request to its Team's owners and its requester, a Team's
 // settings to its members, a Team's extra address to its owners, a
 // Subscription to the member whose it is, and a bulk action to the member
@@ -58,7 +59,7 @@ var ObjectTypes = []string{
 // the Organization's settings and its digest's extra addresses.
 var MemberObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetClientSecret,
-	TargetClaimRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
+	TargetClaimRequest, TargetTransferRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
 	TargetBulkAction,
 }
 
@@ -83,6 +84,8 @@ var ObjectIDKeys = map[string]string{
 	"keyIds":              TargetClientSecret,
 	"extraAddressId":      ObjectExtraAddress,
 	"membershipRequestId": TargetMembershipRequest,
+	// An accepted Transfer request's transfer names it.
+	"transferRequestId": TargetTransferRequest,
 }
 
 // NotObjectIDKeys are the keys in an entry's details that end in "Id" but
@@ -232,6 +235,7 @@ func objectsOf(ctx context.Context, db dbq.DBTX, orgID, reader uuid.UUID, entrie
 		ClientSecretAppRegistrationIds: secretApps,
 		ClientSecretKeyIds:             secretKeys,
 		ClaimRequestIds:                ids(TargetClaimRequest),
+		TransferRequestIds:             ids(TargetTransferRequest),
 		MembershipRequestIds:           ids(TargetMembershipRequest),
 		InvitationIds:                  ids(TargetInvitation),
 		ExtraAddressIds:                ids(ObjectExtraAddress),

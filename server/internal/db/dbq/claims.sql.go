@@ -295,6 +295,10 @@ WITH recent AS (
     SELECT m.created_at FROM membership_requests m
     WHERE m.organization_id = $2::uuid AND m.requested_by = $3::uuid
       AND m.created_at > now() - make_interval(secs => $1::integer)
+    UNION ALL
+    SELECT t.created_at FROM transfer_requests t
+    WHERE t.organization_id = $2::uuid AND t.requested_by = $3::uuid
+      AND t.created_at > now() - make_interval(secs => $1::integer)
 )
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM
@@ -313,10 +317,10 @@ type GetRecentRequestsByRow struct {
 	RetryAfterSeconds int32
 }
 
-// How many Requests, claim requests and Membership requests together, an
-// Account submitted in the Organization in the last window_secs seconds,
+// How many Requests, claim requests, Membership requests and Transfer
+// requests together, an Account submitted in the Organization in the last window_secs seconds,
 // and how many whole seconds until the oldest of them leaves the window.
-// Both kinds share one budget. A bulk Request counts once, as it started
+// Every kind shares one budget. A bulk Request counts once, as it started
 // (D11), and the claim requests its rows submitted not at all.
 func (q *Queries) GetRecentRequestsBy(ctx context.Context, arg GetRecentRequestsByParams) (GetRecentRequestsByRow, error) {
 	row := q.db.QueryRow(ctx, getRecentRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)

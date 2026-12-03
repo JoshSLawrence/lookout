@@ -165,7 +165,8 @@ var BindingRoutes = map[string]bool{
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
 // that claim, release and transfer app registrations, submit and cancel claim
-// requests, and set and remove exemptions. Any Organization member may
+// requests, decide and cancel Transfer requests, and set and remove
+// exemptions. Any Organization member may
 // reach them, because Team owners needn't be Organization admins: package
 // claims, or package exemptions, authorizes each one,
 // reading the Account's Organization role and Team role inside the
@@ -178,6 +179,13 @@ var ClaimRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/transfer":        true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":  true,
 	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":                true,
+	// Transfer requests are accepted and declined by the receiving Team's
+	// owners, and cancelled by their sender or the giving Team's owners
+	// (package claims).
+	"GET " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/preview":  true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/accept":  true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/decline": true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/cancel":  true,
 	// Exemptions are made under a claim, by the claiming Team's owners
 	// (package exemptions).
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                    true,

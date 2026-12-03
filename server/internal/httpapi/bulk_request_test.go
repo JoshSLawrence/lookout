@@ -474,6 +474,7 @@ func TestBulkRequestMigrationGoesDownAndUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	regrant(h)
 	if n := h.count(`SELECT count(*) FROM bulk_actions WHERE action = $1`, string(bulk.Request)); n != 0 {
 		t.Errorf("%d bulk Requests kept across going down, want none", n)
 	}

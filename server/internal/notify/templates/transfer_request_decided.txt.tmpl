@@ -1,0 +1,17 @@
+{{define "title"}}{{if .Automatic}}The transfer of {{.AppRegistrationName}} to the {{.ToTeam}} Team was cancelled{{else}}The {{.ToTeam}} Team declined {{.AppRegistrationName}}{{end}}{{end}}
+
+{{- define "body" -}}
+{{if .Automatic -}}
+Lookout cancelled the request to transfer the app registration {{.AppRegistrationName}} from the {{.FromTeam}} Team to the {{.ToTeam}} Team.
+{{- else -}}
+{{.DecidedBy}} declined the request to transfer the app registration {{.AppRegistrationName}} from the {{.FromTeam}} Team to the {{.ToTeam}} Team. The {{.FromTeam}} Team keeps it, with its Rotation bindings and exemptions.
+{{- end}}
+{{- if .Reason}}
+
+Reason:
+{{.Reason}}
+{{- end}}
+
+Open the app registration:
+{{.AppRegistrationURL}}
+{{- end}}

@@ -203,7 +203,10 @@ WHERE scope = @scope AND subject_id = @subject_id;
 -- the audit log records of each: bindings lists the bindings deleted, as
 -- a JSON array of {id, vaultUri, keyVaultSecretName}, and team_ids the
 -- Team that claimed it, if one did: an array of none or one, because sqlc
--- can't tell that a column of a CTE in RETURNING may be NULL. Entra keeps a
+-- can't tell that a column of a CTE in RETURNING may be NULL.
+-- pending_transfers lists its pending Transfer requests, which go with it,
+-- as a JSON array of {id, fromTeamId, fromTeam, toTeamId, toTeam}, so the
+-- audit log records each one's cancellation. Entra keeps a
 -- deleted app registration restorable for 30 days; after that Lookout drops
 -- it too.
 WITH doomed AS (
@@ -214,6 +217,13 @@ WITH doomed AS (
     FOR UPDATE SKIP LOCKED
 ), doomed_claims AS (
     SELECT c.app_registration_id, c.team_id FROM claims c WHERE c.app_registration_id IN (SELECT id FROM doomed)
+), doomed_transfers AS (
+    SELECT t.app_registration_id,
+        jsonb_agg(jsonb_build_object('id', t.id, 'fromTeamId', t.from_team_id, 'fromTeam', t.from_team_name,
+            'toTeamId', t.to_team_id, 'toTeam', t.to_team_name) ORDER BY t.created_at, t.id) AS transfers
+    FROM transfer_requests t
+    WHERE t.app_registration_id IN (SELECT id FROM doomed) AND t.status = 'pending'
+    GROUP BY t.app_registration_id
 ), doomed_bindings AS (
     SELECT b.app_registration_id,
         jsonb_agg(jsonb_build_object('id', b.id, 'vaultUri', b.vault_uri, 'keyVaultSecretName', b.key_vault_secret_name)
@@ -226,11 +236,13 @@ DELETE FROM app_registrations
 USING doomed
 LEFT JOIN doomed_bindings ON doomed_bindings.app_registration_id = doomed.id
 LEFT JOIN doomed_claims ON doomed_claims.app_registration_id = doomed.id
+LEFT JOIN doomed_transfers ON doomed_transfers.app_registration_id = doomed.id
 WHERE app_registrations.id = doomed.id
 RETURNING app_registrations.id, app_registrations.organization_id, app_registrations.entra_tenant_id,
     app_registrations.object_id, app_registrations.app_id, app_registrations.display_name,
     app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings,
-    array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids;
+    array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids,
+    coalesce(doomed_transfers.transfers, '[]'::jsonb)::jsonb AS pending_transfers;
 
 -- name: ListEntraTenantsToReread :many
 -- The Entra tenants with at least one app registration, not deleted in

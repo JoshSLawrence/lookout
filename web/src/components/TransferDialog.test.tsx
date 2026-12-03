@@ -4,11 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
-import { setCsrfToken, type AppRegistration, type TransferPreview } from "../api/client";
+import {
+  setCsrfToken,
+  type AppRegistration,
+  type TransferPreview,
+  type TransferRequest,
+} from "../api/client";
 import { contoso, handlers, manyTeams } from "../test/handlers";
 import { trackQueryClient } from "../test/queryClients";
 import { server } from "../test/server";
-import { TransferDialog } from "./Claims";
+import { AcceptTransferDialog, TransferDialog } from "./Claims";
 import { ToastProvider } from "./ui";
 
 /** One of the fixture Teams, by its place, named and owned. */
@@ -35,6 +40,7 @@ function preview(over: Partial<TransferPreview> = {}): TransferPreview {
     fromTeam: { id: payments.id, name: "Payments" },
     toTeam: { id: operations.id, name: "Operations" },
     immediate: true,
+    settingsShown: true,
     fingerprint: "fp1",
     exemptions: 1,
     blocked: [],
@@ -199,6 +205,139 @@ describe("TransferDialog", () => {
         { teamId: operations.id, fingerprint: "fp1" },
         { teamId: operations.id, fingerprint: "fp2" },
       ]);
+    });
+  });
+
+  it("sends a Transfer request, with a note, to a Team the person can't manage, showing none of its settings", async () => {
+    const sent: unknown[] = [];
+    const sender = preview({
+      immediate: false,
+      settingsShown: false,
+      fingerprint: "fp-sender",
+    });
+    sender.bindings = sender.bindings.map((b) => ({ ...b, changes: [], vaultShared: null }));
+    server.use(
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams: [payments, { ...operations, myRole: null, canManage: false }] }),
+      http.get(previewPath, () => HttpResponse.json(sender)),
+      http.post(transferPath, async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({
+          outcome: "requested",
+          appRegistration: { appRegistration: app },
+          bindings: 1,
+          transferRequest: { id: "t1" },
+        });
+      }),
+    );
+    renderDialog();
+    await chooseOperations();
+    const dialog = screen.getByRole("dialog", { name: /Transfer the app registration/ });
+    expect(
+      await within(dialog).findByText(
+        /Ask the Operations Team to take it from the Payments Team\?/,
+      ),
+    ).toHaveTextContent("Its 1 Rotation binding, 1 exemption and its Notes would go with it.");
+    const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
+    expect(within(table).queryByRole("columnheader", { name: /Under Operations/ })).toBeNull();
+    expect(within(table).queryByText("Not shared with Operations")).toBeNull();
+    expect(
+      within(dialog).getByText(/Their settings may change under the Operations Team’s defaults/),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/You aren’t a Team owner of the Operations Team/),
+    ).toBeInTheDocument();
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Note for the Operations Team (optional)" }),
+      "Operations runs it now.",
+    );
+    const send = within(dialog).getByRole("button", { name: "Send request" });
+    await waitFor(() => {
+      expect(send).toBeEnabled();
+    });
+    await userEvent.click(send);
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { teamId: operations.id, fingerprint: "fp-sender", note: "Operations runs it now." },
+      ]);
+    });
+    expect(
+      await screen.findByText("Asked the Operations Team to take payments-api-prod."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("AcceptTransferDialog", () => {
+  const request: TransferRequest = {
+    id: "t1t1t1t1-0000-4000-8000-000000000001",
+    appRegistration: {
+      id: app.id,
+      displayName: app.displayName,
+      appId: app.id,
+      entraTenantId: app.id,
+    },
+    fromTeam: { id: payments.id, name: "Payments" },
+    toTeam: { id: operations.id, name: "Operations" },
+    requestedBy: { id: "s1", displayName: "Sam Rivera" },
+    note: "Operations runs it now.",
+    status: "pending",
+    createdAt: "2026-12-02T10:14:00Z",
+    decidedAt: null,
+    decidedBy: null,
+    reason: null,
+    automatic: false,
+    canDecide: true,
+    canCancel: false,
+  };
+
+  it("shows the note and every setting that changes, and accepts with the preview's fingerprint", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.get("*/api/v1/orgs/contoso/transfer-requests/:id/preview", () =>
+        HttpResponse.json(preview()),
+      ),
+      http.post("*/api/v1/orgs/contoso/transfer-requests/:id/accept", async ({ request: req }) => {
+        sent.push(await req.json());
+        return HttpResponse.json({
+          outcome: "transferred",
+          appRegistration: { appRegistration: app },
+          bindings: 1,
+        });
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    trackQueryClient(queryClient);
+    setCsrfToken("csrf");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AcceptTransferDialog
+            orgSlug="contoso"
+            request={request}
+            open
+            onOpenChange={() => undefined}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    const dialog = screen.getByRole("dialog", { name: /Accept the app registration/ });
+    expect(within(dialog).getByText("Operations runs it now.")).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText(
+        /Its 1 Rotation binding, 1 exemption and its Notes come with it/,
+      ),
+    ).toHaveTextContent("Take it from the Payments Team for the Operations Team?");
+    const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
+    expect(within(table).getByRole("definition")).toHaveTextContent(
+      "21 days · Locked by Operations",
+    );
+    const accept = within(dialog).getByRole("button", { name: "Accept" });
+    await waitFor(() => {
+      expect(accept).toBeEnabled();
+    });
+    await userEvent.click(accept);
+    await waitFor(() => {
+      expect(sent).toEqual([{ fingerprint: "fp1" }]);
     });
   });
 });

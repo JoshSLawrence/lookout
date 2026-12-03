@@ -71,6 +71,15 @@ tags:
       otherwise the Team submits a claim request, which an Organization
       admin approves or denies. Organization admins can claim directly for
       any Team. Releasing ends a claim.
+  - name: transfer-requests
+    description: |
+      Transfer requests: a Team owner of the Team that claims an app
+      registration, who can't manage the Team they want to give it to, asks
+      that Team to take it. A Team owner of the receiving Team, or an
+      Organization admin, accepts or declines it; accepting transfers it as
+      a transfer at once does. Its sender, a Team owner of the giving Team
+      or an Organization admin can cancel it, and releasing the app
+      registration, or deleting either Team, cancels it. It doesn't expire.
   - name: membership-requests
     description: |
       Membership requests: an Organization member asks to join a Team as a
@@ -5137,15 +5146,20 @@ paths:
         of theirs that changes under the receiving Team's defaults, the
         exemptions that move, and the bindings that stop the transfer
         because their values wouldn't resolve under the receiving Team's
-        defaults (`blocked`). Someone who can manage both Teams, a Team
-        owner of each or an Organization admin, can ask, as it shows the
-        receiving Team's defaults, Locks and vault sharing. Anyone else
-        answers 403, `receiving_team_forbidden` if it's the receiving Team
-        they can't manage. `immediate` says whether you may transfer it at
-        once, which is always so for now. Confirm with `fingerprint`.
+        defaults (`blocked`). A Team owner of the claiming Team, or an
+        Organization admin, can ask; anyone else answers 403.
 
-        An app registration that isn't claimed, or is deleted in Entra,
-        answers 409; the Team that claims it already, 400.
+        `immediate` says whether you may transfer it at once: you can
+        manage the receiving Team too. If you can't, confirming sends a
+        Transfer request instead, and the preview is as its sender sees it
+        (`settingsShown` false): the bindings that would move, but not what
+        the receiving Team's defaults, Locks and vault sharing do to them,
+        which the receiving Team sees when it accepts. Confirm with
+        `fingerprint`.
+
+        An app registration that isn't claimed, is deleted in Entra, or has
+        a pending Transfer request (`transfer_pending`) answers 409; the
+        Team that claims it already, 400.
       tags:
         - claims
       security:
@@ -5186,10 +5200,19 @@ paths:
         it to the Team `teamId`, at once, with its Rotation bindings, their
         client secrets and history, its exemptions and its Notes. Nothing
         changes in Entra or Key Vault, and the receiving Team needs none of
-        its Entra owners. Someone who can manage both Teams, a Team owner
-        of each or an Organization admin, can; anyone else answers 403,
-        `receiving_team_forbidden` if it's the receiving Team they can't
-        manage.
+        its Entra owners. A Team owner of the claiming Team, or an
+        Organization admin, can; anyone else answers 403.
+
+        Someone who can manage both Teams, a Team owner of each or an
+        Organization admin, transfers at once (`outcome` `transferred`).
+        Anyone else sends a Transfer request, with `note` (`outcome`
+        `requested`), which a Team owner of the receiving Team, or an
+        Organization admin, accepts or declines; until then nothing
+        changes, and the receiving Team's Team owners are emailed. It counts
+        against your Request budget, shared with claim requests and
+        Membership requests (429). While one is pending, the app
+        registration can't be transferred another way: 409
+        `transfer_pending`.
 
         From the transfer on, the bindings use the receiving Team's
         defaults: a binding's own value of one the receiving Team Locks is
@@ -5199,7 +5222,7 @@ paths:
         `transfer_blocked`. A rotation in progress finishes, and so does a
         Clean up expired, whose audit entries go to the Team that claims it
         when they're recorded.
-        Each Team's Team owners are emailed.
+        Each Team's Team owners are emailed when it transfers.
       tags:
         - claims
       security:
@@ -5233,6 +5256,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests:
     post:
       operationId: createClaimRequest
@@ -5986,6 +6011,166 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview:
+    get:
+      operationId: previewTransferRequest
+      summary: Preview accepting a Transfer request
+      description: |
+        What accepting the pending Transfer request would do, as of now,
+        as `GET .../transfer-preview` shows it to someone who can manage
+        both Teams: every value of each Rotation binding that changes under
+        the receiving Team's defaults, its vault sharing, and the bindings
+        that stop the transfer (`blocked`). Accept with `fingerprint`. A
+        Team owner of the receiving Team, or an Organization admin, can ask;
+        anyone else who sees the request answers 403. One that's no longer
+        pending answers 409.
+      tags:
+        - transfer-requests
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TransferRequestId"
+      responses:
+        "200":
+          description: What accepting it would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferPreview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept:
+    post:
+      operationId: acceptTransferRequest
+      summary: Accept a Transfer request
+      description: |
+        Transfers the app registration to the receiving Team exactly as a
+        transfer at once does, with the preview worked out again now:
+        `fingerprint` is the one `GET .../preview` gave. If what it does
+        changed since, it answers 409 `transfer_changed`; if a binding's
+        values wouldn't resolve under the receiving Team's defaults, 409
+        `transfer_blocked`. Each Team's Team owners are emailed. A Team
+        owner of the receiving Team, or an Organization admin, can; anyone
+        else who sees the request answers 403. One that's no longer pending
+        answers 409.
+      tags:
+        - transfer-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TransferRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptTransferRequestRequest"
+      responses:
+        "200":
+          description: Accepted, and transferred.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline:
+    post:
+      operationId: declineTransferRequest
+      summary: Decline a Transfer request
+      description: |
+        Nothing changes, and the giving Team's Team owners are emailed,
+        with the reason if one is given. A Team owner of the receiving
+        Team, or an Organization admin, can; anyone else who sees the
+        request answers 403. One that's no longer pending answers 409.
+      tags:
+        - transfer-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TransferRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeclineTransferRequestRequest"
+      responses:
+        "200":
+          description: The declined Transfer request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel:
+    post:
+      operationId: cancelTransferRequest
+      summary: Cancel a Transfer request
+      description: |
+        Withdraws a pending Transfer request. Its sender, a Team owner of
+        the giving Team, or an Organization admin can; anyone else who sees
+        it answers 403. No one is emailed. One that's no longer pending
+        answers 409.
+      tags:
+        - transfer-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TransferRequestId"
+      responses:
+        "200":
+          description: The cancelled Transfer request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/orgs/{orgSlug}/membership-requests:
     get:
       operationId: listMembershipRequests
@@ -6161,16 +6346,17 @@ paths:
       operationId: listRequests
       summary: List requests, a tab at a time
       description: |
-        The Requests view: claim requests and Membership requests in one
-        list, each saying its kind. Who sees which is as the lists by kind
-        say: Organization admins see every request; other members see the
-        claim requests of the Teams they're on, the Membership requests to
-        join the Teams they're a Team owner of, and their own.
+        The Requests view: claim requests, Membership requests and
+        Transfer requests in one list, each saying its kind. Who sees which
+        is as the lists by kind say: Organization admins see every request;
+        other members see the claim requests of the Teams they're on, the
+        Transfer requests from or to them, the Membership requests to join
+        the Teams they're a Team owner of, and their own.
 
         `tab` chooses which:
 
         - `decide`: the pending requests the signed-in Account may approve
-          or deny, oldest first.
+          or deny, or accept or decline, oldest first.
         - `yours`: the pending requests it submitted, which it may cancel,
           oldest first.
         - `teams`: the pending requests it sees but may neither decide nor
@@ -6909,13 +7095,13 @@ components:
     RequestKindFilter:
       name: kind
       in: query
-      description: Only requests of this kind. Both when left out.
+      description: Only requests of this kind. Every kind when left out.
       schema:
         $ref: "#/components/schemas/RequestKind"
     RequestTeamFilter:
       name: teamId
       in: query
-      description: Only claim requests for this Team, and requests to join it.
+      description: Only claim requests for this Team, requests to join it, and Transfer requests from it or to it.
       schema:
         type: string
         format: uuid
@@ -7027,6 +7213,13 @@ components:
         format: uuid
     ExtraAddressId:
       name: addressId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TransferRequestId:
+      name: transferRequestId
       in: path
       required: true
       schema:
@@ -8248,6 +8441,7 @@ components:
             - mail_connection
             - client_secret
             - claim_request
+            - transfer_request
             - membership_request
             - invitation
             - extra_address
@@ -11390,6 +11584,7 @@ components:
         - canExempt
         - rotationPropagationWaitSeconds
         - canSeeActivity
+        - pendingTransfer
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -11443,6 +11638,16 @@ components:
           description: |
             Whether the signed-in Account may read its Activity: a Team
             member of the Team that claims it now, or an Organization admin.
+        pendingTransfer:
+          type: object
+          description: |
+            Its pending Transfer request, or null if it has none. Every
+            Organization member sees that it's pending; its note only those
+            who see the request in Requests: an Organization admin, a member
+            of either Team, and its sender.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TransferRequest"
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -11697,6 +11902,7 @@ components:
         - fromTeam
         - toTeam
         - immediate
+        - settingsShown
         - fingerprint
         - exemptions
         - bindings
@@ -11708,7 +11914,19 @@ components:
           $ref: "#/components/schemas/TeamName"
         immediate:
           type: boolean
-          description: Whether you may transfer it at once, as you can manage both Teams. Always true until Transfer requests come.
+          description: |
+            Whether you may transfer it at once, as you can manage both
+            Teams; otherwise confirming sends a Transfer request. Always true
+            for a Transfer request's preview, for whoever may accept it.
+        settingsShown:
+          type: boolean
+          description: |
+            Whether it shows what the receiving Team's defaults, Locks and
+            vault sharing do to each binding. False for someone who would
+            send a Transfer request, as they can't manage the receiving
+            Team: each binding's `changes` is then empty, `vaultShared`
+            null, and `blocked` empty, and the receiving Team sees them
+            when it accepts.
         fingerprint:
           type: string
           description: What the transfer is confirmed with, so it does what this preview says.
@@ -11740,6 +11958,101 @@ components:
           type: string
           maxLength: 200
           description: The preview's fingerprint.
+        note:
+          type: string
+          maxLength: 2000
+          description: |
+            For a Transfer request, an optional note to the receiving Team's
+            Team owners. Ignored for a transfer at once.
+    AcceptTransferRequestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - fingerprint
+      properties:
+        fingerprint:
+          type: string
+          maxLength: 200
+          description: The fingerprint of the Transfer request's preview.
+    DeclineTransferRequestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 2000
+          description: An optional reason, for the giving Team's Team owners.
+    TransferRequestStatus:
+      type: string
+      enum:
+        - pending
+        - accepted
+        - declined
+        - cancelled
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        A Transfer request: a Team asking another Team to take an app
+        registration it claims (#408).
+      required:
+        - id
+        - appRegistration
+        - fromTeam
+        - toTeam
+        - requestedBy
+        - note
+        - status
+        - createdAt
+        - decidedAt
+        - decidedBy
+        - reason
+        - automatic
+        - canDecide
+        - canCancel
+      properties:
+        id:
+          type: string
+          format: uuid
+        appRegistration:
+          $ref: "#/components/schemas/ClaimRequestAppRegistration"
+        fromTeam:
+          $ref: "#/components/schemas/ClaimRequestTeam"
+        toTeam:
+          $ref: "#/components/schemas/ClaimRequestTeam"
+        requestedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        note:
+          type: string
+          nullable: true
+          description: The sender's note to the receiving Team, if they wrote one.
+        status:
+          $ref: "#/components/schemas/TransferRequestStatus"
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was accepted, declined or cancelled. Null while it's pending.
+        decidedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        reason:
+          type: string
+          nullable: true
+          description: Why it was declined, if anyone said, or what cancelled it automatically.
+        automatic:
+          type: boolean
+          description: |
+            Whether Lookout cancelled it, because the app registration was
+            released or dropped, or either Team was deleted.
+        canDecide:
+          type: boolean
+          description: Whether the signed-in Account may accept or decline it now, as a Team owner of the receiving Team or an Organization admin, while it's pending.
+        canCancel:
+          type: boolean
+          description: Whether the signed-in Account may cancel it now, as its sender, a Team owner of the giving Team or an Organization admin, while it's pending.
     TransferResult:
       type: object
       additionalProperties: false
@@ -11752,15 +12065,22 @@ components:
           type: string
           enum:
             - transferred
+            - requested
           x-enum-varnames:
             - TransferOutcomeTransferred
-          description: "`transferred`: the receiving Team claims it now."
+            - TransferOutcomeRequested
+          description: |
+            `transferred`: the receiving Team claims it now. `requested`: a
+            Transfer request was sent, and nothing changes until the
+            receiving Team accepts it.
         appRegistration:
           $ref: "#/components/schemas/AppRegistrationDetail"
         bindings:
           type: integer
           minimum: 0
-          description: How many Rotation bindings moved with it.
+          description: How many Rotation bindings moved with it, or would, for a Transfer request.
+        transferRequest:
+          $ref: "#/components/schemas/TransferRequest"
     VaultUri:
       type: string
       minLength: 1
@@ -13020,7 +13340,9 @@ components:
             Team, or whoever asked to join, gone; for an Approve, of a claim
             request, `connection_app_registration`, `already_claimed` or
             `deleted_in_entra`, and of a Membership request,
-            `already_on_team`; for a Cancel, `not_requester`. For a Delete
+            `already_on_team`; for a Cancel, `not_requester`; and for any of
+            them, as it was prepared, `transfer_request`: a Transfer request,
+            which is accepted, declined or cancelled on its own. For a Delete
             of Teams: as it was prepared, `forbidden`, when the person isn't
             a Team owner of it or an Organization admin; or as it ran,
             `already_deleted`, when someone else deleted it first. A person
@@ -13246,7 +13568,7 @@ components:
           $ref: "#/components/schemas/RequestKind"
         name:
           type: string
-          description: "The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team."
+          description: "The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams."
         entraTenantName:
           type: string
           description: |
@@ -13655,10 +13977,11 @@ components:
       enum:
         - claim
         - membership
+        - transfer
     RequestListItem:
       type: object
       additionalProperties: false
-      description: A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set.
+      description: A claim request, a Membership request or a Transfer request, as the lists by kind give it. Only the one of its kind is set.
       required:
         - kind
       properties:
@@ -13668,6 +13991,8 @@ components:
           $ref: "#/components/schemas/ClaimRequest"
         membershipRequest:
           $ref: "#/components/schemas/MembershipRequest"
+        transferRequest:
+          $ref: "#/components/schemas/TransferRequest"
     RequestList:
       type: object
       additionalProperties: false
@@ -13829,6 +14154,8 @@ components:
             - membership_request_submitted
             - membership_request_decided
             - app_registration_transferred
+            - transfer_request_submitted
+            - transfer_request_decided
             - rotated
             - rotation_failed
             - connection_rotated

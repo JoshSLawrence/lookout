@@ -7,14 +7,18 @@ import {
   allowUnregisteredVaults,
   createOrganization,
   createTeam,
+  csrf,
   fakeContoso,
+  inviteMallory,
   orgTab,
   signIn,
   unique,
 } from "./helpers";
 
 // Transferring an app registration to another Team (#408): its Rotation
-// binding goes with it, and both Teams' Activity says so.
+// binding goes with it, and both Teams' Activity says so. Someone who
+// can't manage the receiving Team sends a Transfer request instead, which
+// that Team accepts in Requests.
 
 const kvName = "contoso-hr-portal-client-secret";
 
@@ -122,4 +126,86 @@ test("transfer an app registration to another Team, with its Rotation binding, a
   expect(await axeViolations(page)).toEqual([]);
   await back.getByRole("button", { name: "Transfer", exact: true }).click();
   await expect(header.getByRole("link", { name: from })).toBeVisible();
+});
+
+test("a Team owner of the giving Team alone sends a Transfer request, which the receiving Team accepts in Requests", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const { org, from, to } = await hrPortalWithABinding(page);
+  const appPath = new URL(page.url()).pathname;
+
+  // Mallory is a Team owner of the giving Team, and on no other.
+  const mallory = await inviteMallory(page, browser, org);
+  const me = (await (await mallory.request.get("/api/v1/me")).json()) as {
+    account: { id: string };
+  };
+  const teams = (await (
+    await page.request.get(`/api/v1/orgs/${org.slug}/teams?q=${encodeURIComponent(from)}`)
+  ).json()) as { teams: { id: string; name: string }[] };
+  const giving = teams.teams.find((t) => t.name === from);
+  expect(giving).toBeDefined();
+  const added = await page.request.post(
+    `/api/v1/orgs/${org.slug}/teams/${giving?.id ?? ""}/members`,
+    {
+      headers: await csrf(page),
+      data: { accountId: me.account.id, role: "owner" },
+    },
+  );
+  expect(added.status(), await added.text()).toBe(201);
+
+  await mallory.goto(appPath);
+  await mallory.getByRole("button", { name: "Transfer Contoso HR Portal" }).click();
+  const dialog = mallory.getByRole("dialog", { name: /Transfer the app registration/ });
+  await dialog.getByRole("combobox", { name: "Team" }).fill(to);
+  await mallory.getByRole("option", { name: to }).click();
+  await expect(dialog).toContainText(
+    `Ask the ${to} Team to take it from the ${from} Team? Its 1 Rotation binding and its Notes would go with it.`,
+  );
+  // None of the receiving Team's settings: only that they may change.
+  const table = dialog.getByRole("table", { name: "Rotation bindings that move" });
+  await expect(table.getByRole("columnheader")).toHaveText(["Rotation binding", "State"]);
+  await expect(dialog).toContainText(`Their settings may change under the ${to} Team’s defaults.`);
+  await dialog
+    .getByRole("textbox", { name: `Note for the ${to} Team (optional)` })
+    .fill("The binding is set up and rotating.");
+  expect(await axeViolations(mallory)).toEqual([]);
+  await dialog.getByRole("button", { name: "Send request" }).click();
+  await expect(mallory.getByRole("region", { name: "Notifications" })).toContainText(
+    `Asked the ${to} Team to take Contoso HR Portal.`,
+  );
+  const header = mallory.getByRole("main").locator("header").first();
+  await expect(header).toContainText("Transfer pending");
+  await expect(header.getByRole("link", { name: from })).toBeVisible();
+  await expect(
+    mallory.getByRole("button", { name: "Cancel the transfer of Contoso HR Portal" }),
+  ).toBeVisible();
+  await expect(mallory.getByRole("main")).toContainText(
+    `Mallory Spoofer asked the ${to} Team to take this app registration`,
+  );
+
+  // Avery, a Team owner of the receiving Team, accepts it, reading what it brings.
+  await page.goto(`/o/${org.slug}/requests?kind=transfer`);
+  const row = page
+    .getByRole("table", { name: "Requests to decide" })
+    .getByRole("row", { name: /Contoso HR Portal/ });
+  await row
+    .getByRole("button", { name: `Accept the transfer of Contoso HR Portal to the ${to} Team` })
+    .click();
+  const accept = page.getByRole("dialog", { name: /Accept the app registration/ });
+  await expect(accept).toContainText("The binding is set up and rotating.");
+  await expect(
+    accept.getByRole("table", { name: "Rotation bindings that move" }).getByRole("columnheader"),
+  ).toHaveText(["Rotation binding", "State", `Under ${to}`]);
+  expect(await axeViolations(page)).toEqual([]);
+  await accept.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+    `Accepted: the ${to} Team manages Contoso HR Portal now.`,
+  );
+  await page.goto(appPath);
+  const avery = page.getByRole("main").locator("header").first();
+  await expect(avery.getByRole("link", { name: to })).toBeVisible();
+  await expect(avery).not.toContainText("Transfer pending");
+  await mallory.context().close();
 });

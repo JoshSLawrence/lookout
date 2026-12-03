@@ -2797,15 +2797,20 @@ export interface paths {
          *     of theirs that changes under the receiving Team's defaults, the
          *     exemptions that move, and the bindings that stop the transfer
          *     because their values wouldn't resolve under the receiving Team's
-         *     defaults (`blocked`). Someone who can manage both Teams, a Team
-         *     owner of each or an Organization admin, can ask, as it shows the
-         *     receiving Team's defaults, Locks and vault sharing. Anyone else
-         *     answers 403, `receiving_team_forbidden` if it's the receiving Team
-         *     they can't manage. `immediate` says whether you may transfer it at
-         *     once, which is always so for now. Confirm with `fingerprint`.
+         *     defaults (`blocked`). A Team owner of the claiming Team, or an
+         *     Organization admin, can ask; anyone else answers 403.
          *
-         *     An app registration that isn't claimed, or is deleted in Entra,
-         *     answers 409; the Team that claims it already, 400.
+         *     `immediate` says whether you may transfer it at once: you can
+         *     manage the receiving Team too. If you can't, confirming sends a
+         *     Transfer request instead, and the preview is as its sender sees it
+         *     (`settingsShown` false): the bindings that would move, but not what
+         *     the receiving Team's defaults, Locks and vault sharing do to them,
+         *     which the receiving Team sees when it accepts. Confirm with
+         *     `fingerprint`.
+         *
+         *     An app registration that isn't claimed, is deleted in Entra, or has
+         *     a pending Transfer request (`transfer_pending`) answers 409; the
+         *     Team that claims it already, 400.
          */
         get: operations["previewAppRegistrationTransfer"];
         put?: never;
@@ -2831,10 +2836,19 @@ export interface paths {
          *     it to the Team `teamId`, at once, with its Rotation bindings, their
          *     client secrets and history, its exemptions and its Notes. Nothing
          *     changes in Entra or Key Vault, and the receiving Team needs none of
-         *     its Entra owners. Someone who can manage both Teams, a Team owner
-         *     of each or an Organization admin, can; anyone else answers 403,
-         *     `receiving_team_forbidden` if it's the receiving Team they can't
-         *     manage.
+         *     its Entra owners. A Team owner of the claiming Team, or an
+         *     Organization admin, can; anyone else answers 403.
+         *
+         *     Someone who can manage both Teams, a Team owner of each or an
+         *     Organization admin, transfers at once (`outcome` `transferred`).
+         *     Anyone else sends a Transfer request, with `note` (`outcome`
+         *     `requested`), which a Team owner of the receiving Team, or an
+         *     Organization admin, accepts or declines; until then nothing
+         *     changes, and the receiving Team's Team owners are emailed. It counts
+         *     against your Request budget, shared with claim requests and
+         *     Membership requests (429). While one is pending, the app
+         *     registration can't be transferred another way: 409
+         *     `transfer_pending`.
          *
          *     From the transfer on, the bindings use the receiving Team's
          *     defaults: a binding's own value of one the receiving Team Locks is
@@ -2844,7 +2858,7 @@ export interface paths {
          *     `transfer_blocked`. A rotation in progress finishes, and so does a
          *     Clean up expired, whose audit entries go to the Team that claims it
          *     when they're recorded.
-         *     Each Team's Team owners are emailed.
+         *     Each Team's Team owners are emailed when it transfers.
          */
         post: operations["transferAppRegistration"];
         delete?: never;
@@ -3321,6 +3335,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview accepting a Transfer request
+         * @description What accepting the pending Transfer request would do, as of now,
+         *     as `GET .../transfer-preview` shows it to someone who can manage
+         *     both Teams: every value of each Rotation binding that changes under
+         *     the receiving Team's defaults, its vault sharing, and the bindings
+         *     that stop the transfer (`blocked`). Accept with `fingerprint`. A
+         *     Team owner of the receiving Team, or an Organization admin, can ask;
+         *     anyone else who sees the request answers 403. One that's no longer
+         *     pending answers 409.
+         */
+        get: operations["previewTransferRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a Transfer request
+         * @description Transfers the app registration to the receiving Team exactly as a
+         *     transfer at once does, with the preview worked out again now:
+         *     `fingerprint` is the one `GET .../preview` gave. If what it does
+         *     changed since, it answers 409 `transfer_changed`; if a binding's
+         *     values wouldn't resolve under the receiving Team's defaults, 409
+         *     `transfer_blocked`. Each Team's Team owners are emailed. A Team
+         *     owner of the receiving Team, or an Organization admin, can; anyone
+         *     else who sees the request answers 403. One that's no longer pending
+         *     answers 409.
+         */
+        post: operations["acceptTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a Transfer request
+         * @description Nothing changes, and the giving Team's Team owners are emailed,
+         *     with the reason if one is given. A Team owner of the receiving
+         *     Team, or an Organization admin, can; anyone else who sees the
+         *     request answers 403. One that's no longer pending answers 409.
+         */
+        post: operations["declineTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a Transfer request
+         * @description Withdraws a pending Transfer request. Its sender, a Team owner of
+         *     the giving Team, or an Organization admin can; anyone else who sees
+         *     it answers 403. No one is emailed. One that's no longer pending
+         *     answers 409.
+         */
+        post: operations["cancelTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/membership-requests": {
         parameters: {
             query?: never;
@@ -3425,16 +3540,17 @@ export interface paths {
         };
         /**
          * List requests, a tab at a time
-         * @description The Requests view: claim requests and Membership requests in one
-         *     list, each saying its kind. Who sees which is as the lists by kind
-         *     say: Organization admins see every request; other members see the
-         *     claim requests of the Teams they're on, the Membership requests to
-         *     join the Teams they're a Team owner of, and their own.
+         * @description The Requests view: claim requests, Membership requests and
+         *     Transfer requests in one list, each saying its kind. Who sees which
+         *     is as the lists by kind say: Organization admins see every request;
+         *     other members see the claim requests of the Teams they're on, the
+         *     Transfer requests from or to them, the Membership requests to join
+         *     the Teams they're a Team owner of, and their own.
          *
          *     `tab` chooses which:
          *
          *     - `decide`: the pending requests the signed-in Account may approve
-         *       or deny, oldest first.
+         *       or deny, or accept or decline, oldest first.
          *     - `yours`: the pending requests it submitted, which it may cancel,
          *       oldest first.
          *     - `teams`: the pending requests it sees but may neither decide nor
@@ -4320,7 +4436,7 @@ export interface components {
          */
         AuditObject: {
             /** @enum {string} */
-            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription" | "bulk_action";
+            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "transfer_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription" | "bulk_action";
             /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID. */
             id: string;
         };
@@ -6030,6 +6146,13 @@ export interface components {
              *     member of the Team that claims it now, or an Organization admin.
              */
             canSeeActivity: boolean;
+            /**
+             * @description Its pending Transfer request, or null if it has none. Every
+             *     Organization member sees that it's pending; its note only those
+             *     who see the request in Requests: an Organization admin, a member
+             *     of either Team, and its sender.
+             */
+            pendingTransfer: components["schemas"]["TransferRequest"] | null;
         };
         ClientSecretNote: {
             /** Format: uuid */
@@ -6150,8 +6273,21 @@ export interface components {
         TransferPreview: {
             fromTeam: components["schemas"]["TeamName"];
             toTeam: components["schemas"]["TeamName"];
-            /** @description Whether you may transfer it at once, as you can manage both Teams. Always true until Transfer requests come. */
+            /**
+             * @description Whether you may transfer it at once, as you can manage both
+             *     Teams; otherwise confirming sends a Transfer request. Always true
+             *     for a Transfer request's preview, for whoever may accept it.
+             */
             immediate: boolean;
+            /**
+             * @description Whether it shows what the receiving Team's defaults, Locks and
+             *     vault sharing do to each binding. False for someone who would
+             *     send a Transfer request, as they can't manage the receiving
+             *     Team: each binding's `changes` is then empty, `vaultShared`
+             *     null, and `blocked` empty, and the receiving Team sees them
+             *     when it accepts.
+             */
+            settingsShown: boolean;
             /** @description What the transfer is confirmed with, so it does what this preview says. */
             fingerprint: string;
             /** @description How many exemptions move, the app registration's own and its client secrets'. */
@@ -6168,16 +6304,68 @@ export interface components {
             teamId: string;
             /** @description The preview's fingerprint. */
             fingerprint: string;
+            /**
+             * @description For a Transfer request, an optional note to the receiving Team's
+             *     Team owners. Ignored for a transfer at once.
+             */
+            note?: string;
+        };
+        AcceptTransferRequestRequest: {
+            /** @description The fingerprint of the Transfer request's preview. */
+            fingerprint: string;
+        };
+        DeclineTransferRequestRequest: {
+            /** @description An optional reason, for the giving Team's Team owners. */
+            reason?: string;
+        };
+        /** @enum {string} */
+        TransferRequestStatus: "pending" | "accepted" | "declined" | "cancelled";
+        /**
+         * @description A Transfer request: a Team asking another Team to take an app
+         *     registration it claims (#408).
+         */
+        TransferRequest: {
+            /** Format: uuid */
+            id: string;
+            appRegistration: components["schemas"]["ClaimRequestAppRegistration"];
+            fromTeam: components["schemas"]["ClaimRequestTeam"];
+            toTeam: components["schemas"]["ClaimRequestTeam"];
+            requestedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description The sender's note to the receiving Team, if they wrote one. */
+            note: string | null;
+            status: components["schemas"]["TransferRequestStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, declined or cancelled. Null while it's pending.
+             */
+            decidedAt: string | null;
+            decidedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description Why it was declined, if anyone said, or what cancelled it automatically. */
+            reason: string | null;
+            /**
+             * @description Whether Lookout cancelled it, because the app registration was
+             *     released or dropped, or either Team was deleted.
+             */
+            automatic: boolean;
+            /** @description Whether the signed-in Account may accept or decline it now, as a Team owner of the receiving Team or an Organization admin, while it's pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now, as its sender, a Team owner of the giving Team or an Organization admin, while it's pending. */
+            canCancel: boolean;
         };
         TransferResult: {
             /**
-             * @description `transferred`: the receiving Team claims it now.
+             * @description `transferred`: the receiving Team claims it now. `requested`: a
+             *     Transfer request was sent, and nothing changes until the
+             *     receiving Team accepts it.
              * @enum {string}
              */
-            outcome: "transferred";
+            outcome: "transferred" | "requested";
             appRegistration: components["schemas"]["AppRegistrationDetail"];
-            /** @description How many Rotation bindings moved with it. */
+            /** @description How many Rotation bindings moved with it, or would, for a Transfer request. */
             bindings: number;
+            transferRequest?: components["schemas"]["TransferRequest"];
         };
         /**
          * @description A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
@@ -6865,7 +7053,9 @@ export interface components {
              *     Team, or whoever asked to join, gone; for an Approve, of a claim
              *     request, `connection_app_registration`, `already_claimed` or
              *     `deleted_in_entra`, and of a Membership request,
-             *     `already_on_team`; for a Cancel, `not_requester`. For a Delete
+             *     `already_on_team`; for a Cancel, `not_requester`; and for any of
+             *     them, as it was prepared, `transfer_request`: a Transfer request,
+             *     which is accepted, declined or cancelled on its own. For a Delete
              *     of Teams: as it was prepared, `forbidden`, when the person isn't
              *     a Team owner of it or an Organization admin; or as it ran,
              *     `already_deleted`, when someone else deleted it first. A person
@@ -7000,7 +7190,7 @@ export interface components {
             /** Format: uuid */
             objectId: string;
             objectKind?: components["schemas"]["RequestKind"];
-            /** @description The object's name as it was prepared; for a request, its app registration and Team, or who asked to join which Team. */
+            /** @description The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams. */
             name: string;
             /**
              * @description An app registration's Entra tenant, by name, which tells apart
@@ -7208,12 +7398,13 @@ export interface components {
          */
         RequestTab: "decide" | "yours" | "teams" | "decided";
         /** @enum {string} */
-        RequestKind: "claim" | "membership";
-        /** @description A claim request or a Membership request, as the lists by kind give it. Only the one of its kind is set. */
+        RequestKind: "claim" | "membership" | "transfer";
+        /** @description A claim request, a Membership request or a Transfer request, as the lists by kind give it. Only the one of its kind is set. */
         RequestListItem: {
             kind: components["schemas"]["RequestKind"];
             claimRequest?: components["schemas"]["ClaimRequest"];
             membershipRequest?: components["schemas"]["MembershipRequest"];
+            transferRequest?: components["schemas"]["TransferRequest"];
         };
         RequestList: {
             requests: components["schemas"]["RequestListItem"][];
@@ -7290,7 +7481,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "app_registration_transferred" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "app_registration_transferred" | "transfer_request_submitted" | "transfer_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
             recipient: string;
             /**
              * @description Why the email went to the recipient, which its footer says too:
@@ -7546,9 +7737,9 @@ export interface components {
         };
     };
     parameters: {
-        /** @description Only requests of this kind. Both when left out. */
+        /** @description Only requests of this kind. Every kind when left out. */
         RequestKindFilter: components["schemas"]["RequestKind"];
-        /** @description Only claim requests for this Team, and requests to join it. */
+        /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
         RequestTeamFilter: string;
         /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
         RequestSearch: string;
@@ -7575,6 +7766,7 @@ export interface components {
         ClaimRequestId: string;
         TeamId: string;
         ExtraAddressId: string;
+        TransferRequestId: string;
         MembershipRequestId: string;
         SubscriptionId: string;
         /**
@@ -11343,6 +11535,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     createClaimRequest: {
@@ -11832,6 +12025,132 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    previewTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What accepting it would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    acceptTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTransferRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and transferred. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    declineTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclineTransferRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The declined Transfer request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    cancelTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled Transfer request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listMembershipRequests: {
         parameters: {
             query?: {
@@ -11967,9 +12286,9 @@ export interface operations {
             query?: {
                 /** @description Which requests. To decide when left out. */
                 tab?: components["schemas"]["RequestTab"];
-                /** @description Only requests of this kind. Both when left out. */
+                /** @description Only requests of this kind. Every kind when left out. */
                 kind?: components["parameters"]["RequestKindFilter"];
-                /** @description Only claim requests for this Team, and requests to join it. */
+                /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
                 teamId?: components["parameters"]["RequestTeamFilter"];
                 /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
                 q?: components["parameters"]["RequestSearch"];
@@ -12014,9 +12333,9 @@ export interface operations {
     countRequests: {
         parameters: {
             query?: {
-                /** @description Only requests of this kind. Both when left out. */
+                /** @description Only requests of this kind. Every kind when left out. */
                 kind?: components["parameters"]["RequestKindFilter"];
-                /** @description Only claim requests for this Team, and requests to join it. */
+                /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
                 teamId?: components["parameters"]["RequestTeamFilter"];
                 /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
                 q?: components["parameters"]["RequestSearch"];

@@ -529,7 +529,8 @@ func (b BulkAction) ExpiresAt() time.Time { return b.PreparedAt.Add(PreparedFor)
 type Item struct {
 	Position int
 	ObjectID uuid.UUID
-	// ObjectKind is a request's kind, "claim" or "membership"; "" for an
+	// ObjectKind is a request's kind, "claim", "membership" or "transfer"
+	// (always skipped); "" for an
 	// app registration.
 	ObjectKind      string
 	Name            string
@@ -691,7 +692,7 @@ var Reasons = []string{
 	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
 	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up",
 	"already_claimed", "not_entra_owner", "owners_out_of_date", "request_pending",
-	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester",
+	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester", "transfer_request",
 	"already_deleted",
 	"self", "last_team_owner", "last_admin", "not_member", "answered",
 }

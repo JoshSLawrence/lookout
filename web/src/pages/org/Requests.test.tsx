@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { ClaimRequest, MembershipRequest, Team } from "../../api/client";
+import type { ClaimRequest, MembershipRequest, Team, TransferRequest } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -49,6 +49,23 @@ const membershipRequest: MembershipRequest = {
   canCancel: false,
 };
 
+const transferRequest: TransferRequest = {
+  id: "8a8a8a8a-0000-4000-8000-000000000001",
+  appRegistration: claimRequest.appRegistration,
+  fromTeam: billing,
+  toTeam: payments,
+  requestedBy: alex,
+  note: "Payments runs the export now.",
+  status: "pending",
+  createdAt: "2026-11-15T14:00:00Z",
+  decidedAt: null,
+  decidedBy: null,
+  reason: null,
+  automatic: false,
+  canDecide: true,
+  canCancel: false,
+};
+
 /**
  * Serves the Requests view from the four lists it's given, which a test
  * can change to see them reloaded, and counts the loads of its lists.
@@ -58,6 +75,7 @@ function serveRequests(lists: {
   claimDecided?: ClaimRequest[];
   membershipPending?: MembershipRequest[];
   membershipDecided?: MembershipRequest[];
+  transfers?: TransferRequest[];
 }) {
   const loads = { lists: 0, teams: 0 };
   server.use(
@@ -67,6 +85,7 @@ function serveRequests(lists: {
         claimsDecided: lists.claimDecided,
         memberships: lists.membershipPending,
         membershipsDecided: lists.membershipDecided,
+        transfers: lists.transfers,
       }),
       () => {
         loads.lists++;
@@ -228,6 +247,89 @@ describe("the Requests view", () => {
       "Denied the Payments Team’s request for Data Export.",
     );
     expect(sent).toEqual([{}]);
+  });
+
+  it("offers a Transfer request's receiving Team Accept… and Decline…, and declines it with a reason", async () => {
+    useOrg();
+    const lists = { transfers: [transferRequest] };
+    serveRequests(lists);
+    const sent = recordPosts(`/transfer-requests/${transferRequest.id}/decline`, {
+      ...transferRequest,
+      status: "declined",
+    });
+    renderApp("/o/contoso/requests");
+
+    // Once loaded: the table that shows while it loads is another.
+    await screen.findByRole("link", { name: "Data Export" });
+    const table = screen.getByRole("table", { name: "Requests to decide" });
+    const row = within(table).getByRole("row", { name: /Data Export/ });
+    expect(row).toHaveTextContent("Transfer");
+    expect(row).toHaveTextContent("from Billing→to Payments");
+    expect(
+      within(row).getByRole("button", {
+        name: "Accept the transfer of Data Export to the Payments Team",
+      }),
+    ).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByRole("button", { name: "Transfer requests" })).toBeInTheDocument();
+    await userEvent.click(
+      within(row).getByRole("button", {
+        name: "Decline the transfer of Data Export to the Payments Team",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Decline the transfer of Data Export to the Payments Team?",
+    });
+    expect(dialog).toHaveTextContent("Note from Alex Chen");
+    expect(dialog).toHaveTextContent("Payments runs the export now.");
+    expect(dialog).toHaveTextContent("Nothing changes: the Billing Team keeps Data Export.");
+    lists.transfers = [];
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Reason (optional)" }),
+      "Not ours",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    expect(await notifications()).toHaveTextContent(
+      "Declined the transfer of Data Export to the Payments Team.",
+    );
+    expect(sent).toEqual([{ reason: "Not ours" }]);
+  });
+
+  it("offers a Team owner of the giving Team Cancel on a Transfer request another of its owners sent", async () => {
+    useOrg(fabrikam);
+    const lists = {
+      transfers: [{ ...transferRequest, canDecide: false, canCancel: true }],
+      claimPending: [{ ...claimRequest, requestedBy: alex, canDecide: false, canCancel: false }],
+    };
+    serveRequests(lists);
+    const sent = recordPosts(`/transfer-requests/${transferRequest.id}/cancel`, {
+      ...transferRequest,
+      status: "cancelled",
+    });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    await within(panel).findByRole("heading", { name: "Your Teams’ pending requests" });
+    const table = within(panel).getByRole("table", { name: "Your Teams’ pending requests" });
+    expect(within(table).getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+    // The claim request, which only Alex may cancel, has none.
+    const claimRow = within(table).getByRole("row", {
+      name: /Payments runs the nightly|Data Export.*Claim/,
+    });
+    expect(within(claimRow).queryByRole("button", { name: /Cancel/ })).toBeNull();
+    await userEvent.click(
+      within(table).getByRole("button", {
+        name: "Cancel the transfer of Data Export to the Payments Team",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Cancel the transfer of Data Export to the Payments Team?",
+    });
+    expect(dialog).toHaveTextContent("the Billing Team keeps the app registration");
+    lists.transfers = [];
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel request" }));
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled the transfer of Data Export to the Payments Team.",
+    );
+    expect(sent).toEqual([null]);
   });
 
   it("keeps the dialog open with the reason when deciding fails", async () => {

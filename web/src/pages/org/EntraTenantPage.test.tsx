@@ -406,6 +406,7 @@ describe("an Entra tenant's page", () => {
         canExempt: false,
         rotationPropagationWaitSeconds: 600,
         canSeeActivity: true,
+        pendingTransfer: null,
       }),
     );
     renderApp(`${path}?tab=activity`);

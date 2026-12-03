@@ -239,7 +239,10 @@ func insertItems(ctx context.Context, tx pgx.Tx, id uuid.UUID, action Action, m 
 //     connection's app registration, one a Team claims already, or one
 //     deleted in Entra; and of a Membership request, the person who asked
 //     is on the Team already (already_on_team);
-//   - for a Cancel: someone else asked (not_requester).
+//   - for a Cancel: someone else asked (not_requester);
+//   - it's a Transfer request (transfer_request), which is accepted,
+//     declined or cancelled on its own, after reading what it brings (#408,
+//     the owner's decision of 2 Dec 2026: no bulk).
 //
 // It writes nothing to Entra, so its rows write 0. Each row is checked
 // again, as the person, as it's decided, and skipped then for the same
@@ -255,6 +258,8 @@ SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, 
         WHEN 'not_decider' THEN CASE c.kind WHEN 'claim' THEN @skips::jsonb ->> 'not_decider'
             ELSE format(@not_team_owner::text, c.team_name) END
         WHEN 'request_gone' THEN CASE WHEN c.team_gone THEN @team_gone::text ELSE @requester_gone::text END
+        WHEN 'transfer_request' THEN CASE WHEN @approve::boolean THEN @skips::jsonb ->> 'transfer_request'
+            ELSE @transfer_on_its_own::text END
         ELSE @skips::jsonb ->> c.skip
     END
 FROM (
@@ -262,10 +267,12 @@ FROM (
         m.team_id IS NULL AS team_gone, a.team_name AS claimed_by,
         CASE m.kind
             WHEN 'claim' THEN format(@claim_name::text, m.app_registration_name, m.team_name)
+            WHEN 'transfer' THEN format(@transfer_name::text, m.app_registration_name, m.from_team_name, m.team_name)
             ELSE format(@membership_name::text, coalesce(m.requested_by_name, @former::text), m.team_name)
         END AS name,
         CASE
             WHEN m.status <> 'pending' THEN 'not_pending'
+            WHEN m.kind = 'transfer' THEN 'transfer_request'
             WHEN @cancel::boolean THEN CASE WHEN NOT coalesce(m.requested_by = @account_id::uuid, false) THEN 'not_requester' END
             WHEN m.kind = 'membership' AND coalesce(m.requested_by = @account_id::uuid, false) THEN 'own_request'
             WHEN NOT (@is_admin::boolean OR (m.kind = 'membership' AND coalesce(m.team_id = ANY (@owned_teams::uuid[]), false)))
@@ -297,7 +304,12 @@ var requestSkips = map[string]string{
 	"connection_app_registration": claimSkips["connection_app_registration"],
 	"deleted_in_entra":            claimSkips["deleted_in_entra"],
 	"already_on_team":             "The person who asked is on the Team already.",
+	"transfer_request":            "Accept a transfer on its own, after reading what it brings.",
 }
+
+// transferOnItsOwn is what a Transfer request's row says in a bulk Deny or
+// Cancel.
+const transferOnItsOwn = "Decline or cancel a transfer on its own, from its row."
 
 // notTeamOwner is what a Membership request's row says when the person may
 // not decide it: a format with one %s, the Team's name.
@@ -309,6 +321,7 @@ const notTeamOwner = "Only the %s Team's Team owners and Organization admins can
 const (
 	claimRequestName      = "%s, for the %s Team"
 	membershipRequestName = "%s, to join the %s Team"
+	transferRequestName   = "%s, from the %s Team to the %s Team"
 	formerMember          = "A former member"
 )
 
@@ -343,6 +356,7 @@ func insertRequestItems(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.
 		"skips": string(skips), "already": tenancy.AlreadyDecidedFormat, "claimed_by": claimedBy, "not_team_owner": notTeamOwner,
 		"team_gone": tenancy.TeamGone, "requester_gone": tenancy.RequesterGone,
 		"claim_name": claimRequestName, "membership_name": membershipRequestName, "former": formerMember,
+		"transfer_name": transferRequestName, "transfer_on_its_own": transferOnItsOwn,
 	}
 	for k, v := range own {
 		if _, clash := args[k]; clash {
@@ -365,7 +379,8 @@ func insertRequestItems(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.
 // A row to do keeps what deleting it takes with it, as it is now, for the
 // table of what goes (§7.3): its members, its claims, the Rotation bindings
 // on the app registrations it claims, which releasing them deletes, and its
-// pending claim requests and Membership requests, which are cancelled. It
+// pending claim requests, Membership requests and Transfer requests, which
+// are cancelled. It
 // writes nothing to Entra, so its rows write 0. Each row is checked again,
 // as the person, as it's deleted.
 const deleteTeamItems = `INSERT INTO bulk_action_items (bulk_action_id, position, object_id, name, state, reason, message, takes)
@@ -380,6 +395,7 @@ SELECT @bulk_action_id, row_number() OVER (ORDER BY c.position)::integer, c.id, 
             WHERE cl.team_id = c.id),
         'requests', (SELECT count(*) FROM claim_requests r WHERE r.team_id = c.id AND r.status = 'pending')
             + (SELECT count(*) FROM membership_requests r WHERE r.team_id = c.id AND r.status = 'pending')
+            + (SELECT count(*) FROM transfer_requests r WHERE (r.from_team_id = c.id OR r.to_team_id = c.id) AND r.status = 'pending')
     ) END
 FROM (
     SELECT m.position, m.id, m.name,

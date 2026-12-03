@@ -219,7 +219,9 @@ export const approveRequests: RequestBulkAction = {
   label: "Approve",
   some: someOf("Approve"),
   danger: false,
-  applies: (r) => r.request.canDecide,
+  // A Transfer request is accepted on its own, after reading what it
+  // brings (#408): a bulk action skips it.
+  applies: (r) => r.kind !== "transfer" && r.request.canDecide,
 };
 
 /** Deny, in bulk: a red ghost, as the row's own Deny is, after Approve. */
@@ -228,7 +230,7 @@ export const denyRequests: RequestBulkAction = {
   label: "Deny",
   some: someOf("Deny"),
   danger: true,
-  applies: (r) => r.request.canDecide,
+  applies: (r) => r.kind !== "transfer" && r.request.canDecide,
 };
 
 /** Cancel, in bulk: the person's own, which the row's own Cancel is on. */
@@ -237,7 +239,7 @@ export const cancelRequests: RequestBulkAction = {
   label: "Cancel",
   some: someOf("Cancel"),
   danger: true,
-  applies: (r) => r.request.canCancel,
+  applies: (r) => r.kind !== "transfer" && r.request.canCancel,
 };
 
 /** The bulk action of the Teams list (§2, slice 7): Delete, a red ghost. */

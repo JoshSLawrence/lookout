@@ -97,11 +97,15 @@ _Avoid_: Adopt, associate, take ownership
 A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
 
 **Transfer**:
-To move a claimed app registration from the Team that claims it to another Team, with its Rotation bindings, exemptions and Notes. Nothing is rebuilt and nothing changes in Entra or Key Vault; from then on the receiving Team manages it, its Rotation bindings use that Team's defaults, and it gets its email. A Team owner of both Teams, or an Organization admin, transfers at once.
+To move a claimed app registration from the Team that claims it to another Team, with its Rotation bindings, exemptions and Notes. Nothing is rebuilt and nothing changes in Entra or Key Vault; from then on the receiving Team manages it, its Rotation bindings use that Team's defaults, and it gets its email. A Team owner of both Teams, or an Organization admin, transfers at once; a Team owner of the claiming Team alone sends a **Transfer request**.
 _Avoid_: Move, reassign, hand over
 
+**Transfer request**:
+A Team owner's request that another Team, which they can't manage, take an app registration their Team claims. It waits for one of that Team's Team owners, or an Organization admin, to accept or decline it; accepting transfers it. It doesn't expire: its sender, a Team owner of the claiming Team or an Organization admin cancels it, and Lookout does when the app registration is released or either Team is deleted. Its sender doesn't see what the receiving Team's defaults would change; whoever accepts it does.
+_Avoid_: Approve, deny (for a Transfer request: it's accepted or declined, as an Invitation is)
+
 **Request**:
-A Claim request or a Membership request. The Requests view lists the ones a person can decide, the ones they submitted and the ones already decided.
+A Claim request, a Membership request or a Transfer request. The Requests view lists the ones a person can decide, the ones they submitted and the ones already decided.
 
 **Release**:
 To end a Team's claim on an app registration so that it becomes unclaimed.

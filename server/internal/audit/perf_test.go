@@ -56,7 +56,7 @@ type perfObjects struct {
 	// perfClientSecrets of each, so secrets[i] is apps[i % len(apps)]'s. The
 	// rest are what slice 6 of #294 links: requests, Invitations, extra
 	// addresses and the first Account's Subscriptions.
-	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions []uuid.UUID
+	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions, transfers []uuid.UUID
 }
 
 // perfClientSecrets is how many client secrets each app registration has:
@@ -103,14 +103,14 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 		o.vaults = append(o.vaults, uuid.New())
 	}
 	o.secrets = newIDs(perfClientSecrets * perfAppRegistrations)
-	o.claims, o.memberships, o.invitations = newIDs(2000), newIDs(500), newIDs(300)
+	o.claims, o.memberships, o.invitations, o.transfers = newIDs(2000), newIDs(500), newIDs(300), newIDs(300)
 	o.teamExtras, o.orgExtras, o.subscriptions = newIDs(2*perfTeams), newIDs(20), newIDs(100)
 	insertOrganization(t, pool, org, "perf-"+org.String()[:8])
 	insertObjectRows(t, pool, org, objectRows{
 		members: o.accounts, teams: o.teams, tenants: o.tenants[:], apps: o.apps, bindings: o.bindings,
 		kvConnections: o.kvConnections, vaults: o.vaults, mail: true,
 		secrets: o.secrets, claims: o.claims, memberships: o.memberships, invitations: o.invitations,
-		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions,
+		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions, transfers: o.transfers,
 	})
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
@@ -359,6 +359,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 		ClientSecretAppRegistrationIds: page(ours.apps, theirs.apps),
 		ClientSecretKeyIds:             page(ours.secrets, theirs.secrets),
 		ClaimRequestIds:                page(ours.claims, theirs.claims),
+		TransferRequestIds:             page(ours.transfers, theirs.transfers),
 		MembershipRequestIds:           page(ours.memberships, theirs.memberships),
 		InvitationIds:                  page(ours.invitations, theirs.invitations),
 		ExtraAddressIds:                append(page(ours.teamExtras, theirs.teamExtras), page(ours.orgExtras, theirs.orgExtras)...),
@@ -390,7 +391,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 	if want := len(params.AppRegistrationIds)/2 + len(params.RotationBindingIds)/2 + len(params.TeamIds)/2 +
 		len(params.AccountIds)/2 + len(params.EntraTenantIds)/2 + len(params.KeyVaultConnectionIds)/2 +
 		len(params.KeyVaultIds)/2 + 1 + len(params.ClientSecretKeyIds)/2 + len(params.ClaimRequestIds)/2 +
-		len(params.MembershipRequestIds)/2 + len(params.InvitationIds)/2 + len(params.ExtraAddressIds)/2 +
+		len(params.TransferRequestIds)/2 + len(params.MembershipRequestIds)/2 + len(params.InvitationIds)/2 + len(params.ExtraAddressIds)/2 +
 		len(params.TeamSettingsIds)/2 + len(params.SubscriptionIds)/2; len(rows) != want {
 		t.Errorf("%d objects, want our %d", len(rows), want)
 	}

@@ -121,6 +121,7 @@ const payrollApi: AppRegistrationDetail = {
   canExempt: false,
   rotationPropagationWaitSeconds: 600,
   canSeeActivity: false,
+  pendingTransfer: null,
 };
 
 describe("AppShell", () => {

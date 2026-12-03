@@ -267,7 +267,8 @@ type Filter struct {
 	// for it: its page's Activity.
 	KeyVaultConnection *uuid.UUID
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
-	// requests that this member may not see. Other entries stay.
+	// requests and Transfer requests that this member may not see. Other
+	// entries stay.
 	ClaimRequestsSeenBy *Viewer
 	// Without leaves out these actions' entries, which the reader may not
 	// see, such as a Team's extra addresses for a Team member who isn't
@@ -452,6 +453,13 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 			"OR e.actor_account_id = @viewer)", "claim_request_actions", claimRequests)
 		args["viewer_teams"] = append([]uuid.UUID{}, v.Teams...)
 		args["viewer"] = v.Account
+		// A Transfer request is seen by both its Teams' members.
+		transferRequests := make([]string, len(TransferRequestActions))
+		for i, a := range TransferRequestActions {
+			transferRequests[i] = string(a)
+		}
+		add("(e.action <> ALL (@transfer_request_actions::text[]) OR e.team_id = ANY (@viewer_teams::uuid[]) "+
+			"OR e.other_team_id = ANY (@viewer_teams::uuid[]) OR e.actor_account_id = @viewer)", "transfer_request_actions", transferRequests)
 	}
 	if len(f.Without) > 0 {
 		// It only removes entries too.

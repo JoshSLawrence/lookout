@@ -594,6 +594,7 @@ func (s *matrixScene) freshRequestBudgets() {
 	age := int((tenancy.RequestWindow + time.Minute).Seconds())
 	s.h.exec(`UPDATE claim_requests SET created_at = created_at - make_interval(secs => $1)`, age)
 	s.h.exec(`UPDATE membership_requests SET created_at = created_at - make_interval(secs => $1)`, age)
+	s.h.exec(`UPDATE transfer_requests SET created_at = created_at - make_interval(secs => $1)`, age)
 }
 
 // freshClaimRequest is a pending claim request by b, a Team owner of
@@ -606,6 +607,30 @@ func (o *matrixOrg) freshClaimRequest(by *browser) api.ClaimRequest {
 		api.CreateClaimRequestRequest{TeamId: o.team.Id, Justification: "The Team runs it"})
 	wantStatus(h.t, res, http.StatusCreated)
 	return decode[api.ClaimRequest](h.t, res)
+}
+
+// freshTransferRequest is a pending Transfer request to team, sent by a
+// fresh member who owns a fresh Team of their own, for a fresh app
+// registration that Team claims: none of the personas is on that Team.
+func (o *matrixOrg) freshTransferRequest() api.TransferRequest {
+	h := o.s.h
+	h.t.Helper()
+	sender, from := o.freshTeamOwner()
+	app := o.freshApp()
+	wantStatus(h.t, h.call(o.admin, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/claim"),
+		api.ClaimAppRegistrationRequest{TeamId: from.Id}), http.StatusOK)
+	b := o.s.browserFor(sender)
+	res := h.get(b.Client, o.path("/app-registrations/"+app.Id.String()+"/transfer-preview?teamId="+o.team.Id.String()))
+	wantStatus(h.t, res, http.StatusOK)
+	p := decode[api.TransferPreview](h.t, res)
+	res = h.call(b, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/transfer"),
+		api.TransferAppRegistrationRequest{TeamId: o.team.Id, Fingerprint: p.Fingerprint})
+	wantStatus(h.t, res, http.StatusOK)
+	r := decode[api.TransferResult](h.t, res).TransferRequest
+	if r == nil {
+		h.t.Fatal("the transfer wasn't a Transfer request")
+	}
+	return *r
 }
 
 // freshTeamOwnerOfTeam is a new member who is a Team owner of team. Each
@@ -1160,6 +1185,27 @@ var requestBuilders = map[string]requestBuilder{
 			by = tg.o.admin
 		}
 		return tg.at(http.MethodPost, "/claim-requests/"+tg.o.freshClaimRequest(by).Id.String()+"/cancel", nil)
+	},
+
+	// A Transfer request to the Team, from a fresh Team owner of their own
+	// Team, whose app registration it is.
+	"GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/preview", nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": func(tg target) opRequest {
+		r := tg.o.freshTransferRequest()
+		h := tg.o.s.h
+		res := h.get(tg.o.admin.Client, tg.o.path("/transfer-requests/"+r.Id.String()+"/preview"))
+		wantStatus(h.t, res, http.StatusOK)
+		p := decode[api.TransferPreview](h.t, res)
+		return tg.at(http.MethodPost, "/transfer-requests/"+r.Id.String()+"/accept", api.AcceptTransferRequestRequest{Fingerprint: p.Fingerprint})
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/decline",
+			api.DeclineTransferRequestRequest{Reason: new("We don't run it")})
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/cancel", nil)
 	},
 
 	// To join a fresh Team, so nobody is already on it or asking.

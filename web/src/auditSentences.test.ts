@@ -121,6 +121,78 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
       `Transferred ${A} from ${T} to [Identity](team t2), with no Rotation bindings`,
     ],
     [
+      "a transfer by an accepted Transfer request",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          method: "transfer_request",
+          transferRequestId: "x1",
+          exemptions: 0,
+          bindings: [],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with no Rotation bindings, by an accepted transfer request`,
+    ],
+    [
+      "a Transfer request sent",
+      entry({
+        action: "transfer_request.submitted",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+        },
+      }),
+      `Asked [Identity](team t2) to take ${A} from ${T}`,
+    ],
+    [
+      "a Transfer request accepted, linking the request",
+      entry({
+        action: "transfer_request.accepted",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+        },
+      }),
+      `Accepted the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2)`,
+    ],
+    [
+      "a Transfer request declined, with a reason",
+      entry({
+        action: "transfer_request.declined",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          reason: "We don't run this service.",
+        },
+      }),
+      `Declined the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2): “We don't run this service.”`,
+    ],
+    [
+      "a Transfer request cancelled automatically, its receiving Team gone",
+      entry({
+        action: "transfer_request.cancelled",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          automatic: true,
+          reason: "The Identity Team was deleted.",
+        },
+      }),
+      `Cancelled the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2), automatically: The Identity Team was deleted.`,
+    ],
+    [
       "a claim request, by its Team's ID in its details where the entry has none",
       entry({
         action: "claim_request.approved",

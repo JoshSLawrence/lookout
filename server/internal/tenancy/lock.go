@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -96,12 +97,14 @@ func LockTeamManager(ctx context.Context, q *dbq.Queries, m Membership, teamID u
 }
 
 // TeamReleaser lets go of everything a Team holds, inside the transaction
-// that deletes it, under the Organization's lock: package claims releases
-// its claimed app registrations and cancels its pending claim requests.
-// actor is who's deleting the Team; bulkActionID, for a bulk Delete's row,
-// the bulk action, which each audit entry names.
+// that deletes it, tx, under the Organization's lock: package claims
+// releases its claimed app registrations and cancels its pending claim
+// requests and the pending Transfer requests from it or to it, emailing
+// the other Team's Team owners. m is who's deleting the Team, as actor;
+// bulkActionID, for a bulk Delete's row, the bulk action, which each audit
+// entry names.
 type TeamReleaser interface {
-	ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID, bulkActionID *uuid.UUID) error
+	ReleaseTeam(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, teamID uuid.UUID, bulkActionID *uuid.UUID) error
 }
 
 // Option configures a Service.

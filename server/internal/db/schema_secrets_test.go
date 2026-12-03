@@ -144,6 +144,8 @@ var classifiedColumns = map[string]string{
 	"river_notification.payload":           swept + "River's LISTEN/NOTIFY payloads: queue names",
 	"claim_requests.reason":                swept + "why a claim request was decided, as a person wrote it",
 	"membership_requests.message":          swept + "what the requester told the Team owners, as a person wrote it",
+	"transfer_requests.note":               swept + "what the sender told the receiving Team's owners, as a person wrote it",
+	"transfer_requests.reason":             swept + "why a Transfer request was declined or cancelled, as a person wrote it",
 	"membership_requests.reason":           swept + "why a Membership request was decided, as a person wrote it",
 	"bulk_actions.reason":                  swept + "why a bulk Approve or Deny decided its requests, as a person wrote it",
 	"notes.body":                           swept + "a Note, as a person wrote it",

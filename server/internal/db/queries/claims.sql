@@ -137,10 +137,10 @@ FROM app_registrations
 WHERE app_registrations.organization_id = @organization_id AND app_registrations.id = @app_registration_id;
 
 -- name: GetRecentRequestsBy :one
--- How many Requests, claim requests and Membership requests together, an
--- Account submitted in the Organization in the last window_secs seconds,
+-- How many Requests, claim requests, Membership requests and Transfer
+-- requests together, an Account submitted in the Organization in the last window_secs seconds,
 -- and how many whole seconds until the oldest of them leaves the window.
--- Both kinds share one budget. A bulk Request counts once, as it started
+-- Every kind shares one budget. A bulk Request counts once, as it started
 -- (D11), and the claim requests its rows submitted not at all.
 WITH recent AS (
     SELECT c.created_at FROM claim_requests c
@@ -156,6 +156,10 @@ WITH recent AS (
     SELECT m.created_at FROM membership_requests m
     WHERE m.organization_id = sqlc.arg(organization_id)::uuid AND m.requested_by = sqlc.arg(requested_by)::uuid
       AND m.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+    UNION ALL
+    SELECT t.created_at FROM transfer_requests t
+    WHERE t.organization_id = sqlc.arg(organization_id)::uuid AND t.requested_by = sqlc.arg(requested_by)::uuid
+      AND t.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
 )
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM

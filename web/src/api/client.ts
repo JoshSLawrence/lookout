@@ -127,6 +127,7 @@ export type ReleaseResult = Schemas["ReleaseResult"];
 export type TransferPreview = Schemas["TransferPreview"];
 export type TransferBinding = Schemas["TransferBinding"];
 export type TransferValueChange = Schemas["TransferValueChange"];
+export type TransferRequest = Schemas["TransferRequest"];
 export type RotationBinding = Schemas["RotationBinding"];
 export type ManagedClientSecret = Schemas["ManagedClientSecret"];
 export type BindingOverrides = Schemas["BindingOverrides"];

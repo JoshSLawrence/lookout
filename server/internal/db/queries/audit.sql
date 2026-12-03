@@ -30,7 +30,8 @@ LIMIT sqlc.arg(page_size)::integer;
 -- Package audit asks an Organization admin's kinds only for one (admin).
 -- The kinds below whose reader depends on the object are checked here,
 -- against the reader's Teams, read once (mine): a claim request for its
--- Team's members and its requester, a Membership request for its Team's
+-- Team's members and its requester, a Transfer request for either of its
+-- Teams' members and its sender, a Membership request for its Team's
 -- owners and its requester, as the Requests list shows them; a Team's
 -- settings, its Defaults and its digest, for its members; a Team's extra
 -- address for its owners; a Subscription only for the member whose it is;
@@ -86,6 +87,12 @@ FROM claim_requests r
 WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@claim_request_ids::uuid[])
   AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
        OR r.team_id IN (SELECT team_id FROM mine))
+UNION ALL
+SELECT 'transfer_request', r.id::text
+FROM transfer_requests r
+WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@transfer_request_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
+       OR r.from_team_id IN (SELECT team_id FROM mine) OR r.to_team_id IN (SELECT team_id FROM mine))
 UNION ALL
 SELECT 'membership_request', r.id::text
 FROM membership_requests r

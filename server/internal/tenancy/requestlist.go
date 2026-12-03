@@ -15,15 +15,16 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
 )
 
-// Requests (lists-at-scale.md §6.4): claim requests and Membership
-// requests in one list, by tab, a page at a time, by keyset cursor, with
-// true counts. Who sees which request is exactly as the lists by kind have
-// it (claims.Service.List, ListMembershipRequests): an Organization admin
-// sees every one; anyone else the claim requests of the Teams they're on,
-// the Membership requests to join the Teams they're a Team owner of, and
-// their own. Who may decide one is as those lists say too: an Organization
-// admin decides any pending request, and a Team owner the requests to join
-// their Team.
+// Requests (lists-at-scale.md §6.4): claim requests, Membership requests
+// and Transfer requests in one list, by tab, a page at a time, by keyset
+// cursor, with true counts. Who sees which request is exactly as the lists
+// by kind have it (claims.Service.List, ListMembershipRequests): an
+// Organization admin sees every one; anyone else the claim requests of the
+// Teams they're on, the Transfer requests from or to them, the Membership
+// requests to join the Teams they're a Team owner of, and their own. Who
+// may decide one is as those lists say too: an Organization admin decides
+// any pending request, a Team owner the requests to join their Team and
+// the Transfer requests to it.
 
 // Bounds on listing requests, as every paged list has them (§4.2).
 const (
@@ -84,19 +85,23 @@ const (
 	KindClaim RequestKind = "claim"
 	// KindMembership is a member's request to join a Team.
 	KindMembership RequestKind = "membership"
+	// KindTransfer is a Team's Transfer request, for another Team to take
+	// an app registration it claims (#408).
+	KindTransfer RequestKind = "transfer"
 )
 
-// requestKinds are both kinds, in the order a tie in time is broken by.
-var requestKinds = []RequestKind{KindClaim, KindMembership}
+// requestKinds are every kind, in the order a tie in time is broken by.
+var requestKinds = []RequestKind{KindClaim, KindMembership, KindTransfer}
 
 // RequestFilter chooses which requests ListRequests and CountRequests
 // return.
 type RequestFilter struct {
 	// Tab is the list. ListRequests needs one; CountRequests counts each.
 	Tab RequestTab
-	// Kind keeps only requests of that kind; "" keeps both.
+	// Kind keeps only requests of that kind; "" keeps every kind.
 	Kind RequestKind
-	// TeamID, if set, keeps only requests for that Team, or to join it.
+	// TeamID, if set, keeps only requests for that Team, to join it, or to
+	// transfer from it or to it.
 	TeamID *uuid.UUID
 	// Query keeps the requests whose requester's display name, Team name,
 	// or app registration's name or application (client) ID has every word
@@ -113,9 +118,9 @@ type RequestFilter struct {
 	CountOnly bool
 }
 
-// ListedRequest is one request of a list: a claim request or a Membership
-// request, as the lists by kind give them, so the API answers each as it
-// does there.
+// ListedRequest is one request of a list: a claim request, a Membership
+// request or a Transfer request, as the lists by kind give them, so the
+// API answers each as it does there.
 type ListedRequest struct {
 	Kind RequestKind
 	// Claim is set for a claim request. Its CanDecide is the Account's to
@@ -123,14 +128,64 @@ type ListedRequest struct {
 	Claim *dbq.ListClaimRequestsRow
 	// Membership is set for a Membership request.
 	Membership *MembershipRequest
+	// Transfer is set for a Transfer request.
+	Transfer *TransferRequest
 }
 
 // ID is the request's ID.
 func (r ListedRequest) ID() uuid.UUID {
-	if r.Claim != nil {
+	switch {
+	case r.Claim != nil:
 		return r.Claim.ID
+	case r.Transfer != nil:
+		return r.Transfer.ID
 	}
 	return r.Membership.ID
+}
+
+// TransferRequest is a Transfer request as people see it (#408), with
+// what the acting Account may do with it.
+type TransferRequest struct {
+	ID, AppRegistrationID, AppID, EntraTenantID uuid.UUID
+	AppRegistrationName                         string
+	// FromTeamID and ToTeamID are nil once their Team is deleted, and the
+	// names keep what they were called.
+	FromTeamID, ToTeamID     *uuid.UUID
+	FromTeamName, ToTeamName string
+	RequestedBy              *uuid.UUID
+	RequestedByName          *string
+	Note                     *string
+	Status                   string
+	CreatedAt                time.Time
+	DecidedAt                *time.Time
+	DecidedBy                *uuid.UUID
+	DecidedByName            *string
+	Reason                   *string
+	Automatic                bool
+	// CanDecide is whether the Account may accept or decline it now: a
+	// Team owner of the receiving Team or an Organization admin, while
+	// it's pending. CanCancel is whether it may cancel it now: its sender,
+	// a Team owner of the giving Team or an Organization admin.
+	CanDecide, CanCancel bool
+}
+
+// SetRights works out CanDecide and CanCancel for the member m, a Team
+// owner of the Teams owned.
+func (t *TransferRequest) SetRights(m Membership, owned []uuid.UUID) {
+	sc := requestScope{account: m.AccountID, admin: m.IsAdmin(), owned: owned}
+	t.CanDecide, t.CanCancel = sc.transferRights(t.Status == RequestPending, t.FromTeamID, t.ToTeamID, t.RequestedBy)
+}
+
+// transferRights is what the Account may do with a Transfer request:
+// decide it, as a Team owner of the receiving Team or an Organization
+// admin, and cancel it, as its sender, a Team owner of the giving Team or
+// an Organization admin, while it's pending.
+func (sc requestScope) transferRights(pending bool, from, to, requestedBy *uuid.UUID) (decide, cancel bool) {
+	if !pending {
+		return false, false
+	}
+	mine := requestedBy != nil && *requestedBy == sc.account
+	return sc.admin || sc.ownsTeam(to), sc.admin || mine || sc.ownsTeam(from)
 }
 
 // RequestList is one page of requests.
@@ -185,8 +240,8 @@ func requestListKey(f RequestFilter, q search.Query) uint64 {
 // checkRequestFilter checks what ListRequests and CountRequests share: the
 // kind and the search.
 func checkRequestFilter(f RequestFilter) (search.Query, error) {
-	if f.Kind != "" && f.Kind != KindClaim && f.Kind != KindMembership {
-		return search.Query{}, fmt.Errorf("%w: kind must be claim or membership", ErrInvalidRequestFilter)
+	if f.Kind != "" && f.Kind != KindClaim && f.Kind != KindMembership && f.Kind != KindTransfer {
+		return search.Query{}, fmt.Errorf("%w: kind must be claim, membership or transfer", ErrInvalidRequestFilter)
 	}
 	q, err := search.Parse(f.Query)
 	if err != nil {
@@ -317,8 +372,9 @@ func (sc requestScope) ownsTeam(team *uuid.UUID) bool {
 	return false
 }
 
-// requestListRow is one row of the page query: both kinds' columns, those
-// of the other kind NULL.
+// requestListRow is one row of the page query: every kind's columns, those
+// of the other kinds NULL. A Transfer request's Team is its receiving
+// Team, and FromTeam its giving Team.
 type requestListRow struct {
 	Kind                string     `db:"kind"`
 	KindRank            int        `db:"kind_rank"`
@@ -340,12 +396,38 @@ type requestListRow struct {
 	AppRegistrationName *string    `db:"app_registration_name"`
 	AppID               *uuid.UUID `db:"app_id"`
 	EntraTenantID       *uuid.UUID `db:"entra_tenant_id"`
+	FromTeamID          *uuid.UUID `db:"from_team_id"`
+	FromTeamName        *string    `db:"from_team_name"`
 }
 
 // listed is the row as the lists by kind give it, with what the Account
 // may do with a Membership request worked out as ListMembershipRequests
 // does.
 func (r requestListRow) listed(sc requestScope) ListedRequest {
+	if RequestKind(r.Kind) == KindTransfer {
+		t := &TransferRequest{
+			ID: r.ID, FromTeamID: r.FromTeamID, ToTeamID: r.TeamID, ToTeamName: r.TeamName, RequestedBy: r.RequestedBy,
+			RequestedByName: r.RequestedByName, Note: r.Text, Status: r.Status, CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
+			DecidedBy: r.DecidedBy, DecidedByName: r.DecidedByName, Reason: r.Reason, Automatic: r.Automatic,
+		}
+		if r.FromTeamName != nil {
+			t.FromTeamName = *r.FromTeamName
+		}
+		if r.AppRegistrationID != nil {
+			t.AppRegistrationID = *r.AppRegistrationID
+		}
+		if r.AppRegistrationName != nil {
+			t.AppRegistrationName = *r.AppRegistrationName
+		}
+		if r.AppID != nil {
+			t.AppID = *r.AppID
+		}
+		if r.EntraTenantID != nil {
+			t.EntraTenantID = *r.EntraTenantID
+		}
+		t.CanDecide, t.CanCancel = sc.transferRights(r.Status == RequestPending, t.FromTeamID, t.ToTeamID, t.RequestedBy)
+		return ListedRequest{Kind: KindTransfer, Transfer: t}
+	}
 	if RequestKind(r.Kind) == KindClaim {
 		c := &dbq.ListClaimRequestsRow{
 			ID: r.ID, TeamID: r.TeamID, TeamName: r.TeamName, RequestedBy: r.RequestedBy, Status: r.Status,
@@ -401,19 +483,25 @@ type requestBranch struct {
 	where []string
 }
 
-// The SQL each kind's branch reads, with the request as r. Both read the
+// The SQL each kind's branch reads, with the request as r. Each reads the
 // Organization's own requests by their Organization's indexes, pending or
 // decided, and each one's requester, decider and app registration by key.
+// team is its Team and the Team's name, as team_id and team_name: a
+// Transfer request's is its receiving Team; and teamMatch is its condition
+// for being one Team's, with @team.
 var requestBranchSQL = map[RequestKind]struct {
-	from, columns, searchText string
+	from, team, columns, searchText, teamMatch string
 }{
 	KindClaim: {
 		from: `FROM claim_requests r
 		JOIN app_registrations a ON a.id = r.app_registration_id AND a.organization_id = r.organization_id
 		LEFT JOIN accounts requester ON requester.id = r.requested_by
 		LEFT JOIN accounts decider ON decider.id = r.decided_by`,
+		team: "r.team_id, r.team_name",
 		columns: `r.justification AS text,
-		r.app_registration_id, a.display_name AS app_registration_name, a.app_id, a.entra_tenant_id`,
+		r.app_registration_id, a.display_name AS app_registration_name, a.app_id, a.entra_tenant_id,
+		NULL::uuid AS from_team_id, NULL::text AS from_team_name`,
+		teamMatch: "r.team_id = @team",
 		// The requester's name, the Team's, and the app registration's name
 		// and application ID, each folded: a word can't run across two, as
 		// none has a space at either end.
@@ -423,9 +511,24 @@ var requestBranchSQL = map[RequestKind]struct {
 		from: `FROM membership_requests r
 		LEFT JOIN accounts requester ON requester.id = r.requested_by
 		LEFT JOIN accounts decider ON decider.id = r.decided_by`,
+		team: "r.team_id, r.team_name",
 		columns: `r.message AS text,
-		NULL::uuid AS app_registration_id, NULL::text AS app_registration_name, NULL::uuid AS app_id, NULL::uuid AS entra_tenant_id`,
+		NULL::uuid AS app_registration_id, NULL::text AS app_registration_name, NULL::uuid AS app_id, NULL::uuid AS entra_tenant_id,
+		NULL::uuid AS from_team_id, NULL::text AS from_team_name`,
 		searchText: `concat_ws(' ', requester.search_name, search_fold(r.team_name))`,
+		teamMatch:  "r.team_id = @team",
+	},
+	KindTransfer: {
+		from: `FROM transfer_requests r
+		JOIN app_registrations a ON a.id = r.app_registration_id AND a.organization_id = r.organization_id
+		LEFT JOIN accounts requester ON requester.id = r.requested_by
+		LEFT JOIN accounts decider ON decider.id = r.decided_by`,
+		team: "r.to_team_id AS team_id, r.to_team_name AS team_name",
+		columns: `r.note AS text,
+		r.app_registration_id, a.display_name AS app_registration_name, a.app_id, a.entra_tenant_id,
+		r.from_team_id, r.from_team_name`,
+		searchText: `concat_ws(' ', requester.search_name, search_fold(r.from_team_name), search_fold(r.to_team_name), a.search_text)`,
+		teamMatch:  "(r.from_team_id = @team OR r.to_team_id = @team)",
 	},
 }
 
@@ -438,8 +541,10 @@ var requestBranchSQL = map[RequestKind]struct {
 // pending ones it sees and may neither decide nor cancel; Decided the rest
 // it sees. An Organization admin sees and decides every request. Anyone
 // else sees the claim requests of the Teams they're on, and decides none;
-// and sees and decides the Membership requests to join the Teams they're a
-// Team owner of; and sees their own.
+// sees the Transfer requests from or to the Teams they're on, and decides
+// those to the Teams they're a Team owner of; sees and decides the
+// Membership requests to join the Teams they're a Team owner of; and sees
+// their own.
 func buildRequestList(sc requestScope, tab RequestTab, kind RequestKind, team *uuid.UUID, q search.Query) *requestListQuery {
 	lq := &requestListQuery{decided: tab == TabDecided, args: pgx.NamedArgs{"org": sc.org, "me": sc.account}}
 	mine := "coalesce(r.requested_by = @me, false)"
@@ -458,6 +563,11 @@ func buildRequestList(sc requestScope, tab RequestTab, kind RequestKind, team *u
 				lq.args["owned"] = sc.owned
 				decides = "coalesce(r.team_id = ANY (@owned::uuid[]), false)"
 				visible = "(" + decides + " OR " + mine + ")"
+			case KindTransfer:
+				lq.args["teams"], lq.args["owned"] = sc.teams, sc.owned
+				decides = "coalesce(r.to_team_id = ANY (@owned::uuid[]), false)"
+				visible = "(coalesce(r.from_team_id = ANY (@teams::uuid[]), false) OR coalesce(r.to_team_id = ANY (@teams::uuid[]), false) OR " +
+					mine + ")"
 			}
 		}
 		// The status is said as the Organization's partial indexes say it,
@@ -477,7 +587,7 @@ func buildRequestList(sc requestScope, tab RequestTab, kind RequestKind, team *u
 		}
 		if team != nil {
 			lq.args["team"] = *team
-			where = append(where, "r.team_id = @team")
+			where = append(where, requestBranchSQL[k].teamMatch)
 		}
 		lq.branches = append(lq.branches, requestBranch{kind: k, where: where})
 	}
@@ -533,16 +643,16 @@ func (lq *requestListQuery) rowColumns(k RequestKind) string {
 		}
 	}
 	return fmt.Sprintf(`'%s'::text AS kind, %d AS kind_rank, %s AS sort_at,
-		r.id, r.team_id, r.team_name, r.requested_by, r.status, r.created_at, r.decided_at, r.decided_by, r.reason, r.automatic,
+		r.id, %s, r.requested_by, r.status, r.created_at, r.decided_at, r.decided_by, r.reason, r.automatic,
 		requester.display_name AS requested_by_name, decider.display_name AS decided_by_name,
-		%s`, k, rank, lq.sortAt(), requestBranchSQL[k].columns)
+		%s`, k, rank, lq.sortAt(), requestBranchSQL[k].team, requestBranchSQL[k].columns)
 }
 
 // requestListColumns are what a page query returns, as requestListRow
 // reads them: every column of rq but its search_text.
 const requestListColumns = `rq.kind, rq.kind_rank, rq.sort_at, rq.id, rq.team_id, rq.team_name, rq.requested_by, rq.text,
 	rq.status, rq.created_at, rq.decided_at, rq.decided_by, rq.reason, rq.automatic, rq.requested_by_name, rq.decided_by_name,
-	rq.app_registration_id, rq.app_registration_name, rq.app_id, rq.entra_tenant_id`
+	rq.app_registration_id, rq.app_registration_name, rq.app_id, rq.entra_tenant_id, rq.from_team_id, rq.from_team_name`
 
 // order is the tab's order: by its time, then kind, then ID, which makes it
 // total, oldest first, or newest first on Decided.

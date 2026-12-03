@@ -250,8 +250,8 @@ func noteFailure(err error, notFound string) (apiError, error) {
 }
 
 // appRegistrationDetail is an app registration with its Notes, whether
-// the member may edit them, and the pending claim requests for it that
-// the member may see.
+// the member may edit them, the pending claim requests for it that the
+// member may see, and its pending Transfer request.
 func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership, id uuid.UUID) (api.AppRegistrationDetail, error) {
 	// The client secrets, a connection's self-rotation and the Rotation
 	// bindings are read in one snapshot, so a rotation that commits
@@ -291,6 +291,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	pending, err := s.Claims.PendingTransfer(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
 		AppRegistration:                appRegistrationJSON(a, bindings.CountsOf(rotation.Bindings)),
 		Note:                           noteJSON(notes.Note{}),
@@ -304,6 +308,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
 	}
 	withSelfRotation(selfRotations, &out.AppRegistration)
+	if pending != nil {
+		t := transferRequestJSON(*pending)
+		out.PendingTransfer = &t
+	}
 	for i, r := range requests {
 		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}
