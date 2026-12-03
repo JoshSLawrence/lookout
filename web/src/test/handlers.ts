@@ -64,13 +64,16 @@ type RequestItemFixture = ResponseBody<
 >["requests"][number];
 type ClaimRequestFixture = NonNullable<RequestItemFixture["claimRequest"]>;
 type MembershipRequestFixture = NonNullable<RequestItemFixture["membershipRequest"]>;
+type TransferRequestFixture = NonNullable<RequestItemFixture["transferRequest"]>;
 
-/** What handlers.requests serves: both kinds, pending and decided, and the closest to a search. */
+/** What handlers.requests serves: every kind, pending and decided, and the closest to a search. */
 interface RequestFixtures {
   claims?: ClaimRequestFixture[];
   claimsDecided?: ClaimRequestFixture[];
   memberships?: MembershipRequestFixture[];
   membershipsDecided?: MembershipRequestFixture[];
+  /** Transfer requests, pending or decided. */
+  transfers?: TransferRequestFixture[];
   close?: (q: string) => RequestItemFixture[];
 }
 type MyOrganization = Me["organizations"][number];
@@ -1716,6 +1719,7 @@ export const handlers = {
         claimsDecided = [],
         memberships = [],
         membershipsDecided = [],
+        transfers = [],
       } = fixtures();
       return [
         ...claims.map((claimRequest) => ({ kind: "claim" as const, claimRequest })),
@@ -1728,9 +1732,16 @@ export const handlers = {
           kind: "membership" as const,
           membershipRequest,
         })),
+        ...transfers.map((transferRequest) => ({ kind: "transfer" as const, transferRequest })),
       ];
     };
-    const of = (item: RequestItemFixture) => item.claimRequest ?? item.membershipRequest;
+    const of = (item: RequestItemFixture) => {
+      const r = item.claimRequest ?? item.membershipRequest;
+      if (r) return r;
+      // A Transfer request's Team is the one it asks.
+      const t = item.transferRequest;
+      return t && { ...t, team: t.toTeam };
+    };
     const onTab = (tab: string, item: RequestItemFixture) => {
       const r = of(item);
       if (!r) return false;
@@ -1760,6 +1771,8 @@ export const handlers = {
                 r.team.name,
                 item.claimRequest?.appRegistration.displayName,
                 item.claimRequest?.appRegistration.appId,
+                item.transferRequest?.fromTeam.name,
+                item.transferRequest?.appRegistration.displayName,
               ],
               q,
             )

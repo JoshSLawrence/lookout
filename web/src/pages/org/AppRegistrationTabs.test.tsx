@@ -230,6 +230,7 @@ function now(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> =
         canExempt: false,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,
+        pendingTransfer: null,
         ...over,
       },
       () => {

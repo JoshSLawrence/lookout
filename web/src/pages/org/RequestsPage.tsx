@@ -7,6 +7,8 @@ import type { RequestList, RequestListItem } from "../../api/client";
 import {
   cancelClaimRequest,
   cancelMembershipRequest,
+  cancelTransferRequest,
+  declineTransferRequest,
   decideClaimRequest,
   decideMembershipRequest,
   removeListedRequest,
@@ -25,7 +27,7 @@ import {
 import { BulkLines } from "../../components/BulkActions";
 import { useBulkSelection } from "../../components/BulkSelection";
 import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
-import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
+import { AcceptTransferDialog, JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
   ActionGroup,
   Button,
@@ -63,14 +65,16 @@ import {
   type TableSelection,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
-import { claimRequestStatusLabel } from "../../labels";
+import { requestStatusLabel } from "../../labels";
 import {
   requestItem,
   requestKindLabel,
   requestKindPlural,
   requestName,
   requestSearchFields,
+  requestTeam,
   requestText,
+  requestTextName,
   requesterName,
   validateRequestsSearch,
   type RequestItem,
@@ -90,12 +94,18 @@ import { type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
-const kindTones: Record<RequestKind, PillTone> = { claim: "info", membership: "neutral" };
+const kindTones: Record<RequestKind, PillTone> = {
+  claim: "info",
+  membership: "neutral",
+  transfer: "accent",
+};
 
 const outcomeTones: Record<RequestItem["request"]["status"], PillTone> = {
   pending: "warning",
   approved: "success",
+  accepted: "success",
   denied: "danger",
+  declined: "danger",
   cancelled: "neutral",
 };
 
@@ -183,8 +193,9 @@ function filtersOf({ kind, teamId, q }: RequestsSearch): RequestFilters {
 
 /**
  * The Requests view, for every Organization member: the pending Claim
- * requests and Membership requests they may decide, the ones they or
- * their Teams submitted, and the decided ones. The API lists both kinds
+ * requests, Membership requests and Transfer requests they may decide,
+ * the ones they or their Teams submitted, and the decided ones. The API
+ * lists every kind
  * together, a tab at a time, a page at a time, and counts each tab; it
  * says which ones the Account may approve, deny or cancel. The tab, the
  * filters and the search live in the URL, so the Team page can link
@@ -280,7 +291,7 @@ export function RequestsPage() {
             </Pill>
           )
         }
-        description="Requests to claim an app registration or join a Team."
+        description="Requests to claim or transfer an app registration, or to join a Team."
       />
       <SearchBox
         box={box}
@@ -311,17 +322,26 @@ export function RequestsPage() {
           { value: "decided", label: "Decided", ...tabCount("decided"), content: panel("decided") },
         ]}
       />
-      {deciding && (
-        <DecideDialog
-          // A fresh reason and error for each request and decision.
-          key={`${deciding.item.request.id}:${deciding.decision}`}
-          orgSlug={orgSlug}
-          item={deciding.item}
-          decision={deciding.decision}
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-        />
-      )}
+      {deciding &&
+        (deciding.item.kind === "transfer" && deciding.decision === "approve" ? (
+          <AcceptTransferDialog
+            key={`${deciding.item.request.id}:accept`}
+            orgSlug={orgSlug}
+            request={deciding.item.request}
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+          />
+        ) : (
+          <DecideDialog
+            // A fresh reason and error for each request and decision.
+            key={`${deciding.item.request.id}:${deciding.decision}`}
+            orgSlug={orgSlug}
+            item={deciding.item}
+            decision={deciding.decision}
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+          />
+        ))}
     </main>
   );
 }
@@ -571,9 +591,9 @@ function TeamsRequests({
 }
 
 /**
- * The kind filter, as a row of chips, All, Claim requests and Membership
- * requests, and the Team filter, when a link set one, as a chip that
- * removes it.
+ * The kind filter, as a row of chips, All, Claim requests, Membership
+ * requests and Transfer requests, and the Team filter, when a link set
+ * one, as a chip that removes it.
  */
 function Filters({
   search,
@@ -588,6 +608,7 @@ function Filters({
     { kind: undefined, label: "All" },
     { kind: "claim", label: requestKindPlural.claim },
     { kind: "membership", label: requestKindPlural.membership },
+    { kind: "transfer", label: requestKindPlural.transfer },
   ];
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -715,7 +736,9 @@ function RequestsTable({
     mutationFn: (item: RequestItem): Promise<unknown> =>
       item.kind === "claim"
         ? cancelClaimRequest(orgSlug, item.request.id)
-        : cancelMembershipRequest(orgSlug, item.request.id),
+        : item.kind === "transfer"
+          ? cancelTransferRequest(orgSlug, item.request.id)
+          : cancelMembershipRequest(orgSlug, item.request.id),
     onSuccess: async (_, item) => {
       toast.show({ title: `Cancelled ${requestName(item)}.` });
       await reload(item);
@@ -723,6 +746,37 @@ function RequestsTable({
     onError: () => reload(),
   });
   const actions = (item: RequestItem): ReactNode => {
+    if (variant === "decide" && item.kind === "transfer") {
+      // An offer, accepted or declined, as an Invitation is (#408).
+      return (
+        <ActionGroup>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Check}
+            aria-label={`Accept ${requestName(item)}`}
+            aria-haspopup="dialog"
+            onClick={() => {
+              onDecide(item, "approve");
+            }}
+          >
+            Accept…
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            icon={X}
+            aria-label={`Decline ${requestName(item)}`}
+            aria-haspopup="dialog"
+            onClick={() => {
+              onDecide(item, "deny");
+            }}
+          >
+            Decline…
+          </Button>
+        </ActionGroup>
+      );
+    }
     if (variant === "decide") {
       return (
         <ActionGroup>
@@ -763,7 +817,9 @@ function RequestsTable({
           description={
             item.kind === "claim"
               ? "Organization admins won’t decide it any more. The Team can request the app registration again later."
-              : "The Team’s owners won’t decide it any more. You can ask to join again later."
+              : item.kind === "transfer"
+                ? `The ${item.request.toTeam.name} Team’s owners won’t decide it any more, and the ${item.request.fromTeam.name} Team keeps the app registration. You can transfer it again later.`
+                : "The Team’s owners won’t decide it any more. You can ask to join again later."
           }
           disabled={cancel.isPending}
           onConfirm={() => {
@@ -847,20 +903,21 @@ function RequestCell({
   narrow?: boolean;
   children?: ReactNode;
 }) {
-  const team = item.request.team;
-  const teamName = <Highlight text={team.name} query={mark ?? ""} />;
-  const teamText =
-    team.id === null ? (
-      <span>{teamName}</span>
+  const teamLink = (team: { id: string | null; name: string }) => {
+    const name = <Highlight text={team.name} query={mark ?? ""} />;
+    return team.id === null ? (
+      <span>{name}</span>
     ) : (
       <Link
         to="/o/$orgSlug/teams/$teamId"
         params={{ orgSlug, teamId: team.id }}
         className={dataLinkStyles}
       >
-        {teamName}
+        {name}
       </Link>
     );
+  };
+  const teamText = teamLink(requestTeam(item));
   return (
     // At least 176px, or 136px under 640px, where Decided's Reason needs
     // 128px of a 320px phone's, so the table can't squeeze it to a few
@@ -868,7 +925,7 @@ function RequestCell({
     // widen it.
     <Cell className={narrow ? "min-w-34" : "min-w-44"}>
       <Name anywhere>
-        {item.kind === "claim" ? (
+        {item.kind !== "membership" ? (
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
@@ -889,8 +946,18 @@ function RequestCell({
       <span className="mt-0.5 flex w-0 min-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
         <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
         <span className="flex min-w-0 items-baseline gap-1 text-xs text-fg-2">
+          {item.kind === "transfer" && (
+            <>
+              <span className="sr-only">from </span>
+              <Name lines={1} anywhere>
+                {teamLink(item.request.fromTeam)}
+              </Name>
+            </>
+          )}
           <span aria-hidden>→</span>
-          <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
+          <span className="sr-only">
+            {item.kind === "claim" ? "for " : item.kind === "transfer" ? "to " : "to join "}
+          </span>
           <Name lines={1} anywhere>
             {teamText}
           </Name>
@@ -982,7 +1049,7 @@ function PendingRow({
             onToggle={() => {
               setOpen(!open);
             }}
-            label={`the ${item.kind === "claim" ? "justification" : "message"} of ${requestName(item)}`}
+            label={`the ${requestTextName(item).toLowerCase()} of ${requestName(item)}`}
             controls={open ? detailId : undefined}
           />
         </Cell>
@@ -1029,11 +1096,13 @@ function PendingRow({
                   <dd className="mb-3">{capitalize(requesterName(item))}</dd>
                 </>
               )}
-              <dt className="text-xs font-medium text-fg-3">
-                {item.kind === "claim" ? "Justification" : "Message"}
-              </dt>
+              <dt className="text-xs font-medium text-fg-3">{requestTextName(item)}</dt>
               <dd className="mt-1 whitespace-pre-wrap">
-                {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
+                {text ?? (
+                  <span className="text-fg-2">
+                    They didn’t write a {requestTextName(item).toLowerCase()}.
+                  </span>
+                )}
               </dd>
             </dl>
           </td>
@@ -1059,7 +1128,7 @@ function DecidedRow({
   const outcome = (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Pill tone={outcomeTones[r.status]} dot>
-        {claimRequestStatusLabel[r.status]}
+        {requestStatusLabel[r.status]}
       </Pill>
       {r.automatic && <Pill tone="outline">Automatic</Pill>}
     </span>
@@ -1113,9 +1182,13 @@ function DecidedRow({
   );
 }
 
-/** What approving or denying does, in one paragraph. */
+/** What approving or denying, or declining, does, in one paragraph. */
 function consequence(item: RequestItem, decision: Decision): string {
   const reason = "with your reason if you give one";
+  if (item.kind === "transfer") {
+    const from = item.request.fromTeam.name;
+    return `Nothing changes: the ${from} Team keeps ${item.request.appRegistration.displayName}. Its Team owners are emailed that it was declined, ${reason}.`;
+  }
   if (item.kind === "claim") {
     const team = item.request.team.name;
     const app = item.request.appRegistration.displayName;
@@ -1131,6 +1204,7 @@ function consequence(item: RequestItem, decision: Decision): string {
 
 /** The toast once a Request is decided. */
 function decidedTitle(item: RequestItem, decision: Decision): string {
+  if (item.kind === "transfer") return `Declined ${requestName(item)}.`;
   if (decision === "deny") return `Denied ${requestName(item)}.`;
   return item.kind === "claim"
     ? `Approved: the ${item.request.team.name} Team claims ${item.request.appRegistration.displayName}.`
@@ -1164,7 +1238,9 @@ function DecideDialog({
     mutationFn: (): Promise<unknown> =>
       item.kind === "claim"
         ? decideClaimRequest(orgSlug, item.request.id, decision, reason)
-        : decideMembershipRequest(orgSlug, item.request.id, decision, reason),
+        : item.kind === "transfer"
+          ? declineTransferRequest(orgSlug, item.request.id, reason)
+          : decideMembershipRequest(orgSlug, item.request.id, decision, reason),
     onSuccess: async () => {
       toast.show({ title: decidedTitle(item, decision) });
       // The row and its buttons leave the table, so focus goes to the
@@ -1180,6 +1256,8 @@ function DecideDialog({
   });
   const text = requestText(item);
   const approve = decision === "approve";
+  // A Transfer request is declined, not denied (#408).
+  const verb = item.kind === "transfer" ? "Decline" : approve ? "Approve" : "Deny";
   return (
     <Dialog
       open={open}
@@ -1198,7 +1276,7 @@ function DecideDialog({
           target.focus({ preventScroll: true });
         }
       }}
-      title={`${approve ? "Approve" : "Deny"} ${requestName(item)}?`}
+      title={`${verb} ${requestName(item)}?`}
       description={consequence(item, decision)}
       footer={
         <>
@@ -1210,9 +1288,9 @@ function DecideDialog({
             form={formId}
             variant={approve ? "primary" : "danger-solid"}
             loading={decide.isPending}
-            loadingLabel={approve ? "Approving…" : "Denying…"}
+            loadingLabel={{ Decline: "Declining…", Approve: "Approving…", Deny: "Denying…" }[verb]}
           >
-            {approve ? "Approve" : "Deny"}
+            {verb}
           </Button>
         </>
       }
@@ -1227,14 +1305,16 @@ function DecideDialog({
       >
         <figure>
           <figcaption className="text-xs font-medium text-fg-2">
-            {item.kind === "claim" ? "Justification" : "Message"} from {requesterName(item)}
+            {requestTextName(item)} from {requesterName(item)}
           </figcaption>
           {text ? (
             <blockquote className="mt-1 max-h-48 overflow-y-auto border-l-2 border-border-strong pl-3 whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere]">
               {text}
             </blockquote>
           ) : (
-            <p className="mt-1 text-fg-2">They didn’t write a message.</p>
+            <p className="mt-1 text-fg-2">
+              They didn’t write a {requestTextName(item).toLowerCase()}.
+            </p>
           )}
         </figure>
         <Field label="Reason (optional)">

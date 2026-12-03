@@ -1877,18 +1877,81 @@ export const transferPreviewQuery = (orgSlug: string, appRegistrationId: string,
     staleTime: 0,
   });
 
-/** Transfers an app registration as the preview whose fingerprint it names. */
+/**
+ * Transfers an app registration as the preview whose fingerprint it names,
+ * or, for someone who can't manage the receiving Team, sends it a Transfer
+ * request with note.
+ */
 export async function transferAppRegistration(
   orgSlug: string,
   appRegistrationId: string,
   teamId: string,
   fingerprint: string,
+  note = "",
 ) {
   return unwrap(
     "Transferring the app registration",
     await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", {
       params: { path: { orgSlug, appRegistrationId } },
-      body: { teamId, fingerprint },
+      body: { teamId, fingerprint, ...(note.trim() ? { note: note.trim() } : {}) },
+    }),
+  );
+}
+
+/**
+ * What accepting a Transfer request would do, as of now, with every
+ * setting that changes under the receiving Team: for whoever may accept it.
+ */
+export const transferRequestPreviewQuery = (orgSlug: string, transferRequestId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "transfer-preview", transferRequestId],
+    queryFn: async () =>
+      unwrap(
+        "Working out the transfer",
+        await api.GET("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview", {
+          params: { path: { orgSlug, transferRequestId } },
+        }),
+      ),
+    // What it does depends on settings that change elsewhere.
+    staleTime: 0,
+  });
+
+/** Accepts a Transfer request as the preview whose fingerprint it names. */
+export async function acceptTransferRequest(
+  orgSlug: string,
+  transferRequestId: string,
+  fingerprint: string,
+) {
+  return unwrap(
+    "Accepting the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept", {
+      params: { path: { orgSlug, transferRequestId } },
+      body: { fingerprint },
+    }),
+  );
+}
+
+/** Declines a Transfer request, with an optional reason. */
+export async function declineTransferRequest(
+  orgSlug: string,
+  transferRequestId: string,
+  reason: string,
+) {
+  return unwrap(
+    "Declining the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline", {
+      params: { path: { orgSlug, transferRequestId } },
+      body: reason.trim() ? { reason: reason.trim() } : {},
+    }),
+  );
+}
+
+/** Cancels a Transfer request. */
+export async function cancelTransferRequest(orgSlug: string, transferRequestId: string) {
+  return unwrap(
+    "Cancelling the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel", {
+      params: { path: { orgSlug, transferRequestId } },
     }),
   );
 }
@@ -2065,7 +2128,7 @@ export const requestCountsQuery = (orgSlug: string, filters: RequestFilters = {}
 
 /** A request's key in a list: its kind and ID, as the two kinds' IDs are apart. */
 export function requestKey(item: RequestListItem): string {
-  return `${item.kind}:${item.claimRequest?.id ?? item.membershipRequest?.id ?? ""}`;
+  return `${item.kind}:${item.claimRequest?.id ?? item.membershipRequest?.id ?? item.transferRequest?.id ?? ""}`;
 }
 
 /** How removeFromPagedLists finds a request in the Requests view's pages. */

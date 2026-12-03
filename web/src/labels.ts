@@ -19,6 +19,7 @@ import type {
   TeamDefaultOverride,
   TeamEmailGroup,
   TeamRole,
+  TransferRequest,
   WriteMode,
 } from "./api/client";
 import { bindingLabel, type NamedBinding } from "./bindingNames";
@@ -127,6 +128,8 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   membership_request_submitted: "Membership request",
   membership_request_decided: "Membership request decided",
   app_registration_transferred: "App registration transferred",
+  transfer_request_submitted: "Transfer request",
+  transfer_request_decided: "Transfer request declined or cancelled",
   rotated: "Rotated",
   rotation_failed: "Rotation failed",
   deleted: "Deleted",
@@ -309,6 +312,10 @@ const auditActionLabels: Record<string, string> = {
   "app_registration.claimed": "Claimed",
   "app_registration.released": "Released",
   "app_registration.transferred": "Transferred",
+  "transfer_request.submitted": "Transfer requested",
+  "transfer_request.accepted": "Transfer accepted",
+  "transfer_request.declined": "Transfer declined",
+  "transfer_request.cancelled": "Transfer cancelled",
   "claim_request.submitted": "Claim request submitted",
   "claim_request.approved": "Claim request approved",
   "claim_request.denied": "Claim request denied",
@@ -710,7 +717,7 @@ function organizationSettings(
  */
 function request(
   e: AuditEntry,
-  type: "claim_request" | "membership_request",
+  type: "claim_request" | "membership_request" | "transfer_request",
   words: string,
   about: string[],
   id: string = e.target.id,
@@ -929,7 +936,29 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       const names = record(d.team);
       const from = named("team", text(ids, "from"), text(names, "from"));
       const to = named("team", text(ids, "to"), text(names, "to"));
-      return s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d)}`;
+      return d.method === "transfer_request"
+        ? s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d, ", by an accepted transfer request")}`
+        : s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d)}`;
+    }
+    case "transfer_request.submitted": {
+      const { from, to } = transferTeams(e);
+      return s`Asked ${to} to take ${app(e)} from ${from}`;
+    }
+    case "transfer_request.accepted": {
+      const { from, to } = transferTeams(e);
+      return s`Accepted the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
+    }
+    case "transfer_request.declined": {
+      const { from, to } = transferTeams(e);
+      return d.reason
+        ? s`Declined the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}: “${text(d, "reason")}”`
+        : s`Declined the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
+    }
+    case "transfer_request.cancelled": {
+      const { from, to } = transferTeams(e);
+      return d.automatic === true
+        ? s`Cancelled the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}, automatically: ${text(d, "reason")}`
+        : s`Cancelled the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
     }
     case "claim_request.submitted":
       return s`Requested ${app(e)} for ${team(e)}`;
@@ -1141,6 +1170,25 @@ function claimRequest(e: AuditEntry): AuditName | string {
   return request(e, "claim_request", "claim request", names(team(e), app(e)));
 }
 
+/** A transfer's or Transfer request's two Teams, each linked while it's there. */
+function transferTeams(e: AuditEntry): { from: AuditName | string; to: AuditName | string } {
+  const ids = record(e.details.teamId);
+  const names = record(e.details.team);
+  return {
+    from: named("team", text(ids, "from"), text(names, "from")),
+    to: named("team", text(ids, "to"), text(names, "to")),
+  };
+}
+
+/**
+ * The Transfer request an entry is about, by its words "transfer request",
+ * which the Requests list shows by its kind and receiving Team.
+ */
+function transferRequest(e: AuditEntry): AuditName | string {
+  const { from, to } = transferTeams(e);
+  return request(e, "transfer_request", "transfer request", names(app(e), from, to));
+}
+
 /**
  * The Membership request an entry is about, by its word "request", and the
  * names that say which: its requester, or the actor, who cancelled their
@@ -1236,14 +1284,14 @@ function endedExemptions(d: Record<string, unknown>): string {
  * changed of it: "with 3 Rotation bindings and 1 exemption: 2 with setting
  * changes, 1 own value cleared, 1 on a vault not shared with Payments".
  */
-function transferredWith(d: Record<string, unknown>): string {
+function transferredWith(d: Record<string, unknown>, how = ""): string {
   const bindings = Array.isArray(d.bindings) ? d.bindings.map(record) : [];
   const exemptions = typeof d.exemptions === "number" ? d.exemptions : 0;
   const cleared = typeof d.ownValuesCleared === "number" ? d.ownValuesCleared : 0;
   const what =
     bindings.length === 0 ? "no Rotation bindings" : plural(bindings.length, "Rotation binding");
   const out =
-    exemptions > 0 ? `with ${what} and ${plural(exemptions, "exemption")}` : `with ${what}`;
+    (exemptions > 0 ? `with ${what} and ${plural(exemptions, "exemption")}` : `with ${what}`) + how;
   const changed = bindings.filter((b) => Array.isArray(b.changes) && b.changes.length > 0).length;
   const unshared = bindings.filter((b) => b.vaultShared === false).length;
   const parts = [
@@ -1349,6 +1397,16 @@ export const claimRequestStatusLabel: Record<ClaimRequest["status"], string> = {
   approved: "Approved",
   denied: "Denied",
   cancelled: "Cancelled",
+};
+
+/** Every request's status: a Transfer request is accepted or declined (#408). */
+export const requestStatusLabel: Record<
+  ClaimRequest["status"] | TransferRequest["status"],
+  string
+> = {
+  ...claimRequestStatusLabel,
+  accepted: "Accepted",
+  declined: "Declined",
 };
 
 const entraChangeNames: Record<string, string> = {

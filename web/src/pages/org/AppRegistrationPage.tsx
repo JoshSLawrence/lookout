@@ -12,6 +12,7 @@ import {
   type ManagedClientSecret,
   type Note,
   type RotationBinding,
+  type TransferRequest,
   isNotFound,
   loadFailed,
 } from "../../api/client";
@@ -286,6 +287,11 @@ function AppRegistrationView({
             </Pill>
           )}
           {app.nextExpiryAt && <ExpiryPill endAt={app.nextExpiryAt} />}
+          {d.pendingTransfer && (
+            <Pill tone="accent" dot>
+              Transfer pending
+            </Pill>
+          )}
         </>
       }
       description={
@@ -304,6 +310,7 @@ function AppRegistrationView({
             orgSlug={orgSlug}
             app={app}
             transfer
+            pendingTransfer={d.pendingTransfer}
             bindings={d.bindings.map((b) => ({
               id: b.id,
               binding: b,
@@ -396,6 +403,9 @@ function AppRegistrationView({
             <ErrorAlert error={refresh.error} />
           )}
           {app.exemption && <AppExemptionCallout exemption={app.exemption} />}
+          {d.pendingTransfer && (
+            <PendingTransferCallout orgSlug={orgSlug} request={d.pendingTransfer} />
+          )}
           {app.deletedInEntraAt && (
             <Notice>
               A sync found this app registration deleted in Entra on{" "}
@@ -1222,4 +1232,38 @@ function EntraOwners({ app, tenant }: { app: AppRegistration; tenant?: EntraTena
         ))}
     </>
   );
+}
+
+/**
+ * The app registration's pending Transfer request: who asked which Team to
+ * take it, when, and who decides, in Requests (#408).
+ */
+function PendingTransferCallout({
+  orgSlug,
+  request: r,
+}: {
+  orgSlug: string;
+  request: TransferRequest;
+}) {
+  const to = r.toTeam.name;
+  return (
+    <Callout tone="info" className="mt-5">
+      {capitalizeFirst(r.requestedBy?.displayName ?? "a former member")} asked the {to} Team to take
+      this app registration on <Time at={r.createdAt} />. A Team owner of {to}, or an Organization
+      admin, accepts or declines it in{" "}
+      <Link
+        to="/o/$orgSlug/requests"
+        params={{ orgSlug }}
+        search={r.canDecide ? {} : { tab: "yours" }}
+        className={linkStyles}
+      >
+        Requests
+      </Link>
+      . Until then the {r.fromTeam.name} Team manages it.
+    </Callout>
+  );
+}
+
+function capitalizeFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }

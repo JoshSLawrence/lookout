@@ -21,6 +21,7 @@ export const auditObjectKind: Record<AuditObject["type"], string> = {
   mail_connection: "Mail connection",
   client_secret: "client secret",
   claim_request: "claim request",
+  transfer_request: "transfer request",
   membership_request: "Membership request",
   invitation: "Invitation",
   extra_address: "extra address",
@@ -140,6 +141,7 @@ export function auditNamePage(
     // to its kind and Team (#294, D12). A deleted Team's are still there,
     // with no Team to filter by, so a Team that's gone isn't the filter.
     case "claim_request":
+    case "transfer_request":
     case "membership_request": {
       const team = name.teamId;
       return {
@@ -147,7 +149,12 @@ export function auditNamePage(
         params: { orgSlug },
         search: {
           tab: "decided",
-          kind: name.type === "claim_request" ? "claim" : "membership",
+          kind:
+            name.type === "claim_request"
+              ? "claim"
+              : name.type === "transfer_request"
+                ? "transfer"
+                : "membership",
           ...(team !== undefined && objects.has({ type: "team", id: team })
             ? { teamId: team }
             : {}),

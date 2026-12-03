@@ -238,6 +238,7 @@ function serve(
         canExempt: false,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,
+        pendingTransfer: null,
         ...over,
       },
       () => {
@@ -1067,6 +1068,7 @@ describe("deleting a binding", () => {
         canExempt: false,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,
+        pendingTransfer: null,
       }),
     );
     await userEvent.click(confirm());

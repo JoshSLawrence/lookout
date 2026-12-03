@@ -140,6 +140,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
+    pendingTransfer: null,
     ...over,
   };
 }
