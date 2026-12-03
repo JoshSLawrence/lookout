@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -111,56 +110,25 @@ func (s *Service) ListMembers(ctx context.Context, m Membership, f MemberFilter)
 	if err != nil {
 		return MemberList{}, fmt.Errorf("%w: %w", ErrInvalidMemberFilter, err)
 	}
-	if f.Limit < 1 || f.Limit > MaxMemberLimit {
-		return MemberList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidMemberFilter, MaxMemberLimit)
-	}
 	list := memberListKey(q)
-	var after *listCursor
-	if f.After != "" {
-		c, ok := decodeListCursor(f.After, list, search.TierOther, 0, maxMemberCursorName)
-		if !ok {
-			return MemberList{}, ErrInvalidMemberCursor
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxMemberLimit, f.After, listCursorOf(list, 0, maxMemberCursorName), ErrInvalidMemberFilter, ErrInvalidMemberCursor)
+	if err != nil {
+		return MemberList{}, err
 	}
 
 	var out MemberList
-	// One snapshot, so the total and the page agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		lq := buildMemberList(m.OrgID, q)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count members: %w", err)
-		}
-		out.Members = []dbq.GetMemberRow{}
-		if f.CountOnly {
-			return nil
-		}
-		var sql string
-		if out.Total == 0 && after == nil && q.CloseMatches() {
-			out.CloseMatches = true
-			sql, err = lq.closeQuery(ctx, tx, q)
-			if err != nil {
-				return err
-			}
-		} else {
-			sql = lq.pageQuery(after, f.Limit+1)
-		}
-		rows, err := tx.Query(ctx, sql, lq.args)
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
+		p, err := readPage(ctx, tx, buildMemberList(m.OrgID, q), keysetRead[memberListRow, listCursor]{
+			what: "members", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r memberListRow) listCursor {
+				return listCursor{List: list, Tier: r.Tier, Name: r.SortName, ID: r.ID}
+			},
+		})
 		if err != nil {
-			return fmt.Errorf("list members: %w", err)
+			return err
 		}
-		found, err := pgx.CollectRows(rows, pgx.RowToStructByName[memberListRow])
-		if err != nil {
-			return fmt.Errorf("list members: %w", err)
-		}
-		if !out.CloseMatches && len(found) > f.Limit {
-			found = found[:f.Limit]
-			last := found[len(found)-1]
-			out.Next = listCursor{List: list, Tier: last.Tier, Name: last.SortName, ID: last.ID}.encode()
-		}
-		out.CloseMatches = out.CloseMatches && len(found) > 0
-		out.Members = make([]dbq.GetMemberRow, len(found))
-		for i, r := range found {
+		out = MemberList{Total: p.Total, Next: p.Next, CloseMatches: p.CloseMatches, Members: make([]dbq.GetMemberRow, len(p.Rows))}
+		for i, r := range p.Rows {
 			out.Members[i] = dbq.GetMemberRow{
 				ID: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username,
 				LastSignInAt: r.LastSignInAt, Role: r.Role, JoinedAt: r.JoinedAt,
@@ -229,12 +197,7 @@ func buildMemberList(org uuid.UUID, q search.Query) *memberListQuery {
 	return lq
 }
 
-func (lq *memberListQuery) whereSQL(where []string) string {
-	if len(where) == 0 {
-		return ""
-	}
-	return "\n\t  AND " + strings.Join(where, "\n\t  AND ")
-}
+func (lq *memberListQuery) namedArgs() pgx.NamedArgs { return lq.args }
 
 // countSQL counts the members that match. With no search, it's the
 // Organization's memberships alone.
@@ -242,7 +205,7 @@ func (lq *memberListQuery) countSQL() string {
 	if !lq.ranked {
 		return "SELECT count(*) FROM organization_members om WHERE om.organization_id = @org"
 	}
-	return "SELECT count(*)\n\t" + lq.from + lq.whereSQL(lq.where)
+	return "SELECT count(*)\n\t" + lq.from + andWhere(lq.where)
 }
 
 // pageQuery is the SQL of up to limit members after the cursor, in order:
@@ -267,7 +230,7 @@ func (lq *memberListQuery) pageQuery(after *listCursor, limit int) string {
 	}
 	lq.args["limit"] = limit
 	return `SELECT ` + memberListColumns + `, ` + tier + ` AS tier, a.search_name AS sort_name
-	` + lq.from + lq.whereSQL(where) + `
+	` + lq.from + andWhere(where) + `
 	ORDER BY ` + order + `
 	LIMIT @limit`
 }

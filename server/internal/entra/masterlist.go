@@ -2,8 +2,6 @@ package entra
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -17,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
@@ -411,21 +410,16 @@ func searchKey(q search.Query) uint64 {
 	return h.Sum64()
 }
 
-func (c listCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
+func (c listCursor) encode() string { return cursor.Encode(c) }
 
 func decodeListCursor(s string) (listCursor, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return listCursor{}, ErrInvalidCursor
-	}
-	var c listCursor
 	// The count and the tier are sent as integers (int4), so one out of its
 	// range would fail in PostgreSQL rather than be refused.
-	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || (!c.Sort.Valid() && c.Sort != sortRanked) ||
-		!cursorText(c.Name) || c.Count < 0 || c.Count > math.MaxInt32 || c.Tier < search.TierExact || c.Tier > search.TierOther {
+	c, ok := cursor.Decode(s, func(c listCursor) bool {
+		return c.ID != uuid.Nil && !c.Now.IsZero() && (c.Sort.Valid() || c.Sort == sortRanked) &&
+			cursor.Text(c.Name, maxCursorName) && c.Count >= 0 && c.Count <= math.MaxInt32 && c.Tier >= search.TierExact && c.Tier <= search.TierOther
+	})
+	if !ok {
 		return listCursor{}, ErrInvalidCursor
 	}
 	return c, nil
@@ -434,12 +428,6 @@ func decodeListCursor(s string) (listCursor, error) {
 // maxCursorName is the longest sort name a cursor may hold, in bytes: well
 // over an app registration's display name, lower-cased.
 const maxCursorName = 1000
-
-// cursorText reports whether s is text a cursor gave out may hold: UTF-8,
-// with no NUL, which PostgreSQL's text can't store, and not too long.
-func cursorText(s string) bool {
-	return len(s) <= maxCursorName && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
-}
 
 // listQuery is the page or count query for o, with its arguments.
 type listQuery struct {
