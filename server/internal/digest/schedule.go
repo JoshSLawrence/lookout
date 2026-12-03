@@ -56,6 +56,30 @@ const DefaultMonthDay = 1
 // zone, with the 1st as its day of the month should it become monthly.
 var DefaultTeamSettings = Settings{Cadence: CadenceWeekly, Minute: 8 * 60, Weekday: time.Monday, MonthDay: DefaultMonthDay}
 
+// sameSendTimes reports whether s and o send at the same times in one
+// time zone: the same cadence and, unless it's off, the same time of day
+// and the weekday or day of the month it uses. A change between them
+// doesn't move the digest's send times, so it doesn't restart its
+// schedule (Scheduler.schedule).
+func (s Settings) sameSendTimes(o Settings) bool {
+	if s.Cadence != o.Cadence {
+		return false
+	}
+	switch s.Cadence {
+	case CadenceOff:
+		return true
+	case CadenceWeekly:
+		if s.Weekday != o.Weekday {
+			return false
+		}
+	case CadenceMonthly:
+		if s.MonthDay != o.MonthDay {
+			return false
+		}
+	}
+	return s.Minute == o.Minute
+}
+
 // ErrInvalidSettings means a cadence, time of day, weekday or day of the
 // month that isn't one.
 var ErrInvalidSettings = errors.New("invalid digest settings")

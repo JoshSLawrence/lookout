@@ -46,7 +46,13 @@
 // that's later, to the send time, so the first digest after a digest is
 // turned on covers from then, not all history, and a worker that was down
 // over several send times sends one digest covering them all rather than
-// skipping any events. The Scheduler records each period in digest_runs,
+// skipping any events. A change to when a digest goes out (its cadence,
+// time of day, weekday, day of the month or time zone, the Organization's
+// for a Team digest and the extra addresses) moves its send times only
+// from then: it's next due at its first send time after the change, never
+// straight away for one that had already passed, and that period still
+// starts where the last one ended, so it covers the time in between
+// (Scheduler.schedule). The Scheduler records each period in digest_runs,
 // in the same transaction as the notification event that delivers it, and
 // the table's unique key on target and period refuses a second, from a
 // later run, a restarted worker or a concurrent one alike. Changes of
@@ -143,8 +149,10 @@ func (s *Service) TimeZone(ctx context.Context, m tenancy.Membership) (string, e
 
 // SetTimeZone changes the Organization's time zone to the IANA time zone
 // called name, failing with ErrInvalidTimeZone if it isn't one. Only
-// Organization admins can. A change is audited; saving the same one again
-// records nothing.
+// Organization admins can. The digests in it, Team digests and the extra
+// addresses' Organization digest, go out at their time of day in the new
+// one from their first send time after the change (Scheduler.schedule). A
+// change is audited; saving the same one again records nothing.
 func (s *Service) SetTimeZone(ctx context.Context, m tenancy.Membership, name string) (string, error) {
 	if !m.IsAdmin() {
 		return "", tenancy.ErrForbidden
@@ -163,7 +171,10 @@ func (s *Service) SetTimeZone(ctx context.Context, m tenancy.Membership, name st
 		if old == name {
 			return nil
 		}
-		if err := q.SetOrganizationTimeZone(ctx, dbq.SetOrganizationTimeZoneParams{OrganizationID: m.OrgID, TimeZone: name}); err != nil {
+		changedAt := s.Now()
+		if err := q.SetOrganizationTimeZone(ctx, dbq.SetOrganizationTimeZoneParams{
+			OrganizationID: m.OrgID, TimeZone: name, ChangedAt: &changedAt,
+		}); err != nil {
 			return fmt.Errorf("save the Organization's time zone: %w", err)
 		}
 		return audit.Record(ctx, q, audit.Entry{
@@ -311,8 +322,10 @@ func (s *Service) nextAt(st Settings, tz string) *time.Time {
 // Team owners and Organization admins can. Settings that aren't valid fail
 // with ErrInvalidSettings. Turning the digest on, from off, starts its next
 // period now, so its first digest doesn't cover what happened while it was
-// off. A change is audited, with the old and new settings; saving the same
-// ones again records nothing.
+// off. A change that moves its send times takes effect from the first send
+// time after it: one that has passed already doesn't send a digest now
+// (Scheduler.schedule). A change is audited, with the old and new
+// settings; saving the same ones again records nothing.
 func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, st Settings) (TeamDigest, error) {
 	if err := st.Validate(); err != nil {
 		return TeamDigest{}, err
@@ -329,13 +342,17 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 		}
 		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay)
 		if old != st || !row.Saved {
+			now := s.Now()
 			enabledAt := row.EnabledAt
 			if old.Cadence == CadenceOff && st.Cadence != CadenceOff {
-				enabledAt = s.Now()
+				enabledAt = now
 			}
 			params, err := upsertTeam(m.OrgID, teamID, st, enabledAt, m.AccountID)
 			if err != nil {
 				return err
+			}
+			if !old.sameSendTimes(st) {
+				params.ScheduleChangedAt = &now
 			}
 			if err := q.UpsertTeamDigestSettings(ctx, params); err != nil {
 				return fmt.Errorf("save the Team digest settings: %w", err)
@@ -461,8 +478,10 @@ type organizationDigestAudit struct {
 // settings, opting in or out. Any Organization member can, for themselves
 // only. Settings that aren't valid fail with ErrInvalidSettings, and a time
 // zone that isn't an IANA one with ErrInvalidTimeZone. Turning the digest
-// on, from off, starts its next period now. A change is audited; saving the
-// same settings again records nothing.
+// on, from off, starts its next period now. A change that moves its send
+// times, its time zone included, takes effect from the first send time
+// after it, as for a Team digest. A change is audited; saving the same
+// settings again records nothing.
 func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membership, st Settings, tz string) (OrganizationDigest, error) {
 	if err := st.Validate(); err != nil {
 		return OrganizationDigest{}, err
@@ -477,7 +496,8 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 			return err
 		}
 		var from *organizationDigestAudit
-		enabledAt := s.Now()
+		now := s.Now()
+		enabledAt := now
 		row, err := q.GetOrganizationDigestSettings(ctx, dbq.GetOrganizationDigestSettingsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -504,9 +524,13 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 		if err != nil {
 			return err
 		}
+		var changedAt *time.Time
+		if from == nil || !from.sameSendTimes(st) || from.TimeZone != tz {
+			changedAt = &now
+		}
 		if err := q.UpsertOrganizationDigestSettings(ctx, dbq.UpsertOrganizationDigestSettingsParams{
 			OrganizationID: m.OrgID, AccountID: m.AccountID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,
-			TimeZone: tz, EnabledAt: enabledAt,
+			TimeZone: tz, EnabledAt: enabledAt, ScheduleChangedAt: changedAt,
 		}); err != nil {
 			return fmt.Errorf("save your Organization digest settings: %w", err)
 		}

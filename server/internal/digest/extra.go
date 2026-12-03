@@ -77,8 +77,9 @@ func (s *Service) extraSchedule(ctx context.Context, q *dbq.Queries, orgID uuid.
 // SetExtraSchedule changes the schedule the Organization digest's extra
 // addresses share. Only Organization admins can. Settings that aren't
 // valid fail with ErrInvalidSettings. Turning it on, from off, starts its
-// next periods now, as for a Team digest. A change is audited; saving the
-// same again records nothing.
+// next periods now, and a change that moves its send times takes effect
+// from the first send time after it, as for a Team digest. A change is
+// audited; saving the same again records nothing.
 func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st Settings) (ExtraSchedule, error) {
 	if !m.IsAdmin() {
 		return ExtraSchedule{}, tenancy.ErrForbidden
@@ -97,9 +98,14 @@ func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st
 		}
 		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday, row.MonthDay)
 		if old != st || !row.Saved {
+			now := s.Now()
 			enabledAt := row.EnabledAt
 			if !row.Saved || (old.Cadence == CadenceOff && st.Cadence != CadenceOff) {
-				enabledAt = s.Now()
+				enabledAt = now
+			}
+			var changedAt *time.Time
+			if !old.sameSendTimes(st) {
+				changedAt = &now
 			}
 			minute, weekday, monthDay, err := settingsRow(st)
 			if err != nil {
@@ -107,7 +113,7 @@ func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st
 			}
 			if err := q.UpsertOrganizationDigestExtraSchedule(ctx, dbq.UpsertOrganizationDigestExtraScheduleParams{
 				OrganizationID: m.OrgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday, MonthDay: monthDay,
-				EnabledAt: enabledAt, UpdatedBy: &m.AccountID,
+				EnabledAt: enabledAt, UpdatedBy: &m.AccountID, ScheduleChangedAt: changedAt,
 			}); err != nil {
 				return fmt.Errorf("save the extra addresses' schedule: %w", err)
 			}

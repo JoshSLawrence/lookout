@@ -743,14 +743,16 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
-	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: "America/New_York"}),
-		http.StatusOK)
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := &testClock{now: nowMicro()}
+	// The time zone and each Team digest are set before the days they run,
+	// as a change moves a digest's send times only from when it's made.
+	clock := &testClock{now: time.Date(2026, 3, 1, 0, 0, 0, 0, ny)}
 	h.useDigestClock(clock)
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: "America/New_York"}),
+		http.StatusOK)
 
 	for _, tc := range []struct {
 		name, at string
@@ -766,6 +768,7 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			team := h.createTeam(o.blake, "contoso", "Night Shift "+tc.at[:2])
+			clock.Set(tc.from.Add(-time.Hour))
 			wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), api.SetTeamDigestRequest{
 				Cadence: api.Daily, Time: tc.at, Weekday: api.Monday, MonthDay: 1,
 			}), http.StatusOK)
@@ -874,6 +877,226 @@ func TestMonthlyDigestsAcrossMonths(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: periods ended\n got %v\nwant %v", tc.name, got, want)
+		}
+	}
+}
+
+// digestPeriods are the digest periods digest_runs holds where a condition
+// on it holds, as "start → end" in UTC, in order.
+func (h *harness) digestPeriods(where string, arg any) []string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT period_start, period_end FROM digest_runs WHERE `+where+` ORDER BY period_end`, arg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (string, error) {
+		var start, end time.Time
+		err := r.Scan(&start, &end)
+		return start.UTC().Format("2006-01-02 15:04") + " → " + end.UTC().Format("2006-01-02 15:04"), err
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+// runDigestsBetween runs the digest scheduler by c at every step from from
+// to to, inclusive, as the worker's periodic job does.
+func (h *harness) runDigestsBetween(c *testClock, from, to time.Time, step time.Duration) {
+	h.t.Helper()
+	for now := from; !now.After(to); now = now.Add(step) {
+		c.Set(now)
+		h.sendDigests(h.digests)
+	}
+}
+
+// wantNextDigest checks when a digest says it's next due.
+func wantNextDigest(t *testing.T, what string, got *time.Time, want time.Time) {
+	t.Helper()
+	if got == nil || !got.Equal(want) {
+		t.Errorf("%s says the next digest is due %v, want %s", what, got, want)
+	}
+}
+
+// TestTeamDigestScheduleChangeSendsNoCatchUp: changing when a Team digest
+// goes out never sends one straight away for a send time that has already
+// passed under its new schedule. The next goes out at the first send time
+// after the change, and its period starts where the last one ended, so it
+// covers the time in between too. A save that doesn't move its send times
+// doesn't hold up a digest that's due, and a change just before a send time
+// still sends at it.
+func TestTeamDigestScheduleChangeSendsNoCatchUp(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+	clock := &testClock{now: nowMicro()}
+	h.useDigestClock(clock)
+	weekly := api.SetTeamDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, MonthDay: 1}
+	// newTeam is a Team whose digest has these settings, saved, and is on
+	// since since.
+	newTeam := func(name string, st api.SetTeamDigestRequest, since time.Time) uuid.UUID {
+		t.Helper()
+		clock.Set(since)
+		team := h.createTeam(o.blake, "contoso", name)
+		wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), st), http.StatusOK)
+		h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, since)
+		return team.Id
+	}
+	change := func(team uuid.UUID, st api.SetTeamDigestRequest) api.TeamDigest {
+		t.Helper()
+		res := h.call(o.blake, http.MethodPut, teamDigestPath(team), st)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamDigest](t, res)
+	}
+	at := func(month time.Month, d, hour, minute int) time.Time {
+		return time.Date(2026, month, d, hour, minute, 0, 0, time.UTC)
+	}
+
+	t.Run("weekly, then monthly on a day that has passed", func(t *testing.T) {
+		// Sent on Monday 30 November, then made monthly on the 1st on
+		// Thursday 3 December.
+		team := newTeam("Weekly Then Monthly", weekly, at(11, 29, 12, 0))
+		h.runDigestsBetween(clock, at(11, 29, 12, 0), at(12, 3, 10, 0), time.Hour)
+		monthly := weekly
+		monthly.Cadence = api.Monthly
+		next := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC)
+		wantNextDigest(t, "the change", change(team, monthly).NextDigestAt, next)
+
+		h.runDigestsBetween(clock, at(12, 3, 10, 1), at(12, 3, 11, 0), 5*time.Minute)
+		first := "2026-11-29 12:00 → 2026-11-30 08:00"
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, []string{first}) {
+			t.Fatalf("periods after the change %v, want only the one before it: none for 1 December", got)
+		}
+		h.runDigestsBetween(clock, at(12, 3, 11, 0), next.Add(4*time.Hour), 6*time.Hour)
+		want := []string{first, "2026-11-30 08:00 → 2027-01-01 08:00"}
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, want) {
+			t.Errorf("periods\n got %v\nwant %v", got, want)
+		}
+	})
+
+	t.Run("a later time on the day it was sent", func(t *testing.T) {
+		// Sent at 08:00 on Monday 7 December, then moved to 09:00 at 10:00.
+		team := newTeam("Moved Later", weekly, at(12, 6, 12, 0))
+		h.runDigestsBetween(clock, at(12, 6, 12, 0), at(12, 7, 10, 0), 10*time.Minute)
+		later := weekly
+		later.Time = "09:00"
+		next := at(12, 14, 9, 0)
+		wantNextDigest(t, "the change", change(team, later).NextDigestAt, next)
+
+		h.runDigestsBetween(clock, at(12, 7, 10, 0), at(12, 8, 12, 0), 10*time.Minute)
+		first := "2026-12-06 12:00 → 2026-12-07 08:00"
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, []string{first}) {
+			t.Fatalf("periods after the change %v, want only the one at 08:00: not a second that day", got)
+		}
+		h.runDigestsBetween(clock, at(12, 8, 12, 0), next.Add(time.Hour), time.Hour)
+		want := []string{first, "2026-12-07 08:00 → 2026-12-14 09:00"}
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, want) {
+			t.Errorf("periods\n got %v\nwant %v", got, want)
+		}
+	})
+
+	t.Run("a save that doesn't move its send times", func(t *testing.T) {
+		// Saved again, the same and then with a day of the month a weekly
+		// digest doesn't use, after 08:00 on Monday 14 December but before
+		// the worker sent its digest.
+		team := newTeam("Saved Again", weekly, at(12, 13, 12, 0))
+		h.runDigestsBetween(clock, at(12, 13, 12, 0), at(12, 14, 7, 50), 10*time.Minute)
+		clock.Set(at(12, 14, 8, 1))
+		change(team, weekly)
+		sameTimes := weekly
+		sameTimes.MonthDay = 15
+		change(team, sameTimes)
+
+		h.runDigestsBetween(clock, at(12, 14, 8, 5), at(12, 14, 8, 5), time.Minute)
+		want := []string{"2026-12-13 12:00 → 2026-12-14 08:00"}
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, want) {
+			t.Errorf("periods\n got %v\nwant %v", got, want)
+		}
+	})
+
+	t.Run("a change just before a send time", func(t *testing.T) {
+		// Made daily at 08:00 at 07:59 on Monday 21 December.
+		team := newTeam("Changed Just Before", weekly, at(12, 20, 12, 0))
+		h.runDigestsBetween(clock, at(12, 20, 12, 0), at(12, 21, 7, 50), 10*time.Minute)
+		clock.Set(at(12, 21, 7, 59))
+		daily := weekly
+		daily.Cadence = api.Daily
+		wantNextDigest(t, "the change", change(team, daily).NextDigestAt, at(12, 21, 8, 0))
+
+		h.runDigestsBetween(clock, at(12, 21, 8, 0), at(12, 22, 8, 10), 5*time.Minute)
+		want := []string{"2026-12-20 12:00 → 2026-12-21 08:00", "2026-12-21 08:00 → 2026-12-22 08:00"}
+		if got := h.digestPeriods("team_id = $1", team); !slices.Equal(got, want) {
+			t.Errorf("periods\n got %v\nwant %v", got, want)
+		}
+	})
+}
+
+// TestOrganizationDigestScheduleChangeSendsNoCatchUp: as for a Team digest
+// (TestTeamDigestScheduleChangeSendsNoCatchUp), a member's Organization
+// digest whose time zone changes, the extra addresses' schedule when it
+// changes, and the Team digests and extra addresses' schedule when the
+// Organization's time zone changes, each go out next at the first send
+// time after the change, not straight away for one that has passed.
+func TestOrganizationDigestScheduleChangeSendsNoCatchUp(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrg(t)
+	h := o.h
+	at := func(d, hour, minute int) time.Time { return time.Date(2026, 12, d, hour, minute, 0, 0, time.UTC) }
+	// Daily at 08:00 UTC from Sunday 6 December, 12:00.
+	since := at(6, 12, 0)
+	clock := &testClock{now: since}
+	h.useDigestClock(clock)
+	daily := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "08:00", Weekday: api.Monday, MonthDay: 1}
+	team := h.createTeam(o.blake, "contoso", "Daily")
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), daily), http.StatusOK)
+	h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, since)
+	org := api.SetOrganizationDigestRequest{Cadence: daily.Cadence, Time: daily.Time, Weekday: daily.Weekday, MonthDay: daily.MonthDay, TimeZone: "UTC"}
+	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, org), http.StatusOK)
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "daily@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	wantStatus(t, h.call(o.avery, http.MethodPut, orgExtraSchedulePath, daily), http.StatusOK)
+	h.runDigestsBetween(clock, since, at(7, 10, 0), 10*time.Minute)
+
+	// At 10:00 on Monday 7 December, Dana's Organization digest moves to
+	// Cape Verde (UTC-1), where 08:00 was 09:00 UTC, and the extra
+	// addresses' to 09:00.
+	capeVerde := org
+	capeVerde.TimeZone = "Atlantic/Cape_Verde"
+	res := h.call(o.dana, http.MethodPut, organizationDigestPath, capeVerde)
+	wantStatus(t, res, http.StatusOK)
+	wantNextDigest(t, "Dana's Organization digest", decode[api.OrganizationDigest](t, res).NextDigestAt, at(8, 9, 0))
+	nine := daily
+	nine.Time = "09:00"
+	res = h.call(o.avery, http.MethodPut, orgExtraSchedulePath, nine)
+	wantStatus(t, res, http.StatusOK)
+	wantNextDigest(t, "The extra addresses' schedule", decode[api.OrganizationDigestExtraSchedule](t, res).NextDigestAt, at(8, 9, 0))
+	h.runDigestsBetween(clock, at(7, 10, 0), at(7, 12, 0), 10*time.Minute)
+
+	// At noon the Organization moves to Cape Verde too, where the Team
+	// digest's 08:00 was 09:00 UTC, and the extra addresses' 09:00 10:00
+	// UTC.
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: "Atlantic/Cape_Verde"}),
+		http.StatusOK)
+	wantNextDigest(t, "The Team digest", decode[api.TeamDigest](t, h.call(o.blake, http.MethodGet, teamDigestPath(team.Id), nil)).NextDigestAt,
+		at(8, 9, 0))
+	wantNextDigest(t, "The extra addresses' schedule",
+		decode[api.OrganizationDigestExtra](t, h.call(o.avery, http.MethodGet, orgExtraPath, nil)).Schedule.NextDigestAt, at(8, 10, 0))
+	h.runDigestsBetween(clock, at(7, 12, 0), at(8, 12, 0), 10*time.Minute)
+
+	first := "2026-12-06 12:00 → 2026-12-07 08:00"
+	for _, tc := range []struct {
+		name, where string
+		arg         any
+		want        []string
+	}{
+		{"Team digest", "team_id = $1", team.Id, []string{first, "2026-12-07 08:00 → 2026-12-08 09:00"}},
+		{"Dana's Organization digest", "account_id = $1", o.dana.accountID, []string{first, "2026-12-07 08:00 → 2026-12-08 09:00"}},
+		{"extra addresses' Member version", "organization_id = $1 AND extra_version = 'member'", o.orgID,
+			[]string{first, "2026-12-07 08:00 → 2026-12-08 10:00"}},
+		{"extra addresses' Admin version", "organization_id = $1 AND extra_version = 'admin'", o.orgID,
+			[]string{first, "2026-12-07 08:00 → 2026-12-08 10:00"}},
+	} {
+		if got := h.digestPeriods(tc.where, tc.arg); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: periods\n got %v\nwant %v", tc.name, got, tc.want)
 		}
 	}
 }

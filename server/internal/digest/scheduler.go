@@ -78,10 +78,15 @@ type target struct {
 	// extra addresses that get it (notify.ExtraAddressMember or
 	// notify.ExtraAddressAdmin), or empty for a Team's or a member's.
 	// Each version is built once a period, for all of them.
-	extraVersion      string
-	settings          Settings
-	timeZone          string
-	periodStart       time.Time
+	extraVersion string
+	settings     Settings
+	timeZone     string
+	periodStart  time.Time
+	// scheduleChangedAt is when its send times last moved, by a change to
+	// its settings or the time zone it's in, or the epoch if they never
+	// have. Only a scheduled digest has it: one sent on demand needs no
+	// send time.
+	scheduleChangedAt time.Time
 	periodEnd, nextAt time.Time
 	// describe names the digest in errors and logs.
 	describe string
@@ -150,7 +155,8 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			teamID: &r.TeamID, teamName: r.TeamName,
 			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday, r.MonthDay), timeZone: r.TimeZone, periodStart: r.PeriodStart,
-			describe: "the Team digest of Team " + r.TeamID.String(),
+			scheduleChangedAt: r.ScheduleChangedAt,
+			describe:          "the Team digest of Team " + r.TeamID.String(),
 		}
 		if s.schedule(ctx, &t, now) {
 			out = append(out, t)
@@ -165,7 +171,8 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			accountID: &r.AccountID, address: r.Address, admin: r.Role == "admin",
 			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday, r.MonthDay), timeZone: r.TimeZone, periodStart: r.PeriodStart,
-			describe: "the Organization digest of Account " + r.AccountID.String(),
+			scheduleChangedAt: r.ScheduleChangedAt,
+			describe:          "the Organization digest of Account " + r.AccountID.String(),
 		}
 		if s.schedule(ctx, &t, now) {
 			out = append(out, t)
@@ -178,6 +185,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 	for _, r := range extras {
 		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, r.Version,
 			r.Cadence, r.SendMinute, r.Weekday, r.MonthDay, r.TimeZone, r.PeriodStart)
+		t.scheduleChangedAt = r.ScheduleChangedAt
 		if s.schedule(ctx, &t, now) {
 			out = append(out, t)
 		}
@@ -231,7 +239,18 @@ func (t target) event(data notify.DigestData, addresses []string) notify.Event {
 
 // schedule sets t's period end and next send time, and reports whether
 // it's due: whether its latest send time at least SettleDelay ago is after
-// the start of its next period.
+// both the start of its next period and the last change that moved its
+// send times (scheduleChangedAt).
+//
+// So changing when a digest goes out never sends one straight away for a
+// send time that has already passed under its new schedule, such as the
+// 1st of this month for a weekly digest made monthly on the 3rd, or 08:00
+// for one sent at 08:00 and moved to 09:00 at 10:00. Its next digest goes
+// out at the first send time after the change, and its period still
+// starts where the last one ended, so nothing is left out. A change made
+// in the SettleDelay and Interval after a send time, before the worker
+// sent its digest, skips that one too, for the same reason; Send now
+// (sendnow.go) sends one sooner.
 func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool {
 	loc, err := LoadTimeZone(t.timeZone)
 	if err != nil {
@@ -243,7 +262,7 @@ func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool
 	}
 	sched := Schedule{Settings: t.settings, Location: loc}
 	end, ok := sched.Last(now.Add(-SettleDelay))
-	if !ok || !end.After(t.periodStart) {
+	if !ok || !end.After(t.periodStart) || !end.After(t.scheduleChangedAt) {
 		return false
 	}
 	next, ok := sched.Next(end)

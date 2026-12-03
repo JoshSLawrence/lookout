@@ -743,7 +743,10 @@ export interface paths {
          * Change a Team's Team digest settings
          * @description Team owners, and Organization admins for any Team. Turning the
          *     digest on from off starts its next period now, so the first digest
-         *     covers what happens from then on. A change is audited; saving the
+         *     covers what happens from then on. A change to when it goes out
+         *     takes effect from the first send time after the change: one that
+         *     has already passed doesn't send a digest now, and the next still
+         *     covers everything since the last. A change is audited; saving the
          *     same settings again records nothing.
          */
         put: operations["setTeamDigest"];
@@ -1342,9 +1345,10 @@ export interface paths {
          * Change the Organization's time zone
          * @description Organization admins only. An IANA time zone name, such as
          *     `Europe/London`; anything else answers 400 `invalid_time_zone`. Team
-         *     digests go out at their time of day in it from their next send time
-         *     on. A change is audited; saving the same time zone again records
-         *     nothing.
+         *     digests, and the Organization digest to its extra addresses, go out
+         *     at their time of day in it from their first send time after the
+         *     change: one that has already passed doesn't send a digest now. A
+         *     change is audited; saving the same time zone again records nothing.
          */
         put: operations["setOrganizationTimeZone"];
         post?: never;
@@ -1410,8 +1414,10 @@ export interface paths {
          * @description Any member, for themselves only. A time zone that isn't an IANA name
          *     answers 400 `invalid_time_zone`. Turning the digest on from off
          *     starts its first period now, so it covers what happens from then on,
-         *     not all history. A change is audited; saving the same settings again
-         *     records nothing.
+         *     not all history. A change to when it goes out, its time zone
+         *     included, takes effect from the first send time after the change, as
+         *     for a Team digest. A change is audited; saving the same settings
+         *     again records nothing.
          */
         put: operations["setOrganizationDigest"];
         post?: never;
@@ -1497,7 +1503,9 @@ export interface paths {
          * @description Organization admins only; anyone else gets 403 `forbidden`. One
          *     schedule for all the extra addresses, in the Organization's time
          *     zone. Turning it on from off starts its next period now. A change
-         *     is audited; saving the same settings again records nothing.
+         *     to when it goes out takes effect from the first send time after the
+         *     change, as for a Team digest. A change is audited; saving the same
+         *     settings again records nothing.
          */
         put: operations["setOrganizationDigestExtraSchedule"];
         post?: never;

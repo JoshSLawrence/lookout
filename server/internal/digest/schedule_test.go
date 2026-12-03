@@ -359,3 +359,41 @@ func TestSettingsValidate(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsSameSendTimes: only a change that moves a digest's send
+// times counts, so saving a field its cadence doesn't use, such as a
+// weekly digest's day of the month, doesn't restart its schedule.
+func TestSettingsSameSendTimes(t *testing.T) {
+	weekly := DefaultTeamSettings
+	with := func(f func(*Settings)) Settings {
+		s := weekly
+		f(&s)
+		return s
+	}
+	for _, tc := range []struct {
+		name string
+		a, b Settings
+		want bool
+	}{
+		{"the same", weekly, weekly, true},
+		{"a weekly digest's day of the month", weekly, with(func(s *Settings) { s.MonthDay = 15 }), true},
+		{"a weekly digest's weekday", weekly, with(func(s *Settings) { s.Weekday = time.Tuesday }), false},
+		{"the time of day", weekly, with(func(s *Settings) { s.Minute = 9 * 60 }), false},
+		{"the cadence", weekly, with(func(s *Settings) { s.Cadence = CadenceMonthly }), false},
+		{"a daily digest's weekday", with(func(s *Settings) { s.Cadence = CadenceDaily }),
+			with(func(s *Settings) { s.Cadence, s.Weekday = CadenceDaily, time.Friday }), true},
+		{"a monthly digest's weekday", with(func(s *Settings) { s.Cadence = CadenceMonthly }),
+			with(func(s *Settings) { s.Cadence, s.Weekday = CadenceMonthly, time.Friday }), true},
+		{"a monthly digest's day of the month", with(func(s *Settings) { s.Cadence = CadenceMonthly }),
+			with(func(s *Settings) { s.Cadence, s.MonthDay = CadenceMonthly, 2 }), false},
+		{"an off digest's time of day", with(func(s *Settings) { s.Cadence = CadenceOff }),
+			with(func(s *Settings) { s.Cadence, s.Minute = CadenceOff, 0 }), true},
+	} {
+		if got := tc.a.sameSendTimes(tc.b); got != tc.want {
+			t.Errorf("%s: sameSendTimes = %t, want %t", tc.name, got, tc.want)
+		}
+		if got := tc.b.sameSendTimes(tc.a); got != tc.want {
+			t.Errorf("%s, the other way round: sameSendTimes = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}

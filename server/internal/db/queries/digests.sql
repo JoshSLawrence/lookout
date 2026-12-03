@@ -6,7 +6,10 @@
 SELECT time_zone FROM organizations WHERE id = @organization_id;
 
 -- name: SetOrganizationTimeZone :exec
-UPDATE organizations SET time_zone = @time_zone WHERE id = @organization_id;
+-- Changes the Organization's time zone, which moves the send times of its
+-- Team digests and the extra addresses' schedule from changed_at
+-- (ListTeamDigestTargets).
+UPDATE organizations SET time_zone = @time_zone, time_zone_changed_at = @changed_at WHERE id = @organization_id;
 
 -- name: GetTeamDigestSettings :one
 -- A Team's Team digest settings, or the defaults for a Team that has never
@@ -24,8 +27,12 @@ LEFT JOIN team_digest_settings s ON s.team_id = t.id
 WHERE t.organization_id = @organization_id AND t.id = @team_id;
 
 -- name: UpsertTeamDigestSettings :exec
-INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
-VALUES (@team_id, @organization_id, @cadence, @send_minute, @weekday, @month_day, @enabled_at, @updated_by)
+-- schedule_changed_at is when the change moved the digest's send times,
+-- or NULL if it didn't, which keeps the last time they moved.
+INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by,
+    schedule_changed_at)
+VALUES (@team_id, @organization_id, @cadence, @send_minute, @weekday, @month_day, @enabled_at, @updated_by,
+    sqlc.narg(schedule_changed_at))
 ON CONFLICT (team_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
@@ -33,7 +40,8 @@ ON CONFLICT (team_id) DO UPDATE SET
     month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_by = EXCLUDED.updated_by,
-    updated_at = now();
+    updated_at = now(),
+    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, team_digest_settings.schedule_changed_at);
 
 -- name: GetOrganizationDigestSettings :one
 -- An Organization member's Organization digest settings. No row means the
@@ -41,8 +49,11 @@ ON CONFLICT (team_id) DO UPDATE SET
 SELECT * FROM organization_digest_settings WHERE organization_id = @organization_id AND account_id = @account_id;
 
 -- name: UpsertOrganizationDigestSettings :exec
-INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, month_day, time_zone, enabled_at)
-VALUES (@organization_id, @account_id, @cadence, @send_minute, @weekday, @month_day, @time_zone, @enabled_at)
+-- schedule_changed_at as for UpsertTeamDigestSettings.
+INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, month_day, time_zone, enabled_at,
+    schedule_changed_at)
+VALUES (@organization_id, @account_id, @cadence, @send_minute, @weekday, @month_day, @time_zone, @enabled_at,
+    sqlc.narg(schedule_changed_at))
 ON CONFLICT (organization_id, account_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
@@ -50,13 +61,16 @@ ON CONFLICT (organization_id, account_id) DO UPDATE SET
     month_day = EXCLUDED.month_day,
     time_zone = EXCLUDED.time_zone,
     enabled_at = EXCLUDED.enabled_at,
-    updated_at = now();
+    updated_at = now(),
+    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, organization_digest_settings.schedule_changed_at);
 
 -- name: ListTeamDigestTargets :many
 -- Every Team whose Team digest is on, with its settings, its Organization's
 -- time zone, and when its next period starts: at the end of its last one,
 -- or when the digest was enabled, whichever is later. (greatest ignores
--- the NULL of a Team that has had no period yet.)
+-- the NULL of a Team that has had no period yet.) schedule_changed_at is
+-- when its send times last moved, by a change to its settings or to the
+-- Organization's time zone, or the epoch if they never have.
 SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     o.time_zone,
     coalesce(s.cadence, 'weekly')::text AS cadence,
@@ -64,7 +78,8 @@ SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organi
     coalesce(s.weekday, 1)::integer AS weekday,
     coalesce(s.month_day, 1)::integer AS month_day,
     greatest(coalesce(s.enabled_at, t.created_at),
-        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
+        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start,
+    coalesce(greatest(s.schedule_changed_at, o.time_zone_changed_at), 'epoch')::timestamptz AS schedule_changed_at
 FROM teams t
 JOIN organizations o ON o.id = t.organization_id
 LEFT JOIN team_digest_settings s ON s.team_id = t.id
@@ -76,11 +91,14 @@ ORDER BY t.id;
 -- has an address to send it to: the Account's email, or its UPN. Its next
 -- period starts as for ListTeamDigestTargets. role is the member's
 -- Organization role, which decides where the digest's links can point.
+-- schedule_changed_at is when its send times last moved, by a change to
+-- its settings, its time zone included, or the epoch if they never have.
 SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
     coalesce(a.email, a.upn)::text AS address, m.role,
     s.cadence, s.send_minute, s.weekday, s.month_day, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
-        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
+        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start,
+    coalesce(s.schedule_changed_at, 'epoch')::timestamptz AS schedule_changed_at
 FROM organization_digest_settings s
 JOIN organizations o ON o.id = s.organization_id
 JOIN accounts a ON a.id = s.account_id

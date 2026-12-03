@@ -223,7 +223,7 @@ func (q *Queries) GetAccountAddress(ctx context.Context, id uuid.UUID) (*string,
 }
 
 const getOrganizationDigestSettings = `-- name: GetOrganizationDigestSettings :one
-SELECT organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at, updated_at, month_day FROM organization_digest_settings WHERE organization_id = $1 AND account_id = $2
+SELECT organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at, updated_at, month_day, schedule_changed_at FROM organization_digest_settings WHERE organization_id = $1 AND account_id = $2
 `
 
 type GetOrganizationDigestSettingsParams struct {
@@ -246,6 +246,7 @@ func (q *Queries) GetOrganizationDigestSettings(ctx context.Context, arg GetOrga
 		&i.EnabledAt,
 		&i.UpdatedAt,
 		&i.MonthDay,
+		&i.ScheduleChangedAt,
 	)
 	return i, err
 }
@@ -949,7 +950,8 @@ SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS o
     coalesce(a.email, a.upn)::text AS address, m.role,
     s.cadence, s.send_minute, s.weekday, s.month_day, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
-        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
+        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start,
+    coalesce(s.schedule_changed_at, 'epoch')::timestamptz AS schedule_changed_at
 FROM organization_digest_settings s
 JOIN organizations o ON o.id = s.organization_id
 JOIN accounts a ON a.id = s.account_id
@@ -959,24 +961,27 @@ ORDER BY s.organization_id, s.account_id
 `
 
 type ListOrganizationDigestTargetsRow struct {
-	OrganizationID   uuid.UUID
-	AccountID        uuid.UUID
-	OrganizationName string
-	OrganizationSlug string
-	Address          string
-	Role             string
-	Cadence          string
-	SendMinute       int32
-	Weekday          int32
-	MonthDay         int32
-	TimeZone         string
-	PeriodStart      time.Time
+	OrganizationID    uuid.UUID
+	AccountID         uuid.UUID
+	OrganizationName  string
+	OrganizationSlug  string
+	Address           string
+	Role              string
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	TimeZone          string
+	PeriodStart       time.Time
+	ScheduleChangedAt time.Time
 }
 
 // Every Organization member who has opted in to the Organization digest and
 // has an address to send it to: the Account's email, or its UPN. Its next
 // period starts as for ListTeamDigestTargets. role is the member's
 // Organization role, which decides where the digest's links can point.
+// schedule_changed_at is when its send times last moved, by a change to
+// its settings, its time zone included, or the epoch if they never have.
 func (q *Queries) ListOrganizationDigestTargets(ctx context.Context) ([]ListOrganizationDigestTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationDigestTargets)
 	if err != nil {
@@ -999,6 +1004,7 @@ func (q *Queries) ListOrganizationDigestTargets(ctx context.Context) ([]ListOrga
 			&i.MonthDay,
 			&i.TimeZone,
 			&i.PeriodStart,
+			&i.ScheduleChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1018,7 +1024,8 @@ SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organi
     coalesce(s.weekday, 1)::integer AS weekday,
     coalesce(s.month_day, 1)::integer AS month_day,
     greatest(coalesce(s.enabled_at, t.created_at),
-        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
+        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start,
+    coalesce(greatest(s.schedule_changed_at, o.time_zone_changed_at), 'epoch')::timestamptz AS schedule_changed_at
 FROM teams t
 JOIN organizations o ON o.id = t.organization_id
 LEFT JOIN team_digest_settings s ON s.team_id = t.id
@@ -1027,23 +1034,26 @@ ORDER BY t.id
 `
 
 type ListTeamDigestTargetsRow struct {
-	TeamID           uuid.UUID
-	TeamName         string
-	OrganizationID   uuid.UUID
-	OrganizationName string
-	OrganizationSlug string
-	TimeZone         string
-	Cadence          string
-	SendMinute       int32
-	Weekday          int32
-	MonthDay         int32
-	PeriodStart      time.Time
+	TeamID            uuid.UUID
+	TeamName          string
+	OrganizationID    uuid.UUID
+	OrganizationName  string
+	OrganizationSlug  string
+	TimeZone          string
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	PeriodStart       time.Time
+	ScheduleChangedAt time.Time
 }
 
 // Every Team whose Team digest is on, with its settings, its Organization's
 // time zone, and when its next period starts: at the end of its last one,
 // or when the digest was enabled, whichever is later. (greatest ignores
-// the NULL of a Team that has had no period yet.)
+// the NULL of a Team that has had no period yet.) schedule_changed_at is
+// when its send times last moved, by a change to its settings or to the
+// Organization's time zone, or the epoch if they never have.
 func (q *Queries) ListTeamDigestTargets(ctx context.Context) ([]ListTeamDigestTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamDigestTargets)
 	if err != nil {
@@ -1065,6 +1075,7 @@ func (q *Queries) ListTeamDigestTargets(ctx context.Context) ([]ListTeamDigestTa
 			&i.Weekday,
 			&i.MonthDay,
 			&i.PeriodStart,
+			&i.ScheduleChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1330,22 +1341,28 @@ func (q *Queries) MarkDigestRunSent(ctx context.Context, arg MarkDigestRunSentPa
 }
 
 const setOrganizationTimeZone = `-- name: SetOrganizationTimeZone :exec
-UPDATE organizations SET time_zone = $1 WHERE id = $2
+UPDATE organizations SET time_zone = $1, time_zone_changed_at = $2 WHERE id = $3
 `
 
 type SetOrganizationTimeZoneParams struct {
 	TimeZone       string
+	ChangedAt      *time.Time
 	OrganizationID uuid.UUID
 }
 
+// Changes the Organization's time zone, which moves the send times of its
+// Team digests and the extra addresses' schedule from changed_at
+// (ListTeamDigestTargets).
 func (q *Queries) SetOrganizationTimeZone(ctx context.Context, arg SetOrganizationTimeZoneParams) error {
-	_, err := q.db.Exec(ctx, setOrganizationTimeZone, arg.TimeZone, arg.OrganizationID)
+	_, err := q.db.Exec(ctx, setOrganizationTimeZone, arg.TimeZone, arg.ChangedAt, arg.OrganizationID)
 	return err
 }
 
 const upsertOrganizationDigestSettings = `-- name: UpsertOrganizationDigestSettings :exec
-INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, month_day, time_zone, enabled_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, month_day, time_zone, enabled_at,
+    schedule_changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+    $9)
 ON CONFLICT (organization_id, account_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
@@ -1353,20 +1370,23 @@ ON CONFLICT (organization_id, account_id) DO UPDATE SET
     month_day = EXCLUDED.month_day,
     time_zone = EXCLUDED.time_zone,
     enabled_at = EXCLUDED.enabled_at,
-    updated_at = now()
+    updated_at = now(),
+    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, organization_digest_settings.schedule_changed_at)
 `
 
 type UpsertOrganizationDigestSettingsParams struct {
-	OrganizationID uuid.UUID
-	AccountID      uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	MonthDay       int32
-	TimeZone       string
-	EnabledAt      time.Time
+	OrganizationID    uuid.UUID
+	AccountID         uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	TimeZone          string
+	EnabledAt         time.Time
+	ScheduleChangedAt *time.Time
 }
 
+// schedule_changed_at as for UpsertTeamDigestSettings.
 func (q *Queries) UpsertOrganizationDigestSettings(ctx context.Context, arg UpsertOrganizationDigestSettingsParams) error {
 	_, err := q.db.Exec(ctx, upsertOrganizationDigestSettings,
 		arg.OrganizationID,
@@ -1377,13 +1397,16 @@ func (q *Queries) UpsertOrganizationDigestSettings(ctx context.Context, arg Upse
 		arg.MonthDay,
 		arg.TimeZone,
 		arg.EnabledAt,
+		arg.ScheduleChangedAt,
 	)
 	return err
 }
 
 const upsertTeamDigestSettings = `-- name: UpsertTeamDigestSettings :exec
-INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, month_day, enabled_at, updated_by,
+    schedule_changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+    $9)
 ON CONFLICT (team_id) DO UPDATE SET
     cadence = EXCLUDED.cadence,
     send_minute = EXCLUDED.send_minute,
@@ -1391,20 +1414,24 @@ ON CONFLICT (team_id) DO UPDATE SET
     month_day = EXCLUDED.month_day,
     enabled_at = EXCLUDED.enabled_at,
     updated_by = EXCLUDED.updated_by,
-    updated_at = now()
+    updated_at = now(),
+    schedule_changed_at = coalesce(EXCLUDED.schedule_changed_at, team_digest_settings.schedule_changed_at)
 `
 
 type UpsertTeamDigestSettingsParams struct {
-	TeamID         uuid.UUID
-	OrganizationID uuid.UUID
-	Cadence        string
-	SendMinute     int32
-	Weekday        int32
-	MonthDay       int32
-	EnabledAt      time.Time
-	UpdatedBy      *uuid.UUID
+	TeamID            uuid.UUID
+	OrganizationID    uuid.UUID
+	Cadence           string
+	SendMinute        int32
+	Weekday           int32
+	MonthDay          int32
+	EnabledAt         time.Time
+	UpdatedBy         *uuid.UUID
+	ScheduleChangedAt *time.Time
 }
 
+// schedule_changed_at is when the change moved the digest's send times,
+// or NULL if it didn't, which keeps the last time they moved.
 func (q *Queries) UpsertTeamDigestSettings(ctx context.Context, arg UpsertTeamDigestSettingsParams) error {
 	_, err := q.db.Exec(ctx, upsertTeamDigestSettings,
 		arg.TeamID,
@@ -1415,6 +1442,7 @@ func (q *Queries) UpsertTeamDigestSettings(ctx context.Context, arg UpsertTeamDi
 		arg.MonthDay,
 		arg.EnabledAt,
 		arg.UpdatedBy,
+		arg.ScheduleChangedAt,
 	)
 	return err
 }
