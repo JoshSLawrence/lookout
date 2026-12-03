@@ -1105,7 +1105,7 @@ function ListBodies() {
   return (
     <Section
       title="List bodies"
-      description="A list's rows, the same way everywhere: a skeleton table, named and busy, while they load; nothing if they couldn't, as the error above says why; its empty state once there are none; else its table."
+      description="A list’s rows, the same way everywhere: a skeleton table, named and busy, while they load; nothing if they couldn’t, as the error above says why; its empty state once there are none; else its table."
     >
       <Demo label="Loading">
         <div className="min-w-0 flex-1">
