@@ -186,7 +186,7 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 		out.Items[i] = api.BulkActionItem{
 			Position: it.Position, ObjectId: it.ObjectID, Name: it.Name, State: api.BulkActionItemState(it.State),
 			Reason: it.Reason, Message: it.Message, DeletedKeyIds: deleted, Attempts: it.Attempts, NextTryAt: it.NextTryAt,
-			FinishedAt: it.FinishedAt,
+			FinishedAt: it.FinishedAt, EntraTenantName: it.EntraTenantName,
 		}
 		if it.ObjectKind != "" {
 			out.Items[i].ObjectKind = new(api.RequestKind(it.ObjectKind))

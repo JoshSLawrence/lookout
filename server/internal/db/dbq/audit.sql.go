@@ -129,6 +129,11 @@ SELECT 'subscription', id::text
 FROM subscriptions
 WHERE organization_id = $1::uuid AND id = ANY ($19::uuid[])
   AND account_id = $2::uuid
+UNION ALL
+SELECT 'bulk_action', id::text
+FROM bulk_actions
+WHERE organization_id = $1::uuid AND id = ANY ($20::uuid[])
+  AND ($14::boolean OR account_id = $2::uuid)
 `
 
 type ListAuditObjectsParams struct {
@@ -151,6 +156,7 @@ type ListAuditObjectsParams struct {
 	ExtraAddressIds                []uuid.UUID
 	TeamSettingsIds                []uuid.UUID
 	SubscriptionIds                []uuid.UUID
+	BulkActionIds                  []uuid.UUID
 }
 
 type ListAuditObjectsRow struct {
@@ -172,8 +178,10 @@ type ListAuditObjectsRow struct {
 // Team's members and its requester, a Membership request for its Team's
 // owners and its requester, as the Requests list shows them; a Team's
 // settings, its Defaults and its digest, for its members; a Team's extra
-// address for its owners; and a Subscription only for the member whose it
-// is. An Organization admin may open every one but another's Subscription.
+// address for its owners; a Subscription only for the member whose it is;
+// and a bulk action's result page, kept 30 days after it ends, for the
+// member who prepared it, as the result page is (bulk.Service.Get). An
+// Organization admin may open every one but another's Subscription.
 func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsParams) ([]ListAuditObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditObjects,
 		arg.OrganizationID,
@@ -195,6 +203,7 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 		arg.ExtraAddressIds,
 		arg.TeamSettingsIds,
 		arg.SubscriptionIds,
+		arg.BulkActionIds,
 	)
 	if err != nil {
 		return nil, err
