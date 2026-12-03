@@ -33,7 +33,9 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
   others. One that can't goes in the package's list of serial tests, with why.
 - Check a query's time with `perftest.CheckBudget`, in a test whose name ends in
   `Performance`. `mise run test:go` runs those again without the race detector,
-  where their budgets count.
+  where their budgets count: over its budget a query logs, and past three times
+  it, fails. A busy machine can slow a query that much, so check its plan with
+  EXPLAIN as well; that's what catches a slower one.
 - `mise run test:go` starts a Postgres of its own for the integration tests.
   To use another, set `LOOKOUT_TEST_DATABASE_URL` to a server whose user can
   create databases and roles, with the `pg_trgm` and `unaccent` extensions
@@ -43,8 +45,10 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
   really the right answer, explain why in the pull request.
 - `openapi.yaml` is the source of truth for the API. After changing it or a
   SQL query, run `mise run gen` and commit the generated code.
-- After a deliberate UI change, run `mise run test:e2e:update-snapshots`
-  and review the changed screenshots before committing them. After a
+- After a deliberate UI change, run `mise run test:e2e:update-snapshots`,
+  or name the spec files to re-render only theirs, such as
+  `mise run test:e2e:update-snapshots visual`, and review the changed
+  screenshots before committing them. After a
   deliberate change to the colour tokens, run
   `mise run test:e2e --update-snapshots --all` instead: a small change to every
   colour can stay inside the screenshots' tolerance, so the first rewrites

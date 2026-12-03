@@ -474,7 +474,7 @@ A heading of 10 characters or fewer stays one line ("To decide", "Bindings"), as
 **Your Teams** (`OrgHomePage.tsx`, §5.5 A, D8).
 
 - **At 1280px**: Team, App registrations, Expired, unmanaged, Expiring in 30 days, unmanaged, Unmanaged client secrets, and To decide where the Account decides for any of its Teams. The Your role column goes: the role is a 12px `--fg-3` line under the Team's name, "Team owner" or "Team member", as in the mock. The Team's column is `w-full` and takes the spare width, so every other column is as narrow as its two-line heading or its count.
-- **Under 760px of the table's width** (`useWidth`, as the Entra tenants table and slice 4's Key Vaults tables, which switch at 640px): one column, Team, and each Team a block. Not 640px: with To decide the full table can't be narrower than about 703px (the Team's 192px, each numeric column's two-line heading, their padding), and its Pills widen it by up to about 35px with five-digit counts. At 640px the table scrolled sideways between the two and hid To decide, as in a 960px window beside the sidebar, where it has 646px; with no sidebar, between about 672px and 733px of window. Beside the sidebar, the table has 760px from a 1,074px window. Its name; a 12px `--fg-3` line, "Team owner · 420 app registrations"; then a `dl` of the counts, each label (`--fg-2`) beside its count, right-aligned: Expired, unmanaged; Expiring in 30 days, unmanaged; Unmanaged client secrets; and To decide, only on a Team the Account decides for, as the mock has it.
+- **Under 800px of the table's width** (`useWidth`, as the Entra tenants table and slice 4's Key Vaults tables, which switch at 640px): one column, Team, and each Team a block. Not 640px: with To decide the full table needs about 725px with three-digit counts (the Team's 192px, each numeric column's two-line heading, their padding), and 752px, its border included, with five-digit counts ("99,999 · 100%") in every column. At 640px the table scrolled sideways between the two and hid To decide, as in a 960px window beside the sidebar, where it has 646px. As first built the switch was at 760px, which left about 8px; 800px leaves room for a few pixels more of a Pill or a column, or six-digit counts (#492). Beside the sidebar, the table has 800px from a 1,114px window. Its name; a 12px `--fg-3` line, "Team owner · 420 app registrations"; then a `dl` of the counts, each label (`--fg-2`) beside its count, right-aligned: Expired, unmanaged; Expiring in 30 days, unmanaged; Unmanaged client secrets; and To decide, only on a Team the Account decides for, as the mock has it.
 - The Team's name is the `Name` it was (two lines, `min-w-48`, `anywhere`), in both layouts.
 
 **Measured**, in the pinned container, on the scale test's Organization (ten Teams shown, a 100-character name and one of 100 characters with no spaces):
@@ -491,13 +491,13 @@ At 1280px the tallest row is 77px (61px before): the name's two lines and the ro
 
 **Screenshots.** `visual.spec.ts` has Your Teams at 1280px and 390px in both themes (`overview-your-teams-*.png`), with a 100-character Team Avery owns and one she's a member of. The Organization answers that she's a plain member, so To decide is a count only on the Team she owns: a dash on the other at 1280px, and no To decide in its block at 390px. A positioned scroll box is a layer of its own in Chromium, so text inside it is drawn with slightly different antialiasing. Nothing moved, but the Key Vaults, Registered vault and Rotation binding pages' baselines changed past the tolerance. The 390px Registered vault page's changed throughout, as its table scrolls there.
 
-**The scale test.** Both Overview entries are out of `knownFailures`: "Your Teams scrolls sideways" at 1280px (F2), and "the page scrolls sideways" at 390px (F1). A fifth test (slice 3's is the fourth), at 1280px, 1080px, 1070px, 960px, 390px and 320px, checks the Overview's Your Teams:
+**The scale test.** Both Overview entries are out of `knownFailures`: "Your Teams scrolls sideways" at 1280px (F2), and "the page scrolls sideways" at 390px (F1). A fifth test (slice 3's is the fourth), at 1280px, 1120px, 1110px, 960px, 390px and 320px, checks the Overview's Your Teams:
 
 - neither the page nor the table scrolls sideways;
 - the long names are two lines at most;
-- that it's blocks exactly where the table has under 760px: the full table at 1080px (766px), blocks at 1070px (756px) and 960px;
+- that it's blocks exactly where the table has under 800px: the full table at 1120px (806px), blocks at 1110px (796px) and 960px;
 - for the full table, each heading's lines, the role under the name, and that the Team's column is the widest, more than twice any other at 1280px;
-- under 760px, one column, the role and app registrations line, the counts' labels, and that each count ends at the block's edge;
+- under 800px, one column, the role and app registrations line, the counts' labels, and that each count ends at the block's edge;
 - axe in both themes, at each width.
 
 **Where the design was silent, or I departed from it:**
@@ -506,7 +506,7 @@ At 1280px the tallest row is 77px (61px before): the name's two lines and the ro
 2. **A heading of 10 characters or fewer doesn't wrap.** The mock keeps "To decide" on one line.
 3. **"1 app registration"**, singular, in the block's line. While the count loads, a placeholder then "app registrations", heard as "Counting app registrations"; if it failed, "– app registrations", heard as "Couldn’t count its app registrations". So a screen reader hears "Team owner · Counting app registrations", not "Loading… app registrations".
 4. **Headings stay vertically centred**, as the mock's: a one-line heading beside a two-line one is in the middle of the row.
-5. **Blocks under 760px of the table's width, not 640px**, which §5.5 and §6.2 say: under 760px the full table would scroll (above). §6.2 asks for blocks where a table would scroll under 640px; this table would scroll above that too, so it's blocks there as well.
+5. **Blocks under 800px of the table's width, not 640px**, which §5.5 and §6.2 say: under about 752px the full table would scroll, and 800px leaves room (above). §6.2 asks for blocks where a table would scroll under 640px; this table would scroll above that too, so it's blocks there as well.
 
 ### As built: slice 7
 

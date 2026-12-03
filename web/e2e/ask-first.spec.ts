@@ -11,6 +11,7 @@ import {
   fakeContoso,
   inviteDana,
   orgTab,
+  pageReady,
   pickMember,
   signIn,
   unique,
@@ -92,15 +93,20 @@ async function expectAccessible(page: Page) {
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
 }
 
-/** At a phone's width, the dialog fits the window, and its buttons can be seen. */
+/**
+ * At a phone's width, the dialog fits the window, and its buttons can be
+ * seen. It opens with an animation, which a loaded machine slows: so each
+ * check retries until the dialog settles.
+ */
 async function expectFitsAPhone(dialog: Locator) {
-  const box = await dialog.boundingBox();
-  expect(box).not.toBeNull();
-  if (box === null) return;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(phone.width);
+  await expect(async () => {
+    const box = await dialog.boundingBox();
+    if (box === null) throw new Error("The dialog isn't on the page.");
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(phone.width);
+  }).toPass(pageReady);
   for (const button of await dialog.getByRole("button").all()) {
-    await expect(button).toBeInViewport();
+    await expect(button).toBeInViewport(pageReady);
   }
 }
 

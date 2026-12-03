@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { defaultPalette, palettes, type Palette } from "../src/palettes";
 import { blocksOf, type Theme } from "../src/test/cssTokens";
 import { axeViolations } from "./axe";
-import { requireScreenshotBrowser } from "./helpers";
+import { pageReady, requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
@@ -12,7 +12,9 @@ import { requireScreenshotBrowser } from "./helpers";
 /** Opens the gallery in palette, and waits for its fonts. */
 async function openGallery(page: Page, palette: Palette = palettes[0]) {
   await page.goto("/dev/components");
-  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
+  // Vite compiles the gallery on its first load, which can take longer than
+  // the default 5 seconds.
+  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible(pageReady);
   if (palette.id !== defaultPalette) {
     await page
       .getByRole("group", { name: "Colour scheme" })
@@ -132,6 +134,11 @@ for (const palette of palettes) {
         test("with nothing open", async ({ page }) => {
           expect(await axeViolations(page)).toEqual([]);
         });
+
+        // Each overlay open, in the default scheme only, in both themes: a
+        // scheme changes only colours, and contrast.test.ts checks each
+        // scheme on every pair of tokens the overlays draw (#433).
+        if (palette.id !== defaultPalette) return;
 
         test("with a dialog open", async ({ page }) => {
           await page.getByRole("button", { name: "Claim…" }).click();

@@ -193,6 +193,8 @@ function readResults(dir: string): ShardResults {
 }
 
 const usage = `Usage:
+  node scripts/e2e-shards.ts projects LIST   Print the projects of the tests in LIST, a --list JSON
+                                             report, one a line
   node scripts/e2e-shards.ts plan K/N LIST   Print the 'playwright test' arguments that run shard K
                                              of N of the tests in LIST, a --list JSON report, one a line
   node scripts/e2e-shards.ts check DIR...    Check that the shards whose results are in DIR..., each with a
@@ -206,6 +208,11 @@ const secondsFile = join(import.meta.dirname, "../e2e/shard-seconds.json");
 
 function main(argv: string[]): number {
   const [command, ...args] = argv;
+  if (command === "projects" && args.length === 1) {
+    const projects = new Set(testsIn(readReport(args[0] ?? "")).map((t) => t.project));
+    console.log([...projects].toSorted().join("\n"));
+    return 0;
+  }
   if (command === "plan" && args.length === 2) {
     const [shard = "", list = ""] = args;
     const [, k = "", n = ""] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard) ?? [];

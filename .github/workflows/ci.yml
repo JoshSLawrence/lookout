@@ -33,10 +33,12 @@ env:
 jobs:
   # Decides whether the code jobs run. A pull request that only touches docs
   # skips them; skipped jobs still satisfy required checks, where
-  # `paths-ignore` would leave them pending. The nightly run skips them when
-  # no commit landed on main in the last 25 hours (mise run ci:main-changed),
-  # but not when it's re-run; a run started by hand runs everything. Only an
-  # explicit run=false skips: a missing answer runs them.
+  # `paths-ignore` would leave them pending. The Go tests (go) are skipped
+  # by more: a pull request that touches only web/ and docs skips them too,
+  # unless it touches a file outside server/ that they read. The nightly run
+  # skips them when no commit landed on main in the last 25 hours (mise run
+  # ci:main-changed), but not when it's re-run; a run started by hand runs
+  # everything. Only an explicit run=false skips: a missing answer runs them.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,6 +47,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.code == 'true') || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
+      go: ${{ (github.event_name == 'pull_request' && (steps.filter.outputs.go == 'true' || steps.filter.outputs.go-reads == 'true')) || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
     steps:
       # For pull requests the filter reads the changed files from the API,
       # so no checkout is needed.
@@ -57,6 +60,23 @@ jobs:
             code:
               - "!**/*.md"
               - "!docs/**"
+            # Everything but web/ and docs: server/, openapi.yaml, mise.toml
+            # and mise.lock, .github/, compose files, the chart, mise-tasks/,
+            # and whatever is added. A new top-level directory runs them.
+            go:
+              - "!web/**"
+              - "!docs/**"
+              - "!**/*.md"
+            # The files in web/ and docs that the Go tests read: grep the
+            # tests for "../" to find them (notify/tokens_test.go,
+            # config/doc_test.go, db/bootstrap_test.go). Patterns here must
+            # all match, so they're one, in braces. config/doc_test.go also
+            # scans the whole repository but docs and Markdown for the
+            # LOOKOUT_* names that docs/self-hosting.md lists; each is also
+            # named outside web/, so only the nightly run would catch one
+            # that comes to be named in web/ alone and is then removed there.
+            go-reads:
+              - "{web/src/index.css,web/Dockerfile,docs/self-hosting.md,docs/design/email.md}"
       # Main's newest commit tells whether anything landed since the last
       # night: one commit deep is enough.
       - if: github.event_name != 'pull_request'
@@ -106,7 +126,7 @@ jobs:
   # are, and fails unless those parts run every test exactly once.
   test-go-shard:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -128,9 +148,9 @@ jobs:
           TOTAL: ${{ strategy.job-total }}
 
   # The required check for the shards above. It always runs, and passes only if
-  # they all passed, or if the pull request only touches docs, so that there
-  # were none. One that failed, was cancelled, or was skipped when it shouldn't
-  # have been, fails it.
+  # they all passed, or if the pull request touches nothing the Go tests build
+  # or read, so that there were none. One that failed, was cancelled, or was
+  # skipped when it shouldn't have been, fails it.
   test-go:
     needs: [changes, test-go-shard]
     if: always()
@@ -141,14 +161,14 @@ jobs:
       - name: Check that every shard passed
         env:
           CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
+          GO: ${{ needs.changes.outputs.go }}
           SHARDS: ${{ needs.test-go-shard.result }}
         run: |
-          case "$CHANGES $CODE $SHARDS" in
+          case "$CHANGES $GO $SHARDS" in
             "success true success") echo "Every shard passed." ;;
-            "success false skipped") echo "No code changed, a docs-only pull request or a quiet night on main, so there are no Go tests to run." ;;
+            "success false skipped") echo "Nothing the Go tests build or read changed, in a pull request that touches only web/ or docs, or on a quiet night on main, so there are no Go tests to run." ;;
             *)
-              echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with code changed '$CODE', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
+              echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with Go changed '$GO', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
               exit 1
               ;;
           esac
@@ -257,10 +277,12 @@ jobs:
   # e2e job checks that they ran every test between them. A file's time is
   # the most any of a few recent CI runs took for it, and a quarter more, as
   # runners differ (`mise run ci:shard-seconds`). A file runs whole, so more
-  # shards wouldn't make the longest, components.spec.ts's, shorter: that's
-  # splitting it (#433). Its shard took 12.9 minutes in CI and grows with
-  # every component, so a shard has 20 minutes. To change how many, change
-  # only the matrix: each job runs its own place of as many as there are.
+  # shards wouldn't make the longest, components.spec.ts's, shorter. It
+  # grows with every component; running its overlay axe checks in the
+  # default colour scheme only about halved it (#433). Shards have taken up
+  # to 17.5 minutes in CI, so a shard has 20. Three shards would plan about
+  # 18.5 minutes of tests each. To change how many, change only the matrix:
+  # each job runs its own place of as many as there are.
   e2e-shard:
     needs: [changes, images]
     if: needs.changes.outputs.code == 'true'
