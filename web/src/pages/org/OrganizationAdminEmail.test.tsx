@@ -386,7 +386,7 @@ describe("The Email page's Organization admin email tab", () => {
     [
       "is_organization_member",
       409,
-      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves.",
+      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead.",
       true,
     ],
     [

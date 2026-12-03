@@ -141,7 +141,7 @@ A third card in the page's settings form, after From your Teams: **As an Organiz
 | No one-click unsubscribe | The same: a `List-Unsubscribe` `mailto:` of the Notification contact, if there is one |
 | A narrowed Allowed domains asks before it blocks addresses | The dry run counts these too, and its question names them: "on Teams, the Organization digest, Organization admin email or Rotation bindings" |
 
-One rule follows the Team's, not the Organization digest's: **an address that's now an Organization admin's email or UPN gets nothing as an extra address**, and is marked Blocked, "Now an Organization admin’s address". The admin path reaches them, under their own choices, so listing an address can't override an Opt-out. An address that's now a plain member's keeps getting the email until it's removed, as the Organization digest's does.
+One rule follows the Team's, not the Organization digest's: **an address that's now an Organization admin's email or UPN gets nothing as an extra address**, and is marked with a neutral Pill, "Now an Organization admin", as a Team's "Now a Team member" is. The admin path reaches them, under their own choices, so listing an address can't override an Opt-out. An address that's now a plain member's keeps getting the email until it's removed, as the Organization digest's does.
 
 **Who.** Only Organization admins see, add, change and remove them. Nobody else learns they exist.
 
