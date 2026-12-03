@@ -245,7 +245,7 @@ func (s *Service) RequestMembership(ctx context.Context, m Membership, teamID uu
 		}
 		details := requestDetails(r, requester)
 		details["emailed"] = !resubmitted
-		if err := recordRequest(ctx, q, m.OrgID, m.MemberActor(a.orgRole), audit.MembershipRequestSubmitted, r, details); err != nil {
+		if err := recordRequest(ctx, q, m.OrgID, m.MemberActor(a.orgRole), audit.MembershipRequestSubmitted, r, details, nil); err != nil {
 			return err
 		}
 		if resubmitted {
@@ -354,10 +354,7 @@ func (s *Service) decideMembershipRequestIn(ctx context.Context, tx pgx.Tx, q *d
 			"team": a.team.Name, "accountId": requester.ID, "displayName": requester.DisplayName, "role": string(TeamRoleMember),
 			"via": "membership_request", "membershipRequestId": r.ID.String(),
 		}
-		if bulkActionID != nil {
-			details["bulkActionId"] = bulkActionID.String()
-		}
-		if err := recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberAdded, *r.TeamID, details); err != nil {
+		if err := audit.Record(ctx, q, teamEntry(m.OrgID, actor, audit.TeamMemberAdded, *r.TeamID, details, bulkActionID)); err != nil {
 			return err
 		}
 	}
@@ -481,10 +478,7 @@ func (s *Service) decideRequest(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 	if reason != "" {
 		details["reason"] = reason
 	}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
-	if err := recordRequest(ctx, q, m.OrgID, actor, action, decided, details); err != nil {
+	if err := recordRequest(ctx, q, m.OrgID, actor, action, decided, details, bulkActionID); err != nil {
 		return err
 	}
 	if status == RequestCancelled || r.RequestedBy == nil || r.TeamID == nil {
@@ -674,7 +668,7 @@ func addMyRequests(ctx context.Context, q *dbq.Queries, m Membership, teams []Te
 // recordRequest audits a change to a Membership request, which targets the
 // request and relates to its Team.
 func recordRequest(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, action audit.Action,
-	r dbq.MembershipRequest, details map[string]any,
+	r dbq.MembershipRequest, details map[string]any, bulkActionID *uuid.UUID,
 ) error {
 	var related audit.Related
 	if r.TeamID != nil {
@@ -683,7 +677,7 @@ func recordRequest(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor a
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &orgID, Actor: actor, Action: action,
 		TargetType: audit.TargetMembershipRequest, TargetID: r.ID.String(),
-		Related: related, Details: details,
+		Related: related, Details: details, BulkAction: bulkActionID,
 	})
 }
 

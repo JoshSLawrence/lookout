@@ -1301,13 +1301,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for name, routes := range map[string]map[string]bool{
-		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes, "ActivityRoutes": httpapi.ActivityRoutes,
-		"TeamEmailRoutes": httpapi.TeamEmailRoutes,
-	} {
+	for name, routes := range httpapi.MemberRouteLists {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {

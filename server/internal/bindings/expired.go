@@ -674,8 +674,8 @@ func (d expiredDeps) recordExpired(ctx context.Context, app dbq.GetExpiredCleanu
 			}
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &app.OrganizationID, Actor: actor, Action: audit.ExpiredCleanedUp,
-				TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: expiredDetails(app, t, bulkActionID),
-				Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
+				TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: expiredDetails(app, t),
+				Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID), BulkAction: bulkActionID,
 			}); err != nil {
 				return err
 			}
@@ -719,7 +719,7 @@ var deletedOutcome = func() []byte {
 }()
 
 // expiredDetails are an audit entry's details of a cleanup of t.
-func expiredDetails(app dbq.GetExpiredCleanupAppRow, t *expiredTarget, bulkActionID *uuid.UUID) map[string]any {
+func expiredDetails(app dbq.GetExpiredCleanupAppRow, t *expiredTarget) map[string]any {
 	d := map[string]any{
 		"appRegistrationId": app.ID.String(), "appRegistration": app.DisplayName,
 		"keyId": t.KeyID.String(), "expiresAt": cmpEnd(t.liveEnd, t.EndAt), "expired": true, "alreadyGone": t.alreadyGone,
@@ -735,9 +735,6 @@ func expiredDetails(app dbq.GetExpiredCleanupAppRow, t *expiredTarget, bulkActio
 	}
 	if app.TeamName != nil {
 		d["team"] = *app.TeamName
-	}
-	if bulkActionID != nil {
-		d["bulkActionId"] = bulkActionID.String()
 	}
 	return d
 }

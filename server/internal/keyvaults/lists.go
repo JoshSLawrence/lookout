@@ -1,18 +1,14 @@
 package keyvaults
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -61,39 +57,23 @@ func (p Page) size() (int32, error) {
 	return int32(p.Limit) + 1, nil
 }
 
-// cursor is where a page of a list ends, and which list it's of, so a
+// pageCursor is where a page of a list ends, and which list it's of, so a
 // cursor from another list, or another vault's, is refused rather than
 // read as a place in this one.
-type cursor interface {
+type pageCursor interface {
 	list() uint64
 }
 
-func encodeCursor(c cursor) string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
+func encodeCursor(c pageCursor) string { return cursor.Encode(c) }
 
 // decodeCursor reads s, a cursor encodeCursor gave out for list. It reports
 // false for anything else, and for text that isn't UTF-8, has a NUL, which
 // PostgreSQL's text can't hold, or is longer than maxCursorText.
-func decodeCursor[C cursor](s string, list uint64) (C, bool) {
-	var c C
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return c, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.list() != list {
-		var zero C
-		return zero, false
-	}
-	return c, true
+func decodeCursor[C pageCursor](s string, list uint64) (C, bool) {
+	return cursor.Decode(s, func(c C) bool { return c.list() == list })
 }
 
-func cursorText(s string) bool {
-	return len(s) <= maxCursorText && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
-}
+func cursorText(s string) bool { return cursor.Text(s, maxCursorText) }
 
 func listKey(kind string, id uuid.UUID) uint64 {
 	h := fnv.New64a()

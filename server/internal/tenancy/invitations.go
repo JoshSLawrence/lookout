@@ -186,9 +186,6 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		return fmt.Errorf("resend Invitation: %w", err)
 	}
 	details := map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
 		Actor:        m.actor(),
@@ -196,6 +193,7 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		TargetType:   audit.TargetInvitation,
 		TargetID:     inv.ID.String(),
 		Details:      details,
+		BulkAction:   bulkActionID,
 	}); err != nil {
 		return err
 	}
@@ -238,9 +236,6 @@ func revokeInvitationIn(ctx context.Context, q *dbq.Queries, m Membership, id uu
 		return fmt.Errorf("revoke Invitation: %w", err)
 	}
 	details := map[string]any{"email": inv.Email}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
 		Actor:        m.actor(),
@@ -248,6 +243,7 @@ func revokeInvitationIn(ctx context.Context, q *dbq.Queries, m Membership, id uu
 		TargetType:   audit.TargetInvitation,
 		TargetID:     inv.ID.String(),
 		Details:      details,
+		BulkAction:   bulkActionID,
 	}); err != nil {
 		return err
 	}

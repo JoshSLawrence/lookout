@@ -2,13 +2,10 @@ package tenancy
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,26 +84,12 @@ type invitationCursor struct {
 	ID   uuid.UUID `json:"i"`
 }
 
-func (c invitationCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-// decodeInvitationCursor reads s, a cursor encode gave out for list. It
-// reports false for anything else.
-func decodeInvitationCursor(s string, list uint64) (invitationCursor, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return invitationCursor{}, false
+// invitationCursorOf accepts a cursor the Invitation list gave out for
+// list.
+func invitationCursorOf(list uint64) func(invitationCursor) bool {
+	return func(c invitationCursor) bool {
+		return c.ID != uuid.Nil && c.List == list && !c.At.IsZero() && c.Tier >= search.TierExact && c.Tier <= search.TierOther
 	}
-	var c invitationCursor
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list || c.At.IsZero() ||
-		c.Tier < search.TierExact || c.Tier > search.TierOther {
-		return invitationCursor{}, false
-	}
-	return c, true
 }
 
 // invitationListKey identifies an Invitation list: what was searched.
@@ -148,59 +131,34 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 	if err != nil {
 		return InvitationList{}, fmt.Errorf("%w: %w", ErrInvalidInvitationFilter, err)
 	}
-	if f.Limit < 1 || f.Limit > MaxInvitationLimit {
-		return InvitationList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInvitationFilter, MaxInvitationLimit)
-	}
 	list := invitationListKey(q)
-	var after *invitationCursor
-	if f.After != "" {
-		c, ok := decodeInvitationCursor(f.After, list)
-		if !ok {
-			return InvitationList{}, ErrInvalidInvitationCursor
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxInvitationLimit, f.After, invitationCursorOf(list), ErrInvalidInvitationFilter, ErrInvalidInvitationCursor)
+	if err != nil {
+		return InvitationList{}, err
 	}
 
 	var out InvitationList
 	// One snapshot, so the counts and the page agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		lq := buildInvitationList(m.OrgID, q)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count Invitations: %w", err)
-		}
-		if err := tx.QueryRow(ctx, invitationsPendingSQL, lq.args).Scan(&out.Pending); err != nil {
+		var pending int
+		if err := tx.QueryRow(ctx, invitationsPendingSQL, lq.args).Scan(&pending); err != nil {
 			return fmt.Errorf("count pending Invitations: %w", err)
 		}
-		out.Invitations = []dbq.GetInvitationRow{}
-		if f.CountOnly {
-			return nil
-		}
-		var sql string
-		if out.Total == 0 && after == nil && q.CloseMatches() {
-			out.CloseMatches = true
-			sql, err = lq.closeQuery(ctx, tx, q)
-			if err != nil {
-				return err
-			}
-		} else {
-			sql = lq.pageQuery(after, f.Limit+1)
-		}
-		rows, err := tx.Query(ctx, sql, lq.args)
+		p, err := readPage(ctx, tx, lq, keysetRead[invitationListRow, invitationCursor]{
+			what: "Invitations", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r invitationListRow) invitationCursor {
+				return invitationCursor{List: list, Tier: r.Tier, At: r.CreatedAt, ID: r.ID}
+			},
+		})
 		if err != nil {
-			return fmt.Errorf("list Invitations: %w", err)
+			return err
 		}
-		found, err := pgx.CollectRows(rows, pgx.RowToStructByName[invitationListRow])
-		if err != nil {
-			return fmt.Errorf("list Invitations: %w", err)
+		out = InvitationList{
+			Total: p.Total, Pending: pending, Next: p.Next, CloseMatches: p.CloseMatches,
+			Invitations: make([]dbq.GetInvitationRow, len(p.Rows)),
 		}
-		if !out.CloseMatches && len(found) > f.Limit {
-			found = found[:f.Limit]
-			last := found[len(found)-1]
-			out.Next = invitationCursor{List: list, Tier: last.Tier, At: last.CreatedAt, ID: last.ID}.encode()
-		}
-		out.CloseMatches = out.CloseMatches && len(found) > 0
-		out.Invitations = make([]dbq.GetInvitationRow, len(found))
-		for i, r := range found {
+		for i, r := range p.Rows {
 			out.Invitations[i] = dbq.GetInvitationRow{
 				ID: r.ID, OrganizationID: r.OrganizationID, Email: r.Email, Status: r.Status, InvitedBy: r.InvitedBy,
 				CreatedAt: r.CreatedAt, SentAt: r.SentAt, ExpiresAt: r.ExpiresAt, RespondedAt: r.RespondedAt,
@@ -265,12 +223,7 @@ func buildInvitationList(org uuid.UUID, q search.Query) *invitationListQuery {
 	return lq
 }
 
-func (lq *invitationListQuery) whereSQL(where []string) string {
-	if len(where) == 0 {
-		return ""
-	}
-	return "\n\t  AND " + strings.Join(where, "\n\t  AND ")
-}
+func (lq *invitationListQuery) namedArgs() pgx.NamedArgs { return lq.args }
 
 // countSQL counts the Invitations that match. With no search, it's the
 // Organization's Invitations alone, by the index.
@@ -278,7 +231,7 @@ func (lq *invitationListQuery) countSQL() string {
 	if !lq.ranked {
 		return "SELECT count(*) FROM invitations i WHERE i.organization_id = @org"
 	}
-	return "SELECT count(*)\n\t" + lq.from + lq.whereSQL(lq.where)
+	return "SELECT count(*)\n\t" + lq.from + andWhere(lq.where)
 }
 
 // pageQuery is the SQL of up to limit Invitations after the cursor, in
@@ -303,7 +256,7 @@ func (lq *invitationListQuery) pageQuery(after *invitationCursor, limit int) str
 	}
 	lq.args["limit"] = limit
 	return `SELECT ` + invitationListColumns + `, ` + tier + ` AS tier
-	` + lq.from + lq.whereSQL(where) + `
+	` + lq.from + andWhere(where) + `
 	ORDER BY ` + order + `
 	LIMIT @limit`
 }

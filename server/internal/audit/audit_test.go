@@ -66,6 +66,40 @@ func TestRecordRejectsMismatchedActors(t *testing.T) {
 	}
 }
 
+// An entry that's one row of a bulk action names it in its details, as
+// bulkActionId, without changing the caller's details.
+func TestRecordNamesTheBulkAction(t *testing.T) {
+	pool := dbtest.Migrated(t).Owner
+	ctx := t.Context()
+	q := dbq.New(pool)
+	org, bulk, target := uuid.New(), uuid.New(), uuid.NewString()
+	details := map[string]any{"email": "someone@contoso.example"}
+	entry := audit.Entry{
+		Organization: &org, Actor: audit.System(), Action: audit.InvitationRevoked,
+		TargetType: audit.TargetInvitation, TargetID: target, Details: details, BulkAction: &bulk,
+	}
+	if err := audit.Record(ctx, q, entry); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if _, ok := details["bulkActionId"]; ok {
+		t.Error("Record changed the caller's details")
+	}
+	var got, email string
+	err := pool.QueryRow(ctx, `SELECT details->>'bulkActionId', details->>'email' FROM audit_entries WHERE target_id = $1`, target).Scan(&got, &email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != bulk.String() || email != "someone@contoso.example" {
+		t.Errorf("details: bulkActionId %q, email %q; want %q and the caller's email", got, email, bulk)
+	}
+
+	// Naming it twice is a mistake, even the same one.
+	entry.Details = map[string]any{"bulkActionId": bulk.String()}
+	if err := audit.Record(ctx, q, entry); err == nil {
+		t.Error("Record took a bulk action in both the details and BulkAction")
+	}
+}
+
 func TestPagination(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := t.Context()

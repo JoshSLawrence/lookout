@@ -493,10 +493,7 @@ func (s *Service) removeTeamMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 	details := map[string]any{
 		"team": a.team.Name, "accountId": accountID, "displayName": target.DisplayName, "role": string(role), "left": leaving,
 	}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
-	if err := recordTeam(ctx, q, m.OrgID, actor, audit.TeamMemberRemoved, teamID, details); err != nil {
+	if err := audit.Record(ctx, q, teamEntry(m.OrgID, actor, audit.TeamMemberRemoved, teamID, details, bulkActionID)); err != nil {
 		return err
 	}
 	if bulkActionID != nil {
@@ -543,10 +540,7 @@ func (s *Service) deleteTeamIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m
 		return fmt.Errorf("delete Team: %w", err)
 	}
 	details := map[string]any{"team": a.team.Name, "memberCount": a.team.MemberCount}
-	if bulkActionID != nil {
-		details["bulkActionId"] = bulkActionID.String()
-	}
-	return recordTeam(ctx, q, m.OrgID, a.managerActor(), audit.TeamDeleted, teamID, details)
+	return audit.Record(ctx, q, teamEntry(m.OrgID, a.managerActor(), audit.TeamDeleted, teamID, details, bulkActionID))
 }
 
 func teamMember(ctx context.Context, q *dbq.Queries, orgID, teamID, accountID uuid.UUID) (dbq.GetTeamMemberRow, error) {
@@ -720,10 +714,7 @@ func leaveTeams(ctx context.Context, q *dbq.Queries, m Membership, member dbq.Ge
 			"team": t.Name, "accountId": member.ID, "displayName": member.DisplayName, "role": string(t.Role),
 			"left": false, "removedFromOrganization": true,
 		}
-		if bulkActionID != nil {
-			details["bulkActionId"] = bulkActionID.String()
-		}
-		if err := recordTeam(ctx, q, m.OrgID, m.actor(), audit.TeamMemberRemoved, t.ID, details); err != nil {
+		if err := audit.Record(ctx, q, teamEntry(m.OrgID, m.actor(), audit.TeamMemberRemoved, t.ID, details, bulkActionID)); err != nil {
 			return nil, err
 		}
 	}
@@ -734,7 +725,13 @@ func leaveTeams(ctx context.Context, q *dbq.Queries, m Membership, member dbq.Ge
 }
 
 func recordTeam(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, action audit.Action, teamID uuid.UUID, details map[string]any) error {
-	return audit.Record(ctx, q, audit.Entry{
+	return audit.Record(ctx, q, teamEntry(orgID, actor, action, teamID, details, nil))
+}
+
+// teamEntry is an audit entry about a Team, one row of bulkActionID if it
+// isn't nil.
+func teamEntry(orgID uuid.UUID, actor audit.Actor, action audit.Action, teamID uuid.UUID, details map[string]any, bulkActionID *uuid.UUID) audit.Entry {
+	return audit.Entry{
 		Organization: &orgID,
 		Actor:        actor,
 		Action:       action,
@@ -742,5 +739,6 @@ func recordTeam(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audi
 		TargetID:     teamID.String(),
 		Related:      audit.ForTeam(teamID),
 		Details:      details,
-	})
+		BulkAction:   bulkActionID,
+	}
 }

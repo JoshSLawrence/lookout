@@ -291,16 +291,13 @@ func (s *Service) change(ctx context.Context, m tenancy.Membership, t Target, se
 		return err
 	}
 	return s.inTx(ctx, func(q *dbq.Queries) error {
-		access, err := tenancy.LockTeam(ctx, q, m, *first.TeamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, *first.TeamID)
 		if errors.Is(err, tenancy.ErrTeamNotFound) {
 			// Deleted meanwhile, releasing its claims.
 			return ErrNotClaimed
 		}
 		if err != nil {
 			return err
-		}
-		if !access.CanManage() {
-			return tenancy.ErrForbidden
 		}
 		if _, err := q.LockAppRegistrationForClaim(ctx, dbq.LockAppRegistrationForClaimParams{OrganizationID: m.OrgID, ID: t.AppRegistrationID}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

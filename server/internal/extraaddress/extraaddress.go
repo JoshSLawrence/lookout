@@ -297,7 +297,7 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 	key := strings.ToLower(address)
 	var out Added
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		access, err := lockManager(ctx, q, m, teamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 		if err != nil {
 			return err
 		}
@@ -471,7 +471,7 @@ func noticeDue(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, key string)
 func (s *Service) Change(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID, receives optout.Receives) (Address, error) {
 	var out Address
 	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
-		access, err := lockManager(ctx, q, m, teamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 		if err != nil {
 			return err
 		}
@@ -518,7 +518,7 @@ func (s *Service) Change(ctx context.Context, m tenancy.Membership, teamID, id u
 // It's audited.
 func (s *Service) Remove(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID) error {
 	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
-		access, err := lockManager(ctx, q, m, teamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 		if err != nil {
 			return err
 		}
@@ -541,20 +541,6 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, teamID, id u
 			},
 		})
 	})
-}
-
-// lockManager locks the Team, as tenancy.LockTeam does, and fails with
-// tenancy.ErrForbidden unless m's Account is one of its Team owners or an
-// Organization admin.
-func lockManager(ctx context.Context, q *dbq.Queries, m tenancy.Membership, teamID uuid.UUID) (tenancy.TeamAccess, error) {
-	access, err := tenancy.LockTeam(ctx, q, m, teamID)
-	if err != nil {
-		return tenancy.TeamAccess{}, err
-	}
-	if !access.CanManage() {
-		return tenancy.TeamAccess{}, tenancy.ErrForbidden
-	}
-	return access, nil
 }
 
 func receivesOf(r dbq.TeamExtraAddress) optout.Receives {
