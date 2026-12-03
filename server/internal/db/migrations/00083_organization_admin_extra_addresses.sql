@@ -27,8 +27,8 @@ CREATE TABLE organization_admin_extra_addresses (
 
 -- A delivery to one of them has its own reason, organization_admin_address,
 -- which its footer gives: an Organization admin added the address to the
--- Organization admins' notifications. The Organization admin email tab
--- reads each address's last one.
+-- Organization's Organization admin email. The Organization admin email
+-- tab reads each address's last one.
 ALTER TABLE notification_deliveries DROP CONSTRAINT notification_deliveries_reason_check;
 ALTER TABLE notification_deliveries
     ADD CONSTRAINT notification_deliveries_reason_check CHECK (reason IN (
