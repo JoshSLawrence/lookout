@@ -212,11 +212,11 @@ func TestFooterChoice(t *testing.T) {
 			"because an Organization admin of Contoso added this address to the Organization digest",
 			"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.", ""},
 		{"Organization admin email's extra address", Reason{Kind: ReasonOrganizationAdminAddress}, contoso,
-			"because an Organization admin of Contoso added this address to the Organization admins’ notifications",
+			"because an Organization admin of Contoso added this address to Contoso’s Organization admin email",
 			"To stop these emails, ask an Organization admin of Contoso to remove it.", ""},
 		{"Organization admin email's extra address, with a contact", Reason{Kind: ReasonOrganizationAdminAddress},
 			footerContext{Organization: "Contoso", Contact: sampleContact},
-			"because an Organization admin of Contoso added this address to the Organization admins’ notifications",
+			"because an Organization admin of Contoso added this address to Contoso’s Organization admin email",
 			"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.", ""},
 		{"extra address of no Team Lookout knows", Reason{Kind: ReasonTeamAddress}, contoso,
 			"because a Team owner added this address to a Team’s notifications",
@@ -359,8 +359,8 @@ func peopleNamedIn(v reflect.Value) []string {
 }
 
 // TestExtraAddressesGetNoPersonOrManageLink: every email that can reach an
-// extra address, a Team's, a Rotation binding's or the Organization
-// digest's, the first notices included, sent to one, with and without a
+// extra address, a Team's, a Rotation binding's, the Organization digest's
+// or Organization admin email's, the first notices included, sent to one, with and without a
 // Notification contact, names no person, as the sample people and whoever
 // its data says did something, and links nowhere that needs a sign-in it
 // may not have: no "Manage your notifications", no settings, no stop link.
@@ -437,7 +437,7 @@ func TestListUnsubscribe(t *testing.T) {
 		{"Organization digest's", Reason{Kind: ReasonOrganizationDigestAddress}, withContact, to, "",
 			"mailto:lookout-admins@contoso.example?subject=Remove%20it-stakeholders%40contoso.example%20from%20Contoso%27s%20Organization%20digest"},
 		{"Organization admin email's", Reason{Kind: ReasonOrganizationAdminAddress}, withContact, "it-admins@contoso.example", "",
-			"mailto:lookout-admins@contoso.example?subject=Remove%20it-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20notifications"},
+			"mailto:lookout-admins@contoso.example?subject=Remove%20it-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20email"},
 		{"Organization admin email's, without a contact", Reason{Kind: ReasonOrganizationAdminAddress}, contoso, to, "", ""},
 		{"Rotation binding's", Reason{Kind: ReasonTeamRecipient, TeamName: "Payments"}, withContact, "vendor-ops@contoso.example", "Payroll API",
 			"mailto:lookout-admins@contoso.example?subject=Remove%20vendor-ops%40contoso.example%20from%20a%20Rotation%20binding%20of%20Payroll%20API"},
@@ -739,5 +739,54 @@ func TestSampleFootersMatch(t *testing.T) {
 				t.Errorf("the footers' links differ:\n  HTML: %v\n  text: %v", h, txt)
 			}
 		})
+	}
+}
+
+// TestClaimRequestToAdminAddressNamesNoOne: a claim request, one or a bulk
+// Request's, to an Organization admin email extra address leaves out who
+// asked and their justification, which they typed for Organization admins
+// (owner decision, 2026-12-03), and says where to find them; to an
+// Organization admin, it says both.
+func TestClaimRequestToAdminAddressNamesNoOne(t *testing.T) {
+	checked := 0
+	for _, s := range samples() {
+		d, ok := s.data.(ClaimRequestSubmittedData)
+		if !ok {
+			continue
+		}
+		checked++
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []ReasonKind{ReasonOrganizationAdminAddress, ReasonOrganizationAdmin} {
+			sc := sampleContext
+			sc.Contact = sampleContact
+			msg, err := render(KindClaimRequestSubmitted, raw, sampleAdminAddress, Reason{Kind: r}, sc, sampleNow)
+			if err != nil {
+				t.Fatalf("%s as %s: %v", s.name, r, err)
+			}
+			toAddress := r == ReasonOrganizationAdminAddress
+			for _, part := range []string{msg.Text, msg.HTML} {
+				flat := strings.Join(strings.Fields(html.UnescapeString(part)), " ")
+				for what, text := range map[string]string{"the requester": d.RequestedBy, "the justification": d.Justification} {
+					for line := range strings.SplitSeq(text, "\n") {
+						line = strings.Join(strings.Fields(line), " ")
+						if line != "" && strings.Contains(flat, line) == toAddress {
+							t.Errorf("%s as %s: names %s (%q): %v", s.name, r, what, line, !toAddress)
+						}
+					}
+				}
+				for _, want := range []string{"A member of the " + d.TeamName + " Team asked for the Team to claim",
+					"Who asked, and why, is on the Requests page, which only Organization admins can open."} {
+					if strings.Contains(flat, want) != toAddress {
+						t.Errorf("%s as %s: says %q: %v", s.name, r, want, !toAddress)
+					}
+				}
+			}
+		}
+	}
+	if checked < 3 {
+		t.Errorf("checked %d claim request samples, want the one, the long and the bulk", checked)
 	}
 }

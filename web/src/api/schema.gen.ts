@@ -4521,8 +4521,8 @@ export interface components {
          *     its settings and defaults, are the Organization's, as for their
          *     audit entries' target. A `client_secret`'s ID is its key ID in
          *     Entra, on its app registration's Client secrets tab. An
-         *     `extra_address` is a Team's or the Organization digest's. A
-         *     `team_settings`' ID is its Team's: the Team's Defaults and Team
+         *     `extra_address` is a Team's, the Organization digest's or
+         *     Organization admin email's. A `team_settings`' ID is its Team's: the Team's Defaults and Team
          *     digest. A `bulk_action` is one whose result page is still kept, 30
          *     days after it ends.
          */
@@ -4934,7 +4934,7 @@ export interface components {
         };
         OrganizationDigestExtraAddressAdded: {
             extraAddress: components["schemas"]["OrganizationDigestExtraAddress"];
-            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours. */
+            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team, the Organization digest, Organization admin email or a Rotation binding, in the last 24 hours. */
             noticeSent: boolean;
         };
         /**

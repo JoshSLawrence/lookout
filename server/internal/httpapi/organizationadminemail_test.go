@@ -108,7 +108,7 @@ func TestOrganizationAdminExtraAddresses(t *testing.T) {
 	for _, want := range []string{
 		"An Organization admin of Contoso added Lookout-Admins@contoso.example to the email Lookout sends to every Organization admin of Contoso.",
 		"Routine updates Off", "Needs attention On", "Claim requests Off",
-		"because an Organization admin of Contoso added this address to the Organization admins’ notifications.",
+		"because an Organization admin of Contoso added this address to Contoso’s Organization admin email.",
 		"To stop these emails, ask an Organization admin of Contoso to remove it.",
 	} {
 		if !strings.Contains(flatText(msgs[0].Text), want) {

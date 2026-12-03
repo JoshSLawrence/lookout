@@ -28,7 +28,7 @@ a sign-in.
 -- 
 Lookout sent this to it-admins@contoso.example through Contoso’s Mail
 connection because an Organization admin of Contoso added this address
-to the Organization admins’ notifications. To stop these emails, ask an
+to Contoso’s Organization admin email. To stop these emails, ask an
 Organization admin of Contoso to remove it, or write to
 lookout-admins@contoso.example.
 Open Lookout: https://lookout.contoso.example

@@ -96,6 +96,9 @@ describe("The Allowed domains and the Notification contact", () => {
     ).toEqual(["Allow fabrikam.example · 3 members", "Allow partner.example · 1 member"]);
     expect(within(card).getByRole("switch", { name: "Any domain" })).not.toBeChecked();
     expect(within(card).queryByRole("alert")).toBeNull();
+    expect(card).toHaveTextContent(
+      "Extra addresses on Teams, the Organization digest, Organization admin email and Rotation bindings must be at one of these.",
+    );
   });
 
   it("adds a suggested domain with one press, and a typed one once it's a domain, saving both with one Save", async () => {
@@ -181,7 +184,9 @@ describe("The Allowed domains and the Notification contact", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Remove contoso.onmicrosoft.example?",
     });
-    expect(dialog).toHaveTextContent("This blocks 3 extra addresses");
+    expect(dialog).toHaveTextContent(
+      "This blocks 3 extra addresses, on Teams, the Organization digest, Organization admin email or Rotation bindings.",
+    );
     // Behind the question, which hides the page, nothing is being saved yet.
     const behind = screen.getByRole("form", { name: "Extra addresses", hidden: true });
     expect(

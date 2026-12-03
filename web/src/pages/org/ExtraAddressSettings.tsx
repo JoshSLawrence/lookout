@@ -66,7 +66,7 @@ export function AllowedDomainsCard({
     <Card
       region
       title="Allowed domains"
-      description="Extra addresses on Teams, the Organization digest and Rotation bindings must be at one of these. Lookout checks again each time it sends, so removing a domain stops its email at once."
+      description="Extra addresses on Teams, the Organization digest, Organization admin email and Rotation bindings must be at one of these. Lookout checks again each time it sends, so removing a domain stops its email at once."
     >
       <ErrorAlert error={error} />
       {loading && <Skeleton className="h-24" />}

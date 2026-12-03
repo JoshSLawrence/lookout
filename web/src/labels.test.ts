@@ -8,6 +8,7 @@ import {
   auditSentence,
   clientSecretBadge,
   describeAuditEntry,
+  deliveryReasonLabel,
   describeAgo,
   describeCleanup,
   describeDigestSchedule,
@@ -1365,5 +1366,20 @@ describe("bulk action labels", () => {
         bulk("bulk_action.finished", { action: "invitations.resend", done: 8, failed: 0 }),
       ),
     ).toBe("Resent 8 Invitations");
+  });
+});
+
+describe("Organization admin email labels", () => {
+  it("names the actions on its extra addresses", () => {
+    expect(auditActionLabel("organization.admin_extra_address_added")).toBe(
+      "Organization admin email extra address added",
+    );
+    expect(auditActionLabel("organization.admin_extra_address_changed")).toBe(
+      "Organization admin email extra address changed",
+    );
+    expect(auditActionLabel("organization.admin_extra_address_removed")).toBe(
+      "Organization admin email extra address removed",
+    );
+    expect(deliveryReasonLabel.organization_admin_address).toBe("Organization admin extra address");
   });
 });

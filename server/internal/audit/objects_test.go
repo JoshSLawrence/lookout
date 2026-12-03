@@ -346,6 +346,8 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 		{"extra_address", our.teamExtras[0], their.teamExtras[0], uuid.New(), byDetail("extraAddressId")},
 		// The Organization digest's extra addresses are the same kind.
 		{"extra_address", our.orgExtras[0], their.orgExtras[0], uuid.New(), byDetail("extraAddressId")},
+		// So are Organization admin email's.
+		{"extra_address", our.adminExtras[0], their.adminExtras[0], uuid.New(), byDetail("extraAddressId")},
 		// A Team's settings are named by the Team.
 		{"team_settings", our.teams[0], their.teams[0], uuid.New(), byDetail("teamId")},
 		{"subscription", our.subscriptions[0], their.subscriptions[0], uuid.New(), byTarget(audit.TargetSubscription)},
@@ -618,7 +620,7 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			record(audit.Entry{TargetType: typ, TargetID: id.String()})
 		}
 	}
-	for _, id := range append(slices.Clone(rows.teamExtras), rows.orgExtras...) {
+	for _, id := range slices.Concat(rows.teamExtras, rows.orgExtras, rows.adminExtras) {
 		record(audit.Entry{TargetType: "perf", TargetID: "1", Details: map[string]any{"extraAddressId": id.String()}})
 	}
 	for _, team := range rows.teams {
@@ -672,7 +674,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"membership_request": sorted(rows.memberships[1], readerRequest),
 			// Their two Teams', and not the other Team's.
 			"team_settings": sorted(onTeam, owned),
-			// The Team they own's only.
+			// The Team they own's only: never the Organization digest's or
+			// Organization admin email's.
 			"extra_address": sorted(rows.teamExtras[1]),
 			"subscription":  sorted(readerSubscription),
 			// The one they prepared, and not another member's.
@@ -690,7 +693,7 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"transfer_request":   sorted(append(slices.Clone(rows.transfers), readerTransfer, toReaderTeam)...),
 			"membership_request": sorted(append(slices.Clone(rows.memberships), readerRequest)...),
 			"team_settings":      sorted(rows.teams...),
-			"extra_address":      sorted(append(slices.Clone(rows.teamExtras), rows.orgExtras...)...),
+			"extra_address":      sorted(slices.Concat(rows.teamExtras, rows.orgExtras, rows.adminExtras)...),
 			"invitation":         sorted(rows.invitations...),
 			"organization":       sorted(org),
 			// Their own, and not another member's.

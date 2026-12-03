@@ -16,11 +16,12 @@ import (
 // Registered vaults and
 // client secrets (secrets, by key ID) spread over them and it, as its claim
 // requests, Transfer requests (transfers, from each Team), Membership
-// requests and Team extra addresses (teamExtras) do over its Teams. orgExtras are the Organization digest's extra addresses.
+// requests and Team extra addresses (teamExtras) do over its Teams. orgExtras are the Organization digest's extra addresses,
+// and adminExtras Organization admin email's.
 type objectRows struct {
 	members, teams, tenants, apps, bindings, kvConnections, vaults   []uuid.UUID
 	secrets, claims, memberships, invitations, teamExtras, orgExtras []uuid.UUID
-	subscriptions, bulkActions, transfers                            []uuid.UUID
+	adminExtras, subscriptions, bulkActions, transfers               []uuid.UUID
 	mail                                                             bool
 }
 
@@ -98,6 +99,9 @@ func insertObjectRows(t testing.TB, pool *pgxpool.Pool, org uuid.UUID, r objectR
 		{`INSERT INTO organization_digest_extra_addresses (id, organization_id, address, address_key)
 			SELECT id, $1, 'digest-' || n || '@contoso.example', 'digest-' || n || '@contoso.example'
 			FROM unnest($2::uuid[]) WITH ORDINALITY AS x (id, n)`, []any{org, r.orgExtras}},
+		{`INSERT INTO organization_admin_extra_addresses (id, organization_id, address, address_key)
+			SELECT id, $1, 'admins-' || n || '@contoso.example', 'admins-' || n || '@contoso.example'
+			FROM unnest($2::uuid[]) WITH ORDINALITY AS x (id, n)`, []any{org, r.adminExtras}},
 		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds)
 			SELECT id, $1, ($3::uuid[])[1], ARRAY['rotated'] FROM unnest($2::uuid[]) AS id`, []any{org, r.subscriptions, r.members}},
 		{`INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before, status, started_at, ended_at)
@@ -138,7 +142,8 @@ func newObjectRows(n int) objectRows {
 	return objectRows{
 		members: ids(n), teams: ids(n), tenants: ids(1), apps: ids(n), bindings: ids(n),
 		kvConnections: ids(n), vaults: ids(n), secrets: ids(n), claims: ids(n), memberships: ids(n),
-		invitations: ids(n), teamExtras: ids(n), orgExtras: ids(n), subscriptions: ids(n), bulkActions: ids(n), transfers: ids(n),
-		mail: true,
+		invitations: ids(n), teamExtras: ids(n), orgExtras: ids(n), adminExtras: ids(n), subscriptions: ids(n), bulkActions: ids(n),
+		transfers: ids(n),
+		mail:      true,
 	}
 }

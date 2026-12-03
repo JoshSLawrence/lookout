@@ -225,7 +225,7 @@ func TestOrganizationAdminExtraAddressFooter(t *testing.T) {
 	d := e.deliverer(notify.Resolvers(e.pool)...)
 	d.PublicBaseURL = "https://lookout.contoso.example"
 	unsubscribe := "List-Unsubscribe: <mailto:lookout-admins@contoso.example?subject=Remove%20it-admins%40contoso.example%20from%20" +
-		"Contoso%27s%20Organization%20admin%20notifications>\r\n"
+		"Contoso%27s%20Organization%20admin%20email>\r\n"
 
 	send := func() mail.Sent {
 		t.Helper()
@@ -246,7 +246,7 @@ func TestOrganizationAdminExtraAddressFooter(t *testing.T) {
 
 	e.setContact("lookout-admins@contoso.example")
 	it := send()
-	if got := flat(it.Message.Text); !strings.Contains(got, "because an Organization admin of Contoso added this address to the Organization admins’ notifications. "+
+	if got := flat(it.Message.Text); !strings.Contains(got, "because an Organization admin of Contoso added this address to Contoso’s Organization admin email. "+
 		"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.") ||
 		strings.Contains(got, "Manage your notifications") || strings.Contains(got, "notifications?") {
 		t.Errorf("the extra address's footer:\n%s", it.Message.Text)

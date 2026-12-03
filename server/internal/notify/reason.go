@@ -252,7 +252,7 @@ func (r Reason) view(c footerContext) reasonView {
 		}
 	case ReasonOrganizationAdminAddress:
 		return reasonView{
-			Because:      fmt.Sprintf("because an Organization admin of %s added this address to the Organization admins’ notifications", org),
+			Because:      fmt.Sprintf("because an Organization admin of %s added this address to %s’s Organization admin email", org, org),
 			Advice:       c.stopAdvice(""),
 			ExtraAddress: true,
 		}
@@ -325,7 +325,7 @@ func (r Reason) listUnsubscribe(c footerContext, to, appRegistration string) str
 	case ReasonOrganizationDigestAddress:
 		from = fmt.Sprintf("%s's Organization digest", c.Organization)
 	case ReasonOrganizationAdminAddress:
-		from = fmt.Sprintf("%s's Organization admin notifications", c.Organization)
+		from = fmt.Sprintf("%s's Organization admin email", c.Organization)
 	default:
 		return ""
 	}

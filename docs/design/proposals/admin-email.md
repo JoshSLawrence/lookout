@@ -1,6 +1,6 @@
 # Organization admin email: extra addresses and an Opt-out
 
-**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. Nothing is built. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
+**Status: approved, with D1 to D15 as recommended (2026-12-03).** The owner also answered §14's five questions, each as recommended. **Slice 1 (groups and extra addresses, server) is built**; slices 2 to 4 aren't. The owner asked for both parts on 2026-12-03, as one feature, with no safeguard that keeps someone receiving.
 
 **Mockup:** [`admin-email/mock.html`](admin-email/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the Notifications page's new card, the stop link's question, the Email page's new tab with its two tables and its Save, the Add dialog, and the two email footers. Every name in it is a placeholder.
 
@@ -147,7 +147,7 @@ One rule follows the Team's, not the Organization digest's: **an address that's 
 
 **What it reveals.** These emails name connections, Registered vaults, app registrations, the Team that asked and why, and Lookout's errors. Everyone who can read the mailbox sees them. The Add dialog says so in a warning `Callout`, as the Admin version's does. A `rotation_failed` to one names its vault: an admin chose the address to read what admins read (`mayKnowVault` gains the reason, among those it reads as they're emailed).
 
-**Links.** The emails' buttons open pages only an Organization admin can. A reader of the mailbox who is one signs in and gets there; anyone else is told they can't. No body changes for an extra address. *(inference: that's acceptable because the Admin version of the digest already links the same pages from a mailbox.)*
+**Links.** The emails' buttons open pages only an Organization admin can. A reader of the mailbox who is one signs in and gets there; anyone else is told they can't. No body changes for an extra address, but one: a claim request (below). *(inference: that's acceptable because the Admin version of the digest already links the same pages from a mailbox.)*
 
 ### 5.1 The Email page's new tab
 
@@ -161,7 +161,7 @@ One card, **Who gets Organization admin email**, built as a Team's "Who gets thi
 1. **Organization admins’ choices**: a table, read-only (D8). Columns: Organization admin, Routine updates, Needs attention, Claim requests. Each cell is On or Off, as in `MemberChoices`; the reader's own row is marked "(you)". Its foot is "Receiving", with "5 of 6" under each group. Under 600px it's a block for each admin, as the Team's is.
 2. **Extra addresses**: a table. Columns: Address, the three groups as switches, Last email, and Remove. A Blocked address has a danger `Pill` and why. The card's footer has `Add an address` (secondary) and "2 of 20".
 
-- **One Save for the tab.** The switches of every address are one `SettingsForm`; the save bar counts them, and Save sends one `PUT` for each address that changed, then reloads once. This is the Extra addresses tab's pattern (`ExtraAddressesPage.tsx:107`).
+- **One Save for the tab.** The switches of every address are one `SettingsForm`; the save bar counts them, and Save sends one `PATCH` for each address that changed, then reloads once. This is the Extra addresses tab's pattern (`ExtraAddressesPage.tsx:107`).
 - **Add and Remove are dialogs, at once**, and keep the other changes, as there. Remove asks first: "Remove admins@contoso.example? It stops getting Organization admin email. Lookout doesn’t tell it."
 - **Nothing warns when a group reaches nobody** (D4). The foot says "0 of 6". An info line under the tables says only where the admins' own switches are.
 - The Allowed domains and the Notification contact stay on the Extra addresses tab. The Add dialog names the domains, as a Team's does, and the card's description links there.
@@ -191,7 +191,9 @@ It starts as Needs attention only (D9). The groups are chosen here, not after, s
 
 ## 6. Emails
 
-No body changes. Two footers do, and one first notice gains a case. Mockup 5.
+No body changes, but one. Two footers do, and one first notice gains a case. Mockup 5.
+
+**A claim request to an extra address names no one** (owner decision, 2026-12-03, as built in slice 1). An extra address's email never names a person, since anyone on a distribution list may read it, and a claim request names who asked and quotes their justification, which they wrote for Organization admins and which may name people. So `claim_request_submitted` to an Organization admin email extra address says "A member of the Payments Team asked for the Team to claim…", has no Requested by row, and in place of the justification says "Who asked, and why, is on the Requests page, which only Organization admins can open." (`ClaimRequestSubmittedData.ToExtraAddress`). An Organization admin's own email is unchanged.
 
 **An Organization admin's footer** gains a stop link, first among its links, for the email's group:
 
@@ -202,12 +204,12 @@ The labels: "Stop Routine updates as an Organization admin", "Stop Needs attenti
 
 **An Organization admin extra address's footer**, a new reason, `organization_admin_address`:
 
-> Lookout sent this to lookout-admins@contoso.example through Contoso’s Mail connection because an Organization admin of Contoso added this address to the Organization admins’ notifications. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-contact@contoso.example.
+> Lookout sent this to lookout-admins@contoso.example through Contoso’s Mail connection because an Organization admin of Contoso added this address to Contoso’s Organization admin email. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-contact@contoso.example.
 > [Open Lookout](#)
 
 Without a Notification contact it ends "…to remove it." It links only to Open Lookout: no stop link and no "Manage your notifications", which would lead to a sign-in the mailbox doesn't have. With a contact, its header is:
 
-`List-Unsubscribe: <mailto:lookout-contact@contoso.example?subject=Remove%20lookout-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20notifications>`
+`List-Unsubscribe: <mailto:lookout-contact@contoso.example?subject=Remove%20lookout-admins%40contoso.example%20from%20Contoso%27s%20Organization%20admin%20email>`
 
 **The first notice** (`extra_address_added`, `list: "organization_admins"`): title "This address now gets Contoso’s Organization admin email", a definition table of the three groups, On or Off, and the same footer. It names no person: "an Organization admin of Contoso added it".
 
@@ -247,7 +249,7 @@ Openapi-first (ADR-0008). All under `/api/v1/orgs/{orgSlug}/organization-admin-e
 | `getMyOrganizationAdminEmail` | `GET /me` | `receives`: `{routine, attention, claimRequests}` |
 | `setMyOrganizationAdminEmail` | `PUT /me` | The same body, all three required; a body that leaves one out gets 400. Answers what they get now. Each group that changes is audited; the same choices again record nothing |
 | `addOrganizationAdminExtraAddress` | `POST /addresses` | `{address, receives}`. Answers the address and `noticeSent`. Refused as a Team's is, in the same order: 400 `invalid_address`, 429 `rate_limited`, 409 `already_listed`, 409 `limit_reached`, 409 `no_allowed_domains`, 400 `domain_not_allowed`, 409 `is_organization_member` |
-| `setOrganizationAdminExtraAddress` | `PUT /addresses/{addressId}` | `{receives}` |
+| `setOrganizationAdminExtraAddress` | `PATCH /addresses/{addressId}` | `{routine, attention, claimRequests}`, all three required, as a Team's extra address takes them. As built: PATCH, as `setTeamExtraAddress` and `setOrganizationDigestExtraAddress` are |
 | `removeOrganizationAdminExtraAddress` | `DELETE /addresses/{addressId}` | 204 |
 
 - `OrganizationAdminEmailReceives` is a schema of its own, not `TeamEmailReceives`: its third group differs.
@@ -266,9 +268,9 @@ CREATE TABLE organization_admin_extra_addresses (
     organization_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     address text NOT NULL CHECK (char_length(address) BETWEEN 3 AND 254 AND address = btrim(address)),
     address_key text NOT NULL CHECK (address_key <> ''),
-    gets_routine boolean NOT NULL DEFAULT false,
-    gets_attention boolean NOT NULL DEFAULT true,
-    gets_claim_requests boolean NOT NULL DEFAULT false,
+    receives_routine boolean NOT NULL DEFAULT false,
+    receives_attention boolean NOT NULL DEFAULT true,
+    receives_claim_requests boolean NOT NULL DEFAULT false,
     added_by uuid REFERENCES accounts (id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (organization_id, address_key)
@@ -335,7 +337,7 @@ Serial, one pull request each. Each updates `GLOSSARY.md`, `direction.md` and `e
 | # | Slice | Size | What |
 |---|---|---|---|
 | 1 | **Groups and extra addresses, server** | M | `adminGroups` and `AdminGroupOf`, with the test that every admin kind has one. The table, the `extraaddress` service for the list under the existing guardrails, the resolver, `organization_admin_address` in `isExtraAddress`, `mayKnowVault`, the footer, `List-Unsubscribe` and the first notice. The Allowed domains dry run counts the list. An address on this list and on a Team's gets one email for an event, with the Team's footer (§12.1), tested. API, audit, samples, `email.md`, glossary: Organization admin email, Extra address, Health check |
-| 2 | **The Email page's tab** | M | The route and tab, the card with the extra addresses table, its switches in a `SettingsForm` with the save bar, Add and Remove dialogs, Blocked. The Deliveries reason pill. e2e in `settings-save.spec.ts`. `direction.md`: the tab, in Saving settings' list of forms |
+| 2 | **The Email page's tab** | M | The route and tab, the card with the extra addresses table, its switches in a `SettingsForm` with the save bar, Add and Remove dialogs, Blocked. The Deliveries reason pill. e2e in `settings-save.spec.ts`. `direction.md`: the tab, in Saving settings' list of forms. TODO: link the `organization.admin_extra_address_*` audit sentences' addresses to the tab (`auditLinks.ts`), which slice 1 names by address alone |
 | 3 | **The Opt-out, server** | M | The table, `GET`/`PUT /me`, `choices` and the counts in `GET /`, delivery without the opted-out admins before `Dedupe`, the role change that ends them, the admin footer's stop link, audit, samples, `email.md`, glossary: Opt-out, Organization admin |
 | 4 | **The Opt-out, web** | M | The Notifications page's card in its one form, the stop link's marking, question and refusals, and the choices table on the Email tab. `direction.md`: Switches' "From an email's stop link" gains the admin's. e2e |
 
