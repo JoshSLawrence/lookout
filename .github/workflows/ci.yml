@@ -303,19 +303,110 @@ jobs:
           web: "true"
       - name: Read the Playwright version
         id: playwright
-        run: echo "version=$(pnpm --dir web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(pnpm --dir web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # The browser's system packages come from Ubuntu's mirror, which is
+      # sometimes slow: once it took 8 minutes to download them, and the
+      # shard ran out of time. So apt keeps the packages it downloads in
+      # ~/.cache/playwright-apt, which a run on main saves and every run
+      # restores, and then downloads only those that aren't there, as
+      # packages are kept by name and version. Each run on main saves its
+      # own, by its run's ID (a cache's key can't be saved again), and every
+      # run restores the newest for this Playwright, or else any.
+      - name: Restore the Playwright browser's system packages
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-${{ github.run_id }}
+          restore-keys: |
+            playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-
+            playwright-apt-${{ steps.playwright.outputs.image }}-
+      # It usually takes 10 to 35 seconds. An attempt that takes over 2
+      # minutes is stopped and tried again, carrying on from what it had
+      # downloaded, and after 3 the shard fails, in about 7 minutes rather
+      # than at its own time limit.
+      - name: Install the Playwright browser's system dependencies
+        timeout-minutes: 9
+        run: |
+          archives="$HOME/.cache/playwright-apt"
+          mkdir -p "$archives/partial"
+          # apt downloads as root, so its own user needn't reach the
+          # runner's home directory.
+          sudo tee /etc/apt/apt.conf.d/99-playwright-archives >/dev/null <<EOF
+          Dir::Cache::Archives "$archives/";
+          APT::Keep-Downloaded-Packages "true";
+          APT::Sandbox::User "root";
+          EOF
+
+          # The processes that have apt's or dpkg's lock files open, found
+          # as fuser finds them, which isn't on every runner image.
+          apt_lock_holders() {
+            local file match=()
+            for file in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock "$archives/lock"; do
+              match+=(${match[@]+-o} -lname "$file")
+            done
+            { sudo find /proc/[0-9]*/fd -maxdepth 1 -type l \( "${match[@]}" \) 2>/dev/null || true; } | cut -d/ -f3 | sort -u
+          }
+          # Playwright runs apt through sudo, which gives it a session of its
+          # own, so timeout's signals end Playwright but not apt, and the
+          # next attempt would find apt's locks held. This ends whatever
+          # holds them, politely first, and waits until they're free.
+          stop_apt() {
+            local signal holders waited
+            for signal in TERM KILL; do
+              read -ra holders <<<"$(apt_lock_holders | tr '\n' ' ')"
+              [[ ${#holders[@]} -gt 0 ]] || return 0
+              echo "Sending SIG$signal to the processes holding apt's locks: ${holders[*]}"
+              sudo kill -s "$signal" "${holders[@]}" || true
+              for ((waited = 0; waited < 10; waited++)); do
+                [[ -n "$(apt_lock_holders)" ]] || return 0
+                sleep 1
+              done
+            done
+            return 1
+          }
+          for attempt in 1 2 3; do
+            if timeout --kill-after=10s 120s pnpm --dir web exec playwright install-deps chromium; then
+              sudo chown -R "$(id -u):$(id -g)" "$archives"
+              exit 0
+            fi
+            echo "::warning::Attempt $attempt of 3 to install the Playwright browser's system dependencies failed or took over 2 minutes. A slow Ubuntu mirror is the usual cause."
+            if ! stop_apt; then
+              echo "::error::apt still holds its locks after SIGKILL, so the install can't be tried again. Re-run the failed jobs."
+              exit 1
+            fi
+            # An attempt stopped while dpkg was installing leaves it half done.
+            sudo dpkg --configure -a || true
+          done
+          echo "::error::Couldn't install the Playwright browser's system dependencies in 3 attempts (see above). If apt was downloading slowly, Ubuntu's mirror was slow: re-run the failed jobs."
+          exit 1
       - name: Install the Playwright browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --dir web exec playwright install --with-deps chromium
-      - name: Install the Playwright browser's system dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm --dir web exec playwright install-deps chromium
+        run: pnpm --dir web exec playwright install chromium
+      # One shard saves the packages for them all. apt drops those that it
+      # can no longer download, as newer ones have replaced them, so the
+      # cache doesn't grow.
+      - name: Prune the Playwright browser's system packages
+        if: github.ref == 'refs/heads/main' && strategy.job-index == 0 && steps.apt-cache.outputs.cache-hit != 'true'
+        run: |
+          archives="$HOME/.cache/playwright-apt"
+          sudo apt-get autoclean
+          sudo rm -rf "$archives/partial" "$archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$archives"
+      - name: Save the Playwright browser's system packages
+        if: github.ref == 'refs/heads/main' && strategy.job-index == 0 && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-${{ github.run_id }}
       - uses: ./.github/actions/load-images
       - name: Run the shard
         env:

@@ -10,33 +10,39 @@ inputs:
     description: >-
       Keep Go's module and build caches, which the server's Dockerfile has in
       cache mounts, from one run to the next. Only CI's images job sets it to
-      "true": what its images hold is only ever tested. A cache that a pull
-      request saved is restored by that pull request's later runs alone, and
-      one that a run on main saved, by every run.
+      "true": what its images hold is only ever tested. Every run restores
+      them, and only runs on main save them, as the setup action does with
+      its caches: one that a pull request saved would serve that pull
+      request's later runs alone.
     default: "false"
 
 runs:
   using: composite
   steps:
     # Restored and saved apart, not by actions/cache, so a build that fails
-    # saves nothing.
+    # saves nothing. A cache's key can't be saved again, so each run on main
+    # saves its own, by its run's ID, and every run restores the newest for
+    # the same go.sum and Dockerfile, or else the newest of any. Go trims
+    # what it hasn't used in days from its build cache itself.
     - if: inputs.go-cache == 'true'
       id: go-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .image-go-cache
-        key: image-go-${{ runner.os }}-${{ hashFiles('server/go.sum', 'server/Dockerfile') }}
+        key: image-go-${{ runner.os }}-${{ hashFiles('server/go.sum', 'server/Dockerfile') }}-${{ github.run_id }}
         restore-keys: |
+          image-go-${{ runner.os }}-${{ hashFiles('server/go.sum', 'server/Dockerfile') }}-
           image-go-${{ runner.os }}-
 
+    # Packing the caches takes time, so only a run that saves them does.
     - shell: bash
       env:
         GO_CACHE_DIR: ${{ inputs.go-cache == 'true' && '.image-go-cache' || '' }}
-        SAVE_GO_CACHE: ${{ inputs.go-cache == 'true' && steps.go-cache.outputs.cache-hit != 'true' }}
+        SAVE_GO_CACHE: ${{ inputs.go-cache == 'true' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
       run: .github/actions/build-images/build.sh "$GO_CACHE_DIR"
 
-    - if: inputs.go-cache == 'true' && steps.go-cache.outputs.cache-hit != 'true'
+    - if: inputs.go-cache == 'true' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .image-go-cache
-        key: image-go-${{ runner.os }}-${{ hashFiles('server/go.sum', 'server/Dockerfile') }}
+        key: image-go-${{ runner.os }}-${{ hashFiles('server/go.sum', 'server/Dockerfile') }}-${{ github.run_id }}
