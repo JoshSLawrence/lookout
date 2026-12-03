@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -749,6 +749,49 @@ describe("the result page, from one bulk action to another", () => {
     expect(
       screen.queryByText("Lookout couldn't stop it. Reload, and try again."),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("the result page, when a reload fails", () => {
+  it("keeps what it shows, saying why, and gives way once it's gone", async () => {
+    const ended = bulk(
+      { status: "finished", startedAt: "2026-11-29T14:05:00Z", endedAt: "2026-11-29T14:07:00Z" },
+      { waiting: 0, done: 596 },
+    );
+    const { queryClient } = showResult(
+      bulkId,
+      () => ended,
+      () => ({ items: [item(billing, 1, "done")] }),
+    );
+    expect(await screen.findByText("Finished")).toBeVisible();
+    const reload = () =>
+      act(() =>
+        queryClient.refetchQueries({ queryKey: bulkActionQuery("contoso", bulkId).queryKey }),
+      );
+
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", () =>
+        HttpResponse.json(
+          { code: "internal", message: "It couldn’t be reloaded." },
+          { status: 500 },
+        ),
+      ),
+    );
+    await reload();
+    expect(await screen.findByText("It couldn’t be reloaded.")).toBeVisible();
+    expect(screen.getByText("Finished")).toBeVisible();
+
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id", () =>
+        HttpResponse.json(
+          { code: "not_found", message: "There’s no such bulk action." },
+          { status: 404 },
+        ),
+      ),
+    );
+    await reload();
+    expect(await screen.findByText("There’s no such bulk action.")).toBeVisible();
+    expect(screen.queryByText("Finished")).not.toBeInTheDocument();
   });
 });
 
