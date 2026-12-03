@@ -11,7 +11,27 @@
 -- if its job dies before it records its own outcome.
 DROP TABLE expired_client_secret_cleanups;
 
+-- The jobs of the removed worker, clean_up_expired_client_secrets, that
+-- haven't finished: no worker takes them now, so each would only fail as an
+-- unknown kind until River gave up on it. What they were to do, asking
+-- again does. `lookout migrate` brings River's schema up first, but a
+-- database without River's jobs table, or with another shape of it, is
+-- left alone.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF to_regclass('river_job') IS NOT NULL
+        AND (SELECT count(*) FROM pg_attribute
+             WHERE attrelid = to_regclass('river_job') AND attname IN ('kind', 'state') AND NOT attisdropped) = 2 THEN
+        DELETE FROM river_job
+        WHERE kind = 'clean_up_expired_client_secrets'
+          AND state::text NOT IN ('completed', 'cancelled', 'discarded');
+    END IF;
+END $$;
+-- +goose StatementEnd
+
 -- +goose Down
+-- The deleted jobs aren't restored: asking again does what they were to.
 -- 00068's table, with 00071's bulk_action_id, empty: what was asked for
 -- under the synchronous design was done in its request.
 CREATE TABLE expired_client_secret_cleanups (

@@ -1168,6 +1168,23 @@ func TestBulkMigrationGoesDownAndUp(t *testing.T) {
 	if !queue() || h.count(`SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass('expired_client_secret_cleanups') AND attname = 'bulk_action_id'`) != 1 {
 		t.Fatal("00079's down didn't bring back the queue, with bulk_action_id")
 	}
+	// Jobs of the removed worker: those not finished go as 00079 comes up
+	// again, and a completed one stays, as River's own record.
+	for _, state := range []string{"available", "retryable", "completed"} {
+		if _, err := h.db.Owner.Exec(t.Context(), `INSERT INTO river_job (kind, args, max_attempts, queue, state, finalized_at)
+			VALUES ('clean_up_expired_client_secrets', '{}', 3, 'default', $1::river_job_state, CASE WHEN $1 = 'completed' THEN now() END)`, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := p.UpTo(t.Context(), 79); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'clean_up_expired_client_secrets' AND state <> 'completed'`); n != 0 {
+		t.Errorf("%d unfinished jobs of the removed worker left", n)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'clean_up_expired_client_secrets' AND state = 'completed'`); n != 1 {
+		t.Errorf("%d completed jobs of the removed worker, want the one", n)
+	}
 	for _, step := range []func() error{
 		func() error { _, err := p.DownTo(t.Context(), 70); return err },
 		func() error { _, err := p.UpTo(t.Context(), 71); return err },

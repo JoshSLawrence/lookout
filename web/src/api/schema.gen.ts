@@ -2433,7 +2433,7 @@ export interface paths {
          *     signed-in Account as actor, and is counted in the next digests.
          *     Nobody is emailed. It answers once it's done, with what came of each
          *     client secret, and `message`, which says so in sentences. It gives
-         *     Entra up to 20 seconds: one it had no time for fails, to ask again.
+         *     Entra up to 15 seconds: one it had no time for fails, to ask again.
          *
          *     Only on a claimed app registration, by Team owners of the claiming
          *     Team and Organization admins: an unclaimed one answers 409

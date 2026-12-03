@@ -11,11 +11,11 @@ import { Button, Cell, Dialog, DialogClose, ErrorAlert, Table, Time } from "./ui
  * Clean up expired (#400, §10.5): a dialog that lists the Expired client
  * secrets Lookout will delete from Entra, with nothing typed (D21), and
  * deletes them, saying at once what it did, in the server's words, in the
- * tab's Callout: success, or warning if any failed. From a row, it lists that one and its trigger is the row's
- * Clean up, an extra-small red ghost; from the tab, it lists them all, its
- * trigger is Clean up expired… in the page's header, and it counts those
- * that are exempt, which stay. Focus goes to Cancel, so Enter doesn't
- * delete.
+ * tab's Callout: success, or warning if any failed. From a row, it lists
+ * that one and its trigger is the row's Clean up, an extra-small red
+ * ghost; from the tab, it lists them all, its trigger is Clean up expired…
+ * in the page's header, and it counts those that are exempt, which stay.
+ * Focus goes to Cancel, so Enter doesn't delete.
  */
 export function ExpiredCleanupDialog({
   orgSlug,

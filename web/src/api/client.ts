@@ -64,7 +64,7 @@ export type Management = Schemas["Management"];
 export type ConnectionCounts = Schemas["ConnectionCounts"];
 export type ConnectionAttention = Schemas["ConnectionAttention"];
 export type ClientSecret = Schemas["ClientSecret"];
-/** A cleanup of one of an app registration's Expired client secrets, queued or failed. */
+/** What a Clean up expired did: what it deleted, left and couldn't delete, and why. */
 export type ExpiredCleanupResult = Schemas["ExpiredCleanupResult"];
 export type BulkAction = Schemas["BulkAction"];
 export type BulkActionName = Schemas["BulkActionName"];
