@@ -1,33 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { AppRegistration, ClientSecret, ExpiredCleanupQueued } from "../api/client";
+import type { AppRegistration, ClientSecret } from "../api/client";
 import { cleanUpExpiredClientSecrets } from "../api/queries";
 import { expiredName } from "../expiredCleanup";
 import { plural } from "../labels";
-import { Button, Cell, Dialog, DialogClose, ErrorAlert, Pill, Table, Time } from "./ui";
-
-/**
- * What the tab says once a cleanup is queued: what Lookout is deleting,
- * then why the other one, or the others, were left, in the server's words.
- */
-function queuedMessage(res: ExpiredCleanupQueued, one?: ClientSecret): string {
-  const what =
-    one && res.queued.length === 1
-      ? expiredName(one)
-      : plural(res.queued.length, "expired client secret");
-  const message = `Lookout is deleting ${what} from Entra. Reload the app registration in a minute to see how it went.`;
-  return res.skippedSummary ? `${message} ${res.skippedSummary}` : message;
-}
+import { Button, Cell, Dialog, DialogClose, ErrorAlert, Table, Time } from "./ui";
 
 /**
  * Clean up expired (#400, §10.5): a dialog that lists the Expired client
  * secrets Lookout will delete from Entra, with nothing typed (D21), and
- * queues them. From a row, it lists that one and its trigger is the row's
- * Clean up, an extra-small red ghost; from the tab, it lists them all, its
- * trigger is Clean up expired… in the page's header, and it counts those
- * that are exempt, which stay. Focus goes to Cancel, so Enter doesn't
- * delete.
+ * deletes them, saying at once what it did, in the server's words, in the
+ * tab's Callout: success, or warning if any failed. From a row, it lists
+ * that one and its trigger is the row's Clean up, an extra-small red
+ * ghost; from the tab, it lists them all, its trigger is Clean up expired…
+ * in the page's header, and it counts those that are exempt, which stay.
+ * Focus goes to Cancel, so Enter doesn't delete.
  */
 export function ExpiredCleanupDialog({
   orgSlug,
@@ -44,8 +32,8 @@ export function ExpiredCleanupDialog({
   /** From the tab: how many more have expired and are exempt. */
   exempt?: number;
   onOpen: () => void;
-  /** Says what was queued, in the tab's success Callout. */
-  onDone: (message: string) => void;
+  /** Says what it did, in the tab's Callout, as a warning if any failed. */
+  onDone: (message: string, tone: "success" | "warning") => void;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -61,7 +49,7 @@ export function ExpiredCleanupDialog({
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
       setOpen(false);
-      onDone(queuedMessage(res, one));
+      onDone(res.message, res.failed.length > 0 ? "warning" : "success");
     },
     // Something changed since the page loaded: show it.
     onError: () =>
@@ -106,7 +94,7 @@ export function ExpiredCleanupDialog({
           <Button
             variant="danger-solid"
             loading={clean.isPending}
-            loadingLabel="Queuing…"
+            loadingLabel="Deleting…"
             onClick={() => {
               clean.mutate();
             }}
@@ -150,14 +138,5 @@ export function ExpiredCleanupDialog({
         <ErrorAlert error={clean.error} />
       </div>
     </Dialog>
-  );
-}
-
-/** That a client secret's cleanup is queued, among its row's Pills. */
-export function CleanupQueuedPill() {
-  return (
-    <Pill tone="info" dot className="shrink-0">
-      Cleanup queued
-    </Pill>
   );
 }

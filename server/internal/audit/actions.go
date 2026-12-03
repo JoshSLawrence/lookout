@@ -188,10 +188,9 @@ var specs = []spec{
 	{OrphanDeleted, GroupCleanup, relApp},
 	{OrphanReported, GroupCleanup, relApp},
 	{OrphanAmbiguous, GroupCleanup, relApp},
-	// Only on a claimed app registration, so it always names its Team.
-	// They name the Team that claims the app registration, or else the one
-	// that claimed it when it was asked for, which a change that drops the
-	// claim waits for, but might not be there.
+	// Only on a claimed app registration: they name the Team that claimed
+	// it as Lookout checked, which a change made while Lookout called Entra
+	// may have released.
 	{ExpiredCleanedUp, GroupCleanup, relApp},
 	{ExpiredCleanupUnconfirmed, GroupCleanup, relApp},
 

@@ -6,7 +6,6 @@ import {
   entraTenantsQuery,
   exportOrgAudit,
   orgAuditQuery,
-  orgQuery,
 } from "../../api/queries";
 import {
   auditRangeError,
@@ -19,10 +18,11 @@ import { useAuditList } from "../../auditList";
 import { AuditExportMenu, type ExportFormat } from "../../components/AuditExportMenu";
 import { AuditFilterBar } from "../../components/AuditFilterBar";
 import { AuditTable } from "../../components/AuditTable";
-import { ErrorAlert, Loading, PageHeader, pageWidth } from "../../components/ui";
+import { ErrorAlert, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -31,23 +31,13 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function OrgAuditPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Audit log" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") {
+  const org = useOrg();
+  if (org.role !== "admin") {
     return (
       <AdminsOnly title="Audit log">
         <p>
-          Only Organization admins can see {org.data.name}’s audit log. Ask an Organization admin
-          what changed.
+          Only Organization admins can see {org.name}’s audit log. Ask an Organization admin what
+          changed.
         </p>
       </AdminsOnly>
     );

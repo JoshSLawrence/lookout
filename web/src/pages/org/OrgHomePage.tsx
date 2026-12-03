@@ -12,7 +12,6 @@ import type {
 import {
   appRegistrationSummaryQuery,
   expiringWithinDays,
-  orgQuery,
   yourTeamsQuery,
   requestCountsQuery,
 } from "../../api/queries";
@@ -49,6 +48,7 @@ import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
 import { formatShare, severity, severityWord, type Severity } from "../../severity";
 import { useWidth } from "../../useWidth";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 type Summary = UseQueryResult<AppRegistrationSummary>;
@@ -63,17 +63,12 @@ type Summary = UseQueryResult<AppRegistrationSummary>;
  */
 export function OrgHomePage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
+  const org = useOrg();
   const teams = useQuery(yourTeamsQuery(orgSlug));
-  // OrgLayout shows this page only once the Organization has loaded.
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = org.role === "admin";
   // One call counts both Organization sections and, for an Organization
   // admin, what stops the connections.
-  const summary = useQuery({
-    ...appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }),
-    enabled: org.data !== undefined,
-  });
-  if (!org.data) return null;
+  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }));
 
   // Whether the Account is a Team owner, once its Teams have loaded. If
   // they don't, its Requests count is its own.
@@ -97,7 +92,7 @@ export function OrgHomePage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
-        title={org.data.name}
+        title={org.name}
         description="What needs attention in your Teams and across this Organization’s Entra tenants. Open a count for the list behind it."
       />
       {isAdmin && <ConnectionsCallout orgSlug={orgSlug} connections={summary.data?.connections} />}

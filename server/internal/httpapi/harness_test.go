@@ -287,6 +287,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
+	bindingsSvc.Graph, bindingsSvc.PublicBaseURL = hookGraph{Graph: reach, h: hk}, base
 	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
 	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
 	keyVaults.Email.PublicBaseURL, keyVaultConnections.Email.PublicBaseURL = base, base

@@ -445,6 +445,11 @@ export const handlers = {
   member: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members/{accountId}", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/members/{accountId}", 200, body),
 
+  memberError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/members/{accountId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
+    ),
+
   removeMember: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/members/{accountId}", onRequest),
 
@@ -1101,6 +1106,11 @@ export const handlers = {
       200,
       { total: body.bindings.length, nextCursor: null, ...body },
       onRequest,
+    ),
+
+  registeredVaultError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
     ),
 
   registeredVaultNotFound: () =>
@@ -2011,14 +2021,14 @@ export const handlers = {
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
       "post",
-      202
+      200
     >,
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) =>
     json(
       "post",
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
-      202,
+      200,
       body,
       onRequest,
     ),

@@ -1,17 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
-import { orgQuery } from "../../api/queries";
 import { TabbedPage } from "../../components/TabbedPage";
-import {
-  ErrorAlert,
-  Loading,
-  PageHeader,
-  linkStyles,
-  pageWidth,
-  tabStyles,
-} from "../../components/ui";
+import { linkStyles, tabStyles } from "../../components/ui";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -24,22 +16,12 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function EmailLayout() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Email" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") {
+  const org = useOrg();
+  if (org.role !== "admin") {
     return (
       <AdminsOnly title="Email">
         <p>
-          Only Organization admins can see how {org.data.name} sends notification email, and what it
+          Only Organization admins can see how {org.name} sends notification email, and what it
           sent. Ask an Organization admin to change it. What Lookout emails you is on your{" "}
           <Link to="/o/$orgSlug/notifications" params={{ orgSlug }} className={linkStyles}>
             Notifications
@@ -52,7 +34,7 @@ export function EmailLayout() {
   return (
     <TabbedPage
       title="Email"
-      description={`How ${org.data.name} sends notification email, what it sent, and who else gets the Organization digest.`}
+      description={`How ${org.name} sends notification email, what it sent, and who else gets the Organization digest.`}
       tabs={
         <>
           <Link

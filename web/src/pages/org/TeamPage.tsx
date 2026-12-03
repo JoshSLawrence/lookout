@@ -11,6 +11,8 @@ import {
   type TeamMember,
   type TeamMemberList,
   type TeamRole,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   addTeamMember,
@@ -98,6 +100,7 @@ import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { AppRegistrationList } from "./AppRegistrationsPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 type TabValue = TeamTab;
@@ -163,9 +166,8 @@ export function TeamPage() {
     }
   }, [team.isError]);
   const canManage = team.data?.canManage === true;
-  const org = useQuery(orgQuery(orgSlug));
-  const canSeeActivity =
-    (team.data !== undefined && team.data.myRole !== null) || org.data?.role === "admin";
+  const orgAdmin = useOrg().role === "admin";
+  const canSeeActivity = (team.data !== undefined && team.data.myRole !== null) || orgAdmin;
   // A Team's member list is for its own members and Organization admins,
   // who can manage every Team.
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
@@ -224,10 +226,7 @@ export function TeamPage() {
   // A linked tab this person can't see opens Members instead, in place of
   // the link's entry, once the Team and their role have loaded to say so.
   const refused =
-    (tab === "activity" || tab === "defaults") &&
-    team.data !== undefined &&
-    org.data !== undefined &&
-    !canSeeActivity;
+    (tab === "activity" || tab === "defaults") && team.data !== undefined && !canSeeActivity;
   const refuse = useEffectEvent(() => {
     openTab("members", { replace: true });
   });
@@ -271,8 +270,12 @@ export function TeamPage() {
     } catch (error) {
       // A conflict, such as a Team owner count this page had stale, is
       // reloaded before the dialog says so, so it then asks for, or stops
-      // asking for, a replacement as the Team now needs.
-      if (error instanceof ApiError && error.status === 409) await refresh();
+      // asking for, a replacement as the Team now needs. So is a refusal:
+      // you may no longer manage the Team, and once the dialog closes, the
+      // page offers only what you may do.
+      if (error instanceof ApiError && (error.status === 409 || error.status === 403)) {
+        await refresh();
+      }
       throw error;
     }
     await Promise.all([
@@ -291,13 +294,12 @@ export function TeamPage() {
       </main>
     );
   }
-  const notFound = team.error instanceof ApiError && team.error.status === 404;
   // A reload that fails for a moment leaves the page as it was, with a
   // settings form's unsaved changes, under why. A Team that's gone doesn't.
-  if (team.data === undefined || notFound) {
+  if (loadFailed(team) || team.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
-        <PageHeader title={notFound ? "Team not found" : "Couldn’t load the Team"} />
+        <PageHeader title={isNotFound(team.error) ? "Team not found" : "Couldn’t load the Team"} />
         <ErrorAlert error={team.error} />
       </main>
     );
@@ -308,7 +310,7 @@ export function TeamPage() {
   // Those shown, whom Add a member doesn't offer; the API refuses anyone
   // else already on the Team, saying so.
   const onTeam = new Set((members.items ?? []).map((m) => m.account.id));
-  const showSignIns = org.data?.role === "admin";
+  const showSignIns = orgAdmin;
   const myAccount = me.data?.account;
   // Anyone on the Team may leave it; an Organization admin who isn't, can't.
   const canLeave = t.myRole !== null && myAccount !== undefined;
@@ -390,7 +392,7 @@ export function TeamPage() {
           role={t.myRole ?? leaving}
           team={t}
           self
-          orgAdmin={org.data?.role === "admin"}
+          orgAdmin={orgAdmin}
           action="remove"
           lastOwner={t.myRole === "owner" && ownerCount === 1}
           orgSlug={orgSlug}
@@ -445,7 +447,7 @@ export function TeamPage() {
                     wholeCount={wholeCount}
                     myId={myAccount?.id}
                     showSignIns={showSignIns}
-                    orgAdmin={org.data?.role === "admin"}
+                    orgAdmin={orgAdmin}
                     ownerCount={ownerCount}
                     orgSlug={orgSlug}
                     changeMember={change}
@@ -1547,7 +1549,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
       }}
       trigger={<Button variant="danger">Delete Team…</Button>}
       title={`Delete the ${team.name} Team?`}
-      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone."
+      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending requests. It can’t be undone."
       footer={
         <>
           <DialogClose>

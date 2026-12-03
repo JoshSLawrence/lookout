@@ -535,10 +535,8 @@ type Item struct {
 	Name            string
 	State           State
 	Reason, Message *string
-	// DeletedKeyIDs are the client secrets it deleted, and Outcomes what
-	// came of each it asked for, by key ID (bindings.BulkKeyOutcome).
+	// DeletedKeyIDs are the client secrets a cleanup's row deleted.
 	DeletedKeyIDs []uuid.UUID
-	Outcomes      map[uuid.UUID]bindings.BulkKeyOutcome
 	Attempts      int
 	NextTryAt     *time.Time
 	FinishedAt    *time.Time
@@ -688,7 +686,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, all bool, stat
 // filters by. A row that fails has none: its message says why.
 var Reasons = []string{
 	"nothing_expired", "exempt", "not_claimed", "forbidden", "no_write_access", "not_owner",
-	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up", bindings.BulkReasonAskedAgain,
+	"deleted_in_entra", "connection_app_registration", "nothing_to_clean_up",
 	"already_claimed", "not_entra_owner", "owners_out_of_date", "request_pending",
 	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester",
 	"already_deleted",
@@ -721,20 +719,18 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 	}
 	out := make([]Item, len(rows))
 	for i, r := range rows {
-		var outcomes map[uuid.UUID]bindings.BulkKeyOutcome
-		if err := json.Unmarshal(r.Outcomes, &outcomes); err != nil {
-			return nil, 0, fmt.Errorf("read what came of a row's client secrets: %w", err)
+		done, err := deletedKeys(r.Outcomes)
+		if err != nil {
+			return nil, 0, err
 		}
-		deleted := []uuid.UUID{}
-		for _, k := range slices.SortedFunc(maps.Keys(outcomes), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }) {
-			if outcomes[k].State == bindings.BulkKeyDeleted {
-				deleted = append(deleted, k)
-			}
+		deleted := slices.SortedFunc(maps.Keys(done), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		if deleted == nil {
+			deleted = []uuid.UUID{}
 		}
 		out[i] = Item{
 			Position: int(r.Position), ObjectID: r.ObjectID, ObjectKind: deref(r.ObjectKind), Name: r.Name, State: State(r.State),
 			Reason: r.Reason, Message: r.Message,
-			DeletedKeyIDs: deleted, Outcomes: outcomes, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
+			DeletedKeyIDs: deleted, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
 		}
 		if r.State == string(StateRunning) {
 			out[i].NextTryAt = r.NotBefore
@@ -958,12 +954,6 @@ func (s *Service) Stop(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 		}
 		if _, err := q.MarkBulkItemsNotStarted(ctx, id); err != nil {
 			return fmt.Errorf("mark the rows not started: %w", err)
-		}
-		// What its rows asked for and nothing has decided to delete, or
-		// holds, ends here: only those a job holds or has decided to delete
-		// still finish, as each must be recorded.
-		if err := failCleanups(ctx, q, id, nil, stoppedCleanup, StoppedOutcome); err != nil {
-			return err
 		}
 		// No row records an email once it has stopped: each checks, under
 		// the lock this holds, that it still runs. So its emails go now.

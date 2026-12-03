@@ -194,10 +194,13 @@ func (s *Server) CleanUpExpiredClientSecrets(ctx context.Context, req api.CleanU
 	}
 	res, err := s.Bindings.CleanUpExpired(ctx, m, req.AppRegistrationId, req.Body.KeyIds)
 	if err != nil {
-		return expiredCleanupFailure(err)
+		return s.expiredCleanupFailure(ctx, req.AppRegistrationId, err)
 	}
-	out := api.ExpiredCleanupQueued{Queued: res.Queued, Skipped: skippedJSON(res.Skipped), SkippedSummary: bindings.QueuedSkippedSummary(res.Skipped)}
-	return api.CleanUpExpiredClientSecrets202JSONResponse(out), nil
+	out := api.ExpiredCleanupResult{Deleted: res.Deleted, Skipped: skippedJSON(res.Skipped), Failed: make([]api.ExpiredCleanupFailed, len(res.Failed)), Message: res.Message()}
+	for i, f := range res.Failed {
+		out.Failed[i] = api.ExpiredCleanupFailed{KeyId: f.KeyID, Message: f.Message}
+	}
+	return api.CleanUpExpiredClientSecrets200JSONResponse(out), nil
 }
 
 func skippedJSON(skipped []bindings.ExpiredSkipped) []api.ExpiredCleanupSkipped {
@@ -209,13 +212,19 @@ func skippedJSON(skipped []bindings.ExpiredSkipped) []api.ExpiredCleanupSkipped 
 }
 
 // expiredCleanupFailure is bindingFailure, in Clean up expired's own words
-// where they differ: who may, and what to do about an unclaimed app
-// registration (D18).
-func expiredCleanupFailure(err error) (apiError, error) {
+// where they differ: who may, what to do about an unclaimed app
+// registration (D18), and Entra unreadable or gone.
+func (s *Server) expiredCleanupFailure(ctx context.Context, appRegistrationID uuid.UUID, err error) (apiError, error) {
 	if none, ok := errors.AsType[*bindings.NothingToCleanUpError](err); ok {
 		return apiError{status: http.StatusConflict, code: "nothing_to_clean_up", message: none.Message()}, nil
 	}
+	if read, ok := errors.AsType[*bindings.ExpiredReadError](err); ok {
+		s.Log.WarnContext(ctx, "Clean up expired couldn't read the app registration from Entra", "app_registration_id", appRegistrationID, "error", err)
+		return apiError{status: http.StatusBadGateway, code: "graph_failed", message: read.Message()}, nil
+	}
 	switch {
+	case errors.Is(err, bindings.ErrGoneFromEntra):
+		return apiError{status: http.StatusConflict, code: "deleted_in_entra", message: bindings.ExpiredGoneMessage}, nil
 	case errors.Is(err, bindings.ErrNotClaimed):
 		return apiError{status: http.StatusConflict, code: "not_claimed",
 			message: "Lookout cleans up expired client secrets once a Team has claimed the app registration. Claim it first."}, nil

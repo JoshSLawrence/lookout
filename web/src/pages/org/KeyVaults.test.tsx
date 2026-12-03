@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import type {
   UnregisteredVaultList,
   VaultConnectionUses,
 } from "../../api/client";
+import { registeredVaultQuery } from "../../api/queries";
 import { formatTimeOfDay } from "../../rotation";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -1400,6 +1401,33 @@ describe("A Registered vault", () => {
     });
     expect(await screen.findByRole("heading", { name: "Key Vaults" })).toBeInTheDocument();
     expect(await screen.findByText("Removed Payments production.")).toBeInTheDocument();
+  });
+
+  it("keeps the page, and an open dialog, when a reload fails, and gives way once it's gone", async () => {
+    asAdmin();
+    server.use(...vaultPage(detail()));
+    const { queryClient } = renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog");
+    const reload = () =>
+      act(() =>
+        queryClient.refetchQueries({ queryKey: registeredVaultQuery("contoso", id(1)).queryKey }),
+      );
+
+    server.use(handlers.registeredVaultError(500, "internal", "It couldn’t be reloaded."));
+    await reload();
+    expect(await screen.findByText("It couldn’t be reloaded.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: /Payments production/, hidden: true }),
+    ).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+
+    server.use(handlers.registeredVaultNotFound());
+    await reload();
+    expect(
+      await screen.findByRole("heading", { name: "Registered vault not found" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says when it isn't there, and to whom it isn't shown", async () => {

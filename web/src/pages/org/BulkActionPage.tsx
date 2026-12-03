@@ -3,12 +3,13 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { SearchX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type {
-  AppRegistrationFilters,
-  BulkAction,
-  BulkActionItem,
-  BulkActionItemState,
-  BulkSelection,
+import {
+  loadFailed,
+  type AppRegistrationFilters,
+  type BulkAction,
+  type BulkActionItem,
+  type BulkActionItemState,
+  type BulkSelection,
 } from "../../api/client";
 import {
   bulkActionItems,
@@ -117,7 +118,8 @@ export function BulkActionPage() {
     retry: false,
   });
   if (one.isPending) return <Loading />;
-  if (one.isError) {
+  // A poll that fails for a moment leaves the page as it was.
+  if (loadFailed(one) || one.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader title="Bulk action" />
@@ -127,10 +129,19 @@ export function BulkActionPage() {
   }
   // Keyed by the bulk action, so another one, such as after Try the failed
   // again, starts with none of this one's state.
-  return <Result key={one.data.id} orgSlug={orgSlug} b={one.data} />;
+  return <Result key={one.data.id} orgSlug={orgSlug} b={one.data} error={one.error} />;
 }
 
-function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+function Result({
+  orgSlug,
+  b,
+  error,
+}: {
+  orgSlug: string;
+  b: BulkAction;
+  /** Why the last poll failed, while what last loaded is shown. */
+  error: Error | null;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const search = validateBulkActionSearch(useSearch({ strict: false }));
@@ -216,6 +227,8 @@ function Result({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
           ) : undefined
         }
       />
+      {/* A poll that keeps failing: what's shown is what last loaded. */}
+      <ErrorAlert error={error} />
       <ErrorAlert error={stop.error ?? failedIds.error} />
       {retry && (
         <BulkConfirmDialog

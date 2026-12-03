@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -11,11 +11,11 @@ import { changes } from "./useSettingsForm";
  * Enter and Escape both stay, and Save and leave. Under 480px the buttons
  * stack, each the full width, Save and leave on top.
  *
- * While a save it didn't start is under way (busy), such as a stop link's
- * Turn off pressed over it, Discard changes and Save and leave wait for it,
- * as what it leaves decides them; Keep editing, and Escape, still stay, as
- * they lose nothing. Its status line says what that save is doing, and if
- * it failed, why.
+ * While a save it didn't start is under way (busy), as when a way out
+ * comes during a Save from the bar, Discard changes and Save and leave
+ * wait for it, as what it leaves decides them; Keep editing, and Escape,
+ * still stay, as they lose nothing. Its status line says what that save is
+ * doing, and if it failed, why.
  */
 export function LeaveDialog({
   open,
@@ -49,9 +49,12 @@ export function LeaveDialog({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const keep = useRef<HTMLButtonElement>(null);
-  // Busy, the buttons it disables can't keep focus, nor can what's gone,
-  // such as a stop link's dialog that closed over it: Keep editing takes
-  // it, so focus stays in the question, and Tab with it.
+  // As it closes, because a save has left nothing unsaved, it still says
+  // what it asked about, not "0 unsaved changes", while it fades.
+  const [asked, setAsked] = useState(count);
+  if (open && count > 0 && count !== asked) setAsked(count);
+  // Busy, the buttons it disables can't keep focus, nor can what's gone:
+  // Keep editing takes it, so focus stays in the question, and Tab with it.
   useEffect(() => {
     if (!open || !busy) return;
     const active = document.activeElement;
@@ -74,7 +77,8 @@ export function LeaveDialog({
       title="Leave without saving?"
       description={
         <>
-          You have {changes(count, "unsaved")} on {place}. If you leave, they’re discarded.
+          You have {changes(open && count > 0 ? count : asked, "unsaved")} on {place}. If you leave,
+          they’re discarded.
           {/* In the dialog while it has nothing to say, so what it says is heard. */}
           <span
             role="status"

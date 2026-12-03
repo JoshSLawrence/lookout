@@ -145,7 +145,6 @@ func TestReasonsAreEveryReasonWritten(t *testing.T) {
 	for _, m := range regexp.MustCompile(`reason: "([a-z_]+)"|StateSkipped, "([a-z_]+)"|skipped\("([a-z_]+)"\)`).FindAllStringSubmatch(string(run)+string(members), -1) {
 		written = append(written, m[1]+m[2]+m[3])
 	}
-	written = append(written, "asked_again")
 	if len(written) < 10 {
 		t.Fatalf("found %d reasons written, want at least 10: %v", len(written), written)
 	}

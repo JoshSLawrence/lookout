@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   DigestCadence,
   DigestWeekday,
+  MyTeamEmail,
   MyTeamEmailList,
   OrganizationDigest,
   TeamDigest,
@@ -132,13 +133,42 @@ export function teamEmailPartName(teamName: string): string {
   return `email from the ${teamName} Team`;
 }
 
+/** The latest request to save each Team's email choices, by Organization and Team. */
+const latestTeamEmailSave = new Map<string, number>();
+let teamEmailSaves = 0;
+
+/**
+ * Saves the Account's choices of a Team's email, all three groups. Its
+ * answer is that Team, so it's written into the cached list of every Team,
+ * cancelling any load of the list first, as the form does for a part's own
+ * query: a load from before the save, landing between two Teams' answers,
+ * would put back the first. Only the latest request for a Team writes its
+ * answer: an earlier one answering late, as after it ran out of time,
+ * would put back what was saved before.
+ */
+export async function saveMyTeamEmail(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+  receives: TeamEmailReceives,
+): Promise<MyTeamEmail> {
+  const listKey = myTeamEmailQuery(orgSlug).queryKey;
+  const which = `${orgSlug}/${teamId}`;
+  const mine = ++teamEmailSaves;
+  latestTeamEmailSave.set(which, mine);
+  const saved = await setMyTeamEmail(orgSlug, teamId, receives);
+  if (latestTeamEmailSave.get(which) !== mine) return saved;
+  await queryClient.cancelQueries({ queryKey: listKey, exact: true });
+  queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
+    old ? { ...old, teams: old.teams.map((t) => (t.team.id === teamId ? saved : t)) } : old,
+  );
+  return saved;
+}
+
 /**
  * Each Team's choices, as a part of the form: a PUT of all three groups for
- * each Team that changed. Its answer is that Team, so the part writes it
- * into the cached list of every Team itself, cancelling any load of the
- * list first, as the form does for a part's own query: a load from before
- * the save, landing between two Teams' answers, would put back the first.
- * onSaved hears each Team that saved, for the reload after.
+ * each Team that changed (saveMyTeamEmail). onSaved hears each Team that
+ * saved, for the reload after.
  */
 export function teamEmailParts(
   queryClient: QueryClient,
@@ -153,12 +183,8 @@ export function teamEmailParts(
     keys: groups.map((g) => teamEmailKey(team.id, g)),
     queryKey: listKey,
     save: async (values) => {
-      const saved = await setMyTeamEmail(orgSlug, team.id, teamReceivesOf(values, team.id));
+      await saveMyTeamEmail(queryClient, orgSlug, team.id, teamReceivesOf(values, team.id));
       onSaved?.(team.id);
-      await queryClient.cancelQueries({ queryKey: listKey, exact: true });
-      queryClient.setQueryData<MyTeamEmailList>(listKey, (old) =>
-        old ? { ...old, teams: old.teams.map((t) => (t.team.id === team.id ? saved : t)) } : old,
-      );
       // Written already: the form writes a whole query's answer, not a Team's.
       return undefined;
     },

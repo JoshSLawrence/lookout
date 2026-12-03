@@ -64,9 +64,8 @@ export type Management = Schemas["Management"];
 export type ConnectionCounts = Schemas["ConnectionCounts"];
 export type ConnectionAttention = Schemas["ConnectionAttention"];
 export type ClientSecret = Schemas["ClientSecret"];
-/** A cleanup of one of an app registration's Expired client secrets, queued or failed. */
-export type ClientSecretCleanup = Schemas["ClientSecretCleanup"];
-export type ExpiredCleanupQueued = Schemas["ExpiredCleanupQueued"];
+/** What a Clean up expired did: what it deleted, left and couldn't delete, and why. */
+export type ExpiredCleanupResult = Schemas["ExpiredCleanupResult"];
 export type BulkAction = Schemas["BulkAction"];
 export type BulkActionName = Schemas["BulkActionName"];
 export type BulkActionItem = Schemas["BulkActionItem"];
@@ -175,6 +174,21 @@ export class ApiError extends Error {
     this.code = code;
     this.retryAfter = retryAfter;
   }
+}
+
+/** Whether error is the API's 404: what was asked for isn't there, or isn't the reader's. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/**
+ * Whether a detail page shows why q failed in place of itself: when
+ * nothing has loaded, or what had is gone (a 404). A reload that fails for
+ * a moment otherwise leaves the page, and any dialog open on it, as it was,
+ * with why under its header.
+ */
+export function loadFailed(q: { data: unknown; error: Error | null }): boolean {
+  return q.error !== null && (q.data === undefined || isNotFound(q.error));
 }
 
 /**

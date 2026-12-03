@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { Copy, Ellipsis, Inbox } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { ApiError, type EntraTenant } from "../../api/client";
-import { entraTenantQuery, orgQuery, setEntraSelfRotation } from "../../api/queries";
+import { type EntraTenant, isNotFound, loadFailed } from "../../api/client";
+import { entraTenantQuery, setEntraSelfRotation } from "../../api/queries";
 import { ActivityLog } from "../../components/Activity";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
@@ -57,6 +57,7 @@ import { writeModeHelp } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { AdminsOnly } from "./MembersPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads its sync status while it's open. */
@@ -73,8 +74,7 @@ export function EntraTenantPage() {
   if (tenantId === undefined) {
     throw new Error("EntraTenantPage is only for /o/$orgSlug/entra-tenants/$tenantId");
   }
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   const tenant = useQuery({
     ...entraTenantQuery(orgSlug, tenantId),
     // Only Organization admins see it: nobody else asks.
@@ -84,7 +84,7 @@ export function EntraTenantPage() {
     refetchInterval: (query) => (keepsReloading(query.state.error) ? REFRESH_MS : false),
   });
 
-  if (org.data && !isAdmin) {
+  if (!isAdmin) {
     return (
       <AdminsOnly title="Entra tenant">
         <p>
@@ -99,14 +99,15 @@ export function EntraTenantPage() {
       </AdminsOnly>
     );
   }
-  const notFound = tenant.error instanceof ApiError && tenant.error.status === 404;
   // A reload that fails for a moment leaves the page, and any dialog open on
   // it, as it was.
-  if (tenant.isError && (tenant.data === undefined || notFound)) {
+  if (loadFailed(tenant)) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
-          title={notFound ? "Entra tenant not found" : "Couldn’t load the Entra tenant"}
+          title={
+            isNotFound(tenant.error) ? "Entra tenant not found" : "Couldn’t load the Entra tenant"
+          }
         />
         <ErrorAlert error={tenant.error} />
       </main>
