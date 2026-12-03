@@ -263,23 +263,30 @@ function VaultBlock({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredV
 }
 
 /**
- * How many Rotation bindings are on a vault, a link to them, after those
- * failing, so every row's count ends at the same edge; and under it those
- * that still reach it as an unregistered vault.
+ * How many Rotation bindings are on a vault, a link to them; under it those
+ * that still reach it as an unregistered vault; and under both how many of
+ * them all are failing, as failing counts every binding at its vault URI.
  */
 function BindingCount({ orgSlug, vault: v }: { orgSlug: string; vault: RegisteredVault }) {
   return (
     <>
-      <FailingPill vault={v} className="mr-2" />
       <BindingsLink orgSlug={orgSlug} vault={v}>
         {v.bindingCount}
       </BindingsLink>
       <UnregisteredBindings vault={v} />
+      {v.failingBindingCount > 0 && (
+        <div className="mt-1">
+          <FailingPill vault={v} />
+        </div>
+      )}
     </>
   );
 }
 
-/** How many of a vault's Rotation bindings are failing, if any are. */
+/**
+ * How many of the Rotation bindings at a vault's URI are failing, on it or
+ * reaching it as an unregistered vault, if any are.
+ */
 function FailingPill({ vault: v, className }: { vault: RegisteredVault; className?: string }) {
   if (v.failingBindingCount === 0) return null;
   return (
