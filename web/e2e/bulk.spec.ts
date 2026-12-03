@@ -503,7 +503,10 @@ test("approve requests in bulk from To decide, and cancel your own from Yours", 
   for (const a of unclaimed.slice(4, 7)) await ask(a.id);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${o}/requests?tab=yours`);
-  const yours = page.getByRole("table", { name: "Your requests" });
+  // Once loaded: while loading, a skeleton table, busy, has the same name.
+  const yours = page
+    .getByRole("table", { name: "Your requests" })
+    .and(page.locator(":not([aria-busy])"));
   await expect(yours.locator("tbody > tr")).toHaveCount(3);
   await page.getByRole("checkbox", { name: "Select all 3 shown" }).check();
   await expect(requestsBar(page).getByRole("button", { name: /Approve|Deny/ })).toHaveCount(0);
